@@ -1,0 +1,18 @@
+# systemd Web 服务单元模板 —— deploy/setup.sh 会替换 @APP_USER@ 和 @PROJECT_DIR@
+[Unit]
+Description=Video Transcriber Web
+Wants=network-online.target video-transcriber-worker.service
+After=network-online.target video-transcriber-worker.service
+
+[Service]
+Type=simple
+User=@APP_USER@
+WorkingDirectory=@PROJECT_DIR@
+EnvironmentFile=@PROJECT_DIR@/.env
+ExecStartPre=/usr/bin/test -x @PROJECT_DIR@/.venv/bin/uvicorn
+ExecStart=@PROJECT_DIR@/.venv/bin/uvicorn app:app --host 0.0.0.0 --port 8765
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,32 @@
+{
+  "task_description": "结合 videotranscriber.ai 与两张参考截图，从空目录实现可本地使用的视频/音频导入、转录、时间轴阅读与高质量总结工作台；不宣称未验证能力，不读取密钥，优先本地隐私，关键路径必须有真实状态、错误反馈与降级方案。",
+  "plan_file": "/Applications/GenericAgent.app/Contents/Resources/runtime/app/temp/plan_video_transcriber/plan.md",
+  "task_type": "code",
+  "deliverables": [
+    {
+      "type": "code",
+      "path": "/Applications/GenericAgent.app/Contents/Resources/runtime/app/temp/plan_video_transcriber",
+      "expected": "可按 README 启动的 FastAPI + 原生前端应用，包含媒体任务、详情时间轴、总结问答、四格式导出、安全边界和持久化"
+    },
+    {
+      "type": "report",
+      "path": "/Applications/GenericAgent.app/Contents/Resources/runtime/app/temp/finalize_video_app/finalization_report.md",
+      "expected": "步骤6测试、浏览器、视觉、降级与清理证据报告"
+    },
+    {
+      "type": "evidence",
+      "path": "/Applications/GenericAgent.app/Contents/Resources/runtime/app/temp/finalize_video_app/artifacts",
+      "expected": "测试日志、API/E2E JSON、桌面与移动截图、导出样本、服务清理回执"
+    }
+  ],
+  "required_checks": [
+    {"check": "完整阅读 verify_sop.md，并确认 plan 执行步骤均为已完成状态", "tool": "file_read"},
+    {"check": "从 README 在隔离端口和临时数据目录实际启动服务；检查 health 响应形状、首页和详情静态资源非空壳", "tool": "code_run + curl"},
+    {"check": "独立运行测试，并复现空 AI_BASE_URL 原缺陷已安全降级；检查 provider/mode 来源契约", "tool": "code_run"},
+    {"check": "实际对抗性调用：私网 URL、孤儿任务 ID、非法/空输入中至少两类，并核对状态码与响应体", "tool": "curl/code_run"},
+    {"check": "实际验证一个明确标记的非模型 fixture 或种子任务：详情、时间戳片段、编辑持久化、本地摘要问答与 TXT/SRT/VTT/Markdown 导出内容", "tool": "browser/API/code_run"},
+    {"check": "实际打开网页并检查 console、桌面与 390×844 移动布局、横向溢出及键盘焦点；可复核既有截图但不得只读报告即 PASS", "tool": "browser CDP + screenshot"},
+    {"check": "确认令牌不进入日志/数据库，缺 ffmpeg/Whisper/AI 时诊断真实且不伪造转录或模型输出", "tool": "code_run/API"},
+    {"check": "验证结束仅停止验证者自己启动的精确 PID，并证明端口关闭；不得修改产品代码", "tool": "ps/lsof"}
+  ]
+}

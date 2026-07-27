@@ -1,0 +1,147 @@
+# 部署手册:甲骨文 2核12G 服务器
+
+目标:把 Video Transcriber 部署到你的甲骨文实例,朋友凭共享密码使用。
+预计耗时:30~60 分钟(多数时间在等依赖和模型下载)。
+
+以下命令里的占位符,替换成你的实际值:
+- `<服务器IP>`:甲骨文实例公网 IP
+- `<用户名>`:SSH 登录用户(甲骨文 Ubuntu 镜像默认是 `ubuntu`)
+
+---
+
+## 第 1 步:把项目传到服务器
+
+在 **Mac 终端**执行(注意:源目录是现在项目所在位置):
+
+```bash
+scp -r "/Applications/GenericAgent.app/Contents/Resources/runtime/app/temp/plan_video_transcriber" \
+    <用户名>@<服务器IP>:~/video-transcriber
+```
+
+> 传完后建议把 Mac 上这份项目也从 temp 目录拷一份到你自己的文件夹留底,
+> temp 目录有被宿主 App 清空的风险。
+
+不需要上传的东西传了也无害(.venv 会在服务器重建;data/ 里的测试数据可先删掉再传,
+或传完后在服务器上 `rm -rf ~/video-transcriber/.venv ~/video-transcriber/data`)。
+
+## 第 2 步:SSH 登录服务器
+
+```bash
+ssh <用户名>@<服务器IP>
+cd ~/video-transcriber
+```
+
+确认机器规格没拿错:`nproc`(应显示 2)、`free -h`(应约 12G)、`df -h /`(应约 150G)。
+
+## 第 3 步:开放 8765 端口(甲骨文两道门,都要开)
+
+**门一:甲骨文控制台安全列表**(网页操作)
+1. 控制台 → 你的实例 → 所在子网 → Security List → Ingress Rules → Add
+2. Source CIDR `0.0.0.0/0`,协议 TCP,Destination Port `8765`,保存
+
+**门二:实例内部防火墙**(甲骨文 Ubuntu 镜像自带 iptables 拦截规则,这是著名的坑)
+
+```bash
+sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 8765 -j ACCEPT
+sudo apt-get install -y iptables-persistent   # 首次安装时选 Yes 保存现有规则
+sudo netfilter-persistent save
+```
+
+## 第 4 步:一键初始化
+
+```bash
+bash deploy/setup.sh
+```
+
+脚本会装 ffmpeg、建虚拟环境、装依赖、预下载 small 模型、生成 `.env`。
+然后**必须**编辑配置设置访问密码:
+
+```bash
+nano .env    # 修改 VIDEO_TRANSCRIBER_PASSWORD=你们圈子的密码
+```
+
+## 第 5 步:跑速度基准,决定用哪个模型
+
+从 Mac 传一段 1~3 分钟的真实中文音频上去:
+
+```bash
+# Mac 上执行
+scp 你的测试音频.mp3 <用户名>@<服务器IP>:~/video-transcriber/
+```
+
+服务器上逐个模型跑(分开跑内存数字才准):
+
+```bash
+.venv/bin/python deploy/benchmark_whisper.py --file 你的测试音频.mp3 --model small
+.venv/bin/python deploy/benchmark_whisper.py --file 你的测试音频.mp3 --model large-v3-turbo
+```
+
+**怎么选**(参考 Mac 实测:质量 turbo > small ≈ medium >> base,base 建议直接排除):
+- turbo 的"转录耗时/音频时长"比值 ≤ 1.2 → 用 turbo(质量最好)
+- turbo 太慢但 small 可接受 → 用 small(质量已够日常用)
+- 按结果修改 `.env` 里的 `WHISPER_MODEL`
+
+## 第 6 步:确认双 systemd 服务(常驻+开机自启)
+
+`bash deploy/setup.sh` 会按当前普通用户和项目绝对路径渲染、安装并启动两个生产服务；Web 只接收请求和持久化排队，worker 才执行下载与转录。两者共享项目根目录 `.env` 和数据目录。
+
+```bash
+systemctl status video-transcriber video-transcriber-worker
+systemctl is-enabled video-transcriber video-transcriber-worker
+# 两个服务均应为 active (running) 且 enabled
+```
+
+修改 `.env` 后必须同时重启两者。`TRANSCRIBE_WORKERS` 是唯一转录并发槽数变量，只允许 `1..3`；2 核服务器建议保持 `1`：
+
+```bash
+sudo systemctl restart video-transcriber-worker video-transcriber
+```
+
+## 第 7 步:验收清单
+
+在**你自己的浏览器**(不是服务器)逐项过:
+
+1. `http://<服务器IP>:8765/api/health` → 返回 JSON，`transcription_dependencies_ready: true`、`worker.ok: true`、综合 `ok: true`（此接口无需密码；Web 正常但 worker 未启动时综合健康必须为 false）
+2. `http://<服务器IP>:8765/` → 自动跳到登录页
+3. 输错密码 → 提示"密码不正确";输对 → 进入首页
+4. 上传一个短 MP3 → 状态走到"成功" → 转录文字带标点、时间戳可跳转
+5. 详情页:编辑片段、编辑笔记、生成总结(切换模板)、四种导出
+6. 手机开热点访问一遍(验证外网可达)
+
+全过 = 部署完成,把地址和密码发给朋友。
+
+---
+
+## 运维速查
+
+| 事项 | 命令/说明 |
+|---|---|
+| 看日志 | `journalctl -u video-transcriber -u video-transcriber-worker -f` |
+| 重启服务 | `sudo systemctl restart video-transcriber-worker video-transcriber` |
+| 改配置 | `nano .env` 后同时重启 Web 与 worker |
+| 换密码 | 改 `.env` 里的密码并重启 → 所有人需重新登录 |
+| 改视频保留期 | `.env` 里 `VIDEO_TRANSCRIBER_RETENTION_HOURS`(168=7天) |
+| B 站字幕秒拉 | 服务器上**建议不配**(见下方"必须知道"第 4 条);不配所有人自动走音频+Whisper,照常可用 |
+| 磁盘占用 | `du -sh ~/video-transcriber/data/*` |
+| 手动触发清理 | 重启服务(启动时会立即清理一轮) |
+
+## 必须知道的三件事
+
+1. **HTTP 明文**:没配域名/HTTPS 前,密码和内容走明文传输。可信小圈子+非敏感内容可接受;
+   别用你在其它网站用过的密码。以后想上 HTTPS:买个域名(几块钱/年)+ 装 Caddy,一行配置自动证书。
+2. **视频 7 天后自动删除**:只删视频文件,转录文字/笔记/字幕永久保留;过期任务详情页会显示"没有可播放媒体",属正常。
+3. **甲骨文免费实例有"闲置回收"**:长期 CPU/内存/网络利用率过低可能被回收。
+   转录本身是重负载,正常使用一般不至于;担心的话升级成 Pay As You Go(不产生费用也不会被回收),
+   或挂个轻量定时任务保持心跳。
+4. **B 站 Cookie 别配在服务器上**:贴 B 站链接的功能不配 Cookie 就能用(自动下载音频转录)。
+   如果把你的 `BILIBILI_COOKIE` 配到服务器:等于登录凭据托管在服务器 + 所有朋友共用你的
+   B 站账号身份 + 海外 IP 可能触发异地风控。要配请用小号;主号 Cookie 只配在自己电脑上。
+   是否已启用可在 `/api/health` 的 `bilibili_subtitle_fast_lane` 字段查看。
+
+## 常见问题
+
+- **上传报"转录队列已满"**:同时进行中任务已达上限(默认 10),等几分钟。
+- **上传报"磁盘空间不足"**:剩余空间低于 10G 水位,删旧任务或等自动清理。
+- **首个任务特别慢**:模型在下载/首次加载,之后会快。
+- **pip 装依赖慢/失败**:甲骨文是海外网络,访问 PyPI/HuggingFace 通常顺畅;若卡住重跑一次 setup.sh(幂等)。
+- **朋友说打不开**:先查两道门(第 3 步)是否都开;`curl http://127.0.0.1:8765/api/health` 在服务器本机通、外网不通 = 门没开全。

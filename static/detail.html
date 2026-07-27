@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="视频转录详情工作台">
+  <title>转录详情 · Video Transcriber</title>
+  <link rel="stylesheet" href="/static/detail.css?v=0.8.2">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left"><a class="back" href="/" aria-label="返回首页">←</a><span class="brand-mark" aria-hidden="true">V</span><div class="title-wrap"><h1 id="task-title">载入任务…</h1><p id="task-meta">正在读取真实任务数据</p></div></div>
+    <div class="topbar-actions">
+      <div class="menu-wrap"><button id="share-button" class="button ghost" type="button" aria-haspopup="menu" aria-expanded="false">分享</button><div id="share-menu" class="menu" role="menu" hidden><button role="menuitem" data-share="copy" type="button">复制页面链接</button><button role="menuitem" data-share="native" type="button">系统分享</button></div></div>
+      <div class="menu-wrap"><button id="export-button" class="button primary" type="button" aria-haspopup="menu" aria-expanded="false">导出⌄</button><div id="export-menu" class="menu export-menu" role="menu" hidden><button role="menuitem" data-export="txt" type="button">纯文本 .txt</button><button role="menuitem" data-export="srt" type="button">字幕 .srt</button><button role="menuitem" data-export="vtt" type="button">WebVTT .vtt</button><button role="menuitem" data-export="md" type="button">Markdown .md</button><button id="export-obsidian" role="menuitem" data-export="obsidian" type="button" hidden>存入 Obsidian</button></div></div>
+    </div>
+    <div id="task-status" class="task-status" role="status" aria-live="polite">正在加载任务状态…</div>
+    <section id="page-error" class="page-error" role="alert" hidden></section>
+  </header>
+
+  <main id="workspace" class="workspace" aria-busy="true">
+    <section class="left-pane" aria-label="媒体与转录">
+      <div class="player-shell">
+        <video id="player" controls preload="metadata" playsinline><p>浏览器不支持视频播放。</p></video>
+        <div id="media-empty" class="media-empty" hidden><span aria-hidden="true">▶</span><strong>没有可播放媒体</strong><p>此任务没有本地媒体，仅展示已保存的转录与 AI 内容。</p></div>
+      </div>
+      <div id="truth-banner" class="truth-banner" hidden role="status"></div>
+      <div class="content-tabs" role="tablist" aria-label="转录内容">
+        <button id="tab-transcript" role="tab" aria-selected="true" aria-controls="panel-transcript" tabindex="0" data-left-tab="transcript" type="button">转录 <span id="segment-count">0</span></button>
+        <button id="tab-subtitles" role="tab" aria-selected="false" aria-controls="panel-subtitles" tabindex="-1" data-left-tab="subtitles" type="button">字幕</button>
+        <button id="tab-chapters" role="tab" aria-selected="false" aria-controls="panel-chapters" tabindex="-1" data-left-tab="chapters" type="button">章节</button>
+      </div>
+      <div class="left-content">
+        <section id="panel-transcript" role="tabpanel" aria-labelledby="tab-transcript"><div class="translate-bar"><button id="smart-para" class="button" type="button" disabled title="按话题语义重新分段（个人 key 优先，否则用站长共享 AI）；结果长期保存">智能分段</button><span id="para-mode" class="para-mode" hidden></span><button id="translate-btn" class="button" type="button" disabled>译成中文</button><button id="toggle-translation" class="button ghost" type="button" hidden>隐藏译文</button><span id="translate-progress" class="translate-progress" role="status" aria-live="polite"></span></div><div id="segments" class="segments"></div></section>
+        <section id="panel-subtitles" role="tabpanel" aria-labelledby="tab-subtitles" hidden><div id="subtitles" class="subtitles"></div></section>
+        <section id="panel-chapters" role="tabpanel" aria-labelledby="tab-chapters" hidden><div id="chapters" class="chapters"></div></section>
+      </div>
+    </section>
+
+    <section class="right-pane" aria-label="AI 工作区">
+      <div class="ai-tabs" role="tablist" aria-label="AI 工具">
+        <button id="tab-notes" role="tab" aria-selected="true" aria-controls="panel-notes" tabindex="0" data-right-tab="notes" type="button">AI 笔记</button>
+        <button id="tab-ask" role="tab" aria-selected="false" aria-controls="panel-ask" tabindex="-1" data-right-tab="ask" type="button">询问 AI</button>
+        <button id="tab-mindmap" role="tab" aria-selected="false" aria-controls="panel-mindmap" tabindex="-1" data-right-tab="mindmap" type="button">思维导图</button>
+      </div>
+      <div class="right-content">
+        <section id="panel-notes" role="tabpanel" aria-labelledby="tab-notes">
+          <div class="notes-toolbar"><label for="summary-template">总结模板</label><select id="summary-template" disabled><option value="general">通用总结</option><option value="meeting">会议纪要</option><option value="study">学习笔记</option></select><button id="generate-summary" class="button primary" type="button" disabled>生成摘要</button><button id="generate-chapters" class="button ghost" type="button" disabled>生成章节</button></div>
+          <p id="ai-disabled-reason" class="disabled-reason" role="status">任务加载完成后可使用内容工具。</p>
+          <div class="section-actions"><button class="button ghost" type="button" data-ai-settings>AI 设置</button><button id="edit-notes" class="button ghost" type="button">编辑笔记</button><button id="copy-notes" class="button ghost" type="button">复制笔记</button></div>
+          <div id="notes-stale-hint" class="stale-hint" hidden role="status">转录片段已修改，以下笔记可能未反映最新文字；可点「生成摘要」刷新，或直接编辑笔记。</div>
+          <article id="notes" class="markdown empty-copy"><p>正在读取任务中保存的笔记…</p></article>
+        </section>
+        <section id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" hidden>
+          <div id="answer-list" class="answer-list" aria-live="polite"><div class="empty-ai"><strong>基于真实转录提问</strong><p>回答基于本视频的转录内容；没有转录或服务不可用时会明确提示。</p></div></div>
+          <form id="ask-form" class="ask-form"><label class="sr-only" for="question">输入问题</label><textarea id="question" rows="3" maxlength="1000" placeholder="关于这段内容，你想了解什么？" required disabled></textarea><button class="button primary" type="submit" disabled>发送问题</button></form>
+        </section>
+        <section id="panel-mindmap" role="tabpanel" aria-labelledby="tab-mindmap" hidden><div id="mindmap" class="mindmap"></div></section>
+      </div>
+    </section>
+  </main>
+  <div id="fatal" class="fatal" hidden role="alert"><h2>无法打开任务</h2><p id="fatal-message"></p><a class="button primary" href="/">返回首页</a></div>
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <script src="/static/ai-settings.js?v=0.8.2" defer></script>
+  <script src="/static/detail.js?v=0.8.2" defer></script>
+</body>
+</html>

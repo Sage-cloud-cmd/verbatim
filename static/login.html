@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>账号 · Video Transcriber</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;background:#f6f8fc;background-image:radial-gradient(1100px 520px at 50% -10%,#e8efff 0,rgba(232,239,255,0) 62%);color:#334155;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+    .card{background:#fff;border:1px solid #e5e9f2;border-radius:20px;padding:38px 34px;width:100%;max-width:404px;box-shadow:0 2px 4px rgba(15,23,42,.05),0 24px 56px rgba(15,23,42,.12)}
+    .brand{display:flex;align-items:center;gap:11px;margin-bottom:10px}.brand-mark{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:11px;background:linear-gradient(180deg,#3b76f2,#2563eb);color:#fff;font-weight:700;box-shadow:0 1px 2px rgba(37,99,235,.28),0 4px 14px rgba(37,99,235,.18)}
+    h1{font-size:19px;font-weight:700;color:#0f172a;letter-spacing:-.3px}.tip{color:#64748b;font-size:13px;line-height:1.6;margin:6px 0 22px}
+    .tabs{display:flex;gap:4px;background:#eceff5;padding:4px;border-radius:12px;margin-bottom:22px}.tabs button{flex:1;margin:0;background:transparent;color:#64748b;padding:8px;border-radius:9px;box-shadow:none;font-weight:550;transition:background .15s,color .15s}.tabs button.active{background:#fff;color:#0f172a;font-weight:650;box-shadow:0 1px 2px rgba(15,23,42,.08)}.tabs button:hover:not(.active){background:#e3e8f0;color:#0f172a}
+    label{display:block;font-size:13px;font-weight:600;color:#334155;margin:14px 0 6px}input{width:100%;padding:11px 13px;border:1px solid #d7dde8;border-radius:12px;font-size:15px;color:#0f172a;outline:none;transition:border-color .15s,box-shadow .15s}input::placeholder{color:#94a3b8}input:hover{border-color:#b9c2d2}input:focus{border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.13)}
+    button{width:100%;margin-top:18px;padding:11px 0;background:linear-gradient(180deg,#3b76f2,#2563eb);color:#fff;border:0;border-radius:12px;font-size:14px;font-weight:600;cursor:pointer;box-shadow:0 1px 2px rgba(37,99,235,.28),0 4px 14px rgba(37,99,235,.18);transition:background .18s,transform .12s}button:hover{background:linear-gradient(180deg,#2f68e6,#1d4ed8)}button:active{transform:translateY(1px)}button:disabled{opacity:.6;cursor:default;transform:none}
+    button:focus-visible,input:focus-visible{outline:3px solid #a8c3fa;outline-offset:2px}
+    .message{margin-top:12px;font-size:13px;line-height:1.55;min-height:20px}.error{color:#b91c1c}.success{color:#047857}.secondary{background:transparent;color:#2563eb;margin-top:8px;box-shadow:none}.secondary:hover{background:#eaf1ff}
+    [hidden]{display:none!important}
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand"><span class="brand-mark">V</span><h1>Video Transcriber</h1></div>
+    <p class="tip" id="tip">使用已获准的邮箱账号进入私人转录工作台。</p>
+    <div class="tabs" id="tabs"><button type="button" data-mode="login" class="active">登录</button><button type="button" data-mode="register">申请账号</button></div>
+    <form id="account-form">
+      <div id="email-field"><label for="email">邮箱</label><input type="email" id="email" autocomplete="email" maxlength="254" required autofocus></div>
+      <label for="password" id="password-label">密码</label><input type="password" id="password" autocomplete="current-password" minlength="10" maxlength="200" required>
+      <div id="new-password-field" hidden><label for="new-password">新密码</label><input type="password" id="new-password" autocomplete="new-password" minlength="10" maxlength="200"><label for="confirm-password">确认新密码</label><input type="password" id="confirm-password" autocomplete="new-password" minlength="10" maxlength="200"></div>
+      <button type="submit" id="submit">登录</button>
+      <button type="button" class="secondary" id="logout" hidden>退出当前会话</button>
+      <div class="message" id="message" role="alert" aria-live="polite"></div>
+    </form>
+  </main>
+  <script>
+  (() => {
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const form = $('account-form'); const submit = $('submit'); const message = $('message');
+    const params = new URLSearchParams(location.search); const rawNext = params.get('next') || '/';
+    const next = /^\/(?![\/\\])/.test(rawNext) ? rawNext : '/';
+    let mode = params.get('mode') === 'change' ? 'change' : 'login';
+    function showMessage(text, success = false) { message.textContent = text; message.className = `message ${success ? 'success' : 'error'}`; }
+    function setMode(value) {
+      mode = value; showMessage('');
+      document.querySelectorAll('[data-mode]').forEach((button) => button.classList.toggle('active', button.dataset.mode === mode));
+      $('tabs').hidden = mode === 'change'; $('email-field').hidden = mode === 'change'; $('new-password-field').hidden = mode !== 'change'; $('logout').hidden = mode !== 'change';
+      $('new-password').required = mode === 'change'; $('confirm-password').required = mode === 'change';
+      $('password-label').textContent = mode === 'change' ? '临时密码' : '密码';
+      $('tip').textContent = mode === 'register' ? '提交后需等待管理员审核，审核前无法登录。' : mode === 'change' ? '管理员已重置密码。继续前必须设置自己的新密码。' : '使用已获准的邮箱账号进入私人转录工作台。';
+      submit.textContent = mode === 'register' ? '提交注册申请' : mode === 'change' ? '修改密码并继续' : '登录';
+      $('email').required = mode !== 'change';
+    }
+    document.querySelectorAll('[data-mode]').forEach((button) => button.addEventListener('click', () => setMode(button.dataset.mode)));
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault(); showMessage(''); submit.disabled = true;
+      try {
+        let endpoint = mode === 'register' ? '/api/register' : mode === 'change' ? '/api/change-password' : '/api/login';
+        let payload = mode === 'change' ? { current_password: $('password').value, new_password: $('new-password').value } : { email: $('email').value, password: $('password').value };
+        if (mode === 'change' && $('new-password').value !== $('confirm-password').value) throw new Error('两次输入的新密码不一致');
+        const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const body = await response.json().catch(() => ({})); if (!response.ok) throw new Error(body.detail || `请求失败 (${response.status})`);
+        if (mode === 'register') { showMessage(body.detail || '申请已提交，请等待管理员审核。', true); form.reset(); return; }
+        if (mode === 'login' && body.user && body.user.must_change_password) { setMode('change'); $('password').focus(); return; }
+        location.href = next;
+      } catch (error) { showMessage(error.message); } finally { submit.disabled = false; }
+    });
+    $('logout').addEventListener('click', async () => { await fetch('/api/logout', { method: 'POST' }); location.href = '/login'; });
+    setMode(mode);
+  })();
+  </script>
+</body>
+</html>
