@@ -92,6 +92,47 @@ def test_ai_test_uses_shared_config_without_personal_key(client, monkeypatch):
     assert captured["key"] == "sk-server" and captured["model"] == "grok-4.5"
 
 
+def test_manual_ai_endpoints_use_db_shared_config(client, monkeypatch):
+    test_client, user = client
+    _seed_success_task(user["id"])
+    storage.set_shared_ai_config("sk-db", "https://db.example/v1", "db-model")
+    captured = {}
+
+    def fake_notes(title, segments, template="general", ai_config=None):
+        captured["summary"] = ai_config
+        return {"chapters": [], "summary_md": "# DB shared"}
+
+    def fake_paragraphs(segments, ai_config):
+        captured["paragraphs"] = ai_config
+        return [0, 4]
+
+    def fake_translate(segments, ai_config=None, batch_size=16, **kwargs):
+        captured["translate"] = ai_config
+        return {"translations": ["译文" for _ in segments]}
+
+    def fake_answer(question, segments, ai_config=None):
+        captured["question"] = ai_config
+        return {"answer": "回答"}
+
+    monkeypatch.setattr(app_module, "generate_notes", fake_notes)
+    monkeypatch.setattr(app_module, "semantic_paragraphs", fake_paragraphs)
+    monkeypatch.setattr(app_module, "translate_segments", fake_translate)
+    monkeypatch.setattr(app_module, "answer_question", fake_answer)
+
+    assert test_client.post("/api/tasks/s1/summary").status_code == 200
+    assert test_client.post("/api/tasks/s1/paragraphs").status_code == 200
+    assert test_client.post("/api/tasks/s1/translate", json={"start": 0, "count": 10}).status_code == 200
+    assert test_client.post("/api/tasks/s1/questions", json={"question": "讲了什么？"}).status_code == 200
+
+    expected = {"key": "sk-db", "base_url": "https://db.example/v1", "model": "db-model"}
+    assert captured == {
+        "summary": expected,
+        "paragraphs": expected,
+        "translate": expected,
+        "question": expected,
+    }
+
+
 # ---- 流水线自动加工(一次性出片) ----
 
 def _make_pending_task(user_id: str, tmp_path) -> None:

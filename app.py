@@ -301,6 +301,11 @@ def _client_ai_config(request: Request) -> dict[str, str] | None:
     }
 
 
+def _effective_ai_config(request: Request) -> dict[str, str] | None:
+    """统一 AI 配置优先级：个人 BYOK > 数据库共享配置 > 环境变量兜底。"""
+    return _client_ai_config(request) or _shared_ai_config()
+
+
 def ensure_intake_capacity() -> None:
     from storage import count_active_tasks
 
@@ -615,7 +620,7 @@ def task_summary(task_id: str, request: Request, template: str = "general", scop
             raise HTTPException(400, str(exc)) from exc
         update_task(task_id, expected_owner_id=owner_id, chapters=notes["chapters"])
         return notes
-    notes = generate_notes(title, item["segments"], template=template, ai_config=_client_ai_config(request))
+    notes = generate_notes(title, item["segments"], template=template, ai_config=_effective_ai_config(request))
     updated = update_task(
         task_id, expected_owner_id=owner_id,
         chapters=notes["chapters"], summary_md=notes["summary_md"],
@@ -653,7 +658,7 @@ def task_translate(task_id: str, payload: TranslateInput, request: Request) -> d
         raise HTTPException(404, "任务不存在")
     if item["status"] != "success" or not item.get("segments"):
         raise HTTPException(409, "任务尚无成功转录，不能翻译")
-    ai_config = _client_ai_config(request)
+    ai_config = _effective_ai_config(request)
     if not ai_config and not _shared_ai_enabled():
         raise HTTPException(400, "翻译需要 AI：本站未配置共享 AI，请在「AI 设置」里填写你自己的 API key")
     segments = item["segments"]
@@ -681,7 +686,7 @@ def task_paragraphs(task_id: str, request: Request) -> dict:
         raise HTTPException(404, "任务不存在")
     if item["status"] != "success" or not item.get("segments"):
         raise HTTPException(409, "任务尚无成功转录，不能分段")
-    ai_config = _client_ai_config(request)
+    ai_config = _effective_ai_config(request)
     if not ai_config and not _shared_ai_enabled():
         raise HTTPException(400, "智能分段需要 AI：本站未配置共享 AI，请在「AI 设置」里填写你自己的 API key")
     try:
@@ -723,7 +728,7 @@ def task_question(task_id: str, payload: QuestionInput, request: Request) -> dic
     if item["status"] != "success" or not item.get("segments"):
         raise HTTPException(409, "任务尚无成功转录，不能问答")
     try:
-        return answer_question(payload.question, item["segments"], ai_config=_client_ai_config(request))
+        return answer_question(payload.question, item["segments"], ai_config=_effective_ai_config(request))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
