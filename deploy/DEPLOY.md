@@ -1,6 +1,6 @@
 # 部署手册:甲骨文 2核12G 服务器
 
-目标:把 Video Transcriber 部署到你的甲骨文实例,朋友用自己的邮箱注册、由你在站长后台批准后使用。
+目标:把 Video Transcriber 部署到你的甲骨文实例,发一条邀请链接朋友点开就能用。
 预计耗时:30~60 分钟(多数时间在等依赖和模型下载)。
 
 以下命令里的占位符,替换成你的实际值:
@@ -104,8 +104,13 @@ nano .env
 `VIDEO_TRANSCRIBER_COOKIE_SECURE` 保持不填即可:程序会读 Caddy 传来的 `X-Forwarded-Proto`,
 在 HTTPS 下自动加 `Secure`。只有在排查问题时才手动覆盖它。
 
-朋友怎么进来:让他们访问 `https://你的域名` → 点「申请账号」→ 你在**站长后台 → 账号管理**里批准。
-不想再收新人时,到**站长后台 → 注册与名额**关掉公开注册即可。
+朋友怎么进来:**站长后台 → 注册与名额 → 邀请链接**,填个备注点「生成链接」,
+把链接发给对方。对方点开、填邮箱密码,直接进工作台,不需要你再批准。
+链接只显示一次,关掉就得重新生成;可设可用次数与有效期,发错了可以随时撤销。
+
+没有邀请码的人仍可点「注册申请」排队等你在**账号管理**里批准(这条老路保留着)。
+完全不想再收新人时,到**注册与名额**关掉公开注册——邀请链接不受这个开关影响,
+但**名额上限对谁都生效**。
 
 YouTube 不再在服务器上读取字幕或下载音频。用户需要在自己的 Chrome 安装项目 `extension` 目录，配置其工作台地址和导入令牌，再从 YouTube 播放页主动导入已有字幕；服务器只接收带时间戳文本并继续生成笔记。
 
@@ -176,7 +181,8 @@ sudo systemctl restart video-transcriber-worker video-transcriber
 - [ ] `.env` 里 `VIDEO_TRANSCRIBER_TRUSTED_PROXY=1`,且站长密码不是任何你在别处用过的密码。
 - [ ] 用无痕窗口访问 `https://你的域名/admin`:未登录会被弹回登录页;用普通账号登录后访问也会被弹回首页。
 - [ ] 站长后台 → 运行概览:worker 是 `1 / 1`、磁盘可用远高于阈值、版本号与预期一致。
-- [ ] 站长后台 → 注册与名额:名额设成你真正打算放进来的人数,不需要再收人时关掉公开注册。
+- [ ] 站长后台 → 注册与名额:名额设成你真正打算放进来的人数。邀请链接可以跳过公开注册开关,
+      但跳不过名额上限——链接被转发出去也撑不爆服务器。
 - [ ] `systemctl list-timers video-transcriber-backup.timer` 有下次触发时间,且 `data/backups/` 里已有一份 `app-*.db.gz`。
 - [ ] 你已经照 README「备份与恢复」里的步骤,拿一份备份在本机演练过一次恢复。**没演练过的备份不算备份。**
 - [ ] `journalctl -u video-transcriber -n 50` 没有反复重启或异常堆栈。
@@ -194,7 +200,8 @@ sudo systemctl restart video-transcriber-worker video-transcriber
 | 看日志 | `journalctl -u video-transcriber -u video-transcriber-worker -f` |
 | 重启服务 | `sudo systemctl restart video-transcriber-worker video-transcriber` |
 | 改配置 | `nano .env` 后同时重启 Web 与 worker |
-| 审核新用户 | 站长后台 → 账号管理 → 批准/拒绝 |
+| 放朋友进来 | 站长后台 → 注册与名额 → 邀请链接 → 生成后发出去（只显示一次） |
+| 审核新用户 | 站长后台 → 账号管理 → 批准/拒绝（没用邀请码的走这条） |
 | 关闭注册 | 站长后台 → 注册与名额 → 关掉「允许新用户注册」 |
 | 踢人下线 | 站长后台 → 账号管理 → 强制下线(或直接停用账号) |
 | 释放名额 | 站长后台 → 账号管理 → 删除账号(会连同其数据一起清除) |

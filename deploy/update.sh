@@ -18,6 +18,17 @@ HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-120}"   # worker 要 import faster_whisper，�
 say() { printf '\n==> %s\n' "$1"; }
 die() { printf '\n!! %s\n' "$1" >&2; exit 1; }
 
+# /api/health 的响应里有多个 "ok"：顶层一个，worker 里还有一个。
+# 用 grep 找 '"ok": true' 会在「ffmpeg 坏了但 worker 心跳正常」时匹配到 worker 那个，
+# 把坏部署误判成健康、不回滚。所以必须解析 JSON 只认顶层。
+is_healthy() {
+  printf '%s' "$1" | .venv/bin/python -c 'import json,sys
+try:
+    sys.exit(0 if json.load(sys.stdin).get("ok") is True else 1)
+except Exception:
+    sys.exit(1)' 2>/dev/null
+}
+
 # ── 前置检查 ────────────────────────────────────────────────
 [ -f app.py ] || die "请在项目根目录运行：bash deploy/update.sh"
 git rev-parse --git-dir >/dev/null 2>&1 || die "这里不是 git 仓库。请先按 README 用 git clone 部署，再用本脚本更新。"
@@ -66,7 +77,7 @@ deadline=$((SECONDS + HEALTH_TIMEOUT))
 healthy=0
 while [ $SECONDS -lt $deadline ]; do
   body="$(curl -fsS --max-time 5 "$HEALTH_URL" 2>/dev/null || true)"
-  if [ -n "$body" ] && printf '%s' "$body" | grep -q '"ok":[[:space:]]*true'; then
+  if [ -n "$body" ] && is_healthy "$body"; then
     healthy=1
     break
   fi
