@@ -33,13 +33,13 @@ from storage import (
     DATA_DIR, DB_PATH, EXPORT_DIR, ROOT, UPLOAD_DIR, account_totals, admin_user_metrics, append_audit,
     append_chat_turn, capabilities, cleanup_expired_audit,
     cleanup_expired_chat_threads, cleanup_expired_tasks, clear_import_token, clear_shared_ai_config,
-    create_chat_thread, create_import_token, create_task, delete_chat_thread, delete_finished_tasks, delete_task,
+    create_chat_thread, create_import_token, create_invite, create_task, delete_chat_thread, delete_finished_tasks, delete_task,
     claim_summary_job, complete_summary_job, delete_task_chat_threads, delete_user, ensure_admin,
     fail_summary_job, find_task_by_source, get_chat_thread, get_shared_ai_config, get_summary_evidence,
     get_task, get_user, has_import_token, heartbeat_summary_job, init_db, latest_summary_job,
-    list_audit, list_chat_messages, list_chat_threads, list_task_summaries, list_tasks,
-    list_users, merge_translations, platform_failure_counts, registration_settings,
-    reserve_summary_job, reserve_translation_generation, revoke_user_sessions, save_summary_evidence,
+    list_audit, list_chat_messages, list_chat_threads, list_invites, list_task_summaries, list_tasks,
+    list_users, merge_translations, peek_invite, platform_failure_counts, registration_settings,
+    reserve_summary_job, reserve_translation_generation, revoke_invite, revoke_user_sessions, save_summary_evidence,
     set_registration_settings, set_shared_ai_config,
     set_user_retention_days, sweep_orphan_uploads, update_task, update_user_status,
     update_summary_job_progress, user_id_for_import_token, user_storage_summary, worker_activity,
@@ -141,7 +141,8 @@ class LoginInput(BaseModel):
 
 
 class RegisterInput(LoginInput):
-    pass
+    # 空串 = 走原来的「申请 → 站长批准」通道;非空则尝试邀请码快速通道。
+    invite: str = Field(default="", max_length=128)
 
 
 class PasswordChangeInput(BaseModel):
@@ -218,6 +219,7 @@ def _public_user(user: dict) -> dict:
 async def auth_middleware(request: Request, call_next):
     path = request.url.path
     if (path in _AUTH_EXEMPT or path.startswith("/static/") or path.startswith("/api/panel/")
+            or path.startswith("/api/invite/")
             or path == "/api/tasks/xiaoe-audio-import"):
         return await call_next(request)
     user = auth.user_for_token(request.cookies.get(AUTH_COOKIE, ""))
@@ -260,16 +262,41 @@ def login(payload: LoginInput, request: Request, response: Response) -> dict:
 
 
 @app.post("/api/register", status_code=201)
-def register(payload: RegisterInput, request: Request) -> dict:
+def register(payload: RegisterInput, request: Request, response: Response) -> dict:
     if _limited(request, "register", limit=5, window=3600):
         raise HTTPException(429, "尝试过于频繁，请稍后重试")
+    invite = payload.invite.strip()
     try:
-        auth.register(payload.email, payload.password)
+        user = auth.register(payload.email, payload.password, invite_code=invite or None)
     except ValueError as exc:
-        # 邮箱已注册:匿名化为“已提交”防止枚举;其余(密码太短/邮箱格式/名额已满)一律如实报 400。
+        # 邮箱已注册:匿名化为“已提交”防止枚举;其余(密码太短/邮箱格式/名额已满/邀请码无效)一律如实报 400。
         if "无法完成注册" not in str(exc):
             raise HTTPException(400, str(exc)) from exc
-    return {"ok": True, "detail": "注册申请已提交，请等待管理员审核"}
+        return {"ok": True, "detail": "注册申请已提交，请等待管理员审核"}
+
+    if user["status"] != "approved":
+        return {"ok": True, "detail": "注册申请已提交，请等待管理员审核"}
+
+    # 邀请码通道:密码刚刚由本人设定并校验过,直接建会话,省掉再登录一次。
+    token = auth.create_session(user["id"])
+    response.set_cookie(AUTH_COOKIE, token, max_age=auth.SESSION_DAYS * 86400, httponly=True,
+                        secure=_cookie_secure(request), samesite="lax", path="/")
+    return {"ok": True, "detail": "账号已开通，正在进入工作台", "redirect": "/", "user": user}
+
+
+@app.get("/api/invite/{code}")
+def invite_preview(code: str, request: Request) -> dict:
+    """落地页预览。只回「能不能用」和站长写的备注,不泄露任何其它信息。
+
+    这个接口无需登录,天然可被拿来枚举邀请码,所以必须限流;
+    无效与不存在返回完全相同的结果。
+    """
+    if _limited(request, "invite", limit=10, window=300):
+        raise HTTPException(429, "尝试过于频繁，请稍后重试")
+    invite = peek_invite(code)
+    if not invite:
+        return {"valid": False}
+    return {"valid": True, "label": invite["label"]}
 
 
 @app.post("/api/logout", status_code=204)
@@ -477,6 +504,45 @@ def admin_set_registration(payload: RegistrationInput, request: Request) -> dict
 @app.get("/api/admin/audit")
 def admin_audit(limit: int = 100) -> list[dict]:
     return list_audit(limit)
+
+
+class InviteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(default="", max_length=60)
+    max_uses: int = Field(default=1, ge=1, le=50)
+    # None = 永不过期。默认 7 天:发出去的链接不该无限期躺在聊天记录里。
+    ttl_days: Optional[int] = Field(default=7, ge=1, le=90)
+
+
+@app.get("/api/admin/invites")
+def admin_list_invites() -> list[dict]:
+    """邀请码列表。只有展示字段,不含哈希,更不含明文码。"""
+    return list_invites()
+
+
+@app.post("/api/admin/invites", status_code=201)
+def admin_create_invite(payload: InviteInput, request: Request) -> dict:
+    """签发邀请码。明文只在这一次响应里出现,之后任何接口都拿不到。"""
+    try:
+        code, record = create_invite(
+            label=payload.label, max_uses=payload.max_uses, ttl_days=payload.ttl_days,
+            created_by=request.state.user["id"],
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    # 明文码绝不写进审计日志。
+    _audit(request, "invite.create",
+           detail=f"创建邀请码「{record['label'] or '无备注'}」，可用 {record['max_uses']} 次")
+    return {"code": code, "invite": record}
+
+
+@app.delete("/api/admin/invites/{invite_id}")
+def admin_revoke_invite(invite_id: str, request: Request) -> dict:
+    """撤销后立即失效,已发出但未使用的链接同时作废。"""
+    if not revoke_invite(invite_id):
+        raise HTTPException(404, "邀请码不存在")
+    _audit(request, "invite.revoke", detail="撤销邀请码")
+    return {"ok": True}
 
 
 class SharedAIInput(BaseModel):

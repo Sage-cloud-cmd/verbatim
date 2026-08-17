@@ -241,16 +241,28 @@ def _dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
 
 
 def create_user(email: str, password_hash: str, *, role: str = "user", status: str = "pending",
-                must_change_password: bool = False, bypass_gate: bool = False) -> dict[str, Any]:
+                must_change_password: bool = False, bypass_gate: bool = False,
+                invite_code: str | None = None) -> dict[str, Any]:
     """Create an account.
 
     ``bypass_gate`` skips the public registration switch and the seat cap.  Only the admin
     bootstrap and the站长's own console may use it, so closing registration can never lock the
     owner out of their own server.
+
+    ``invite_code`` 走邀请码通道:核销成功即 ``status="approved"``,朋友不必等站长批准。
+    它**跳过公开注册开关**(站长关掉公开注册后仍要能定向放人,这正是邀请码的用途),
+    但**照样受名额上限约束**——否则链接被转发出去会把 2 核服务器撑爆。
+
+    核销与建号在同一个 ``BEGIN IMMEDIATE`` 事务内完成。缺了这一步,并发注册会出现
+    「码消耗了但建号失败」,或两人同时抢到最后一个名额。
     """
     settings = registration_settings()
     with connect() as conn:
-        if not bypass_gate and not settings["open"]:
+        conn.execute("BEGIN IMMEDIATE")
+        if invite_code:
+            _consume_invite(conn, invite_code, email)
+            status = "approved"
+        elif not bypass_gate and not settings["open"]:
             raise ValueError("站长已暂停新账号注册")
         if not bypass_gate and conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] >= settings["max_users"]:
             raise ValueError("用户数量已达到上限")
@@ -1935,6 +1947,154 @@ def has_import_token(user_id: str) -> bool:
 def clear_import_token(user_id: str) -> None:
     tokens = {h: uid for h, uid in _import_tokens().items() if uid != user_id}
     set_setting(_IMPORT_TOKENS_KEY, json.dumps(tokens, ensure_ascii=False))
+
+
+# ---- 邀请码:站长发一条链接,朋友点开注册即可直接使用,不需要站长在场批准。
+#      与导入令牌同样只存 SHA-256,明文只在创建那一次回显。
+#      读写都走调用方传入的连接,因为核销必须和建号在同一个事务里(见 create_user)。 ----
+
+_INVITES_KEY = "invites"
+_INVITE_MAX_USES = 50
+_INVITE_MAX_TTL_DAYS = 90
+# 不存在、已过期、已用满一律用同一句话,不让调用方区分出「这个码曾经存在」。
+_INVITE_REJECTED = "邀请码无效或已失效"
+
+
+def _read_invites(conn: sqlite3.Connection) -> dict[str, Any]:
+    row = conn.execute("SELECT value FROM settings WHERE key=?", (_INVITES_KEY,)).fetchone()
+    if not row:
+        return {}
+    try:
+        data = json.loads(row["value"])
+        return data if isinstance(data, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def _write_invites(conn: sqlite3.Connection, invites: dict[str, Any]) -> None:
+    conn.execute(
+        "INSERT INTO settings(key, value, updated_at) VALUES(?,?,?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+        (_INVITES_KEY, json.dumps(invites, ensure_ascii=False), now_iso()),
+    )
+
+
+def _invite_view(record: dict[str, Any], now: str) -> dict[str, Any]:
+    """对外展示用的一条记录。绝不包含哈希或明文码。"""
+    used = record.get("used") or []
+    expires_at = record.get("expires_at")
+    max_uses = int(record.get("max_uses", 1))
+    if len(used) >= max_uses:
+        state = "used_up"
+    elif expires_at and expires_at <= now:
+        state = "expired"
+    else:
+        state = "active"
+    return {
+        "id": record.get("id", ""),
+        "label": record.get("label", ""),
+        "created_at": record.get("created_at", ""),
+        "expires_at": expires_at,
+        "max_uses": max_uses,
+        "used_count": len(used),
+        "used": used,
+        "state": state,
+    }
+
+
+def create_invite(label: str = "", max_uses: int = 1, ttl_days: int | None = 7,
+                  created_by: str = "") -> tuple[str, dict[str, Any]]:
+    """签发一枚邀请码,返回 (明文码, 展示记录)。明文只有这一次机会拿到。"""
+    try:
+        uses = int(max_uses)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("使用次数必须是整数") from exc
+    if not 1 <= uses <= _INVITE_MAX_USES:
+        raise ValueError(f"使用次数只能是 1 到 {_INVITE_MAX_USES}")
+
+    expires_at = None
+    if ttl_days is not None:
+        try:
+            days = int(ttl_days)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("有效期必须是整数天数") from exc
+        if not 1 <= days <= _INVITE_MAX_TTL_DAYS:
+            raise ValueError(f"有效期只能是 1 到 {_INVITE_MAX_TTL_DAYS} 天")
+        expires_at = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+
+    code = secrets.token_urlsafe(12)
+    record = {
+        "id": uuid.uuid4().hex[:12],
+        "label": (label or "").strip()[:60],
+        "created_at": now_iso(),
+        "created_by": created_by,
+        "expires_at": expires_at,
+        "max_uses": uses,
+        "used": [],
+    }
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        invites = _read_invites(conn)
+        invites[hashlib.sha256(code.encode()).hexdigest()] = record
+        _write_invites(conn, invites)
+    return code, _invite_view(record, now_iso())
+
+
+def list_invites() -> list[dict[str, Any]]:
+    now = now_iso()
+    with connect() as conn:
+        invites = _read_invites(conn)
+    rows = [_invite_view(record, now) for record in invites.values()]
+    rows.sort(key=lambda row: row["created_at"], reverse=True)
+    return rows
+
+
+def revoke_invite(invite_id: str) -> bool:
+    """撤销后立即失效,包括已经发出去但还没被使用的链接。"""
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        invites = _read_invites(conn)
+        digest = next((h for h, r in invites.items() if r.get("id") == invite_id), None)
+        if digest is None:
+            return False
+        del invites[digest]
+        _write_invites(conn, invites)
+    return True
+
+
+def peek_invite(code: str) -> dict[str, Any] | None:
+    """只读校验,不核销。供落地页预览,无效一律返回 None。"""
+    if not code or not code.strip():
+        return None
+    with connect() as conn:
+        invites = _read_invites(conn)
+    record = invites.get(hashlib.sha256(code.strip().encode()).hexdigest())
+    if not record:
+        return None
+    view = _invite_view(record, now_iso())
+    return view if view["state"] == "active" else None
+
+
+def _consume_invite(conn: sqlite3.Connection, code: str, email: str) -> dict[str, Any]:
+    """核销一次使用。**必须在调用方已开启的事务内执行**,否则与建号之间会有竞态。"""
+    if not code or not code.strip():
+        raise ValueError(_INVITE_REJECTED)
+    invites = _read_invites(conn)
+    digest = hashlib.sha256(code.strip().encode()).hexdigest()
+    record = invites.get(digest)
+    if not record:
+        raise ValueError(_INVITE_REJECTED)
+    used = list(record.get("used") or [])
+    if len(used) >= int(record.get("max_uses", 1)):
+        raise ValueError(_INVITE_REJECTED)
+    expires_at = record.get("expires_at")
+    if expires_at and expires_at <= now_iso():
+        raise ValueError(_INVITE_REJECTED)
+    used.append({"email": email, "at": now_iso()})
+    record["used"] = used
+    invites[digest] = record
+    _write_invites(conn, invites)
+    return record
 
 
 # ---- 键值设置表:目前用于站长「共享模型」(0.8.2) ----

@@ -51,10 +51,14 @@ def public_user(user: dict) -> dict:
     )}
 
 
-def register(email: str, password: str) -> dict:
+def register(email: str, password: str, invite_code: str | None = None) -> dict:
+    """注册。带有效邀请码时账号直接可用(``status="approved"``),不必等站长批准。
+
+    邀请码的校验与核销在 ``storage.create_user`` 的事务内完成,这里只负责透传。
+    """
     email = normalize_email(email)
     password_hash = hash_password(password)
-    return public_user(storage.create_user(email, password_hash))
+    return public_user(storage.create_user(email, password_hash, invite_code=invite_code))
 
 
 def authenticate(email: str, password: str) -> dict | None:

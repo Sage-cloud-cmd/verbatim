@@ -186,6 +186,46 @@ body{min-width:320px;min-height:100dvh;background:var(--vt-bg);color:var(--vt-te
 .admin-status{margin:0 0 16px;min-height:17px;color:var(--vt-text-muted);font-size:10.5px;line-height:1.6}
 .admin-status.success{color:var(--vt-success)}.admin-status.error{color:var(--vt-danger)}
 
+/* 邀请链接:生成表单 + 已发出的链接清单。明文只在生成那一刻出现在 .invite-reveal 里。 */
+.invite-form{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin-bottom:18px}
+.invite-field{display:flex;flex-direction:column;gap:6px;flex:1 1 190px;min-width:0;cursor:pointer}
+.invite-field.is-narrow{flex:0 0 118px}
+.invite-field span{color:var(--vt-text-muted);font-size:10.5px;font-weight:620}
+.invite-field input,.invite-field select{
+  min-height:39px;padding:8px 11px;border:1px solid var(--admin-line);border-radius:9px;
+  background:var(--vt-surface-raised);color:var(--vt-text-strong);font-size:12px;
+}
+.invite-form .button{min-height:39px;flex:none}
+
+.invite-reveal{
+  margin-bottom:18px;padding:14px;border:1px solid color-mix(in srgb,var(--vt-success) 34%,transparent);
+  border-radius:12px;background:color-mix(in srgb,var(--vt-success) 8%,transparent);
+}
+.invite-reveal-note{margin:0 0 10px;color:var(--vt-text-strong);font-size:10.5px;font-weight:640;line-height:1.55}
+.invite-reveal-row{display:flex;gap:9px}
+.invite-reveal-row input{
+  flex:1 1 auto;min-width:0;min-height:39px;padding:8px 11px;border:1px solid var(--admin-line);border-radius:9px;
+  background:var(--vt-surface-raised);color:var(--vt-text-strong);font:12px/1.4 var(--vt-font-mono);
+}
+.invite-reveal-row .button{flex:none;min-height:39px}
+
+.invite-list{display:flex;flex-direction:column;gap:1px;border:1px solid var(--admin-line);border-radius:14px;background:var(--admin-line);overflow:hidden}
+.invite-row{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+  padding:14px 16px;background:var(--admin-panel-quiet);
+}
+.invite-row.is-spent{opacity:.62}
+.invite-main{display:flex;flex-direction:column;gap:5px;min-width:0}
+.invite-main strong{color:var(--vt-text-strong);font-size:12.5px;font-weight:670;overflow-wrap:anywhere}
+.invite-main small{color:var(--vt-text-muted);font-size:10.5px;line-height:1.55;overflow-wrap:anywhere}
+.invite-row .button{flex:none}
+.invite-empty{margin:0;padding:18px 16px;background:var(--admin-panel-quiet);color:var(--vt-text-muted);font-size:11px;line-height:1.6}
+
+@media (max-width:640px){
+  .invite-field,.invite-field.is-narrow{flex:1 1 100%}
+  .invite-row{flex-direction:column;align-items:stretch}
+}
+
 .audit-list{display:flex;flex-direction:column;gap:0;border:1px solid var(--admin-line);border-radius:18px;background:var(--admin-panel);overflow:hidden}
 .audit-row{
   position:relative;padding:15px 18px 15px 38px;border:0;border-bottom:1px solid var(--admin-line);border-radius:0;background:transparent;

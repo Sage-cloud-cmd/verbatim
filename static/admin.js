@@ -480,6 +480,123 @@
     }
   }
 
+  // ---- 邀请链接 ----
+
+  const INVITE_STATE = {
+    active: { label: '可用', tone: '' },
+    used_up: { label: '已用完', tone: 'is-spent' },
+    expired: { label: '已过期', tone: 'is-spent' },
+  };
+
+  function renderInvites(list) {
+    const host = $('#invite-list');
+    if (!host) return;
+    host.textContent = '';
+    if (!list.length) {
+      const empty = document.createElement('p');
+      empty.className = 'invite-empty';
+      empty.textContent = '还没有邀请链接。生成一条发给朋友，对方注册后即可直接使用。';
+      host.append(empty);
+      return;
+    }
+    list.forEach((invite) => {
+      const row = document.createElement('article');
+      const state = INVITE_STATE[invite.state] || INVITE_STATE.active;
+      row.className = `invite-row${state.tone ? ` ${state.tone}` : ''}`;
+
+      const main = document.createElement('div');
+      main.className = 'invite-main';
+      const title = document.createElement('strong');
+      title.textContent = invite.label || '无备注';
+      const meta = document.createElement('small');
+      const parts = [
+        `${state.label} · 已用 ${invite.used_count}/${invite.max_uses}`,
+        invite.expires_at ? `${formatDate(invite.expires_at)} 到期` : '永不过期',
+      ];
+      if (invite.used.length) parts.push(`已加入：${invite.used.map((u) => u.email).join('、')}`);
+      meta.textContent = parts.join(' · ');
+      main.append(title, meta);
+
+      const key = `invite:${invite.id}`;
+      const revoke = document.createElement('button');
+      revoke.type = 'button';
+      revoke.className = 'button danger';
+      revoke.textContent = armed === key ? '再次点击确认' : '撤销';
+      revoke.addEventListener('click', () => {
+        if (armed !== key) {
+          disarm();
+          armed = key;
+          setStatus($('#invite-status'), '撤销后这条链接立即失效，已经发出去但还没用的人将无法注册。再次点击确认。', 'error');
+          armedTimer = window.setTimeout(() => { disarm(); loadInvites({ quiet: true }); }, 6000);
+          loadInvites({ quiet: true });
+          return;
+        }
+        disarm();
+        revokeInvite(invite.id);
+      });
+
+      row.append(main, revoke);
+      host.append(row);
+    });
+  }
+
+  async function loadInvites({ quiet = false } = {}) {
+    try {
+      renderInvites(await request('/api/admin/invites'));
+    } catch (error) {
+      if (!quiet) setStatus($('#invite-status'), error.message || '无法读取邀请链接', 'error');
+    }
+  }
+
+  async function createInvite() {
+    const button = $('#create-invite');
+    const ttl = $('#invite-ttl').value;
+    button.disabled = true;
+    setStatus($('#invite-status'), '正在生成…');
+    try {
+      const body = await request('/api/admin/invites', {
+        method: 'POST',
+        body: JSON.stringify({
+          label: $('#invite-label').value.trim(),
+          max_uses: Number($('#invite-uses').value) || 1,
+          ttl_days: ttl === '' ? null : Number(ttl),
+        }),
+      });
+      // 明文只有这一次。服务端不再回显,刷新页面就没了。
+      $('#invite-link').value = `${location.origin}/login?invite=${encodeURIComponent(body.code)}`;
+      $('#invite-reveal').hidden = false;
+      $('#invite-label').value = '';
+      setStatus($('#invite-status'), '链接已生成，请立刻复制发出。', 'success');
+      await Promise.all([loadInvites({ quiet: true }), loadAudit({ quiet: true })]);
+    } catch (error) {
+      setStatus($('#invite-status'), error.message || '生成失败', 'error');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function revokeInvite(inviteId) {
+    try {
+      await request(`/api/admin/invites/${inviteId}`, { method: 'DELETE' });
+      setStatus($('#invite-status'), '已撤销，这条链接立即失效。', 'success');
+      await Promise.all([loadInvites({ quiet: true }), loadAudit({ quiet: true })]);
+    } catch (error) {
+      setStatus($('#invite-status'), error.message || '撤销失败', 'error');
+    }
+  }
+
+  async function copyInviteLink() {
+    const field = $('#invite-link');
+    try {
+      await navigator.clipboard.writeText(field.value);
+      toast('邀请链接已复制', 'success');
+    } catch (_) {
+      // 非安全上下文(http 直连)拿不到剪贴板,退回选中让用户自己复制。
+      field.select();
+      toast('请按 ⌘/Ctrl+C 复制', '');
+    }
+  }
+
   // ---- 操作记录 ----
 
   const AUDIT_LABELS = {
@@ -492,6 +609,8 @@
     'user.retention': '调整保留期限',
     'user.cleanup': '代清理过期数据',
     'registration.update': '修改注册准入',
+    'invite.create': '创建邀请链接',
+    'invite.revoke': '撤销邀请链接',
     'shared_ai.update': '更新共享 AI',
     'shared_ai.clear': '取消共享 AI',
   };
@@ -561,7 +680,7 @@
   async function loadAll() {
     revealedPassword = null;
     disarm();
-    await Promise.all([loadOverview(), loadUsers(), loadRegistration(), loadAudit()]);
+    await Promise.all([loadOverview(), loadUsers(), loadRegistration(), loadInvites(), loadAudit()]);
   }
 
   // ---- 绑定 ----
@@ -578,6 +697,8 @@
   }));
 
   saveRegistration.addEventListener('click', submitRegistration);
+  $('#create-invite').addEventListener('click', createInvite);
+  $('#copy-invite').addEventListener('click', copyInviteLink);
   if (menuToggle) menuToggle.addEventListener('click', () => {
     if (sidebar.classList.contains('is-open')) closeSidebar();
     else openSidebar();
