@@ -1,0 +1,15 @@
+# systemd 备份任务单元模板 —— deploy/setup.sh 会替换 @APP_USER@ 和 @PROJECT_DIR@
+# 由 video-transcriber-backup.timer 每天触发，不需要 enable 本单元自身。
+[Unit]
+Description=Video Transcriber 数据库备份
+Documentation=file://@PROJECT_DIR@/deploy/DEPLOY.md
+
+[Service]
+Type=oneshot
+User=@APP_USER@
+WorkingDirectory=@PROJECT_DIR@
+ExecStart=/usr/bin/env bash @PROJECT_DIR@/deploy/backup_db.sh
+# 备份是热备份，不停服；失败会记进 journal，可用
+#   journalctl -u video-transcriber-backup -n 30
+Nice=10
+IOSchedulingClass=idle

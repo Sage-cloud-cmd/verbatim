@@ -1,0 +1,13 @@
+# systemd 备份定时器模板 —— deploy/setup.sh 会渲染并 enable 本单元
+[Unit]
+Description=每天备份 Video Transcriber 数据库
+
+[Timer]
+# 凌晨 4:05 触发，避开整点；再随机延迟最多 10 分钟
+OnCalendar=*-*-* 04:05:00
+RandomizedDelaySec=10m
+# 机器关机错过的那次，开机后补跑一次
+Persistent=true
+
+[Install]
+WantedBy=timers.target
