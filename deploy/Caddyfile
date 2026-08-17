@@ -1,0 +1,42 @@
+# Video Transcriber · Caddy 反向代理
+#
+# 目的:让工作台只在 127.0.0.1:8765 监听,由 Caddy 负责公网入口、自动签发并续期
+# Let's Encrypt 证书,以及安全响应头。这样密码和会话 cookie 不再明文过网。
+#
+# 用法:
+#   1. 把 your-domain.example 换成你自己的域名(必须已解析到本机公网 IP)
+#   2. sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
+#   3. sudo systemctl reload caddy
+#
+# 注意:证书签发需要 80 和 443 都能从公网访问,而 8765 必须【不再】对公网开放。
+
+your-domain.example {
+	encode zstd gzip
+
+	# 上传大文件(默认上限 4 GiB)需要放宽读超时,否则长上传会被中断。
+	request_body {
+		max_size 4GiB
+	}
+
+	header {
+		# 只有确认全站长期走 HTTPS 后再保留 HSTS;回退到 http 会被浏览器强制拒绝。
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:8765 {
+		# 工作台据此判断是否加 Secure cookie,并按真实客户端 IP 做登录限流。
+		# 需要同时在 .env 里设置 VIDEO_TRANSCRIBER_TRUSTED_PROXY=1。
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-For {remote_host}
+
+		# 转录是长任务,详情页与进度轮询都不应被代理提前掐断。
+		transport http {
+			read_timeout 600s
+			write_timeout 600s
+		}
+	}
+}

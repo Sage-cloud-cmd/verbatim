@@ -1,0 +1,31 @@
+# ── 密钥与本机配置 ──
+.env
+.env.local
+.claude/settings.local.json
+
+# ── Python ──
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# ── 运行时数据（服务器上的真实用户数据，绝不进仓库）──
+# app.db 处于 WAL 模式，-shm/-wal 两个伴生文件同样含数据
+data/app.db*
+data/backups/
+data/uploads/*
+data/exports/*
+!data/uploads/.gitkeep
+!data/exports/.gitkeep
+
+# ── 手工备份副本（有了 git 之后不再需要，保留在本地但不入库）──
+*.bak-*
+plan_video_transcriber_stage1_backup_*/
+verification_artifacts/
+
+# ── 开发过程产物（设计评审截图约 23M，非产品资产）──
+# 注意：产品实际引用的图在 static/assets/，不在这里
+artifacts/
+
+# ── 系统 ──
+.DS_Store

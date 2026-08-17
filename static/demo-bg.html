@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN" data-appearance="glass" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>背景样例 · 网格与流体联动 + 任务状态响应</title>
+  <link rel="stylesheet" href="/static/foundation.css?v=0.26.0">
+  <style>
+    /* 样例页面自带样式,不引用 styles.css,避免和正式首页互相干扰 */
+    :root{color-scheme:dark}
+    body{margin:0;min-height:100dvh;background:#0a0a0a;color:#e8eef6;
+         font:15px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",sans-serif;overflow-x:hidden}
+    #bg{position:fixed;z-index:0;inset:0;width:100vw;height:100dvh}
+    .grid-field{position:fixed;z-index:1;inset:0;pointer-events:none;
+      -webkit-mask-image:linear-gradient(rgba(0,0,0,.99) 0%,rgba(0,0,0,.91) 9%,transparent 100%);
+      mask-image:linear-gradient(rgba(0,0,0,.99) 0%,rgba(0,0,0,.91) 9%,transparent 100%);
+      --grid-line:rgba(168,203,242,.16);--grid-dot:rgba(198,224,252,.07)}
+    .grid-field canvas{display:block;width:100%;height:100%}
+
+    main{position:relative;z-index:2;min-height:100dvh;display:grid;
+         grid-template-columns:minmax(340px,.9fr) minmax(360px,.7fr);
+         align-content:start;gap:60px;padding:19vh max(28px,calc((100vw - 1180px)/2)) 0}
+
+    /* 顶部导航:双态。首屏时完全透明浮在背景上(官网那样),滚动后才变成毛玻璃条,
+       这样 sticky 导航既不会在首屏切断画面,也不会在滚动时糊在内容上。 */
+    .nav{position:fixed;z-index:3;top:0;left:0;right:0;height:60px;
+         display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:20px;
+         padding:0 max(20px,calc((100vw - 1180px)/2));
+         background:transparent;border-bottom:1px solid transparent;
+         -webkit-backdrop-filter:none;backdrop-filter:none;
+         transition:background-color .28s ease,border-color .28s ease,backdrop-filter .28s ease}
+    /* 玻璃条偏冷一点点并提高饱和,压在蓝色背景上才像"玻璃"而不是糊了张灰纸 */
+    .nav[data-stuck]{background:rgba(9,13,19,.55);border-bottom-color:rgba(255,255,255,.05);
+                     -webkit-backdrop-filter:blur(28px) saturate(1.6);backdrop-filter:blur(28px) saturate(1.6)}
+
+    /* 品牌区只留图标 + 名称。原来还挂了一个「工作台」标签,和导航第一项完全重复,
+       两个同名元素并排,眼睛不知道该认哪个 —— 标签去掉,品牌归品牌,导航归导航。 */
+    .nav-brand{display:flex;align-items:center;gap:8px;text-decoration:none;
+               color:#eaf1f8;font-size:13.5px;font-weight:620;letter-spacing:-.008em;
+               padding:5px 8px 5px 6px;margin-left:-6px;border-radius:9px;
+               transition:background-color .16s ease}
+    .nav-brand:hover{background:rgba(255,255,255,.05)}
+    .nav-brand:focus-visible{outline:2px solid rgba(168,203,242,.6);outline-offset:1px}
+    .nav-brand img{width:22px;height:22px;display:block;border-radius:6px;flex:none}
+
+    /* 中间只放"去哪儿"(页面),右侧放"做什么"(工具与操作)。
+       原来四项混排,页面和工具是两类东西却排成一条,视觉上必然黏成一块中文。 */
+    .nav-links{display:flex;align-items:center;gap:6px;justify-self:center}
+    .nav-links a{padding:7px 14px;border-radius:8px;color:#8296ad;
+                 font-size:13px;text-decoration:none;
+                 transition:background-color .16s ease,color .16s ease}
+    .nav-links a:hover{background:rgba(255,255,255,.05);color:#d5e2ef}
+    .nav-links a[aria-current]{background:transparent;color:#fff;font-weight:620}
+
+    .nav-actions{display:flex;align-items:center;gap:6px}
+    /* 工具用图标,不占中文宽度,也和页面导航拉开了类别 */
+    .icon-btn{width:32px;height:32px;padding:0;display:grid;place-items:center;
+              border:0;border-radius:8px;background:transparent;color:#8296ad;cursor:pointer;
+              transition:background-color .16s ease,color .16s ease}
+    .icon-btn:hover{background:rgba(255,255,255,.06);color:#dbe7f3}
+    .icon-btn svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;
+                  stroke-linecap:round;stroke-linejoin:round}
+    /* 一根竖线把"工具"和"账号操作"再分一层,右侧因此是两小组而不是一长串 */
+    .nav-sep{width:1px;height:18px;background:rgba(255,255,255,.10);margin:0 5px}
+    @media(max-width:1000px){.nav-links{display:none}}
+    h1{margin:0 0 18px;font-size:clamp(40px,4vw,58px);line-height:1.05;letter-spacing:-.05em;font-weight:750}
+    .kicker{margin:0 0 14px;color:#9db4d4;font-size:13px;letter-spacing:.02em}
+    p.lede{max-width:520px;margin:0 0 26px;color:#9fb2c8;font-size:15px}
+
+    /* 苹果风配方:半透明底 + 毛玻璃 + 一根极淡白边 + 无阴影 */
+    .glass{border:1px solid rgba(255,255,255,.08);background:rgba(0,0,0,.2);
+           -webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px);border-radius:10px;box-shadow:none}
+    .panel{padding:0;overflow:hidden}
+    .panel-bar{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,.06)}
+    .dot{width:11px;height:11px;border-radius:50%}
+    .dot.r{background:#ff5f57}.dot.y{background:#febc2e}.dot.g{background:#28c840}
+    .panel-title{margin-left:8px;color:#8fa3ba;font-size:12px}
+    .panel-body{padding:20px 18px;display:grid;gap:16px}
+
+    .row{display:grid;gap:9px}
+    .row-label{color:#c3d3e6;font-size:12.5px;font-weight:650}
+    .row-note{color:#7f93a9;font-size:11.5px;line-height:1.6}
+    .btns{display:flex;gap:8px;flex-wrap:wrap}
+    button{appearance:none;cursor:pointer;font:inherit;font-size:12.5px;
+           padding:7px 14px;border-radius:99px;transition:background-color .16s ease,border-color .16s ease}
+    button.ghost{border:1px solid rgba(255,255,255,.13);background:transparent;color:#c8d6e5}
+    button.ghost:hover{border-color:rgba(255,255,255,.28);background:rgba(255,255,255,.05);color:#e7eff7}
+    button.ghost[aria-pressed="true"]{border-color:rgba(200,95,113,.65);background:rgba(200,95,113,.18);color:#ffd9df}
+    button.solid{border:1px solid transparent;background:#f5f8fb;color:#0c1117;font-weight:620;padding:7px 16px}
+    button.solid:hover{background:#fff}
+
+    .switch{display:flex;align-items:center;gap:10px;cursor:pointer}
+    .switch input{appearance:none;width:38px;height:22px;border-radius:99px;background:rgba(255,255,255,.14);
+                  position:relative;cursor:pointer;transition:background-color .18s ease}
+    .switch input::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;
+                         background:#dfe8f2;transition:transform .18s ease}
+    .switch input:checked{background:rgba(200,95,113,.75)}
+    .switch input:checked::after{transform:translateX(16px)}
+
+    .hint{margin-top:26px;padding:14px 16px;color:#8ba0b6;font-size:12px;line-height:1.75}
+    .scroll-cue{position:fixed;z-index:2;left:50%;bottom:26px;transform:translateX(-50%);
+                display:flex;flex-direction:column;align-items:center;gap:7px;color:#7d93ab;font-size:11px}
+    .scroll-cue i{width:1px;height:34px;background:linear-gradient(rgba(255,255,255,.35),transparent);animation:cue 2.4s ease-in-out infinite}
+    @keyframes cue{0%,100%{opacity:.25;transform:scaleY(.7)}50%{opacity:.9;transform:scaleY(1)}}
+    .below{position:relative;z-index:2;min-height:70vh;padding:80px max(28px,calc((100vw - 1180px)/2));
+           border-top:1px solid rgba(255,255,255,.06);margin-top:16vh;background:linear-gradient(#0a0a0a00,#0a0a0a 22%)}
+    @media(prefers-reduced-motion:reduce){.scroll-cue i{animation:none}}
+    @media(max-width:900px){main{grid-template-columns:1fr;padding-top:10vh}.grid-field{display:none}}
+  </style>
+</head>
+<body>
+  <canvas id="bg" data-ambient-canvas data-ambient-page="home" aria-hidden="true"></canvas>
+  <div class="grid-field" aria-hidden="true"><canvas data-grid-canvas></canvas></div>
+
+  <header class="nav" id="nav">
+    <a class="nav-brand" href="#">
+      <img src="/static/favicon.svg?v=0.25.1" alt="">
+      <span>Video Transcriber</span>
+    </a>
+    <nav class="nav-links">
+      <a href="#" aria-current="page">工作台</a>
+      <a href="#">所有文件</a>
+    </nav>
+    <div class="nav-actions">
+      <button class="icon-btn" type="button" aria-label="搜索" title="搜索">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></svg>
+      </button>
+      <button class="icon-btn" type="button" aria-label="设置" title="设置">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.86 2.86-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.6v-.1A1.7 1.7 0 0 0 8.5 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.86-2.86.06-.06A1.7 1.7 0 0 0 4.1 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H2.3V9.6h.1A1.7 1.7 0 0 0 4.1 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06L6.56 3.7l.06.06A1.7 1.7 0 0 0 8.5 4.1a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1v-.1h4v.1A1.7 1.7 0 0 0 15 4.1a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.86 2.86-.06.06A1.7 1.7 0 0 0 19.4 8.5a1.7 1.7 0 0 0 .6 1 1.7 1.7 0 0 0 1.1.4h.1v4h-.1A1.7 1.7 0 0 0 19.4 15Z"/></svg>
+      </button>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <button class="ghost" type="button">退出登录</button>
+      <button class="solid" type="button">新建转录</button>
+    </div>
+  </header>
+
+  <main>
+    <div>
+      <p class="kicker">背景样例 · 确认后再合并进项目</p>
+      <h1>搅动一处，<br>波纹传到远处</h1>
+      <p class="lede">左边随便划几下鼠标。开着联动时，扰动会顺着流场一路传到指针够不到的格子；关掉后就退回官网那种「只推动身边 140px」的效果。</p>
+      <p class="lede" style="color:#7f93a9;font-size:13.5px">右侧面板可以直接切换，对比很直观。</p>
+    </div>
+
+    <section class="glass panel" aria-label="样例控制">
+      <div class="panel-bar">
+        <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+        <span class="panel-title">背景控制台</span>
+      </div>
+      <div class="panel-body">
+        <div class="row">
+          <label class="switch">
+            <input type="checkbox" id="coupling" checked>
+            <span class="row-label">网格与流体联动</span>
+          </label>
+          <p class="row-note">关掉 = 现在项目里的效果（两层各算各的）。开着 = 网格被流场推动，鼠标停下后波纹还会继续往外走一会儿。</p>
+        </div>
+
+        <div class="row">
+          <span class="row-label">背景响应任务状态</span>
+          <div class="btns">
+            <button class="ghost" data-state="idle" aria-pressed="true">空闲</button>
+            <button class="ghost" data-state="working" aria-pressed="false">转录中</button>
+            <button class="solid" data-state="done">完成一次</button>
+          </div>
+          <p class="row-note">「转录中」是一道横向推进的行波；「完成」放一圈珊瑚色涟漪，扩散完自动归于平静。</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="scroll-cue" aria-hidden="true"><i></i><span>往下还有</span></div>
+
+  <section class="below">
+    <h2 style="margin:0 0 12px;font-size:24px;letter-spacing:-.02em">这里是第二屏</h2>
+    <p style="max-width:620px;color:#93a7bd;margin:0">首屏底部那条渐隐带 + 细提示，就是「下面还有内容」的暗示做法，和官网同一个思路：内容偏上、底部留出过渡带、背景收成纯黑。</p>
+  </section>
+
+  <script src="/static/ds-fluid-bg.js?v=2" defer></script>
+  <script src="/static/demo-grid-flow.js?v=1" defer></script>
+  <script>
+    window.addEventListener('load', () => {
+      // 导航双态:离开首屏顶部就上毛玻璃。用 IntersectionObserver 而不是 scroll 事件,
+      // 免得每帧都读一次布局。
+      const nav = document.getElementById('nav');
+      const sentinel = document.createElement('div');
+      sentinel.style.cssText = 'position:absolute;top:0;left:0;width:1px;height:72px;pointer-events:none';
+      document.body.appendChild(sentinel);
+      new IntersectionObserver(([e]) => {
+        if (e.isIntersecting) nav.removeAttribute('data-stuck');
+        else nav.setAttribute('data-stuck', '');
+      }, { threshold: 0 }).observe(sentinel);
+
+      const grid = () => window.vtGridDemo;
+      document.getElementById('coupling').addEventListener('change', (e) => {
+        if (grid()) grid().setCoupling(e.target.checked);
+      });
+      document.querySelectorAll('[data-state]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const state = b.dataset.state;
+          if (state !== 'done') {
+            document.querySelectorAll('[data-state]').forEach(o => {
+              if (o.dataset.state !== 'done') o.setAttribute('aria-pressed', String(o === b));
+            });
+          }
+          if (grid()) grid().setActivity(state);
+          // 流体同步:转录中提速,空闲回落。用 ds-fluid-bg.js 已有的调参接口。
+          if (window.dsFluidBg) {
+            if (state === 'working') window.dsFluidBg.set({ speed: 74, swirlBoost: 1.15 });
+            else if (state === 'idle') window.dsFluidBg.set({ speed: 28, swirlBoost: 0.8 });
+            else window.dsFluidBg.set({ speed: 46, swirlBoost: 0.95 });
+          }
+        });
+      });
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" dark>
+  <title>文件库样例 v2 · 表格结构</title>
+  <style>
+    /* v2 的核心改动:从"一行一张小卡片"改成真正的表格 —— 列严格对齐 + 表头。
+       上一版每行信息位置浮动,眼睛扫下来没有锚点,这是"不舒服"的真正来源。
+       参考 Shopify / PandaDoc / OpenSea 的内容库,它们无一例外都是列对齐的表。 */
+    :root{
+      --bg:#0c1015; --panel:#12181f; --row-hover:#171f28; --line:rgba(255,255,255,.055);
+      --line-mid:rgba(255,255,255,.09); --text:#e9eff6; --copy:#bcc8d6; --muted:#7e8fa2; --faint:#61728400;
+      --dim:#61727f; --accent:#e8795e;
+      --ok:#5bb98c; --run:#e8a765; --bad:#e0736d;
+      color-scheme:dark;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100dvh;background:var(--bg);color:var(--text);
+         font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",sans-serif}
+    .wrap{width:min(1120px,calc(100% - 48px));margin:0 auto;padding:38px 0 80px}
+    h1{margin:0 0 5px;font-size:20px;letter-spacing:-.03em;font-weight:650}
+    .sub{margin:0 0 24px;color:var(--muted);font-size:12.5px}
+
+    .toolbar{display:grid;grid-template-columns:1fr auto auto;gap:9px;align-items:center;margin-bottom:18px}
+    .search{display:flex;align-items:center;gap:9px;height:36px;padding:0 12px;border:1px solid var(--line-mid);
+            border-radius:8px;background:var(--panel);color:var(--dim);transition:border-color .16s ease}
+    .search:focus-within{border-color:rgba(120,170,225,.45)}
+    .search input{flex:1;border:0;outline:0;background:transparent;color:var(--text);font:inherit;font-size:13px}
+    .search input::placeholder{color:var(--dim)}
+    .seg{display:flex;padding:3px;border:1px solid var(--line-mid);border-radius:8px;background:var(--panel)}
+    .seg button{appearance:none;border:0;background:transparent;color:var(--muted);cursor:pointer;
+                padding:5px 11px;border-radius:5px;font:inherit;font-size:12px;transition:background-color .15s,color .15s}
+    .seg button[aria-pressed="true"]{background:var(--row-hover);color:var(--text);font-weight:600}
+    .ico{width:36px;height:36px;display:grid;place-items:center;border:1px solid var(--line-mid);border-radius:8px;
+         background:var(--panel);color:var(--muted);cursor:pointer;transition:color .15s,border-color .15s}
+    .ico:hover{color:var(--text);border-color:rgba(255,255,255,.18)}
+    svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+    /* ── 表格本体 ── 五列固定,表头与行共用同一套列定义,所以永远对齐 ── */
+    .table{border:1px solid var(--line-mid);border-radius:11px;background:var(--panel);overflow:hidden}
+    .r{display:grid;grid-template-columns:30px minmax(0,1fr) 88px 130px 96px 34px;
+       align-items:center;gap:16px;padding:0 14px;height:46px}
+    .thead{height:34px;border-bottom:1px solid var(--line-mid);color:var(--dim);
+           font-size:11px;font-weight:620;letter-spacing:.03em}
+    .tr{border-top:1px solid var(--line);cursor:pointer;position:relative;transition:background-color .13s ease}
+    .tr:first-of-type{border-top:0}
+    .tr:hover{background:var(--row-hover)}
+    .tr:focus-visible{outline:2px solid rgba(120,170,225,.5);outline-offset:-2px}
+
+    .src{width:26px;height:26px;display:grid;place-items:center;border-radius:7px;font-size:10.5px;font-weight:700}
+    .src.x{background:rgba(226,152,74,.15);color:#e0a163}
+    .src.b{background:rgba(94,160,224,.15);color:#79b3e6}
+    .src.y{background:rgba(216,90,90,.15);color:#df7f7f}
+
+    .name{min-width:0;display:flex;align-items:center;gap:8px}
+    .name span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px;font-weight:550;color:var(--copy)}
+    .tr:hover .name span{color:#fff}
+    /* 失败原因不另起一行 —— 行高一旦不齐,整张表的节奏就断了。改成标题后的一枚提示。 */
+    .why{flex:none;width:15px;height:15px;display:grid;place-items:center;border-radius:50%;
+         background:rgba(224,115,109,.16);color:var(--bad);font-size:9.5px;font-weight:700;cursor:help}
+
+    .num{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+    .when{font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+
+    /* 状态:一颗小圆点 + 文字。彩色胶囊在一列里重复十次会变成噪音。 */
+    .st{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+    .st i{width:6px;height:6px;border-radius:50%;flex:none}
+    .st.ok i{background:var(--ok)} .st.run i{background:var(--run);box-shadow:0 0 0 3px rgba(232,167,101,.14)}
+    .st.bad i{background:var(--bad)}
+
+    .more{width:26px;height:26px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;
+          color:var(--dim);cursor:pointer;opacity:0;transition:opacity .13s,background-color .13s,color .13s}
+    .tr:hover .more,.tr:focus-within .more{opacity:1}
+    .more:hover{background:rgba(255,255,255,.09);color:var(--text)}
+
+    .foot{margin-top:13px;color:var(--dim);font-size:11.5px}
+    .note{margin-top:30px;padding:14px 16px;border:1px solid var(--line-mid);border-radius:10px;
+          background:var(--panel);color:var(--muted);font-size:12px;line-height:1.8}
+    .note b{color:var(--copy)}
+    .group-h{margin:22px 2px 8px;color:var(--dim);font-size:11.5px;font-weight:620}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>所有文件</h1>
+    <p class="sub">v2：真正的表格 — 五列严格对齐、统一行高 46px、状态改成小圆点。</p>
+
+    <div class="toolbar">
+      <label class="search">
+        <svg width="15" height="15" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></svg>
+        <input type="search" placeholder="按标题筛选">
+      </label>
+      <div class="seg">
+        <button aria-pressed="true">我的文件</button><button aria-pressed="false">演示</button><button aria-pressed="false">全部</button>
+      </div>
+      <button class="ico" aria-label="刷新"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M20 7v5h-5"/><path d="M18.5 17A8 8 0 1 1 20 12"/></svg></button>
+    </div>
+
+    <div class="table">
+      <div class="r thead"><span></span><span>标题</span><span>时长</span><span>导入时间</span><span>状态</span><span></span></div>
+      <div id="rows"></div>
+    </div>
+    <p class="foot">10 个文件 · 共 10 个任务</p>
+
+    <div class="note">
+      <b>和上一版的区别：</b>列定义写在一处，表头和每一行共用，所以时长、时间、状态永远纵向对齐，眼睛有锚点可以往下扫。
+      行高统一 46px，<b>失败的那条不再多出一行红字</b>——原因收进标题后面那枚问号（悬停可看），行高一乱整张表的节奏就断了。
+      状态从彩色胶囊改成小圆点，同一列里重复十次也不会变成噪音；处理中那颗带一圈微光。
+    </div>
+  </div>
+
+  <script>
+    const T = [
+      { m:'鹅', c:'x', t:'LLM HelloWorld', d:'6:29', w:'8月14日 19:08', s:'ok' },
+      { m:'鹅', c:'x', t:'LLM HelloWorld', d:'—', w:'8月14日 16:59', s:'bad', why:'媒体探测失败：文件可能损坏或格式不受支持' },
+      { m:'B', c:'b', t:'如何用 Claude 以 10 倍速度学习任何东西', d:'12:04', w:'8月14日 10:25', s:'ok' },
+      { m:'B', c:'b', t:'这可能是你最后一次看关于行动力的视频', d:'8:51', w:'8月10日 12:47', s:'ok' },
+      { m:'Y', c:'y', t:'Agent 与 MCP 的边界在哪里', d:'23:17', w:'8月9日 21:12', s:'run' },
+      { m:'B', c:'b', t:'为什么大多数人学不会时间管理', d:'15:40', w:'8月8日 09:03', s:'ok' },
+    ];
+    const label = { ok:'已完成', run:'转录中', bad:'失败' };
+    document.getElementById('rows').innerHTML = T.map(x => `
+      <div class="r tr" tabindex="0">
+        <span class="src ${x.c}">${x.m}</span>
+        <div class="name"><span>${x.t}</span>${x.why ? `<i class="why" title="${x.why}">!</i>` : ''}</div>
+        <span class="num">${x.d}</span>
+        <span class="when">${x.w}</span>
+        <span class="st ${x.s}"><i></i>${label[x.s]}</span>
+        <button class="more" aria-label="更多"><svg width="15" height="15" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg></button>
+      </div>`).join('');
+  </script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+# systemd 转录 worker 服务单元模板 —— deploy/setup.sh 会替换 @APP_USER@ 和 @PROJECT_DIR@
+[Unit]
+Description=Video Transcriber Worker
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=@APP_USER@
+WorkingDirectory=@PROJECT_DIR@
+EnvironmentFile=@PROJECT_DIR@/.env
+ExecStartPre=/usr/bin/test -x /usr/bin/ffmpeg
+ExecStartPre=/usr/bin/test -x /usr/bin/ffprobe
+ExecStartPre=@PROJECT_DIR@/.venv/bin/python -c "import faster_whisper"
+ExecStart=@PROJECT_DIR@/.venv/bin/python worker.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

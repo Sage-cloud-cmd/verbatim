@@ -1,0 +1,138 @@
+{
+  "manifest_version": 3,
+  "name": "Video Transcriber · 视频导入",
+  "version": "0.18.1",
+  "description": "识别当前视频或粘贴链接，统一导入 YouTube、B 站、抖音与小鹅通视频。",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "快速转录",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "permissions": [
+    "storage",
+    "scripting",
+    "activeTab",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://m.youtube.com/*",
+    "https://www.douyin.com/*",
+    "https://m.douyin.com/*",
+    "https://v.douyin.com/*",
+    "https://open.douyin.com/*",
+    "https://*.h5.xet.pomoho.com/*",
+    "http://127.0.0.1:8765/*",
+    "http://localhost:8765/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.h5.xet.pomoho.com/p/course/video/*"
+      ],
+      "js": [
+        "xiaoe-inject.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://*.h5.xet.pomoho.com/p/course/video/*"
+      ],
+      "js": [
+        "xiaoe-content.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://open.douyin.com/player/video*"
+      ],
+      "js": [
+        "douyin-player-bridge.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.douyin.com/*",
+        "https://m.douyin.com/*"
+      ],
+      "js": [
+        "douyin-inject.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.douyin.com/video/*",
+        "https://m.douyin.com/video/*"
+      ],
+      "js": [
+        "panel.js",
+        "douyin-content.js"
+      ],
+      "css": [
+        "panel.css"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/watch*",
+        "https://m.youtube.com/watch*"
+      ],
+      "js": [
+        "panel.js",
+        "content.js"
+      ],
+      "css": [
+        "panel.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://127.0.0.1:8765/*",
+        "http://localhost:8765/*"
+      ],
+      "js": [
+        "pair.js",
+        "xiaoe-workbench.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "inject.js"
+      ],
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*"
+      ]
+    }
+  ],
+  "options_page": "options.html"
+}

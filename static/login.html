@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN" data-appearance="glass" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f4f3ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101419" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/static/favicon.svg?v=0.25.1">
+  <title>账号 · Video Transcriber</title>
+  <script>try{const a=localStorage.getItem('vt-appearance'),t=localStorage.getItem('vt-theme');if(a==='glass'||a==='calm')document.documentElement.dataset.appearance=a;if(t==='system'||t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+  <link rel="stylesheet" href="/static/foundation.css?v=0.26.0">
+  <link rel="stylesheet" href="/static/login.css?v=0.27.0">
+</head>
+<body data-mode="login">
+  <canvas class="ambient-canvas" data-ambient-canvas data-ambient-page="login" aria-hidden="true"></canvas>
+  <main class="auth-stage" aria-labelledby="form-title">
+    <header class="auth-topbar">
+      <a class="brand" href="/login" aria-label="Video Transcriber 登录页">
+        <span class="brand-mark" aria-hidden="true"><img src="/static/favicon.svg?v=0.25.1" alt=""></span>
+        <span class="brand-name">Video Transcriber</span>
+      </a>
+      <span class="privacy-chip"><i aria-hidden="true"></i>私有工作台</span>
+    </header>
+
+    <div class="auth-shell">
+      <section class="welcome-panel" aria-label="Video Transcriber 产品介绍">
+        <div class="welcome-copy">
+          <p class="eyebrow">从视频到可追问的知识</p>
+          <h1>让视频里的信息，真正留下来。</h1>
+          <p class="welcome-text">播放、逐字稿、AI 笔记和连续追问都在一个工作区里。每一个结论，都能回到它出现的那一秒。</p>
+        </div>
+
+        <ol class="value-list" aria-label="工作流程">
+          <li><span>01</span><div><strong>看与听</strong><small>原视频始终在场</small></div></li>
+          <li><span>02</span><div><strong>读与定位</strong><small>时间戳精确回看</small></div></li>
+          <li><span>03</span><div><strong>总结与追问</strong><small>答案保留出处</small></div></li>
+        </ol>
+      </section>
+
+      <div class="account-orbit">
+      <section class="account-panel" aria-label="账号登录与注册">
+        <span class="material-edge" aria-hidden="true"></span>
+      <div class="account-head">
+        <div class="account-heading-row">
+          <p class="account-kicker" id="account-kicker">欢迎回来</p>
+          <span class="account-privacy"><i aria-hidden="true"></i>仅你可见</span>
+        </div>
+        <h2 id="form-title">进入你的工作台</h2>
+        <p class="tip" id="tip">使用已获准的邮箱账号登录。</p>
+      </div>
+
+      <div class="tabs" id="tabs" role="tablist" aria-label="账号操作">
+        <button type="button" data-mode="login" class="active" role="tab" aria-selected="true">登录</button>
+        <button type="button" data-mode="register" role="tab" aria-selected="false">注册申请</button>
+      </div>
+
+      <form id="account-form" novalidate>
+        <div class="field" id="email-field">
+          <label for="email">邮箱</label>
+          <input type="email" id="email" autocomplete="email" inputmode="email" maxlength="254" placeholder="name@example.com" required autofocus>
+          <p class="field-hint" id="email-hint">仅用于登录，不会公开显示。</p>
+        </div>
+
+        <div class="field">
+          <label for="password" id="password-label">密码</label>
+          <div class="password-wrap">
+            <input type="password" id="password" autocomplete="current-password" minlength="10" maxlength="200" required>
+            <button type="button" class="reveal-password" data-reveal="password" aria-label="显示密码" aria-pressed="false">显示</button>
+          </div>
+          <p class="field-hint" id="password-hint">密码至少 10 个字符。</p>
+        </div>
+
+        <div id="new-password-field" hidden>
+          <div class="field">
+            <label for="new-password">新密码</label>
+            <div class="password-wrap">
+              <input type="password" id="new-password" autocomplete="new-password" minlength="10" maxlength="200">
+              <button type="button" class="reveal-password" data-reveal="new-password" aria-label="显示新密码" aria-pressed="false">显示</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="confirm-password">确认新密码</label>
+            <div class="password-wrap">
+              <input type="password" id="confirm-password" autocomplete="new-password" minlength="10" maxlength="200">
+              <button type="button" class="reveal-password" data-reveal="confirm-password" aria-label="显示确认密码" aria-pressed="false">显示</button>
+            </div>
+          </div>
+        </div>
+
+        <button type="submit" id="submit" class="primary-button"><span>登录</span><i aria-hidden="true"></i></button>
+        <button type="button" class="secondary-button" id="logout" hidden>退出当前会话</button>
+        <div class="message" id="message" role="alert" aria-live="polite"></div>
+      </form>
+
+      <p class="account-foot"><span aria-hidden="true">⌁</span>账号由管理员审核；转录、笔记和问答内容不会公开展示。</p>
+      </section>
+      </div>
+    </div>
+  </main>
+
+  <script src="/static/appearance.js?v=0.19.0.2" defer></script>
+  <script src="/static/login.js?v=0.27.0" defer></script>
+  <script src="/static/ds-fluid-bg.js?v=2" defer></script>
+</body>
+</html>

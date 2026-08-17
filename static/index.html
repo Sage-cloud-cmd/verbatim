@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN" data-appearance="glass" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="本地优先的视频与音频转录工作台">
+  <meta name="theme-color" content="#f4f3ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101419" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/static/favicon.svg?v=0.25.1">
+  <title>Video Transcriber · 私人转录工作台</title>
+  <script>try{const a=localStorage.getItem('vt-appearance'),t=localStorage.getItem('vt-theme');if(a==='glass'||a==='calm')document.documentElement.dataset.appearance=a;if(t==='system'||t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+  <link rel="stylesheet" href="/static/foundation.css?v=0.26.0">
+  <link rel="stylesheet" href="/static/styles.css?v=0.26.6">
+</head>
+<body>
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="icon-home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8v9H7v-7h10v7"/></symbol>
+    <symbol id="icon-files" viewBox="0 0 24 24"><path d="M4 5.5h6l2 2h8v11H4z"/><path d="M4 9.5h16"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></symbol>
+    <symbol id="icon-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.86 2.86-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.6v-.1A1.7 1.7 0 0 0 8.5 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.86-2.86.06-.06A1.7 1.7 0 0 0 4.1 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H2.3V9.6h.1A1.7 1.7 0 0 0 4.1 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06L6.56 3.7l.06.06A1.7 1.7 0 0 0 8.5 4.1a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1v-.1h4v.1A1.7 1.7 0 0 0 15 4.1a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.86 2.86-.06.06A1.7 1.7 0 0 0 19.4 8.5a1.7 1.7 0 0 0 .6 1 1.7 1.7 0 0 0 1.1.4h.1v4h-.1A1.7 1.7 0 0 0 19.4 15Z"/></symbol>
+    <symbol id="icon-logout" viewBox="0 0 24 24"><path d="M10 5H5v14h5M14 8l4 4-4 4m4-4H9"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="icon-upload" viewBox="0 0 24 24"><path d="M12 16V4m0 0L8 8m4-4 4 4"/><path d="M5 14v6h14v-6"/></symbol>
+    <symbol id="icon-link" viewBox="0 0 24 24"><path d="m10 14 4-4"/><path d="M8.5 16.5 7 18a3.54 3.54 0 0 1-5-5l3-3a3.54 3.54 0 0 1 5 0M15.5 7.5 17 6a3.54 3.54 0 0 1 5 5l-3 3a3.54 3.54 0 0 1-5 0"/></symbol>
+    <symbol id="icon-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7"/></symbol>
+    <symbol id="icon-paste" viewBox="0 0 24 24"><path d="M9 5h6M9 3h6v4H9z"/><path d="M7 5H5v16h14V5h-2M8 11h8M8 15h8"/></symbol>
+    <symbol id="icon-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5"/><path d="M18.5 17A8 8 0 1 1 20 12"/></symbol>
+    <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12.5 4.3 4.3L19 7"/></symbol>
+    <symbol id="icon-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.12 2.12 0 0 0-3-3L5 17l-1 3Z"/><path d="m14.5 7.5 3 3"/></symbol>
+    <symbol id="icon-chevron-down" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 3.5 5 6v6c0 4 3 7 7 8.5 4-1.5 7-4.5 7-8.5V6z"/><path d="m9.2 12 2 2 3.6-3.8"/></symbol>
+  </svg>
+
+  <header class="site-header" aria-label="产品导航">
+    <a class="site-brand" href="#home" data-view-target="home" aria-label="Video Transcriber 首页">
+      <span class="site-brand-mark" aria-hidden="true"><img src="/static/favicon.svg?v=0.25.1" alt=""></span>
+      <span>Video Transcriber</span>
+    </a>
+    <nav class="site-nav" aria-label="主要功能">
+      <a href="#home" data-view-target="home">工作台</a>
+      <a href="#files" data-view-target="files">所有文件</a>
+    </nav>
+    <div class="site-actions">
+      <button class="site-icon-action" type="button" data-search aria-label="搜索全部转录" title="搜索"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg></button>
+      <details class="site-settings">
+        <summary class="site-icon-action" aria-label="设置" title="设置"><svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg></summary>
+        <div class="site-settings-menu">
+          <button type="button" data-ai-settings>AI 设置</button>
+          <button type="button" data-space-settings>数据与空间 <small id="header-space-usage">计算中</small></button>
+          <button type="button" data-appearance-settings>外观 <small data-appearance-current>液态玻璃</small></button>
+          <a href="/admin" data-admin-only hidden>站长后台</a>
+        </div>
+      </details>
+      <span class="site-sep" aria-hidden="true"></span>
+      <button type="button" data-logout>退出登录</button>
+      <button class="site-start" type="button" data-focus-import>新建转录</button>
+    </div>
+  </header>
+
+  <header class="mobile-header">
+    <button id="menu-toggle" class="icon-button" type="button" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false">
+      <span aria-hidden="true">☰</span>
+    </button>
+    <a class="brand" href="#home" data-view-target="home"><span class="brand-mark" aria-hidden="true"><img src="/static/favicon.svg?v=0.25.1" alt=""></span><span>Video Transcriber</span></a>
+    <button class="icon-button" type="button" data-search aria-label="搜索全部转录"><svg class="icon"><use href="#icon-search"/></svg></button>
+  </header>
+
+  <aside id="sidebar" class="sidebar" aria-label="主导航">
+    <a class="brand" href="#home" data-view-target="home"><span class="brand-mark" aria-hidden="true"><img src="/static/favicon.svg?v=0.25.1" alt=""></span><span>Video Transcriber</span></a>
+    <button class="new-video" type="button" data-focus-import><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg><span>新建转录</span></button>
+
+    <nav class="nav-list">
+      <span class="nav-label">工作台</span>
+      <a class="nav-item active" href="#home" data-view-target="home" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#icon-home"/></svg><span>首页</span></a>
+      <a class="nav-item" href="#files" data-view-target="files"><svg class="icon" aria-hidden="true"><use href="#icon-files"/></svg><span>所有文件</span><span id="nav-file-count" class="nav-count">0</span></a>
+      <button class="nav-item" type="button" data-search><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><span>搜索</span><kbd>⌘K</kbd></button>
+
+      <span class="nav-label">设置</span>
+      <button class="nav-item" type="button" data-ai-settings><svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg><span>AI 设置</span></button>
+      <button class="nav-item" type="button" data-space-settings><svg class="icon" aria-hidden="true"><use href="#icon-clock"/></svg><span>数据与空间</span><small id="nav-space-usage">计算中</small></button>
+      <button class="nav-item appearance-entry" type="button" data-appearance-settings><span class="appearance-swatch" aria-hidden="true"></span><span>外观</span><small data-appearance-current>液态玻璃</small></button>
+      <a class="nav-item" href="/admin" data-admin-only hidden><svg class="icon" aria-hidden="true"><use href="#icon-shield"/></svg><span>站长后台</span></a>
+      <button id="logout-button" class="nav-item" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-logout"/></svg><span>退出登录</span></button>
+    </nav>
+
+    <div class="sidebar-bottom">
+      <button class="service-state" type="button" data-unavailable="本地服务连接正常">
+        <span class="service-dot" aria-hidden="true"></span>
+        <span><strong>本地服务已连接</strong><small>内容与密钥由你掌控</small></span>
+      </button>
+    </div>
+  </aside>
+  <button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="关闭导航" hidden></button>
+  <canvas id="workspace-ambient-canvas" class="ambient-canvas workspace-ambient-canvas" data-ambient-canvas data-ambient-page="home" aria-hidden="true"></canvas>
+  <div class="grid-field" aria-hidden="true"><canvas id="workspace-grid-canvas" data-grid-canvas></canvas></div>
+  <div class="page-veil" aria-hidden="true"></div>
+
+  <main class="app-shell">
+    <section id="view-home" class="app-view home-view" data-view="home" aria-labelledby="home-title">
+      <section class="home-hero-stage">
+        <header class="page-header home-header">
+          <div>
+            <p class="home-kicker">Video in. Meaning out.</p>
+            <h1 id="home-title">让每一段视频，<br>变成可以继续<br>工作的知识。</h1>
+            <p>导入视频、音频或公开链接，在同一个上下文里完成转录、定位、AI 笔记与后续问答。</p>
+          </div>
+        </header>
+
+        <div class="home-hero-note" aria-label="处理流程"><span><b>01</b> 一处导入</span><i aria-hidden="true"></i><span><b>02</b> 后台完成</span><i aria-hidden="true"></i><span><b>03</b> 进入详情页</span></div>
+      </section>
+
+      <header class="home-demo-intro">
+        <div><p>从转录到理解</p><h2>画面、文字与思考，始终留在同一个上下文。</h2></div>
+        <span>下方使用真实详情页截图展示产品布局，不会读取或展示你的私人视频。</span>
+      </header>
+      <figure class="home-detail-shot" aria-labelledby="home-detail-shot-caption">
+        <div class="home-detail-shot-frame">
+          <img class="home-detail-shot-image home-detail-shot-light" src="/static/assets/detail-showcase-light.png" alt="亮色主题详情页：左侧视频与逐段转录，右侧为带时间证据的 AI 笔记" loading="lazy" decoding="async">
+          <img class="home-detail-shot-image home-detail-shot-dark" src="/static/assets/detail-showcase-dark.png" alt="暗色主题详情页：左侧视频与逐段转录，右侧为带时间证据的 AI 笔记" loading="lazy" decoding="async">
+        </div>
+        <figcaption id="home-detail-shot-caption"><span>播放、时间戳、转录与 AI 笔记共享同一个阅读空间。</span><a href="#files" data-view-target="files">查看所有文件 <svg class="icon" aria-hidden="true"><use href="#icon-arrow-right"/></svg></a></figcaption>
+      </figure>
+
+      <section class="home-capabilities" aria-labelledby="home-capabilities-title">
+        <h2 id="home-capabilities-title">所有内容，始终保持同步。</h2>
+        <div><span><i>✓</i>视频与音频</span><span><i>✓</i>逐段时间戳</span><span><i>✓</i>AI 笔记与问答</span><span><i>✓</i>SRT、VTT、Markdown</span></div>
+      </section>
+
+      <section class="home-closing" aria-labelledby="home-closing-title">
+        <p>Video Transcriber</p>
+        <h2 id="home-closing-title">视频会结束，<br>你的工作可以继续。</h2>
+        <div><button class="button primary" type="button" data-focus-import>开始一段新转录</button><button class="text-button" type="button" data-view-target="files">打开所有文件</button></div>
+      </section>
+    </section>
+
+    <section id="view-files" class="app-view library-view" data-view="files" aria-labelledby="files-title" hidden>
+      <header class="page-header">
+        <div>
+          <p class="page-kicker">内容资料库</p>
+          <h1 id="files-title">所有文件</h1>
+          <p>管理转录、AI 笔记和仍在后台处理的任务。</p>
+        </div>
+      </header>
+
+      <section id="files-panel" class="files-section" aria-labelledby="files-title">
+        <div class="library-toolbar">
+          <label class="library-search" for="library-search"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input id="library-search" type="search" autocomplete="off" placeholder="按标题筛选文件"></label>
+          <div class="file-tabs" role="tablist" aria-label="文件范围">
+            <button class="file-tab active" type="button" aria-selected="true" data-filter="mine">我的文件</button>
+            <button class="file-tab" type="button" aria-selected="false" data-filter="examples" tabindex="-1">演示</button>
+            <button class="all-files" type="button" aria-selected="false">全部</button>
+          </div>
+          <label class="select-wrap"><span class="sr-only">状态筛选</span><select id="library-status"><option value="all">全部状态</option><option value="success">已完成</option><option value="processing">处理中</option><option value="pending">排队中</option><option value="failed">失败</option></select><svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg></label>
+          <button id="refresh-tasks" class="icon-button" type="button" aria-label="刷新任务"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg></button>
+        </div>
+        <div class="library-summary"><p id="library-summary-text">正在读取文件</p><button class="text-button" type="button" data-search>搜索转录正文</button></div>
+        <p id="task-status" class="sr-only" aria-live="polite"></p>
+        <div id="task-table" class="task-table">
+          <div id="task-thead" class="task-thead" aria-hidden="true"><span></span><span>标题</span><span>来源</span><span>导入时间</span><span>状态</span><span></span></div>
+          <div id="task-grid" class="task-grid" aria-live="polite" aria-busy="true"></div>
+        </div>
+        <div id="empty-state" class="empty-state" hidden>
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#icon-files"/></svg></span>
+          <h3>没有符合条件的文件</h3>
+          <p>调整筛选条件，或者导入一段新视频。</p>
+          <button class="button primary" type="button" data-focus-import>新建转录</button>
+        </div>
+      </section>
+    </section>
+
+    <section id="view-new" class="app-view create-view" data-view="new" aria-labelledby="create-title" hidden>
+      <header class="page-header home-import-heading">
+        <div>
+          <p class="page-kicker">开始转录</p>
+          <h1 id="create-title">选择一种导入方式</h1>
+          <p>无需离开首页。创建任务后在这里查看处理进度，全部完成后自动进入详情页。</p>
+        </div>
+      </header>
+
+      <div class="create-layout">
+        <div class="import-tabs" role="tablist" aria-label="导入方式">
+            <button id="tab-upload" class="import-tab active" type="button" role="tab" aria-selected="true" aria-controls="panel-upload"><svg class="icon" aria-hidden="true"><use href="#icon-upload"/></svg><span>视频或音频</span></button>
+            <button id="tab-url" class="import-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-url" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#icon-link"/></svg><span>公开链接</span></button>
+            <button id="tab-record" class="import-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-record" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#icon-mic"/></svg><span>录制声音</span></button>
+            <button id="tab-paste" class="import-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-paste" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#icon-paste"/></svg><span>粘贴字幕</span></button>
+        </div>
+
+        <section id="import-card" class="import-card" data-import-mode="upload" aria-labelledby="import-title">
+          <div class="card-chrome">
+            <span class="chrome-dot" aria-hidden="true"></span>
+            <span class="chrome-dot" aria-hidden="true"></span>
+            <span class="chrome-dot" aria-hidden="true"></span>
+            <h2 id="import-title" class="sr-only">选择内容来源</h2>
+            <span id="import-context" class="chrome-context">最大 4 GiB / 4 小时</span>
+            <button id="choose-file" class="chrome-action" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#icon-upload"/></svg><span>选择文件</span>
+            </button>
+          </div>
+
+          <div id="panel-upload" class="tab-panel" role="tabpanel" aria-labelledby="tab-upload">
+            <input id="file-input" type="file" accept="video/*,audio/*,.mp4,.mov,.webm,.mp3,.m4a,.wav,.ogg" hidden>
+            <div id="drop-zone" class="drop-zone" role="button" tabindex="0">
+              <span class="terminal-prompt" aria-hidden="true">$</span>
+              <span class="drop-copy">
+                <strong>拖入视频或音频，开始转录</strong>
+                <small>MP4 · MOV · WebM · MP3 · M4A · WAV · OGG</small>
+              </span>
+            </div>
+            <div id="upload-progress" class="upload-progress" hidden><div class="progress-copy"><span id="upload-name">正在上传</span><b id="upload-percent">0%</b></div><div class="progress-track"><span id="upload-bar"></span></div></div>
+          </div>
+
+          <div id="panel-url" class="tab-panel" role="tabpanel" aria-labelledby="tab-url" hidden>
+            <form id="url-form" class="url-form" novalidate>
+              <label for="url-input">公开视频链接或分享文案</label>
+              <div class="url-row"><input id="url-input" type="text" inputmode="url" autocomplete="url" placeholder="粘贴 YouTube / Bilibili 链接，或整段抖音分享文案" required><button id="url-submit" class="button primary" type="submit">开始转录</button></div>
+              <p id="url-error" class="form-error" role="alert"></p>
+              <small id="url-detected" class="url-detected" hidden></small>
+              <small>Bilibili 走公开链接通路；YouTube 与抖音由已连接的 Chrome 扩展在后台临时打开平台页面并安全导入。</small>
+            </form>
+          </div>
+
+          <div id="panel-record" class="tab-panel" role="tabpanel" aria-labelledby="tab-record" hidden>
+            <div class="record-box">
+              <span id="record-orb" class="record-orb"><svg class="icon" aria-hidden="true"><use href="#icon-mic"/></svg></span>
+              <div><strong id="record-title">录制浏览器麦克风</strong><p id="record-status">允许麦克风后开始录音，停止时自动创建任务。</p><time id="record-time">00:00</time></div>
+              <div class="record-actions"><button id="record-start" class="button primary" type="button">开始录制</button><button id="record-stop" class="button secondary" type="button" disabled hidden>停止并上传</button></div>
+            </div>
+          </div>
+
+          <div id="panel-paste" class="tab-panel paste-panel" role="tabpanel" aria-labelledby="tab-paste" hidden>
+            <div class="paste-layout">
+              <form id="paste-form" class="url-form paste-form" novalidate>
+                <div class="form-heading"><h3>直接粘贴文字记录</h3><p>适合已经复制好的字幕或会议记录。</p></div>
+                <label for="paste-url">原视频链接（可选）</label>
+                <input id="paste-url" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…">
+                <label for="paste-text">字幕文字记录</label>
+                <textarea id="paste-text" rows="8" placeholder="0:00 大家好&#10;0:07 今天讲设计隔离…" required></textarea>
+                <p id="paste-error" class="form-error" role="alert"></p>
+                <button id="paste-submit" class="button primary" type="submit">导入并加工</button>
+                <small>导入后照常生成语义分段和 AI 笔记。</small>
+              </form>
+
+              <div class="extension-column">
+                <details id="extension-box" class="paste-help" open>
+                  <summary><span><strong>连接 Chrome 扩展</strong><small>YouTube、B 站与抖音的统一导入入口</small></span><svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg></summary>
+                  <div class="extension-content">
+                    <p>扩展读取 YouTube 页面已有字幕，将 B 站公开链接交给工作台，或读取抖音页面自己的独立音频轨元数据；不会上传 Cookie，也不会下载视频。</p>
+                    <ol class="extension-steps"><li><strong>安装扩展</strong><span>在 Chrome 扩展页加载项目中的 extension 文件夹。</span></li><li><strong>连接工作台</strong><span>安装或重载后刷新本页，再点击连接按钮。</span></li><li><strong>开始导入</strong><span>在上方粘贴 YouTube、B 站或抖音链接，点击开始转录。</span></li></ol>
+                    <div class="extension-actions"><button id="pair-extension" class="button primary" type="button">一键连接扩展</button><button id="make-extension-token" class="button secondary" type="button">手动生成令牌</button><button id="copy-extension-token" class="button secondary" type="button" hidden>复制令牌</button><button id="revoke-extension-token" class="button danger" type="button" hidden>吊销令牌</button></div>
+                    <p id="pair-hint" class="extension-boundary">装好扩展并刷新本页后即可连接。</p>
+                    <div id="extension-token-result" class="import-token" hidden><code id="extension-token-value"></code><small>令牌等同密码，请勿外发。</small></div>
+                    <p class="extension-boundary">YouTube 没有字幕时会明确结束；抖音会使用页面提供的独立音频轨进行完整 Whisper 转录。</p>
+                  </div>
+                </details>
+
+                <details id="bookmarklet-box" class="paste-help bookmarklet-help">
+                  <summary><span><strong>备用书签方式</strong><small>不安装扩展时使用</small></span><svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg></summary>
+                  <div class="extension-content"><p>生成一枚书签，在自己的 YouTube 页面点击它即可发送字幕。</p><div class="extension-actions"><button id="make-bookmarklet" class="button secondary" type="button">生成我的书签</button><button id="revoke-bookmarklet" class="button danger" type="button" hidden>吊销令牌</button></div><div id="bookmarklet-result" hidden><p><strong>把下面链接拖到浏览器书签栏</strong></p><p><a id="bookmarklet-link" class="bookmarklet-drag" href="#">抓取 YouTube 字幕</a></p><small>重新生成后，旧书签会立即失效。</small></div></div>
+                </details>
+              </div>
+            </div>
+          </div>
+
+          <div id="pipeline-watch" class="pipeline-watch" hidden aria-live="polite"></div>
+        </section>
+
+        <aside class="create-guide" aria-label="处理说明">
+          <div><span class="guide-icon"><svg class="icon" aria-hidden="true"><use href="#icon-upload"/></svg></span><h2>导入一次，后台完成</h2><p>离开页面不会中断任务，处理完成后可以直接进入详情页。</p></div>
+          <ol>
+            <li><span>导入内容</span><small>文件、链接、录音或字幕</small></li>
+            <li><span>识别与整理</span><small>转录、时间戳和语义分段</small></li>
+            <li><span>生成知识</span><small>AI 笔记、章节与后续问答</small></li>
+          </ol>
+          <p class="privacy-note"><svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg><span>个人 AI 密钥只保存在当前浏览器。未配置时自动使用站长提供的模型。</span></p>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <div id="search-overlay" class="search-overlay" hidden>
+    <div class="search-panel" role="dialog" aria-modal="true" aria-label="搜索转录">
+      <div class="search-bar"><svg class="icon search-ic" aria-hidden="true"><use href="#icon-search"/></svg><input id="search-input" type="search" placeholder="搜索所有转录里的文字或标题" autocomplete="off" spellcheck="false"><kbd>ESC</kbd><button id="search-close" class="search-x" type="button" aria-label="关闭搜索"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></div>
+      <div id="search-results" class="search-results" aria-live="polite"><p class="search-hint">输入至少 2 个字，搜索全部转录的标题和正文。</p></div>
+    </div>
+  </div>
+
+  <div id="data-space-overlay" class="data-space-overlay" hidden>
+    <section class="data-space-dialog" role="dialog" aria-modal="true" aria-labelledby="data-space-title" aria-describedby="data-space-description">
+      <header class="data-space-head">
+        <div><h2 id="data-space-title">数据与空间</h2><p id="data-space-description">查看当前账号占用，并决定任务保留多久。</p></div>
+        <button class="icon-button data-space-close" type="button" aria-label="关闭数据与空间设置"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+      </header>
+      <div class="data-space-total"><span>当前账号占用</span><strong id="data-space-total">正在计算</strong><small id="data-space-count">正在读取任务数据</small></div>
+      <dl class="data-space-breakdown"><div><dt>媒体与导出文件</dt><dd id="data-space-files">0 B</dd></div><div><dt>转录与笔记估算</dt><dd id="data-space-data">0 B</dd></div></dl>
+      <fieldset class="retention-settings">
+        <legend>自动保存期限</legend>
+        <div class="retention-options">
+          <label><input type="radio" name="retention-days" value="7"><span><strong>7 天</strong><small>默认，适合控制服务器空间</small></span></label>
+          <label><input type="radio" name="retention-days" value="14"><span><strong>14 天</strong><small>多保留一周，空间占用会增加</small></span></label>
+        </div>
+        <p id="retention-next">期限从任务完成时开始计算。</p>
+      </fieldset>
+      <div class="data-space-actions"><button id="cleanup-expired" class="button secondary" type="button">清理已过期数据</button><button id="cleanup-finished" class="button danger" type="button">删除全部已完成数据</button></div>
+      <p class="data-space-note">相同视频只复用保留期内的原任务，不会额外保存一份缓存。文本占用是逻辑估算，媒体与导出文件按实际大小计算。</p>
+      <p id="data-space-status" class="data-space-status" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <script src="/static/appearance.js?v=0.19.0.2" defer></script>
+  <script src="/static/ai-settings.js?v=0.23.0" defer></script>
+  <script src="/static/data-space.js?v=0.22.2" defer></script>
+  <script src="/static/ds-fluid-bg.js?v=2" defer></script>
+  <script src="/static/ds-grid.js?v=2" defer></script>
+  <script src="/static/app.js?v=0.25.9" defer></script>
+</body>
+</html>

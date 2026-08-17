@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>详情页样例 · 阅读优先</title>
+  <style>
+    /* 详情页跟首页和文件库是反的:那两个在做加法,这里必须做减法。
+       这是唯一一个用户会盯着看十几分钟的页面 —— 正文的可读性压倒一切,
+       毛玻璃、流动背景、彩色标签在这里全是负担。
+
+       三条自定的规矩:
+       ① 正文区永远实色、高对比,绝不上毛玻璃 —— 半透明会让字边发虚,读十分钟就累
+       ② 玻璃只给"飘在内容之上"的浮层:顶栏、菜单
+       ③ 该改的是排版本身:行长、行高、当前句的标记方式 */
+    :root{
+      /* 和首页同源:底色取自流体的深蓝,不是中性灰黑。灰黑是"平庸"的直接来源。 */
+      --bg:#080f18; --read:rgba(13,21,31,.72); --pane:rgba(10,17,26,.66); --line:rgba(255,255,255,.07);
+      --line-soft:rgba(255,255,255,.045);
+      --text:#e9eff7; --body:#cfd9e4; --muted:#8496a9; --dim:#66788b;
+      --accent:#e8795e; --accent-soft:rgba(232,121,94,.13); --accent-line:rgba(232,121,94,.45);
+      --ok:#5bb98c;
+      color-scheme:dark;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--text);
+         font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC",sans-serif}
+    /* 详情页也用首页那层流体,只是压得更低 —— 材质统一,能量按页面调。
+       读长文时背景不该有明显动静,但也不该是一块死掉的灰。 */
+    .ambient-canvas{position:fixed;z-index:-1;inset:0;width:100vw;height:100dvh;display:block;
+      pointer-events:none;opacity:0;transition:opacity 520ms ease-out}
+    .ambient-canvas[data-ambient-ready]{opacity:.42}
+    svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+
+    /* 顶栏:唯一允许用玻璃的地方 —— 它确实飘在内容之上 */
+    .top{position:fixed;z-index:10;inset:0 0 auto;height:56px;display:grid;
+         grid-template-columns:auto 1fr auto;align-items:center;gap:16px;padding:0 18px;
+         background:rgba(15,20,26,.72);border-bottom:1px solid var(--line);
+         -webkit-backdrop-filter:blur(26px) saturate(1.5);backdrop-filter:blur(26px) saturate(1.5)}
+    .back{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;color:var(--muted);
+          text-decoration:none;transition:background-color .15s,color .15s}
+    .back:hover{background:rgba(255,255,255,.06);color:var(--text)}
+    .ttl{min-width:0}
+    .ttl h1{margin:0;font-size:13.5px;font-weight:620;letter-spacing:-.01em;
+            white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .ttl p{margin:1px 0 0;color:var(--dim);font-size:11px}
+    .top-acts{display:flex;align-items:center;gap:7px}
+    .btn{padding:7px 13px;border-radius:99px;border:1px solid var(--line);background:transparent;
+         color:var(--body);font:inherit;font-size:12.5px;cursor:pointer;transition:border-color .15s,background-color .15s}
+    .btn:hover{border-color:rgba(255,255,255,.2);background:rgba(255,255,255,.05)}
+    .btn.solid{background:#f3f6f9;border-color:transparent;color:#0d1218;font-weight:620}
+
+    .shell{padding-top:56px;display:grid;grid-template-columns:43fr 57fr;min-height:100dvh}
+    .left{border-right:1px solid var(--line);background:var(--read);display:flex;flex-direction:column;-webkit-backdrop-filter:blur(26px) saturate(1.25);backdrop-filter:blur(26px) saturate(1.25)}
+    .right{background:var(--pane);display:flex;flex-direction:column;-webkit-backdrop-filter:blur(26px) saturate(1.25);backdrop-filter:blur(26px) saturate(1.25)}
+
+    .player{aspect-ratio:16/9;background:#000;border-bottom:1px solid var(--line);
+            display:grid;place-items:center;color:#33414f;font-size:12px}
+    .tabs{display:flex;gap:2px;padding:9px 14px 0;border-bottom:1px solid var(--line)}
+    .tabs button{appearance:none;border:0;background:transparent;color:var(--muted);cursor:pointer;
+                 padding:8px 12px 11px;font:inherit;font-size:12.5px;position:relative;transition:color .15s}
+    .tabs button:hover{color:var(--body)}
+    .tabs button[aria-selected="true"]{color:var(--text);font-weight:620}
+    .tabs button[aria-selected="true"]::after{content:"";position:absolute;left:12px;right:12px;bottom:-1px;
+      height:2px;border-radius:2px;background:var(--accent)}
+
+    /* ── 转录正文 ── 这里是全页的核心,所有决定都为"读得久"服务 ── */
+    .doc{padding:6px 20px 60px;overflow:auto}
+    .para{position:relative;display:grid;grid-template-columns:52px minmax(0,1fr);column-gap:14px;
+          padding:13px 8px 13px 4px;border-radius:8px;transition:background-color .15s ease}
+    /* 分隔线只留极淡一根,而且不通到底 —— 密集横线会把长文切成一格格,读起来发碎 */
+    .para+.para{box-shadow:0 -1px 0 var(--line-soft)}
+    .para:hover{background:rgba(255,255,255,.025)}
+    .ts{grid-column:1;align-self:start;margin-top:2px;padding:3px 6px;border-radius:6px;border:1px solid transparent;
+        background:transparent;color:var(--dim);font:600 10.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;
+        cursor:pointer;transition:color .15s,background-color .15s}
+    .ts:hover{background:var(--accent-soft);color:var(--accent)}
+    /* 行长控制在 34em 上下 —— 太长眼睛回不到行首,这是长文最容易被忽略的一条 */
+    .txt{grid-column:2;margin:0;max-width:34em;color:var(--body);font-size:14.5px;line-height:1.9;
+         letter-spacing:.002em}
+
+    /* 当前播放段:左侧一根实线 + 底色,不用整段变色 —— 整段高亮会盖掉文字本身的对比度 */
+    .para.now{background:var(--accent-soft)}
+    .para.now::before{content:"";position:absolute;left:-4px;top:10px;bottom:10px;width:2px;
+      border-radius:2px;background:var(--accent)}
+    .para.now .ts{color:var(--accent);font-weight:700}
+    .para.now .txt{color:#fff}
+    /* 正在读的那一句再加一层极淡底,句子级定位不靠颜色轰炸 */
+    .now .sent{background:rgba(232,121,94,.16);border-radius:3px;padding:1px 0}
+
+    /* ── 右侧 AI 笔记 ── */
+    .notes{padding:22px 26px 60px;overflow:auto}
+    .notes h2{margin:0 0 4px;font-size:19px;letter-spacing:-.025em;font-weight:660}
+    .notes h3{margin:26px 0 9px;font-size:14px;font-weight:640;color:var(--text)}
+    .notes p{margin:0 0 13px;max-width:36em;color:var(--body);font-size:14px;line-height:1.85}
+    .notes ul{margin:0 0 14px;padding-left:18px;max-width:36em}
+    .notes li{margin:0 0 7px;color:var(--body);font-size:14px;line-height:1.8}
+    /* 时间证据:做成可点的行内标记,但不抢正文 —— 只在 hover 时才显出按钮感 */
+    .ev{display:inline-flex;align-items:center;gap:4px;margin:0 1px;padding:1px 7px;border-radius:5px;
+        border:1px solid transparent;background:rgba(255,255,255,.05);color:var(--muted);
+        font:600 11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer;
+        transition:background-color .15s,color .15s,border-color .15s}
+    .ev:hover{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+
+    .sec-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+    .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;
+          background:rgba(91,185,140,.13);color:var(--ok);font-size:11px;font-weight:620}
+    .pill i{width:5px;height:5px;border-radius:50%;background:currentColor}
+
+    .cmp{margin:0;padding:13px 16px;border-top:1px solid var(--line);color:var(--dim);font-size:11.5px;
+         background:rgba(255,255,255,.015)}
+    .cmp b{color:var(--muted);font-weight:620}
+    @media(max-width:980px){.shell{grid-template-columns:1fr}.left{border-right:0;border-bottom:1px solid var(--line)}}
+  </style>
+</head>
+<body>
+  <canvas class="ambient-canvas" data-ambient-canvas data-ambient-page="detail" aria-hidden="true"></canvas>
+  <header class="top">
+    <a class="back" href="#" aria-label="返回"><svg width="17" height="17" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></a>
+    <div class="ttl">
+      <h1>LLM HelloWorld</h1>
+      <p>小鹅通 · 6:29 · 已完成</p>
+    </div>
+    <div class="top-acts">
+      <button class="btn" type="button">分享</button>
+      <button class="btn solid" type="button">导出</button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <section class="left">
+      <div class="player">视频区（样例占位）</div>
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected="true">转录 269</button>
+        <button role="tab" aria-selected="false">字幕</button>
+        <button role="tab" aria-selected="false">章节</button>
+      </div>
+      <div class="doc">
+        <div class="para"><button class="ts">00:00</button><p class="txt">我们在结束章节的内容之前，在章节再做个收尾，再加一个内容。讲了这么多了，我们总要搞个 Hello World，总要把一个代码抛起来。</p></div>
+        <div class="para now"><button class="ts">00:25</button><p class="txt">虽然我们前面用 cURL 的方式去获得了一个大目标性的输出，<span class="sent">但是我们总要落实到代码层面，这个 Hello World 我就以 Python 的形式来介绍。</span></p></div>
+        <div class="para"><button class="ts">00:52</button><p class="txt">然后在介绍 Python 的代码运行之前，给大家推荐一个工具，就是一个 UV。这个我觉得，一个 Python 构建非常好用的一个工具。</p></div>
+        <div class="para"><button class="ts">01:18</button><p class="txt">我觉得它比 Python 要好用很多，包括虚拟环境的管理、依赖包的安装，还有代码的运行，都可以通过它来完成。</p></div>
+        <div class="para"><button class="ts">01:44</button><p class="txt">那我们就来看一下，如何用 UV 去创建一个项目，然后在这个项目里面去调用兼容 OpenAI 规范的模型接口。</p></div>
+      </div>
+    </section>
+
+    <section class="right">
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected="true">AI 笔记</button>
+        <button role="tab" aria-selected="false">询问 AI</button>
+        <button role="tab" aria-selected="false">思维导图</button>
+      </div>
+      <div class="notes">
+        <div class="sec-head">
+          <h2>用 Python 调用兼容 OpenAI 规范的模型</h2>
+          <span class="pill"><i></i>已生成</span>
+        </div>
+        <p>本视频以 Python 实现一个 LLM &ldquo;Hello World&rdquo;，把前面通过 cURL 调用模型的方式落实到代码层面。<button class="ev">00:09 – 00:22</button></p>
+
+        <h3>一、为什么要做 Python Hello World</h3>
+        <ul>
+          <li>前面已经通过 cURL 获得过模型输出，但需要进一步落到代码。<button class="ev">00:14</button></li>
+          <li>代码形式更便于复用 Client 与重复调用。<button class="ev">00:25</button></li>
+        </ul>
+
+        <h3>二、用 UV 管理项目</h3>
+        <p>推荐使用 UV 管理 Python 项目、虚拟环境、依赖包和代码运行，也可以直接使用 Python。<button class="ev">00:28 – 01:04</button></p>
+
+        <h3>三、核心流程</h3>
+        <ul>
+          <li>导入 OpenAI 接口、创建 Client、指定模型和用户输入，再读取模型输出。<button class="ev">01:09 – 02:39</button></li>
+          <li>没有 OpenAI Key 时，可通过设置百链的 BaseURL 和 Key 调用兼容接口。<button class="ev">02:41</button></li>
+        </ul>
+      </div>
+      <p class="cmp"><b>这一版的取舍：</b>底色与流体和首页同源，两栏是浮在流体上的玻璃面板；但正文本身仍保证对比度——行长 34em、行高 1.9、当前段用左侧竖线而非整段变色。</p>
+    </section>
+  </div>
+  <script src="/static/ds-fluid-bg.js?v=2" defer></script>
+</body>
+</html>

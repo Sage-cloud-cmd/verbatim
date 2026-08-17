@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN" data-appearance="glass" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="视频转录详情工作台">
+  <meta name="theme-color" content="#f4f3ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101419" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/static/favicon.svg?v=0.25.1">
+  <title>转录详情 · Video Transcriber</title>
+  <script>try{const a=localStorage.getItem('vt-appearance'),t=localStorage.getItem('vt-theme');if(a==='glass'||a==='calm')document.documentElement.dataset.appearance=a;if(t==='system'||t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+  <link rel="stylesheet" href="/static/foundation.css?v=0.26.0">
+  <link rel="stylesheet" href="/static/detail.css?v=0.27.1">
+</head>
+<body>
+  <canvas id="detail-ambient-canvas" class="ambient-canvas detail-ambient-canvas" data-ambient-canvas data-ambient-page="detail" aria-hidden="true"></canvas>
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="icon-arrow-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="icon-share" viewBox="0 0 24 24"><path d="M12 15V3m0 0L8 7m4-4 4 4"/><path d="M5 11v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8"/></symbol>
+    <symbol id="icon-chevron-down" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></symbol>
+    <symbol id="icon-chevron-right" viewBox="0 0 24 24"><path d="m10 8 4 4-4 4"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
+    <symbol id="icon-sparkles" viewBox="0 0 24 24"><path d="m12 3 1.15 3.1L16 7.5l-2.85 1.4L12 12l-1.15-3.1L8 7.5l2.85-1.4L12 3Z"/><path d="m18.5 13 .72 1.78L21 15.5l-1.78.72L18.5 18l-.72-1.78L16 15.5l1.78-.72L18.5 13ZM5.5 13l.82 2.18L8.5 16l-2.18.82L5.5 19l-.82-2.18L2.5 16l2.18-.82L5.5 13Z"/></symbol>
+    <symbol id="icon-file" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v5h5M9 13h6M9 17h5"/></symbol>
+    <symbol id="icon-subtitles" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 11h4m2 0h4M7 15h2m2 0h6"/></symbol>
+    <symbol id="icon-code" viewBox="0 0 24 24"><path d="m9 8-4 4 4 4m6-8 4 4-4 4M13 5l-2 14"/></symbol>
+    <symbol id="icon-link" viewBox="0 0 24 24"><path d="m10 14 4-4"/><path d="M8.5 16.5 7 18a3.54 3.54 0 0 1-5-5l3-3a3.54 3.54 0 0 1 5 0M15.5 7.5 17 6a3.54 3.54 0 0 1 5 5l-3 3a3.54 3.54 0 0 1-5 0"/></symbol>
+    <symbol id="icon-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r=".7"/><circle cx="4.5" cy="12" r=".7"/><circle cx="4.5" cy="18" r=".7"/></symbol>
+    <symbol id="icon-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.12 2.12 0 0 0-3-3L5 17l-1 3Z"/><path d="m14.5 7.5 3 3"/></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20 15.2A8.5 8.5 0 0 1 8.8 4 8.5 8.5 0 1 0 20 15.2Z"/></symbol>
+    <symbol id="icon-play" viewBox="0 0 24 24"><path d="m9 7 8 5-8 5V7Z"/></symbol>
+    <symbol id="icon-chevron-up" viewBox="0 0 24 24"><path d="m8 14 4-4 4 4"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="icon-wand" viewBox="0 0 24 24"><path d="M4 6h16M4 11h10M4 19h16"/><path d="m16.6 13.4.95 2.05 2.05.95-2.05.95-.95 2.05-.95-2.05-2.05-.95 2.05-.95z"/></symbol>
+    <symbol id="icon-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.1 2.4 3.2 5.3 3.2 8.5S14.1 18.1 12 20.5c-2.1-2.4-3.2-5.3-3.2-8.5S9.9 5.9 12 3.5Z"/></symbol>
+    <symbol id="icon-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.5" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12.6 4.4 4.4L19 7.4"/></symbol>
+    <symbol id="icon-screen-collapse" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m9 14.5 3-3 3 3"/></symbol>
+    <symbol id="icon-screen-expand" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m9 11.5 3 3 3-3"/></symbol>
+    <symbol id="icon-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+  </svg>
+  <header class="topbar" aria-label="任务导航">
+    <div class="topbar-left">
+      <a class="back" href="/" aria-label="返回首页"><svg class="icon" aria-hidden="true"><use href="#icon-arrow-left"/></svg></a>
+      <span class="detail-brand" aria-label="Video Transcriber"><span class="detail-brand-glyph" aria-hidden="true"><img src="/static/favicon.svg?v=0.25.1" alt=""></span><span>Video Transcriber</span></span>
+      <div class="title-wrap">
+        <div class="title-line">
+          <h1 id="task-title">载入任务…</h1>
+          <button id="task-title-edit" class="title-edit" type="button" aria-label="编辑任务名称" title="编辑名称" disabled><svg class="icon" aria-hidden="true"><use href="#icon-edit"/></svg></button>
+          <form id="task-title-form" class="task-title-form" hidden novalidate>
+            <input id="task-title-input" type="text" maxlength="180" autocomplete="off" aria-label="新的任务名称">
+            <button class="title-save" type="submit" aria-label="保存名称" title="保存"><svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg></button>
+            <button id="task-title-cancel" class="title-cancel" type="button" aria-label="取消重命名" title="取消"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+            <span id="task-title-error" class="sr-only" role="alert"></span>
+          </form>
+        </div>
+        <p id="task-meta">正在读取真实任务数据</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button class="button icon-button ghost appearance-entry" type="button" data-appearance-settings aria-label="调整外观" title="外观"><span class="appearance-swatch" aria-hidden="true"></span></button>
+      <div class="menu-wrap">
+        <button id="share-button" class="button ghost share-trigger" type="button" aria-label="分享" aria-haspopup="menu" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#icon-share"/></svg><span>分享</span></button>
+        <div id="share-menu" class="menu" role="menu" hidden><button role="menuitem" data-share="copy" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-link"/></svg><span>复制页面链接</span></button><button role="menuitem" data-share="native" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-share"/></svg><span>系统分享</span></button></div>
+      </div>
+      <div class="menu-wrap">
+        <button id="export-button" class="button primary export-trigger" type="button" aria-label="导出任务" aria-haspopup="menu" aria-expanded="false"><span>导出</span><span class="button-tail" aria-hidden="true"><svg class="icon"><use href="#icon-chevron-down"/></svg></span></button>
+        <div id="export-menu" class="menu export-menu" role="menu" hidden><button role="menuitem" data-export="txt" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-file"/></svg><span>纯文本 .txt</span></button><button role="menuitem" data-export="srt" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-subtitles"/></svg><span>字幕 .srt</span></button><button role="menuitem" data-export="vtt" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-subtitles"/></svg><span>WebVTT .vtt</span></button><button role="menuitem" data-export="md" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-code"/></svg><span>Markdown .md</span></button><button id="export-obsidian" role="menuitem" data-export="obsidian" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#icon-file"/></svg><span>存入 Obsidian</span></button></div>
+      </div>
+    </div>
+  </header>
+
+  <div class="notice-layer">
+    <section id="page-error" class="page-error" role="alert" hidden></section>
+  </div>
+
+  <main id="workspace" class="workspace" aria-busy="true">
+    <nav id="mobile-pane-switch" class="mobile-pane-switch" aria-label="详情工作区">
+      <button type="button" data-mobile-pane="transcript" aria-controls="detail-transcript-pane" aria-pressed="true">视频与转录</button>
+      <button type="button" data-mobile-pane="ai" aria-controls="detail-ai-pane" aria-pressed="false">AI 工作区</button>
+    </nav>
+    <section id="detail-transcript-pane" class="left-pane" aria-label="媒体与转录">
+      <div class="player-bezel">
+        <div class="player-shell">
+          <video id="player" controls preload="metadata" playsinline><p>浏览器不支持视频播放。</p></video>
+          <div id="media-empty" class="media-empty" hidden><span aria-hidden="true"><svg class="icon"><use href="#icon-play"/></svg></span><strong>没有可播放媒体</strong><p>此任务没有本地媒体，仅展示已保存的转录与 AI 内容。</p></div>
+        </div>
+      </div>
+      <div id="xiaoe-playback-bar" class="xiaoe-bar" hidden>
+        <span id="xiaoe-playback-status" class="xiaoe-bar-status" role="status"></span>
+        <div class="xiaoe-bar-actions">
+          <label class="xiaoe-bar-toggle" for="xiaoe-silent-refresh"><input type="checkbox" id="xiaoe-silent-refresh"> 静默恢复</label>
+          <button id="xiaoe-refresh" class="button ghost compact" type="button">恢复视频画面</button>
+        </div>
+      </div>
+      <div id="transcript-commandbar" class="transcript-commandbar" data-mode="browse">
+        <div class="content-tabs" role="tablist" aria-label="转录内容">
+          <button id="tab-transcript" role="tab" aria-selected="true" aria-controls="panel-transcript" tabindex="0" data-left-tab="transcript" type="button">转录 <span id="segment-count">0</span></button>
+          <button id="tab-subtitles" role="tab" aria-selected="false" aria-controls="panel-subtitles" tabindex="-1" data-left-tab="subtitles" type="button">字幕</button>
+          <button id="tab-chapters" role="tab" aria-selected="false" aria-controls="panel-chapters" tabindex="-1" data-left-tab="chapters" type="button">章节</button>
+        </div>
+
+        <div id="transcript-toolbar" class="translate-bar">
+          <div class="transcript-search">
+            <button id="search-back" class="search-back" type="button" aria-label="退出搜索（Esc）" title="退出搜索 · Esc"><svg class="icon" aria-hidden="true"><use href="#icon-arrow-left"/></svg></button>
+            <svg class="icon search-glyph" aria-hidden="true"><use href="#icon-search"/></svg>
+            <input id="transcript-search" type="text" autocomplete="off" spellcheck="false" aria-label="搜索转录内容" placeholder="搜索转录内容">
+            <div id="search-nav" class="search-nav" hidden>
+              <span id="search-count" class="search-count" role="status" aria-live="polite">0/0</span>
+              <button id="search-prev" class="search-step" type="button" aria-label="上一处（Shift+Enter）" title="上一处 · Shift+Enter"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-up"/></svg></button>
+              <button id="search-next" class="search-step" type="button" aria-label="下一处（Enter）" title="下一处 · Enter"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg></button>
+              <button id="filter-matches" class="search-step" type="button" aria-pressed="false" aria-label="仅显示命中段落" title="仅显示命中段落"><svg class="icon" aria-hidden="true"><use href="#icon-filter"/></svg></button>
+              <button id="search-clear" class="search-step" type="button" aria-label="清空搜索" title="清空"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+            </div>
+          </div>
+
+          <div class="transcript-actions" aria-label="转录工具">
+            <div class="tool-group">
+              <button id="search-toggle" class="button icon-action" type="button" aria-label="搜索转录（⌘F）" title="搜索转录 · ⌘F"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><span class="action-label">搜索</span></button>
+            </div>
+
+            <div class="tool-group">
+              <button id="toggle-player" class="button icon-action" type="button" aria-pressed="false" aria-label="收起视频" title="收起视频，把空间让给转录"><svg class="icon" aria-hidden="true"><use href="#icon-screen-collapse"/></svg></button>
+            </div>
+
+            <div class="tool-group">
+              <button id="smart-para" class="button icon-action" type="button" disabled aria-label="智能分段" title="智能分段：按话题语义重新分段"><svg class="icon" aria-hidden="true"><use href="#icon-wand"/></svg><span class="action-label">智能分段</span><span id="para-mode" class="state-dot" hidden></span></button>
+
+              <div class="menu-wrap split-wrap">
+                <button id="translate-btn" class="button icon-action split-main" type="button" disabled aria-label="翻译" title="翻译"><svg class="icon" aria-hidden="true"><use href="#icon-globe"/></svg><span class="action-label">翻译</span><span id="translate-badge" class="lang-badge" aria-hidden="true">中</span></button>
+                <button id="translate-lang" class="button icon-action split-tail" type="button" disabled aria-haspopup="menu" aria-expanded="false" aria-label="选择翻译语言" title="选择翻译语言"><svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"/></svg></button>
+                <div id="translate-menu" class="menu lang-menu" role="menu" hidden></div>
+              </div>
+            </div>
+
+            <div class="tool-group">
+              <div class="menu-wrap">
+                <button id="transcript-more" class="button icon-action" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="更多转录操作" title="更多"><svg class="icon" aria-hidden="true"><use href="#icon-more"/></svg><span class="action-label">更多</span></button>
+                <div id="transcript-more-menu" class="menu" role="menu" hidden>
+                  <button id="toggle-translation" role="menuitem" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#icon-subtitles"/></svg><span>隐藏译文</span></button>
+                  <button id="copy-transcript" role="menuitem" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-copy"/></svg><span>复制全文</span></button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <span id="translate-progress" class="translate-progress" role="status" aria-live="polite"></span>
+      </div>
+
+      <div class="left-content">
+        <section id="panel-transcript" role="tabpanel" aria-labelledby="tab-transcript"><div id="segments" class="segments"></div></section>
+        <section id="panel-subtitles" role="tabpanel" aria-labelledby="tab-subtitles" hidden><div id="subtitles" class="subtitles"></div></section>
+        <section id="panel-chapters" role="tabpanel" aria-labelledby="tab-chapters" hidden><div id="chapters" class="chapters"></div></section>
+      </div>
+    </section>
+
+    <div id="workspace-divider" class="workspace-divider" role="separator" aria-label="调整左右面板宽度" aria-orientation="vertical" aria-valuemin="32" aria-valuemax="58" aria-valuenow="43" tabindex="0"></div>
+
+    <section id="detail-ai-pane" class="right-pane" aria-label="AI 工作区">
+      <div class="right-topbar">
+        <div class="ai-tabs" role="tablist" aria-label="AI 工具">
+          <button id="tab-notes" role="tab" aria-selected="true" aria-controls="panel-notes" tabindex="0" data-right-tab="notes" type="button">AI 笔记</button>
+          <button id="tab-ask" role="tab" aria-selected="false" aria-controls="panel-ask" tabindex="-1" data-right-tab="ask" type="button">询问 AI</button>
+          <button id="tab-mindmap" role="tab" aria-selected="false" aria-controls="panel-mindmap" tabindex="-1" data-right-tab="mindmap" type="button">思维导图</button>
+        </div>
+        <div id="notes-toolbar" class="notes-toolbar">
+          <label class="sr-only" for="summary-template">总结模板</label>
+          <select id="summary-template" aria-label="总结模板" disabled><option value="general">通用总结</option><option value="meeting">会议纪要</option><option value="study">学习笔记</option></select>
+          <button id="generate-summary" class="button primary" type="button" aria-label="生成摘要" disabled><svg class="icon" aria-hidden="true"><use href="#icon-sparkles"/></svg><span class="button-label">生成摘要</span></button>
+        </div>
+      </div>
+
+      <div class="right-content">
+        <section id="panel-notes" role="tabpanel" aria-labelledby="tab-notes">
+          <div class="note-utility-row">
+            <p id="ai-disabled-reason" class="disabled-reason" role="status">任务加载完成后可使用内容工具。</p>
+            <div class="section-actions">
+              <button id="generate-chapters" class="button ghost compact" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#icon-list"/></svg><span class="button-label">生成章节</span></button>
+              <button id="edit-notes" class="button ghost compact" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-edit"/></svg><span>编辑</span></button>
+              <button id="copy-notes" class="button ghost compact" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-copy"/></svg><span>复制</span></button>
+            </div>
+          </div>
+          <div id="notes-stale-hint" class="stale-hint" hidden role="status">转录片段已修改，以下笔记可能未反映最新文字；可点「生成摘要」刷新，或直接编辑笔记。</div>
+          <section id="summary-job-panel" class="summary-job-panel" aria-live="polite" hidden>
+            <div class="summary-job-head">
+              <div>
+                <span id="summary-job-kicker" class="summary-job-kicker">长视频后台分析</span>
+                <strong id="summary-job-title">正在准备转录内容</strong>
+              </div>
+              <span id="summary-job-percent" class="summary-job-percent">0%</span>
+            </div>
+            <div id="summary-job-progress" class="summary-job-progress" role="progressbar" aria-label="AI 笔记生成进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+            <div class="summary-job-foot">
+              <p id="summary-job-detail">可以离开或刷新此页面，后台会继续处理。</p>
+              <button id="summary-job-retry" class="button ghost compact" type="button" hidden>重新生成</button>
+            </div>
+          </section>
+          <article id="notes" class="markdown empty-copy"><p>正在读取任务中保存的笔记…</p></article>
+        </section>
+
+        <section id="panel-ask" class="ask-panel" role="tabpanel" aria-labelledby="tab-ask" hidden>
+          <header class="conversation-toolbar" aria-label="对话管理">
+            <div class="conversation-title-group">
+              <label class="sr-only" for="conversation-select">当前对话</label>
+              <select id="conversation-select" aria-label="切换对话"><option value="">新对话</option></select>
+              <span id="conversation-expiry" class="conversation-expiry">对话会在最后一次交流 7 天后清理</span>
+            </div>
+            <div class="conversation-actions">
+              <button id="conversation-new" class="button ghost compact" type="button">＋ 新对话</button>
+              <button id="conversation-export" class="button ghost compact" type="button" disabled>导出 Markdown</button>
+              <button id="conversation-delete" class="button ghost compact danger-action" type="button" disabled>删除</button>
+            </div>
+          </header>
+          <div id="answer-list" class="answer-list" role="log" aria-label="对话内容" aria-live="polite" tabindex="0"></div>
+          <form id="ask-form" class="ask-form">
+            <div id="ask-context" class="ask-context" hidden><span></span><button type="button" aria-label="移除节点上下文">×</button></div>
+            <div class="ask-composer">
+              <label class="sr-only" for="question">输入问题</label>
+              <textarea id="question" rows="1" maxlength="4000" placeholder="继续问这条视频…" required disabled></textarea>
+              <p class="composer-hint">
+                <span class="composer-source">仅依据当前视频转录</span>
+                <span class="composer-shortcuts"><kbd>Enter</kbd><span>发送</span><kbd>Shift + Enter</kbd><span>换行</span></span>
+              </p>
+              <button class="button primary ask-send" type="submit" disabled>发送</button>
+            </div>
+          </form>
+        </section>
+
+        <section id="panel-mindmap" class="mindmap-panel" role="tabpanel" aria-labelledby="tab-mindmap" hidden>
+          <div class="mindmap-toolbar">
+            <div><strong>全片知识图</strong><span id="mindmap-count">正在整理节点…</span></div>
+            <div class="mindmap-controls" aria-label="思维导图视图控制">
+              <div class="mindmap-view-switch" role="group" aria-label="节点内容密度">
+                <button id="mindmap-view-full" class="is-active" type="button" aria-pressed="true">完整内容</button>
+                <button id="mindmap-view-titles" type="button" aria-pressed="false">只看标题</button>
+              </div>
+              <span class="mindmap-control-spacer" aria-hidden="true"></span>
+              <button id="mindmap-zoom-out" type="button" aria-label="缩小">−&nbsp; 缩小</button>
+              <button id="mindmap-zoom-in" type="button" aria-label="放大">＋&nbsp; 放大</button>
+              <button id="mindmap-fit" type="button">适合画布</button>
+              <button id="mindmap-auto-layout" type="button" title="清除手动位置并重新排列">自动整理</button>
+              <button id="mindmap-minimap-toggle" type="button" aria-pressed="true">隐藏导航</button>
+              <button id="mindmap-toggle-all" type="button">收起全部</button>
+              <button id="mindmap-fullscreen" class="mindmap-fullscreen-button" type="button" aria-pressed="false">⛶&nbsp; 全屏查看</button>
+            </div>
+          </div>
+          <div id="mindmap" class="mindmap" tabindex="0" aria-label="可缩放、可拖拽的双向树状知识图">
+            <svg id="mindmap-canvas" role="img" aria-label="视频观点、证据、例子与结论关系图"><g id="mindmap-stage"></g></svg>
+            <div id="mindmap-empty" class="mindmap-empty" hidden></div>
+            <nav id="mindmap-minimap" class="mindmap-minimap" aria-label="全图导航">
+              <div class="mindmap-minimap-head"><strong>全图导航</strong><span>点击定位</span></div>
+              <div id="mindmap-minimap-canvas" class="mindmap-minimap-canvas"></div>
+            </nav>
+            <p class="mindmap-hint">拖拽空白浏览 / 拖动节点任意位置整理 / 双击节点就地编辑 / 点击时间跳转视频</p>
+            <aside id="mindmap-detail" class="mindmap-detail" hidden>
+              <button id="mindmap-detail-close" class="mindmap-detail-close" type="button" aria-label="关闭节点详情">×</button>
+              <span id="mindmap-detail-kind" class="mindmap-detail-kind"></span>
+              <h3 id="mindmap-detail-title"></h3>
+              <p id="mindmap-detail-text"></p>
+              <div class="mindmap-detail-actions">
+                <button id="mindmap-seek" class="button primary compact" type="button">跳到视频时间</button>
+                <button id="mindmap-ask" class="button ghost compact" type="button">就此询问 AI</button>
+              </div>
+            </aside>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <footer class="workspace-footer">
+    <div id="task-status" class="task-status" role="status" aria-live="polite">正在加载任务状态…</div>
+    <button id="focus-mode" class="focus-mode-control" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-moon"/></svg><span class="focus-mode-label">专注模式</span><svg class="icon icon-tail" aria-hidden="true"><use href="#icon-chevron-right"/></svg></button>
+  </footer>
+
+  <div id="fatal" class="fatal" hidden role="alert"><h2>无法打开任务</h2><p id="fatal-message"></p><a class="button primary" href="/">返回首页</a></div>
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <script src="/static/appearance.js?v=0.19.0.2" defer></script>
+  <script src="/static/ai-settings.js?v=0.23.0" defer></script>
+  <script src="/static/ds-fluid-bg.js?v=2" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.6.13/dist/hls.min.js"
+          integrity="sha384-z+tuLqMWl1/cPv7O+39RO0EURSNvorimpcCaMgeNwU+qFBx+AlUIl7jaAwg0cYil"
+          crossorigin="anonymous" defer></script>
+  <script src="/static/detail.js?v=0.25.5" defer></script>
+</body>
+</html>

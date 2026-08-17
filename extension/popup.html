@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f3f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f141b" media="(prefers-color-scheme: dark)">
+  <title>快速转录</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="extension-popup">
+  <main class="popup">
+    <header class="popup-header">
+      <div class="mark"><b aria-hidden="true"><img src="icons/icon.svg" alt=""></b><span>Video Transcriber</span></div>
+      <span id="connection-state" class="connection-state">检查连接</span>
+    </header>
+
+    <div class="popup-intro">
+      <h1>开始转录</h1>
+      <p>当前视频一键导入，也可以粘贴 YouTube、B 站、抖音或小鹅通链接。</p>
+    </div>
+
+    <section id="current-import" class="current-import" aria-labelledby="current-title" hidden>
+      <div class="source-row">
+        <span id="current-mark" class="source-mark" aria-hidden="true">YT</span>
+        <div class="source-copy">
+          <span id="current-kicker">当前 YouTube 视频</span>
+          <h2 id="current-title">正在识别视频</h2>
+        </div>
+      </div>
+      <p id="page-status" class="current-status" role="status" aria-live="polite">正在连接当前页面…</p>
+      <div id="current-progress" class="task-progress" role="progressbar" aria-label="当前视频处理进度" aria-valuemin="0" aria-valuemax="100" hidden><span id="current-progress-fill"></span></div>
+      <button id="import-current" class="primary-action" type="button" disabled>转录当前视频</button>
+    </section>
+
+    <div id="method-divider" class="method-divider" hidden><span>或粘贴其他链接</span></div>
+
+    <form id="link-form" class="quick-import">
+      <div class="field-heading"><label for="link-input">粘贴视频链接</label><span>YouTube / B 站 / 抖音 / 小鹅通</span></div>
+      <textarea id="link-input" rows="2" spellcheck="false" placeholder="粘贴链接，或整段抖音分享文案" required></textarea>
+      <p id="link-status" class="form-status" role="status" aria-live="polite">粘贴内容只用于识别视频链接。</p>
+      <button id="start-link" class="primary-action" type="submit">通过链接转录</button>
+    </form>
+
+    <section id="job-result" class="job-result" aria-labelledby="job-title" hidden>
+      <strong id="job-title">后台任务</strong>
+      <p id="job-status" class="status" role="status" aria-live="polite"></p>
+      <div id="job-progress" class="task-progress" role="progressbar" aria-label="后台任务处理进度" aria-valuemin="0" aria-valuemax="100" hidden><span id="job-progress-fill"></span></div>
+      <button id="open-task" class="secondary-action" type="button" hidden>打开已创建任务</button>
+    </section>
+
+    <div class="links"><button id="open-workbench" type="button">打开工作台</button><button id="settings" type="button">扩展设置</button></div>
+  </main>
+  <script src="popup-platforms.js"></script>
+  <script src="popup-bridge.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

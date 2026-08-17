@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f3f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f141b" media="(prefers-color-scheme: dark)">
+  <title>Video Transcriber 扩展设置</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="extension-options">
+  <main class="shell"><section class="card">
+    <div class="mark options-brand"><b aria-hidden="true"><img src="icons/icon.svg" alt=""></b><span>Video Transcriber</span></div>
+    <h1>连接 Video Transcriber</h1>
+    <p>扩展从 YouTube 页读取已有字幕、将 B 站公开链接交给工作台，或从抖音页读取独立音频轨元数据。令牌只保存在扩展本地存储中，不会读取或上传 Cookie。</p>
+    <form id="settings-form">
+      <div class="field">
+        <label for="workbench-base">工作台地址</label>
+        <input id="workbench-base" type="url" inputmode="url" required aria-describedby="workbench-hint" placeholder="http://127.0.0.1:8765">
+        <p id="workbench-hint" class="hint">本机默认是 <code>http://127.0.0.1:8765</code>。使用自己的 HTTPS 部署地址时，只会请求该站点的访问权限。</p>
+      </div>
+      <div class="field">
+        <label for="import-token">导入令牌</label>
+        <input id="import-token" type="password" autocomplete="off" required aria-describedby="token-hint" placeholder="从工作台的 Chrome 扩展说明中复制">
+        <p id="token-hint" class="hint">重新生成或吊销令牌后，请在这里更新；旧令牌会立即失效。</p>
+      </div>
+      <div class="options-actions">
+        <button id="save" class="primary-action" type="submit">保存连接</button>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+      </div>
+    </form>
+  </section></main>
+  <script src="options.js"></script>
+</body>
+</html>
