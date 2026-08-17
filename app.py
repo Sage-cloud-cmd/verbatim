@@ -50,6 +50,18 @@ VERSION = "0.25.5"
 STATIC_DIR = ROOT / "static"
 CLEANUP_INTERVAL_SECONDS = max(1.0, float(os.getenv("VIDEO_TRANSCRIBER_CLEANUP_INTERVAL_SECONDS", "3600")))
 QUEUE_LIMIT = max(1, int(os.getenv("VIDEO_TRANSCRIBER_QUEUE_LIMIT", "10")))
+# 全局上限管「服务器吃不吃得下」,每人上限管「一个人不能占满全场」。
+# 2 核机器 TRANSCRIBE_WORKERS=1,同时只转 1 个;没有这道闸,一个人连传 10 个
+# 就能让其他人全部排在他后面。
+TRANSCRIBE_ACTIVE_LIMIT_PER_USER = max(1, min(QUEUE_LIMIT, int(
+    os.getenv("TRANSCRIBE_ACTIVE_LIMIT_PER_USER", "3"))))
+# 转录槽数。worker.py 是唯一真正消费它的地方,Web 侧只用来算排队位次和健康检查的期望值。
+# 用函数而不是模块常量:健康检查要能反映运维改完 .env 后的真实期望,测试也要能 monkeypatch。
+def _expected_workers() -> int:
+    try:
+        return max(1, min(3, int(os.getenv("TRANSCRIBE_WORKERS", "1"))))
+    except (TypeError, ValueError):
+        return 1
 WORKER_HEALTH_MAX_AGE_SECONDS = max(1.0, float(os.getenv("TRANSCRIBE_WORKER_HEALTH_MAX_AGE_SECONDS", "90")))
 SUMMARY_WORKERS = max(1, min(3, int(os.getenv("SUMMARY_WORKERS", "1"))))
 SUMMARY_ACTIVE_LIMIT_PER_USER = max(1, min(3, int(os.getenv("SUMMARY_ACTIVE_LIMIT_PER_USER", "1"))))
@@ -329,7 +341,7 @@ def _worker_health() -> dict:
     ``/api/health`` and the owner console must agree on both the freshness window and the
     verdict, so the two of them read this one helper instead of each deriving their own.
     """
-    expected_workers = max(1, min(3, int(os.getenv("TRANSCRIBE_WORKERS", "1"))))
+    expected_workers = _expected_workers()
     activity = worker_activity(WORKER_HEALTH_MAX_AGE_SECONDS)
     activity["expected_workers"] = expected_workers
     activity["ok"] = activity["active_workers"] >= expected_workers
@@ -376,6 +388,7 @@ def admin_overview() -> dict:
         "queue": {
             "active": totals["tasks_pending"] + totals["tasks_processing"],
             "limit": QUEUE_LIMIT,
+            "per_user_limit": TRANSCRIBE_ACTIVE_LIMIT_PER_USER,
             "pending": totals["tasks_pending"],
             "processing": totals["tasks_processing"],
         },
@@ -715,11 +728,22 @@ def _client_ai_config(request: Request) -> dict[str, str] | None:
     }
 
 
-def ensure_intake_capacity() -> None:
+def ensure_intake_capacity(owner_id: str | None = None) -> None:
+    """收任务前的三道闸:全局队列、每人配额、磁盘水位。
+
+    每人配额放在全局之后:先确认服务器还吃得下,再确认这个人没有占过头。
+    """
     from storage import count_active_tasks
 
     if count_active_tasks() >= QUEUE_LIMIT:
         raise HTTPException(429, f"转录队列已满（{QUEUE_LIMIT} 个进行中），请稍后再试")
+    if owner_id is not None:
+        mine = count_active_tasks(owner_id)
+        if mine >= TRANSCRIBE_ACTIVE_LIMIT_PER_USER:
+            raise HTTPException(429, (
+                f"你已有 {mine} 个任务在排队或转录中（每人最多 {TRANSCRIBE_ACTIVE_LIMIT_PER_USER} 个），"
+                "等一个完成后再提交"
+            ))
     try:
         ensure_disk_capacity(DATA_DIR)
     except MediaLimitError as exc:
@@ -969,7 +993,7 @@ def health() -> JSONResponse:
         "uploads_writable": os.access(UPLOAD_DIR, os.W_OK),
         "exports_writable": os.access(EXPORT_DIR, os.W_OK),
     }
-    expected_workers = max(1, min(3, int(os.getenv("TRANSCRIBE_WORKERS", "1"))))
+    expected_workers = _expected_workers()
     activity = _worker_health()
     dependencies_ok = all(caps.values())
     if not activity["ok"]:
@@ -988,9 +1012,8 @@ def health() -> JSONResponse:
 
 @app.get("/api/tasks")
 def tasks_index(request: Request, view: Optional[str] = None) -> list[dict]:
-    if view != "list":
-        return list_tasks(owner_id=request.state.user["id"])
-    return list_task_summaries(owner_id=request.state.user["id"])
+    owner_id = request.state.user["id"]
+    return list_task_summaries(owner_id=owner_id) if view == "list" else list_tasks(owner_id=owner_id)
 
 
 @app.get("/api/storage")
@@ -1063,7 +1086,8 @@ def search_transcripts(request: Request, q: str = "") -> dict:
 
 @app.get("/api/tasks/{task_id}")
 def task_detail(task_id: str, request: Request) -> dict:
-    item = get_task(task_id, owner_id=request.state.user["id"])
+    owner_id = request.state.user["id"]
+    item = get_task(task_id, owner_id=owner_id)
     if not item:
         raise HTTPException(404, "任务不存在")
     item.update(_derivative_meta(item))
@@ -1220,7 +1244,7 @@ def task_media(task_id: str, request: Request) -> FileResponse:
 
 @app.post("/api/tasks/upload", status_code=202)
 async def upload_task(request: Request) -> dict:
-    ensure_intake_capacity()
+    ensure_intake_capacity(request.state.user["id"])
     filename = urllib.parse.unquote(request.headers.get("x-filename", ""))
     content_type = request.headers.get("content-type")
     try:
@@ -1309,7 +1333,7 @@ def url_task(payload: URLTaskInput, request: Request, response: Response) -> dic
             "duplicate": True,
             "message": "这个 B 站视频已有任务，已直接复用",
         }
-    ensure_intake_capacity()
+    ensure_intake_capacity(user["id"])
     title = "B 站视频（解析中…）"
     item = create_task({
         "id": task_id, "owner_id": user["id"], "title": title[:180],
@@ -1361,6 +1385,8 @@ def imported_task_status(payload: TaskStatusInput, request: Request, response: R
             "status": task.get("status") or "pending",
             "stage": task.get("stage") or "",
             "progress": int(task.get("progress") or 0),
+            "queue_position": task.get("queue_position"),
+            "queue_eta_seconds": task.get("queue_eta_seconds"),
             "updated_at": task.get("updated_at"),
         },
     }
@@ -1529,7 +1555,7 @@ def transcript_import(payload: TranscriptImportInput, request: Request, response
                 "stage": existing.get("stage") or "", "status": existing.get("status") or "pending", "duplicate": True,
                 "message": "这个视频已经导入过，已为你打开原任务",
             }
-    ensure_intake_capacity()
+    ensure_intake_capacity(user["id"])
     item = create_task({
         "id": uuid.uuid4().hex, "owner_id": user["id"], "title": title[:180],
         "source_type": source_type, "source": source_url or "(导入的字幕)", "status": "pending",
@@ -1569,7 +1595,7 @@ def douyin_audio_import(payload: DouyinAudioImportInput, request: Request, respo
             "message": "这个抖音视频已经导入过，已为你打开原任务",
         }
 
-    ensure_intake_capacity()
+    ensure_intake_capacity(user["id"])
 
     task_id = uuid.uuid4().hex
     destination = UPLOAD_DIR / f"{task_id}.m4a"
@@ -1649,7 +1675,7 @@ def xiaoe_audio_import(payload: XiaoeAudioImportInput, request: Request, respons
                 "duplicate": True, "message": "这个小鹅通视频已经导入过，已为你打开原任务",
             }
 
-        ensure_intake_capacity()
+        ensure_intake_capacity(user["id"])
         task_id = uuid.uuid4().hex
         destination = UPLOAD_DIR / f"{task_id}.mp3"
         published = False
@@ -2245,7 +2271,7 @@ def task_to_obsidian(task_id: str, request: Request) -> dict:
 
 @app.post("/api/tasks/{task_id}/retry", status_code=202)
 def task_retry(task_id: str, request: Request) -> dict:
-    ensure_intake_capacity()
+    ensure_intake_capacity(request.state.user["id"])
     owner_id = request.state.user["id"]
     item = get_task(task_id, owner_id=owner_id)
     if not item:

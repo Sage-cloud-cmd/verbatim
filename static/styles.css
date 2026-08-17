@@ -199,6 +199,11 @@ a.task-title:hover{color:var(--vt-accent-hover)}
 .pipeline-watch{margin-top:16px;padding:15px;border:1px solid var(--vt-border);border-radius:var(--vt-radius-md);background:var(--vt-surface-subtle)}
 .pw-stage,.pw-note{color:var(--vt-text-muted);font-size:10.5px;line-height:1.5}
 .pw-stage{margin-top:8px}.pw-note{margin:12px 0 0}
+/* 通知开关做成正文里的一枚弱按钮:需要时能看见,不需要时不抢视线。 */
+.pw-notify{margin-left:6px;padding:3px 8px;border:1px solid var(--vt-border);border-radius:999px;
+  background:transparent;color:var(--vt-text-muted);font-size:10px;font-weight:640;
+  transition:border-color .14s ease,color .14s ease,background-color .14s ease}
+.pw-notify:hover{border-color:var(--vt-accent);color:var(--vt-accent);background:var(--vt-accent-soft)}
 .pw-steps{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin:13px 0 0;padding:0;list-style:none}
 .pw-steps li{padding:6px 4px;border:1px solid var(--vt-border);border-radius:6px;color:var(--vt-text-faint);font-size:9px;text-align:center}
 .pw-steps li.done{border-color:color-mix(in srgb,var(--vt-success) 40%,var(--vt-border));background:var(--vt-success-soft);color:var(--vt-success)}
@@ -996,7 +1001,7 @@ body:not(:has(#view-home:not([hidden]))) .grid-field{display:none}
    对齐,眼睛往下扫有固定锚点。此前是双列卡片网格,每行信息位置浮动,且卡片高度写死
    导致大量空白。面板走半透明玻璃,让首页那层流体透上来,不至于闷成一块黑。 */
 .library-view .task-table{
-  --task-cols:30px minmax(0,1fr) 92px 128px 118px 62px;
+  --task-cols:30px minmax(0,1fr) 92px 128px 132px 62px;
   border:1px solid var(--home-card-line);border-radius:12px;background:var(--home-card);
   -webkit-backdrop-filter:blur(20px) saturate(1.3);backdrop-filter:blur(20px) saturate(1.3);overflow:hidden;
 }

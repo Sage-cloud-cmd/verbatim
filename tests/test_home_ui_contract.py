@@ -42,8 +42,9 @@ def test_home_and_library_share_sticky_navigation_and_atmosphere():
     assert '.site-header{\n  position:sticky' in CSS
     assert 'body:has(#view-files:not([hidden])) .site-header{display:grid!important}' in CSS
     assert 'class="ambient-canvas workspace-ambient-canvas"' in HTML
-    # 文件库改成表格:表头与行共用同一套列定义,任何一处改动都会让两者错位
-    assert '--task-cols:30px minmax(0,1fr) 92px 128px 118px 62px' in CSS
+    # 文件库改成表格:表头与行共用同一套列定义,任何一处改动都会让两者错位。
+    # 具体像素允许调整(状态列要放下「第 2 位 · 12 分」),但两者必须继续引用同一个变量。
+    assert '--task-cols:30px minmax(0,1fr) 92px 128px 132px 62px' in CSS
     assert '.library-view .task-thead,.library-view .task-row{' in CSS
     assert 'grid-template-columns:var(--task-cols)' in CSS
     assert 'height:46px' in CSS

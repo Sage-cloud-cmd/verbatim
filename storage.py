@@ -681,11 +681,16 @@ def create_task(task: dict[str, Any]) -> dict[str, Any]:
     return get_task(task["id"])  # type: ignore[return-value]
 
 
-def _with_queue_metadata(task: dict[str, Any], positions: dict[str, int]) -> dict[str, Any]:
+def _with_queue_metadata(task: dict[str, Any], metrics: dict[str, dict[str, Any]]) -> dict[str, Any]:
     status = task.get("status")
     attempts = int(task.get("attempts") or 0)
     task["attempts"] = attempts
-    task["queue_position"] = positions.get(task["id"]) if status == "pending" else None
+    info = metrics.get(task["id"]) or {}
+    task["queue_position"] = info.get("position") if status == "pending" else None
+    # 预计剩余秒数:排队中算「前面都跑完 + 自己跑完」,处理中算「自己还剩多少」。
+    task["queue_eta_seconds"] = info.get("eta_seconds") if status in {"pending", "processing"} else None
+    # 时长还没解析出来时,前端要说“正在解析”,不能报一个编出来的分钟数。
+    task["queue_duration_known"] = info.get("duration_known") if status in {"pending", "processing"} else None
     task["queue_stage"] = {
         "pending": "requeued" if attempts > 0 else "queued",
         "processing": "processing",
@@ -695,13 +700,52 @@ def _with_queue_metadata(task: dict[str, Any], positions: dict[str, int]) -> dic
     return task
 
 
-def _pending_positions(conn: sqlite3.Connection) -> dict[str, int]:
+def _queue_metrics(conn: sqlite3.Connection, workers: int | None = None) -> dict[str, dict[str, Any]]:
+    """整条队列的位次与预计完成时间。
+
+    位次沿用 worker 领取任务的排序(``claim_next_task``),两者必须一致,
+    否则界面显示的「第 2 位」和实际被领取的顺序会对不上。
+
+    ETA 要把别人的任务也算进去——它们同样占着转录槽,只看自己会严重偏乐观。
+    """
     rows = conn.execute(
-        """SELECT t.id FROM tasks t JOIN users u ON u.id=t.owner_id
-           WHERE t.status='pending' AND u.status='approved'
-           ORDER BY COALESCE(t.queued_at, t.created_at), t.created_at, t.id"""
+        """SELECT t.id, t.status, t.duration, t.progress, t.started_at
+           FROM tasks t JOIN users u ON u.id=t.owner_id
+           WHERE t.status IN ('pending','processing') AND u.status='approved'
+           ORDER BY CASE t.status WHEN 'processing' THEN 0 ELSE 1 END,
+                    COALESCE(t.queued_at, t.created_at), t.created_at, t.id"""
     ).fetchall()
-    return {row["id"]: position for position, row in enumerate(rows, start=1)}
+    if not rows:
+        return {}
+
+    slot_count = _transcribe_workers() if workers is None else max(1, int(workers))
+    factor = transcription_realtime_factor(conn)
+    now = datetime.now(timezone.utc)
+    running = [row for row in rows if row["status"] == "processing"]
+    waiting = [row for row in rows if row["status"] == "pending"]
+    metrics: dict[str, dict[str, Any]] = {}
+
+    # 正在跑的各占一个槽,槽的空闲时刻就是它的剩余时间。
+    slots = [_remaining_seconds(row, factor, now) for row in running[:slot_count]]
+    for row in running:
+        metrics[row["id"]] = {
+            "position": None,
+            "eta_seconds": round(_remaining_seconds(row, factor, now)),
+            "duration_known": float(row["duration"] or 0) > 0,
+        }
+    while len(slots) < slot_count:
+        slots.append(0.0)
+
+    for position, row in enumerate(waiting, start=1):
+        slots.sort()
+        duration = float(row["duration"] or 0)
+        slots[0] += (duration or _UNKNOWN_DURATION_SECONDS) * factor
+        metrics[row["id"]] = {
+            "position": position,
+            "eta_seconds": round(slots[0]),
+            "duration_known": duration > 0,
+        }
+    return metrics
 
 
 def find_task_by_source(owner_id: str, source: str) -> dict[str, Any] | None:
@@ -738,7 +782,7 @@ def get_task(task_id: str, owner_id: str | None = None) -> dict[str, Any] | None
         row = conn.execute(sql, params).fetchone()
         if not row:
             return None
-        return _with_queue_metadata(row_to_task(row), _pending_positions(conn))
+        return _with_queue_metadata(row_to_task(row), _queue_metrics(conn))
 
 
 def list_tasks(owner_id: str | None = None) -> list[dict[str, Any]]:
@@ -748,8 +792,8 @@ def list_tasks(owner_id: str | None = None) -> list[dict[str, Any]]:
     sql += " ORDER BY created_at DESC"
     with connect() as conn:
         conn.execute("BEGIN")
-        positions = _pending_positions(conn)
-        return [_with_queue_metadata(row_to_task(row), positions) for row in conn.execute(sql, params).fetchall()]
+        metrics = _queue_metrics(conn)
+        return [_with_queue_metadata(row_to_task(row), metrics) for row in conn.execute(sql, params).fetchall()]
 
 
 def list_task_summaries(owner_id: str | None = None) -> list[dict[str, Any]]:
@@ -769,7 +813,7 @@ def list_task_summaries(owner_id: str | None = None) -> list[dict[str, Any]]:
     sql += " ORDER BY created_at DESC"
     with connect() as conn:
         conn.execute("BEGIN")
-        positions = _pending_positions(conn)
+        metrics = _queue_metrics(conn)
         rows = conn.execute(sql, params).fetchall()
     tasks: list[dict[str, Any]] = []
     for row in rows:
@@ -778,16 +822,101 @@ def list_task_summaries(owner_id: str | None = None) -> list[dict[str, Any]]:
         item["title_user_edited"] = bool(item.get("title_user_edited"))
         item["imported_transcript"] = bool(item.get("imported_transcript"))
         item["content_revision"] = max(0, int(item.get("content_revision") or 0))
-        tasks.append(_with_queue_metadata(item, positions))
+        tasks.append(_with_queue_metadata(item, metrics))
     return tasks
 
 
-def count_active_tasks() -> int:
+# ---- 排队位次与预计完成时间 ----
+#
+# 「还要等多久」只能靠这台机器自己的历史来回答:同一个 Whisper 模型、同样的 2 核 CPU,
+# 转录耗时与媒体时长的比值相当稳定。所以速度取最近若干次真实转录的中位数,
+# 而不是写死一个常数。样本不足时给一个偏保守的默认值,宁可说慢也别说快。
+
+_DEFAULT_REALTIME_FACTOR = float(os.getenv("TRANSCRIBE_DEFAULT_REALTIME_FACTOR", "1.0"))
+_RATE_SAMPLE_SIZE = 20
+# 时长还没解析出来的任务(刚贴的链接)按这个数估,免得整条队列的预计时间塌成 0。
+_UNKNOWN_DURATION_SECONDS = 600.0
+
+
+def _parse_iso(raw: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(raw)).astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def _transcribe_workers() -> int:
+    """转录槽数。worker.py 才是真正消费它的地方,这里只用来推算排队时间。
+
+    每次现读环境变量而不是缓存成模块常量:测试会用 monkeypatch 改它。
+    """
+    try:
+        return max(1, min(3, int(os.getenv("TRANSCRIBE_WORKERS", "1"))))
+    except (TypeError, ValueError):
+        return 1
+
+
+def transcription_realtime_factor(conn: sqlite3.Connection | None = None) -> float:
+    """最近成功任务的「转录耗时 ÷ 媒体时长」中位数。
+
+    导入字幕的任务几乎瞬间完成,必须排除,否则会把速度估得快得离谱。
+    """
+    def _query(handle: sqlite3.Connection) -> list[float]:
+        rows = handle.execute(
+            """SELECT duration, started_at, finished_at FROM tasks
+               WHERE status='success' AND imported_transcript=0 AND duration>0
+                 AND started_at IS NOT NULL AND finished_at IS NOT NULL
+               ORDER BY finished_at DESC LIMIT ?""",
+            (_RATE_SAMPLE_SIZE,),
+        ).fetchall()
+        factors = []
+        for row in rows:
+            started, finished = _parse_iso(row["started_at"]), _parse_iso(row["finished_at"])
+            if not started or not finished:
+                continue
+            elapsed = (finished - started).total_seconds()
+            if elapsed > 0:
+                factors.append(elapsed / float(row["duration"]))
+        return factors
+
+    samples = _query(conn) if conn is not None else _query_with_new_connection(_query)
+    if not samples:
+        return _DEFAULT_REALTIME_FACTOR
+    samples.sort()
+    return samples[len(samples) // 2]
+
+
+def _query_with_new_connection(fn):
     with connect() as conn:
-        return int(conn.execute(
-            """SELECT COUNT(*) FROM tasks t JOIN users u ON u.id=t.owner_id
-               WHERE t.status IN ('pending','processing') AND u.status='approved'"""
-        ).fetchone()[0])
+        return fn(conn)
+
+
+def _remaining_seconds(row: sqlite3.Row, factor: float, now: datetime) -> float:
+    """处理中任务还要多久。有真实进度就用进度外推,否则退回时长×速度。"""
+    duration = float(row["duration"] or 0) or _UNKNOWN_DURATION_SECONDS
+    budget = duration * factor
+    started = _parse_iso(row["started_at"])
+    elapsed = max(0.0, (now - started).total_seconds()) if started else 0.0
+    progress = int(row["progress"] or 0)
+    if progress > 5 and elapsed > 0:
+        # 进度条本身不完全线性,但比什么都不用强;并且不允许它算出负数。
+        return max(5.0, elapsed / progress * (100 - progress))
+    return max(5.0, budget - elapsed)
+
+
+def count_active_tasks(owner_id: str | None = None) -> int:
+    """进行中(排队+处理)的任务数。传 owner_id 则只数这个人的。
+
+    全局数用于「服务器还吃得下吗」,单人数用于「一个人不能占满全场」。
+    """
+    sql = """SELECT COUNT(*) FROM tasks t JOIN users u ON u.id=t.owner_id
+             WHERE t.status IN ('pending','processing') AND u.status='approved'"""
+    params: tuple[Any, ...] = ()
+    if owner_id is not None:
+        sql += " AND t.owner_id=?"
+        params = (owner_id,)
+    with connect() as conn:
+        return int(conn.execute(sql, params).fetchone()[0])
 
 
 def update_task(task_id: str, *, expected_owner_id: str | None = None,

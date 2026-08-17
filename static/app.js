@@ -593,18 +593,123 @@ alert(r.ok?('已导入 '+s.length+' 句，回工作台查看'):('导入失败：
     { lt: 85, label: '语义分段' },
     { lt: 100, label: '笔记与章节' },
   ];
+  // ---- 转录完成通知 ----
+  // 页面在前台时不推送:用户自己看得见,再弹一条系统通知只是噪音。
+  // 权限也不主动弹框——进度浮层里给一个按钮,用户点了才申请。
+  const NOTIFY_KEY = 'vt-notify-done';
+
+  function notifyAllowedByUser() {
+    try { return localStorage.getItem(NOTIFY_KEY) !== 'off'; } catch (_) { return true; }
+  }
+
+  function rememberNotifyChoice(on) {
+    try { localStorage.setItem(NOTIFY_KEY, on ? 'on' : 'off'); } catch (_) { /* 隐私模式禁存储 */ }
+  }
+
+  function notifySupported() {
+    return typeof window.Notification === 'function';
+  }
+
+  async function requestNotifyPermission() {
+    if (!notifySupported()) return false;
+    if (Notification.permission === 'denied') return false;
+    if (Notification.permission === 'granted') { rememberNotifyChoice(true); return true; }
+    const result = await Notification.requestPermission();
+    const granted = result === 'granted';
+    rememberNotifyChoice(granted);
+    return granted;
+  }
+
+  function notifyTaskDone(task) {
+    if (!notifySupported() || Notification.permission !== 'granted') return;
+    if (!notifyAllowedByUser() || !document.hidden) return;
+    try {
+      const note = new Notification('转录完成', {
+        body: task.title || '你的视频已经转录好了',
+        icon: '/static/favicon.svg',
+        tag: `vt-task-${task.id}`,   // 同一个任务只占一条,轮询重复也不会刷屏
+      });
+      note.addEventListener('click', () => {
+        window.focus();
+        location.href = `/tasks/${encodeURIComponent(task.id)}`;
+        note.close();
+      });
+    } catch (_) { /* 系统策略挡掉时静默,不影响页面 */ }
+  }
+
+  // 只认「上一轮还没好、这一轮好了」的跃迁。首次加载时没有上一轮,不会补发历史任务。
+  function detectCompletions(tasks) {
+    const previous = state.taskStatus;
+    const current = {};
+    tasks.forEach((task) => {
+      current[task.id] = task.status;
+      if (previous && previous[task.id] && previous[task.id] !== 'success' && task.status === 'success') {
+        notifyTaskDone(task);
+      }
+    });
+    state.taskStatus = current;
+  }
+
   function stageLabel(progress) {
     for (const stage of PIPELINE_STAGES) if (progress < stage.lt) return stage.label;
     return '完成';
+  }
+
+  // 预计时间只说人话:不到一分钟别报秒数,超过一小时别报分钟。
+  // 这里只给数字和单位,"约/预计/还需" 一类修饰交给调用方,免得拼出「预计 约 50 分钟」。
+  function etaText(seconds, { short = false } = {}) {
+    const total = Math.max(0, Math.round(Number(seconds) || 0));
+    if (total < 60) return short ? '<1 分' : '1 分钟';
+    const minutes = Math.round(total / 60);
+    if (minutes < 60) return short ? `${minutes} 分` : `${minutes} 分钟`;
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    if (short) return rest ? `${hours} 时 ${rest} 分` : `${hours} 小时`;
+    return rest ? `${hours} 小时 ${rest} 分钟` : `${hours} 小时`;
+  }
+
+  // 状态列只有 132px,主文案必须短;完整解释交给 title。
+  function queueHint(task, status) {
+    const eta = Number(task.queue_eta_seconds) || 0;
+    if (status === 'pending') {
+      if (task.queue_duration_known === false) return '排队中，正在解析媒体时长';
+      const position = Number(task.queue_position) || 0;
+      const parts = [];
+      if (position === 1) parts.push('下一个就轮到它');
+      else if (position > 1) parts.push(`前面还有 ${position - 1} 个任务`);
+      if (eta) parts.push(eta < 60 ? '预计 1 分钟内完成' : `预计 ${etaText(eta)}后完成`);
+      return parts.join('，') || '排队中';
+    }
+    if (status === 'processing') {
+      return `${task.stage || '正在处理'}${eta ? `，预计还需 ${etaText(eta)}` : ''}`;
+    }
+    // 完成和失败不该再显示 stage —— 那是过程信息,留着只会显示成「排队等待处理」。
+    return '';
   }
   function watchTask(id) {
     clearTimeout(state.watchTimer);
     state.watchId = id;
     const box = $('#pipeline-watch');
     box.hidden = false;
-    box.innerHTML = `<div class="pw-head"><strong id="pw-title">正在解析…</strong><span id="pw-pct">0%</span></div><div class="pw-track"><i id="pw-fill"></i></div><div id="pw-stage" class="pw-stage">排队中…</div><ol id="pw-steps" class="pw-steps">${PIPELINE_STAGES.map((s) => `<li data-lt="${s.lt}">${s.label}</li>`).join('')}</ol><p class="pw-note">完成后自动进入详情页；先干别的也行，任务在后台继续跑。</p><div id="pw-failed" class="pw-failed" hidden><p id="pw-error"></p><button type="button" id="pw-retry" class="primary-button">重试</button></div>`;
+    box.innerHTML = `<div class="pw-head"><strong id="pw-title">正在解析…</strong><span id="pw-pct">0%</span></div><div class="pw-track"><i id="pw-fill"></i></div><div id="pw-stage" class="pw-stage">排队中…</div><ol id="pw-steps" class="pw-steps">${PIPELINE_STAGES.map((s) => `<li data-lt="${s.lt}">${s.label}</li>`).join('')}</ol><p class="pw-note">完成后自动进入详情页；先干别的也行，任务在后台继续跑。<button type="button" id="pw-notify" class="pw-notify" hidden>完成时通知我</button></p><div id="pw-failed" class="pw-failed" hidden><p id="pw-error"></p><button type="button" id="pw-retry" class="primary-button">重试</button></div>`;
+    syncNotifyOffer();
     box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     pollWatch();
+  }
+
+  // 只在「支持通知、还没做过选择」时露出。已授权或已拒绝都不再打扰。
+  function syncNotifyOffer() {
+    const button = $('#pw-notify');
+    if (!button) return;
+    button.hidden = !(notifySupported() && Notification.permission === 'default');
+    if (button.dataset.bound) return;
+    button.dataset.bound = '1';
+    button.addEventListener('click', async () => {
+      const granted = await requestNotifyPermission();
+      button.hidden = true;
+      toast(granted ? '好，转录完成时会通知你（页面在后台时才推送）' : '没有开启通知权限，可在浏览器地址栏的站点设置里恢复',
+            granted ? 'success' : '');
+    });
   }
   async function pollWatch() {
     const id = state.watchId; if (!id) return;
@@ -613,7 +718,12 @@ alert(r.ok?('已导入 '+s.length+' 句，回工作台查看'):('导入失败：
     catch (_) { state.watchTimer = window.setTimeout(pollWatch, 3000); return; }
     if (id !== state.watchId) return;
     renderWatch(task);
-    if (task.status === 'success') { location.href = `/tasks/${encodeURIComponent(id)}`; return; }
+    if (task.status === 'success') {
+      // 这条路径可能赶在列表轮询之前就跳转,所以自己也推一次(不可见才会真的推)。
+      notifyTaskDone(task);
+      location.href = `/tasks/${encodeURIComponent(id)}`;
+      return;
+    }
     if (task.status === 'failed') return;
     state.watchTimer = window.setTimeout(pollWatch, 1500);
   }
@@ -624,11 +734,18 @@ alert(r.ok?('已导入 '+s.length+' 句，回工作台查看'):('导入失败：
     $('#pw-pct').textContent = `${progress}%`;
     $('#pw-fill').style.width = `${progress}%`;
     let stageCopy;
-    if (task.status === 'pending') { const pos = Number(task.queue_position) || 0; stageCopy = pos ? `排队中 · 第 ${pos} 位` : '排队中…'; }
+    // 浮层比表格宽裕,这里用完整文案。
+    const eta = Number(task.queue_eta_seconds) || 0;
+    if (task.status === 'pending') {
+      const pos = Number(task.queue_position) || 0;
+      const head = pos ? `排队中 · 第 ${pos} 位` : '排队中';
+      stageCopy = task.queue_duration_known === false
+        ? `${head} · 正在解析时长`
+        : `${head}${eta ? ` · 预计 ${etaText(eta)}后完成` : '…'}`;
+    }
     else if (task.status === 'failed') stageCopy = '处理失败';
     else if (task.status === 'success') stageCopy = '完成，正在打开详情页…';
-    else stageCopy = `${task.stage || stageLabel(progress)}…`;
-    $('#pw-stage').textContent = stageCopy;
+    else stageCopy = `${task.stage || stageLabel(progress)}${eta ? ` · 预计还需 ${etaText(eta)}` : '…'}`;    $('#pw-stage').textContent = stageCopy;
     let activeSet = false;
     $$('#pw-steps li').forEach((item) => {
       const done = progress >= Number(item.dataset.lt);
@@ -694,12 +811,20 @@ alert(r.ok?('已导入 '+s.length+' 句，回工作台查看'):('导入失败：
     let stateCopy = statusNames[status];
     if (status === 'pending') {
       const position = Math.max(0, Number(task.queue_position) || 0);
-      stateCopy = task.queue_stage === 'requeued'
-        ? `恢复排队${position ? ` · 第 ${position} 位` : ''}` : `排队中${position ? ` · 第 ${position} 位` : ''}`;
+      const eta = Number(task.queue_eta_seconds) || 0;
+      const head = task.queue_stage === 'requeued'
+        ? `重排${position ? ` · 第 ${position} 位` : ''}`
+        : (position ? `第 ${position} 位` : '排队中');
+      // 时长没解析出来时不报数字——编一个分钟数比不说更糟。
+      const tail = task.queue_duration_known === false ? '解析中' : (eta ? etaText(eta, { short: true }) : '');
+      stateCopy = tail ? `${head} · ${tail}` : head;
     } else if (status === 'processing') {
-      stateCopy = `${progress}%${attempts > 1 ? ` · 第 ${attempts} 次` : ''}`;
+      const eta = Number(task.queue_eta_seconds) || 0;
+      stateCopy = `${progress}%${eta ? ` · 剩 ${etaText(eta, { short: true })}` : ''}`
+        + `${attempts > 1 ? ` · 第 ${attempts} 次` : ''}`;
     }
-    const stageTitle = status === 'processing' && task.stage ? ` title="${escapeText(task.stage)}"` : '';
+    const hint = queueHint(task, status);
+    const stageTitle = hint ? ` title="${escapeText(hint)}"` : '';
     const retry = status === 'failed' && !['demo', 'douyin'].includes(task.source_type) && !task.imported_transcript
       ? `<button class="row-act" type="button" data-action="retry" aria-label="重试" title="重试"><svg class="icon" aria-hidden="true"><use href="#icon-refresh"/></svg></button>` : '';
     // 失败原因不另起一行 —— 行高一旦不齐,整张表的纵向节奏就断了,改成标题后的一枚提示。
@@ -818,7 +943,9 @@ alert(r.ok?('已导入 '+s.length+' 句，回工作台查看'):('导入失败：
       // recently requested snapshot may replace the library or decide whether polling continues.
       if (request !== state.taskLoadRequest) return false;
       state.tasks = tasks;
-      const sig = JSON.stringify(state.tasks.map((t) => [t.id, t.status, t.progress, t.stage, t.queue_position, t.queue_stage, t.error, t.title, t.source_type, t.imported_transcript]));
+      detectCompletions(tasks);
+      // ETA 每秒都在变,签名只取到分钟,否则整张表每次轮询都要重画一遍。
+      const sig = JSON.stringify(state.tasks.map((t) => [t.id, t.status, t.progress, t.stage, t.queue_position, t.queue_stage, Math.round((Number(t.queue_eta_seconds) || 0) / 60), t.error, t.title, t.source_type, t.imported_transcript]));
       if (sig !== state._sig) { state._sig = sig; if (!state.rename) renderTasks(); }
       const active = state.tasks.some((task) => task.status === 'pending' || task.status === 'processing');
       // 背景跟着真实任务状态走:有任务在跑就活跃起来,刚跑完放一次涟漪,空了就静下来。
