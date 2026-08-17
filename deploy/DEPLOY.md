@@ -1,6 +1,6 @@
 # 部署手册:甲骨文 2核12G 服务器
 
-目标:把 Video Transcriber 部署到你的甲骨文实例,朋友凭共享密码使用。
+目标:把 Video Transcriber 部署到你的甲骨文实例,朋友用自己的邮箱注册、由你在站长后台批准后使用。
 预计耗时:30~60 分钟(多数时间在等依赖和模型下载)。
 
 以下命令里的占位符,替换成你的实际值:
@@ -9,30 +9,35 @@
 
 ---
 
-## 第 1 步:把项目传到服务器
-
-在 **Mac 终端**执行(注意:源目录是现在项目所在位置):
-
-```bash
-scp -r "/Users/adong/Documents/ToolsPackage/VideoTranscriber" \
-    <用户名>@<服务器IP>:~/video-transcriber
-```
-
-> 当前项目已经位于自己的 Documents 目录；仍建议在部署前保留一份独立备份。
-
-不需要上传的东西传了也无害(.venv 会在服务器重建;data/ 里的测试数据可先删掉再传,
-或传完后在服务器上 `rm -rf ~/video-transcriber/.venv ~/video-transcriber/data`)。
-
-## 第 2 步:SSH 登录服务器
+## 第 1 步:SSH 登录并确认机器规格
 
 ```bash
 ssh <用户名>@<服务器IP>
-cd ~/video-transcriber
 ```
 
 确认机器规格没拿错:`nproc`(应显示 2)、`free -h`(应约 12G)、`df -h /`(应约 150G)。
 
-## 第 3 步:开放 8765 端口(甲骨文两道门,都要开)
+## 第 2 步:把项目拉到服务器
+
+项目已经是 git 仓库,用 clone 而不是 scp。这样以后更新只要 `bash deploy/update.sh`,
+不会有"手滑把服务器上的 `data/app.db` 覆盖掉"这类事故。
+
+```bash
+git clone <你的私有仓库地址> ~/video-transcriber
+cd ~/video-transcriber
+```
+
+私有仓库需要凭据。两种方式选一种:
+
+- **部署密钥(推荐)**:服务器上 `ssh-keygen -t ed25519 -C "video-transcriber-server"`,
+  把 `~/.ssh/id_ed25519.pub` 的内容加到 GitHub 仓库 → Settings → Deploy keys
+  (只勾读取权限,不要勾 write)。之后用 SSH 地址 clone。
+- **个人访问令牌**:用 HTTPS 地址 clone,提示密码时粘贴一个只有该仓库读权限的
+  fine-grained token。配合 `git config credential.helper store` 免得每次输入。
+
+> `.env`、`data/` 都不在仓库里(见 `.gitignore`),clone 下来是空的,由第 4 步生成。
+
+## 第 3 步:开放 80/443 端口(甲骨文两道门,都要开)
 
 **门一:甲骨文控制台安全列表**(网页操作)
 1. 控制台 → 你的实例 → 所在子网 → Security List → Ingress Rules → Add
@@ -125,14 +130,19 @@ scp 你的测试音频.mp3 <用户名>@<服务器IP>:~/video-transcriber/
 - turbo 太慢但 small 可接受 → 用 small(质量已够日常用)
 - 按结果修改 `.env` 里的 `WHISPER_MODEL`
 
-## 第 6 步:确认双 systemd 服务(常驻+开机自启)
+## 第 6 步:确认三个 systemd 单元(常驻+开机自启+每日备份)
 
-`bash deploy/setup.sh` 会按当前普通用户和项目绝对路径渲染、安装并启动两个生产服务；Web 只接收请求和持久化排队，worker 才执行下载与转录。两者共享项目根目录 `.env` 和数据目录。
+`bash deploy/setup.sh` 会按当前普通用户和项目绝对路径渲染、安装并启动两个生产服务；Web 只接收请求和持久化排队，worker 才执行下载与转录。两者共享项目根目录 `.env` 和数据目录。第三个单元是每日数据库备份定时器。
 
 ```bash
 systemctl status video-transcriber video-transcriber-worker
 systemctl is-enabled video-transcriber video-transcriber-worker
 # 两个服务均应为 active (running) 且 enabled
+
+systemctl list-timers video-transcriber-backup.timer
+# 应看到下次触发时间(每天 04:05 前后)
+ls -la data/backups/
+# setup.sh 结尾已立刻跑过一次,这里应有一个 app-*.db.gz
 ```
 
 修改 `.env` 后必须同时重启两者。`TRANSCRIBE_WORKERS` 是唯一转录并发槽数变量，只允许 `1..3`；2 核服务器建议保持 `1`：
@@ -143,10 +153,10 @@ sudo systemctl restart video-transcriber-worker video-transcriber
 
 ## 第 7 步:验收清单
 
-在**你自己的浏览器**(不是服务器)逐项过:
+第 1 项在**服务器上**执行(8765 不对外开放,只监听 127.0.0.1);其余在**你自己的浏览器**逐项过:
 
-1. `http://<服务器IP>:8765/api/health` → 返回 JSON，`transcription_dependencies_ready: true`、`worker.ok: true`、综合 `ok: true`（此接口无需密码；Web 正常但 worker 未启动时综合健康必须为 false）
-2. `http://<服务器IP>:8765/` → 自动跳到登录页
+1. `curl -s http://127.0.0.1:8765/api/health` → 返回 JSON，`transcription_dependencies_ready: true`、`worker.ok: true`、综合 `ok: true`（此接口无需密码；Web 正常但 worker 未启动时综合健康必须为 false）
+2. `https://你的域名/` → 自动跳到登录页
 3. 输错密码 → 提示"密码不正确";输对 → 进入首页
 4. 上传一个短 MP3 → 状态走到"成功" → 转录文字带标点、时间戳可跳转
 5. 详情页:编辑片段、编辑笔记、生成总结(切换模板)、四种导出
@@ -167,7 +177,8 @@ sudo systemctl restart video-transcriber-worker video-transcriber
 - [ ] 用无痕窗口访问 `https://你的域名/admin`:未登录会被弹回登录页;用普通账号登录后访问也会被弹回首页。
 - [ ] 站长后台 → 运行概览:worker 是 `1 / 1`、磁盘可用远高于阈值、版本号与预期一致。
 - [ ] 站长后台 → 注册与名额:名额设成你真正打算放进来的人数,不需要再收人时关掉公开注册。
-- [ ] 备份 `data/` 目录(至少 `app.db`)。SQLite 处于 WAL 模式,备份前先停服务或用 `sqlite3 app.db ".backup"`。
+- [ ] `systemctl list-timers video-transcriber-backup.timer` 有下次触发时间,且 `data/backups/` 里已有一份 `app-*.db.gz`。
+- [ ] 你已经照 README「备份与恢复」里的步骤,拿一份备份在本机演练过一次恢复。**没演练过的备份不算备份。**
 - [ ] `journalctl -u video-transcriber -n 50` 没有反复重启或异常堆栈。
 - [ ] 站长密码轮换方式你已经知道:改 `.env` 后重启,或在站长后台对自己「重置密码」。
 
@@ -175,6 +186,11 @@ sudo systemctl restart video-transcriber-worker video-transcriber
 
 | 事项 | 命令/说明 |
 |---|---|
+| **更新代码** | `bash deploy/update.sh`(先备份再拉取;健康检查不过自动回滚) |
+| **手动备份** | `bash deploy/backup_db.sh`(热备份,不停服) |
+| **恢复数据库** | 见 README「备份与恢复」;必须先停服并清掉旧 `-wal`/`-shm` |
+| 查备份计划 | `systemctl list-timers video-transcriber-backup.timer` |
+| 查备份日志 | `journalctl -u video-transcriber-backup -n 30` |
 | 看日志 | `journalctl -u video-transcriber -u video-transcriber-worker -f` |
 | 重启服务 | `sudo systemctl restart video-transcriber-worker video-transcriber` |
 | 改配置 | `nano .env` 后同时重启 Web 与 worker |
@@ -189,7 +205,7 @@ sudo systemctl restart video-transcriber-worker video-transcriber
 | 磁盘占用 | 站长后台 → 运行概览看剩余空间;各账号占用在账号管理里逐行显示 |
 | 手动触发清理 | 用户在「数据与空间」自行清理;站长可在后台代清理某个账号的过期数据 |
 
-## 必须知道的三件事
+## 必须知道的四件事
 
 1. **必须走 HTTPS**:第 3.5 步的 Caddy 是上线前提,不是可选项。直接暴露 8765 的明文 HTTP 会让
    登录密码和会话 cookie 在路径上的任何人面前裸奔。没有域名就先别对外发布。
