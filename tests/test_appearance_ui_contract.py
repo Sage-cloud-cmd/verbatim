@@ -17,7 +17,7 @@ def test_appearance_guard_is_shared_but_login_keeps_focus_on_authentication():
         assert 'data-appearance="glass" data-theme="system"' in page
         assert "localStorage.getItem('vt-appearance')" in page
         assert "localStorage.getItem('vt-theme')" in page
-        assert '/static/appearance.js?v=0.19.0.2' in page
+        assert '/static/appearance.js' in page
     for name in ("index", "detail"):
         assert "data-appearance-settings" in PAGES[name]
     assert "data-appearance-settings" not in PAGES["login"]

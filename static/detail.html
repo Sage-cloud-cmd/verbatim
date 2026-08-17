@@ -7,11 +7,11 @@
   <meta name="theme-color" content="#f4f3ef" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#101419" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
-  <link rel="icon" type="image/svg+xml" sizes="any" href="/static/favicon.svg?v=0.25.1">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/static/favicon.svg">
   <title>转录详情 · Video Transcriber</title>
   <script>try{const a=localStorage.getItem('vt-appearance'),t=localStorage.getItem('vt-theme');if(a==='glass'||a==='calm')document.documentElement.dataset.appearance=a;if(t==='system'||t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
-  <link rel="stylesheet" href="/static/foundation.css?v=0.26.0">
-  <link rel="stylesheet" href="/static/detail.css?v=0.27.1">
+  <link rel="stylesheet" href="/static/foundation.css">
+  <link rel="stylesheet" href="/static/detail.css">
 </head>
 <body>
   <canvas id="detail-ambient-canvas" class="ambient-canvas detail-ambient-canvas" data-ambient-canvas data-ambient-page="detail" aria-hidden="true"></canvas>
@@ -44,7 +44,7 @@
   <header class="topbar" aria-label="任务导航">
     <div class="topbar-left">
       <a class="back" href="/" aria-label="返回首页"><svg class="icon" aria-hidden="true"><use href="#icon-arrow-left"/></svg></a>
-      <span class="detail-brand" aria-label="Video Transcriber"><span class="detail-brand-glyph" aria-hidden="true"><img src="/static/favicon.svg?v=0.25.1" alt=""></span><span>Video Transcriber</span></span>
+      <span class="detail-brand" aria-label="Video Transcriber"><span class="detail-brand-glyph" aria-hidden="true"><img src="/static/favicon.svg" alt=""></span><span>Video Transcriber</span></span>
       <div class="title-wrap">
         <div class="title-line">
           <h1 id="task-title">载入任务…</h1>
@@ -277,12 +277,12 @@
 
   <div id="fatal" class="fatal" hidden role="alert"><h2>无法打开任务</h2><p id="fatal-message"></p><a class="button primary" href="/">返回首页</a></div>
   <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
-  <script src="/static/appearance.js?v=0.19.0.2" defer></script>
-  <script src="/static/ai-settings.js?v=0.23.0" defer></script>
-  <script src="/static/ds-fluid-bg.js?v=2" defer></script>
+  <script src="/static/appearance.js" defer></script>
+  <script src="/static/ai-settings.js" defer></script>
+  <script src="/static/ds-fluid-bg.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.6.13/dist/hls.min.js"
           integrity="sha384-z+tuLqMWl1/cPv7O+39RO0EURSNvorimpcCaMgeNwU+qFBx+AlUIl7jaAwg0cYil"
           crossorigin="anonymous" defer></script>
-  <script src="/static/detail.js?v=0.25.5" defer></script>
+  <script src="/static/detail.js" defer></script>
 </body>
 </html>

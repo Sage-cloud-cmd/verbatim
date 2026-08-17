@@ -12,11 +12,12 @@ from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -524,21 +525,70 @@ def admin_clear_shared_ai(request: Request) -> dict:
     return {"enabled": False, "base_url": "", "model": "", "has_key": False}
 
 
+# ── 静态资源指纹 ────────────────────────────────────────────────────────
+# HTML 里不再手写 `?v=0.25.1` 这类版本号,改由服务端按文件内容注入指纹。
+# 改了 CSS/JS 就自动换 URL,浏览器立刻取到新文件;没改的文件指纹不变,仍命中缓存。
+# 【为什么必须自动化】此前四个 HTML 各自散着 5~8 种互不相同的手工版本号
+# (0.25.1 / 0.26.0 / 0.19.0.2 / 甚至光秃秃的 2)。漏改一处,用户浏览器就继续
+# 用缓存里的旧文件——你以为 bug 修好了,朋友那边没变,而且几乎无从察觉。
+_ASSET_REF = re.compile(r'(?P<attr>href|src)="(?P<path>/static/[A-Za-z0-9_\-./]+?)(?:\?v=[^"]*)?"')
+
+
+@lru_cache(maxsize=512)
+def _asset_fingerprint(rel_path: str, mtime_ns: int) -> str:
+    """内容指纹。mtime_ns 只参与缓存键:文件一改就重算,但内容没变时指纹不变,
+    所以 git pull 之后未改动的资源依旧命中浏览器缓存。"""
+    return hashlib.md5((STATIC_DIR / rel_path).read_bytes()).hexdigest()[:10]
+
+
+def asset_url(rel_path: str) -> str:
+    """/static/<rel_path> 加上内容指纹。文件缺失时原样返回,不制造 404 之外的新故障。"""
+    try:
+        target = STATIC_DIR / rel_path
+        fingerprint = _asset_fingerprint(rel_path, target.stat().st_mtime_ns)
+    except OSError:
+        return f"/static/{rel_path}"
+    return f"/static/{rel_path}?v={fingerprint}"
+
+
+def _stamp_asset(match: re.Match[str]) -> str:
+    path = match.group("path")
+    return f'{match.group("attr")}="{asset_url(path[len("/static/"):])}"'
+
+
+def render_page(name: str) -> HTMLResponse:
+    """返回注入了资源指纹的页面。HTML 自身必须 no-cache,
+    否则浏览器拿着旧 HTML 也就拿着旧指纹,整套机制失效。"""
+    html = _ASSET_REF.sub(_stamp_asset, (STATIC_DIR / name).read_text("utf-8"))
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+
+class _FingerprintedStatic(StaticFiles):
+    """带 ?v= 的请求可以长缓存:URL 里已含内容指纹,内容一变 URL 必变。
+    不带指纹的请求(手输地址、旧书签)保持 Starlette 默认的协商缓存。"""
+
+    def file_response(self, full_path, stat_result, scope, status_code: int = 200) -> Response:
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        if b"v=" in scope.get("query_string", b""):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 @app.get("/login")
-def login_page() -> FileResponse:
-    return FileResponse(STATIC_DIR / "login.html")
+def login_page() -> HTMLResponse:
+    return render_page("login.html")
 
 
 @app.get("/favicon.ico", include_in_schema=False)
 def legacy_favicon() -> RedirectResponse:
     """Keep older browsers and crawlers on the same versioned brand icon."""
-    return RedirectResponse("/static/favicon.svg?v=0.25.1", status_code=307)
+    return RedirectResponse(asset_url("favicon.svg"), status_code=307)
 
 
 @app.get("/admin")
-def admin_page() -> FileResponse:
+def admin_page() -> HTMLResponse:
     """Owner console shell.  The auth middleware already redirects非 admin away from this path."""
-    return FileResponse(STATIC_DIR / "admin.html")
+    return render_page("admin.html")
 
 
 def _shared_ai_config() -> dict[str, str] | None:
@@ -2180,13 +2230,13 @@ def demo_task(request: Request) -> dict:
 
 
 @app.get("/tasks/{task_id}")
-def detail_page(task_id: str) -> FileResponse:
-    return FileResponse(STATIC_DIR / "detail.html")
+def detail_page(task_id: str) -> HTMLResponse:
+    return render_page("detail.html")
 
 
 @app.get("/")
-def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+def index() -> HTMLResponse:
+    return render_page("index.html")
 
 
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/static", _FingerprintedStatic(directory=STATIC_DIR), name="static")

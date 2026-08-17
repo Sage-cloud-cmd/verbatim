@@ -152,15 +152,15 @@ def test_liquid_glass_workspace_keeps_real_product_controls():
 
 def test_shared_dual_theme_foundation_and_reduced_motion_are_locked():
     for page in (HTML, INDEX_HTML, LOGIN_HTML):
-        assert "/static/foundation.css?v=0.26.0" in page
+        assert "/static/foundation.css" in page
         assert 'name="color-scheme" content="light dark"' in page
     for token in ("--vt-bg:#f4f3ef", "--vt-accent:#d95f3d", "--vt-radius-lg:16px"):
         assert token in FOUNDATION_CSS
     assert "@media(prefers-color-scheme:dark)" in FOUNDATION_CSS
     assert "--left-pane-size:43%" in CSS
     assert "@media(prefers-reduced-motion:reduce)" in FOUNDATION_CSS
-    assert '/static/detail.css?v=0.27.1' in HTML
-    assert '/static/ds-fluid-bg.js?v=2' in HTML
+    assert '/static/detail.css' in HTML
+    assert '/static/ds-fluid-bg.js' in HTML
     assert "@media(prefers-reduced-transparency:reduce){.detail-ambient-canvas[data-ambient-ready]{opacity:.18}}" in CSS
     assert ':root[data-appearance="glass"] :where(.topbar,.notice-layer,.workspace,.workspace-footer){position:relative' not in CSS
     assert ':root[data-appearance="glass"] .workspace{z-index:1}' in CSS
@@ -269,7 +269,7 @@ def test_mindmap_nodes_drag_anywhere_and_edit_in_place():
     assert ".mm-card.is-editing" in CSS and ".mm-edit-actions" in CSS and ".is-editing-field" in CSS
     # 长度上限沿用原编辑器的 80 / 4000
     assert "MM_TITLE_MAX=80" in JS and "MM_TEXT_MAX=4000" in JS
-    assert "detail.js?v=0.25.5" in HTML and "detail.css?v=0.27.1" in HTML
+    assert "detail.js" in HTML and "detail.css" in HTML
 
 
 def test_mindmap_stays_in_right_pane_and_timestamp_reveals_video():
@@ -330,8 +330,8 @@ def test_ask_workspace_has_one_message_scroller_and_a_non_overlapping_composer()
     assert '.composer-hint{grid-area:meta' in CSS
     assert '.ask-send{grid-area:send' in CSS
     assert 'field-sizing:content' in CSS
-    assert '/static/detail.css?v=0.27.1' in HTML
-    assert '/static/detail.js?v=0.25.5' in HTML
+    assert '/static/detail.css' in HTML
+    assert '/static/detail.js' in HTML
 
 
 def test_mindmap_fullscreen_has_its_own_height_chain_when_other_view_modes_are_on():

@@ -23,9 +23,9 @@ def test_home_reference_layout_keeps_real_product_entry_points():
     assert 'class="home-closing"' in HTML
     assert 'id="tab-upload"' in HTML
     assert 'id="tab-url"' in HTML
-    assert '/static/styles.css?v=0.26.6' in HTML
-    assert '/static/app.js?v=0.25.9' in HTML
-    assert '/static/ds-fluid-bg.js?v=2' in HTML
+    assert '/static/styles.css' in HTML
+    assert '/static/app.js' in HTML
+    assert '/static/ds-fluid-bg.js' in HTML
     assert 'data-ambient-page="home"' in HTML
     for view in ("home", "files", "new"):
         assert f'data-view="{view}"' in HTML
@@ -114,7 +114,7 @@ def test_grid_field_reproduces_the_node_spring_lattice_and_degrades_safely():
     不再是同一种手感,所以逐条锁住;降级路径同样锁住,避免又一次静默丢能力。
     """
     assert 'data-grid-canvas' in HTML
-    assert '/static/ds-grid.js?v=2' in HTML
+    assert '/static/ds-grid.js' in HTML
 
     # 物理与几何:间距、影响半径、斥力、弹簧、阻尼、线端留白
     assert 'const SPACING = 90' in GRID_JS

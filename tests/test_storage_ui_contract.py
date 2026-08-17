@@ -17,7 +17,7 @@ def test_data_space_dialog_exposes_usage_retention_and_both_cleanup_modes() -> N
     assert 'name="retention-days" value="14"' in HTML
     assert 'id="cleanup-expired"' in HTML
     assert 'id="cleanup-finished"' in HTML
-    assert 'src="/static/data-space.js?v=0.22.2"' in HTML
+    assert 'src="/static/data-space.js"' in HTML
     assert "'/api/storage'" in JS
     assert "'/api/storage/cleanup'" in JS
     assert "JSON.stringify({ mode })" in JS

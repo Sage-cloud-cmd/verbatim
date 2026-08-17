@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "static"
-FAVICON_HREF = "/static/favicon.svg?v=0.25.1"
+FAVICON_HREF = "/static/favicon.svg"
 
 
 def test_every_web_shell_declares_the_same_versioned_favicon() -> None:
@@ -41,7 +41,20 @@ def test_page_and_extension_brand_assets_use_the_voice_trace_mark() -> None:
 
 
 def test_legacy_favicon_request_is_public_and_redirects_to_the_canonical_asset() -> None:
+    """未登录也要能拿到图标,且跟随内容指纹——不再硬编码版本号。
+
+    这里断言真实响应而不是 app.py 里的字符串写法:指纹改造之后,
+    重定向目标由 asset_url() 在运行时算出,源码里已经没有字面量可匹配。
+    """
+    from fastapi.testclient import TestClient
+
+    import app
+
     app_source = (ROOT / "app.py").read_text(encoding="utf-8")
     assert '"/favicon.ico"' in app_source.split("_AUTH_EXEMPT", 1)[1].split("}", 1)[0]
     assert '@app.get("/favicon.ico", include_in_schema=False)' in app_source
-    assert f'RedirectResponse("{FAVICON_HREF}", status_code=307)' in app_source
+
+    response = TestClient(app.app).get("/favicon.ico", follow_redirects=False)
+    assert response.status_code == 307
+    # 没被鉴权中间件弹去 /login,说明这条路径确实是公开的。
+    assert response.headers["location"].startswith(f"{FAVICON_HREF}?v="), response.headers["location"]

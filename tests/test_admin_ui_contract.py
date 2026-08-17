@@ -50,10 +50,10 @@ def test_console_states_its_metadata_only_scope_to_the_owner() -> None:
 
 
 def test_console_reuses_the_shared_design_foundation_without_new_dependencies() -> None:
-    assert 'href="/static/foundation.css?v=0.26.0"' in ADMIN_HTML
-    assert 'src="/static/appearance.js?v=0.19.0.2"' in ADMIN_HTML
-    assert 'href="/static/admin.css?v=0.27.0"' in ADMIN_HTML
-    assert 'src="/static/admin.js?v=0.23.0"' in ADMIN_HTML
+    assert 'href="/static/foundation.css"' in ADMIN_HTML
+    assert 'src="/static/appearance.js"' in ADMIN_HTML
+    assert 'href="/static/admin.css"' in ADMIN_HTML
+    assert 'src="/static/admin.js"' in ADMIN_HTML
     assert "data-appearance-settings" in ADMIN_HTML
     for forbidden in ("http://", "https://", "@import", "cdn"):
         assert forbidden not in ADMIN_CSS
