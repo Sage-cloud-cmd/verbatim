@@ -35,7 +35,25 @@ cd ~/video-transcriber
 - **个人访问令牌**:用 HTTPS 地址 clone,提示密码时粘贴一个只有该仓库读权限的
   fine-grained token。配合 `git config credential.helper store` 免得每次输入。
 
-> `.env`、`data/` 都不在仓库里(见 `.gitignore`),clone 下来是空的,由第 4 步生成。
+> `.env`、`data/` 都不在仓库里(见 `.gitignore`),clone 下来是空的；第 2.5 步会由你从模板创建并填好。
+
+## 第 2.5 步:先设置站长账号（再运行 setup）
+
+`setup.sh` 会拒绝使用样例邮箱或样例密码启动服务，避免首次启动时意外创建一个可猜到的站长账号。
+
+```bash
+cp deploy/env.example .env
+nano .env
+```
+
+只改下面两项：
+
+```dotenv
+VIDEO_TRANSCRIBER_ADMIN_EMAIL=你的邮箱
+VIDEO_TRANSCRIBER_ADMIN_PASSWORD=至少 10 个字符、且从未在别处使用过的强密码
+```
+
+> `.env` 不会进入 git，也不要把它的内容发给任何人。完成后继续第 3 步；到第 4 步才运行 `setup.sh`。
 
 ## 第 3 步:开放 80/443 端口(甲骨文两道门,都要开)
 
@@ -86,14 +104,10 @@ Caddy 会自动申请并续期 Let's Encrypt 证书,同时补上 HSTS 等安全�
 bash deploy/setup.sh
 ```
 
-脚本会装 ffmpeg、建虚拟环境、装依赖、预下载 small 模型、生成 `.env`。
-然后**必须**编辑配置:
+脚本会装 ffmpeg、建虚拟环境、装依赖、预下载 small 模型、安装 Web/worker 服务和每日数据库备份。
+它会读取第 2.5 步已设置好的 `.env`；如果站长邮箱或密码仍是样例值，脚本会停止，不会启动服务。
 
-```bash
-nano .env
-```
-
-至少确认这三项:
+再确认这三项:
 
 | 变量 | 值 | 为什么 |
 |---|---|---|
