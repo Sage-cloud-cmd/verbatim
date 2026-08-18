@@ -1,6 +1,7 @@
 'use strict';
 
-const DEFAULT_WORKBENCH = 'http://127.0.0.1:8765';
+// 对外发布包的默认工作台。localhost 仍在 manifest 内，供开发时手动切换。
+const DEFAULT_WORKBENCH = 'https://vt.0798520.xyz';
 const YOUTUBE_HOSTS = new Set(['www.youtube.com', 'm.youtube.com', 'youtube.com']);
 const YOUTUBE_LAUNCH_HOSTS = new Set([...YOUTUBE_HOSTS, 'youtu.be']);
 const BILIBILI_LAUNCH_HOSTS = new Set([

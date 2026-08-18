@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Video Transcriber · 视频导入",
-  "version": "0.18.1",
+  "version": "0.18.2",
   "description": "识别当前视频或粘贴链接，统一导入 YouTube、B 站、抖音与小鹅通视频。",
   "icons": {
     "16": "icons/icon-16.png",
@@ -31,6 +31,7 @@
     "https://v.douyin.com/*",
     "https://open.douyin.com/*",
     "https://*.h5.xet.pomoho.com/*",
+    "https://vt.0798520.xyz/*",
     "http://127.0.0.1:8765/*",
     "http://localhost:8765/*"
   ],
@@ -113,6 +114,7 @@
     },
     {
       "matches": [
+        "https://vt.0798520.xyz/*",
         "http://127.0.0.1:8765/*",
         "http://localhost:8765/*"
       ],

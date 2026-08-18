@@ -1,6 +1,6 @@
 'use strict';
 
-const DEFAULT_WORKBENCH = 'http://127.0.0.1:8765';
+const DEFAULT_WORKBENCH = 'https://vt.0798520.xyz';
 const $ = (selector) => document.querySelector(selector);
 
 function status(message, type = '') {

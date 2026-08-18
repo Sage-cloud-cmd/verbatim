@@ -561,8 +561,8 @@ $('#open-task').addEventListener('click', () => {
 });
 
 $('#open-workbench').addEventListener('click', async () => {
-  const settings = await chrome.storage.local.get({ workbenchBase: 'http://127.0.0.1:8765' });
-  let base = 'http://127.0.0.1:8765';
+  const settings = await chrome.storage.local.get({ workbenchBase: 'https://vt.0798520.xyz' });
+  let base = 'https://vt.0798520.xyz';
   try {
     const candidate = new URL(String(settings.workbenchBase || base));
     if (['http:', 'https:'].includes(candidate.protocol) && !candidate.username && !candidate.password) base = candidate.origin;

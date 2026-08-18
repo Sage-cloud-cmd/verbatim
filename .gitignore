@@ -26,6 +26,7 @@ verification_artifacts/
 # ── 开发过程产物（设计评审截图约 23M，非产品资产）──
 # 注意：产品实际引用的图在 static/assets/，不在这里
 artifacts/
+dist/
 
 # ── 系统 ──
 .DS_Store
