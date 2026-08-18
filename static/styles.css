@@ -165,6 +165,36 @@ a.task-title:hover{color:var(--vt-accent-hover)}
 .form-heading h3{margin:0;color:var(--vt-text-strong);font-size:15px}
 .form-heading p{margin:5px 0 7px;color:var(--vt-text-muted);font-size:11px}
 .extension-column{display:grid;align-content:start;gap:10px}
+
+/* 「粘贴字幕」页签里的轻量入口。完整面板在设置弹窗里,这里只负责被看见——
+   首页导入区曾把整栏 display:none,结果连接扩展的入口在产品里完全不可达。 */
+.extension-teaser{
+  padding:14px;border:1px solid var(--vt-border);border-radius:var(--vt-radius-md);
+  background:var(--vt-surface-subtle);display:grid;gap:8px;align-content:start;
+}
+.extension-teaser strong{color:var(--vt-text-strong);font-size:12px}
+.extension-teaser p{margin:0;color:var(--vt-text-muted);font-size:10.5px;line-height:1.6}
+.extension-teaser .button{justify-self:start}
+
+/* 连接状态条:用户第一眼要知道的就是「到底连上没有」。 */
+.extension-state{
+  display:flex;align-items:center;gap:9px;margin:0 0 4px;padding:10px 12px;
+  border:1px solid var(--vt-border);border-radius:var(--vt-radius-md);
+  background:var(--vt-surface-subtle);color:var(--vt-text);font-size:11px;line-height:1.5;
+}
+.extension-state i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--vt-text-faint)}
+.extension-state[data-state="paired"]{
+  border-color:color-mix(in srgb,var(--vt-success) 34%,transparent);
+  background:color-mix(in srgb,var(--vt-success) 9%,transparent);
+}
+.extension-state[data-state="paired"] i{background:var(--vt-success);box-shadow:0 0 0 4px color-mix(in srgb,var(--vt-success) 14%,transparent)}
+.extension-state[data-state="present"] i{background:var(--vt-warning)}
+.extension-dialog{max-width:min(560px,calc(100vw - 32px));max-height:min(88vh,760px);overflow:auto;display:grid;gap:14px;align-content:start}
+.extension-dialog .extension-steps{margin:0}
+/* 这些说明原本靠 .extension-content>p 给字号，搬进弹窗后那条选择器不再命中，
+   不补的话会以标题大小显示。 */
+.extension-dialog>.extension-boundary{color:var(--vt-text-muted);font-size:10.5px;line-height:1.55}
+.extension-dialog code{padding:1px 5px;border-radius:5px;background:var(--vt-surface-strong);font-size:10.5px}
 .paste-help{border:1px solid var(--vt-border);border-radius:var(--vt-radius-md);background:var(--vt-surface-subtle);overflow:hidden}
 .paste-help summary{min-height:54px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;list-style:none;cursor:pointer}
 .paste-help summary::-webkit-details-marker{display:none}
@@ -814,7 +844,7 @@ a.task-title:hover{color:var(--vt-accent-hover)}
 .home-import-workspace .upload-progress{margin:0 24px 18px}
 .home-import-workspace .create-guide{display:none}
 .home-import-workspace .url-form{min-height:126px;align-content:center}.home-import-workspace .url-row{grid-template-columns:minmax(0,1fr) auto}.home-import-workspace .url-form input{height:44px;font-size:12.5px;background:color-mix(in srgb,var(--home-card) 48%,transparent)}.home-import-workspace .url-form .button{min-height:44px;padding-inline:18px}
-.home-import-workspace .record-box{min-height:126px;padding:8px 0;border:0;background:transparent;grid-template-columns:auto 1fr auto}.home-import-workspace .record-orb{width:52px;height:52px}.home-import-workspace .record-actions{grid-column:auto}.home-import-workspace .paste-layout{min-height:282px;grid-template-columns:1fr}.home-import-workspace .extension-column{display:none}
+.home-import-workspace .record-box{min-height:126px;padding:8px 0;border:0;background:transparent;grid-template-columns:auto 1fr auto}.home-import-workspace .record-orb{width:52px;height:52px}.home-import-workspace .record-actions{grid-column:auto}.home-import-workspace .paste-layout{min-height:282px;grid-template-columns:minmax(0,1.15fr) minmax(190px,.85fr)}
 
 .home-demo-intro{width:min(1176px,calc(100% - 40px));margin:110px auto 28px;display:flex;align-items:end;justify-content:space-between;gap:48px}.home-demo-intro p{margin:0 0 8px;color:var(--home-accent-hover);font-size:10.5px;font-weight:720}.home-demo-intro h2{max-width:720px;margin:0;color:var(--home-text);font-size:clamp(28px,3vw,40px);line-height:1.16;letter-spacing:-.045em}.home-demo-intro>span{max-width:320px;padding-bottom:5px;color:var(--home-muted);font-size:11px;line-height:1.65;text-align:right}
 .home-product-preview{height:574px;border-radius:18px;box-shadow:0 24px 72px color-mix(in srgb,#1d3d63 10%,transparent),0 1px 0 color-mix(in srgb,var(--home-raised) 85%,transparent)}

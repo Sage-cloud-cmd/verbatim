@@ -91,5 +91,12 @@ chrome.runtime.onMessage.addListener((message) => {
   return false;
 });
 
-// 让工作台页面知道扩展已安装(用于把「连接扩展」按钮显示出来)。
-window.postMessage({ type: 'VT_EXTENSION_PRESENT' }, location.origin);
+// 让工作台页面知道扩展已安装,并如实告诉它「这个站点我配好了没」。
+// 只回布尔值,不回令牌——页面主世界拿不到令牌是这套设计的前提。
+// 没有这个回报,工作台每次刷新都只能说「未连接」,即使实际早就连上了。
+chrome.runtime.sendMessage({ type: 'VT_PAIR_STATUS', base: location.origin }, (result) => {
+  window.postMessage({
+    type: 'VT_EXTENSION_PRESENT',
+    paired: Boolean(result && result.paired),
+  }, location.origin);
+});

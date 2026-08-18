@@ -1553,6 +1553,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .catch(() => sendResponse({ ok: false }));
     return true;
   }
+  if (message && message.type === 'VT_PAIR_STATUS') {
+    // 工作台问「我这个站点你配好了没」。只回一个布尔值,不回令牌本身——
+    // 页面主世界拿不到令牌是这套设计的前提。
+    const base = normaliseWorkbench(message.base || '');
+    chrome.storage.local.get({ workbenchBase: DEFAULT_WORKBENCH, importToken: '' })
+      .then((settings) => sendResponse({
+        paired: Boolean(String(settings.importToken || '').trim())
+          && normaliseWorkbench(settings.workbenchBase) === base,
+      }))
+      .catch(() => sendResponse({ paired: false }));
+    return true;
+  }
   return false;
 });
 

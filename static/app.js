@@ -394,18 +394,81 @@ alert(r.ok?('已导入 '+s.length+' 句，回工作台查看'):('导入失败：
   // 按钮始终显示:检测不到扩展时点它要给出可执行的提示,而不是静默隐身(0.11.1 修)。
   let vtExtensionPresent = false;
   let vtPairAnswered = false;
+  let vtExtensionPaired = false;
+
+  // 连接状态在三个地方同步:弹窗顶部的状态条、顶栏菜单项、移动侧栏。
+  // 用户最需要知道的就是「到底连上没有」,这件事以前完全没有地方说。
+  function renderExtensionState() {
+    const state = vtExtensionPaired ? 'paired' : vtExtensionPresent ? 'present' : 'absent';
+    const copy = {
+      paired: ['已连接', '扩展已连接，可以在视频页直接导入。'],
+      present: ['未连接', '已检测到扩展，点下面的按钮完成连接。'],
+      absent: ['未安装', '还没检测到扩展。按下面第 1 步安装后刷新本页。'],
+    }[state];
+    const banner = $('#extension-state');
+    if (banner) {
+      banner.dataset.state = state;
+      $('#extension-state-text').textContent = copy[1];
+    }
+    [$('#header-extension-state'), $('#nav-extension-state')].forEach((node) => {
+      if (node) node.textContent = copy[0];
+    });
+  }
+
+  function openExtensionDialog() {
+    const overlay = $('#extension-overlay');
+    if (!overlay) return;
+    overlay.hidden = false;
+    document.body.classList.add('is-dialog-open');
+    renderExtensionState();
+    const close = overlay.querySelector('[data-extension-close]');
+    if (close) close.focus({ preventScroll: true });
+  }
+
+  function closeExtensionDialog() {
+    const overlay = $('#extension-overlay');
+    if (!overlay || overlay.hidden) return;
+    overlay.hidden = true;
+    document.body.classList.remove('is-dialog-open');
+  }
+
+  $$('[data-extension-settings]').forEach((button) => button.addEventListener('click', (event) => {
+    event.preventDefault();
+    // 顶栏的设置菜单是 <details>,点完要让它收起来,否则弹窗会开在展开的菜单下面。
+    const menu = button.closest('details');
+    if (menu) menu.open = false;
+    openExtensionDialog();
+  }));
+  $$('[data-extension-close]').forEach((button) => button.addEventListener('click', closeExtensionDialog));
+  const extensionOverlay = $('#extension-overlay');
+  if (extensionOverlay) {
+    extensionOverlay.addEventListener('click', (event) => {
+      if (event.target === extensionOverlay) closeExtensionDialog();
+    });
+  }
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeExtensionDialog();
+  });
+
   window.addEventListener('message', (event) => {
     if (event.source !== window || !event.data) return;
     if (event.data.type === 'VT_EXTENSION_PRESENT') {
       vtExtensionPresent = true;
+      // 扩展如实上报它有没有为本站配好令牌,所以刷新页面后状态依然准确。
+      if (event.data.paired) vtExtensionPaired = true;
       const hint = $('#pair-hint');
-      if (hint) hint.textContent = '✓ 已检测到扩展，点上面按钮即可连接';
+      if (hint) hint.textContent = event.data.paired
+        ? '✓ 扩展已连接，可以直接在视频页导入'
+        : '✓ 已检测到扩展，点上面按钮即可连接';
+      renderExtensionState();
     }
     if (event.data.type === 'VT_PAIR_RESULT') {
       vtPairAnswered = true;
+      vtExtensionPaired = Boolean(event.data.ok);
       toast(event.data.ok ? '扩展已连接：YouTube、B 站、抖音与小鹅通均可导入' : '扩展连接失败，请重试', event.data.ok ? 'success' : 'error');
       const hint = $('#pair-hint');
       if (hint && event.data.ok) hint.textContent = '✓ 已连接，无需再手动粘贴令牌';
+      renderExtensionState();
     }
     if (platformBridge && event.data.type === `VT_${platformBridge.platform.toUpperCase()}_START_RESULT`
       && event.data.jobId === platformBridge.jobId) {

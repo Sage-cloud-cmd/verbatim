@@ -223,3 +223,42 @@ def test_lightweight_task_list_does_not_expose_full_private_content():
     assert "translations" not in item
     assert "mindmap" not in item
     assert "preview_url" not in item
+
+
+def test_extension_connection_entry_is_actually_reachable():
+    """连接扩展的入口必须真的能被点到。
+
+    这条曾经彻底断过:首页改版把 #view-new 搬进 hero 区并加上 .home-import-workspace，
+    而该 class 有一条 `.extension-column{display:none}` —— 整个「一键连接扩展」面板
+    在产品里 100% 不可达，用户拿不到导入令牌，扩展也就没法用。
+    页面上找不到入口的功能等于不存在，所以这里盯死可达性而不是盯样式。
+    """
+    # 不允许再把整栏藏掉
+    assert '.home-import-workspace .extension-column{display:none}' not in CSS
+    # 至少三处入口：顶栏设置菜单、移动侧栏、粘贴字幕页签里的引导卡片
+    assert HTML.count('data-extension-settings') >= 3
+    assert 'class="extension-teaser"' in HTML
+    # 弹窗与它的关键控件
+    assert 'id="extension-overlay"' in HTML
+    for hook in ('id="pair-extension"', 'id="make-extension-token"',
+                 'id="copy-extension-token"', 'id="revoke-extension-token"',
+                 'id="extension-state"'):
+        assert hook in HTML, hook
+    # 说明文字搬进弹窗后不能退回默认标题字号
+    assert '.extension-dialog>.extension-boundary' in CSS
+
+
+def test_extension_reports_its_own_pairing_state():
+    """状态得由扩展说了算：服务端有没有令牌推不出「扩展配好了没」。"""
+    root = Path(__file__).resolve().parents[1]
+    pair = (root / 'extension/pair.js').read_text(encoding='utf-8')
+    background = (root / 'extension/background.js').read_text(encoding='utf-8')
+    app_js = (root / 'static/app.js').read_text(encoding='utf-8')
+
+    assert 'VT_PAIR_STATUS' in pair and 'VT_PAIR_STATUS' in background
+    # 扩展只回布尔值。令牌绝不能流回页面主世界。
+    assert 'paired:' in background
+    assert 'importToken' not in pair
+    # 工作台据此渲染三处状态（弹窗横幅、顶栏菜单、移动侧栏）
+    assert 'renderExtensionState' in app_js
+    assert 'header-extension-state' in HTML and 'nav-extension-state' in HTML

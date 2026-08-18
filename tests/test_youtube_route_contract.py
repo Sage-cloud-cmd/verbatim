@@ -51,8 +51,10 @@ def test_home_explains_the_unified_three_platform_entry_and_safe_routes():
     script = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
     pair = (ROOT / "extension" / "pair.js").read_text(encoding="utf-8")
     background = (ROOT / "extension" / "background.js").read_text(encoding="utf-8")
-    assert "YouTube、B 站与抖音的统一导入入口" in html
-    assert "在上方粘贴 YouTube、B 站或抖音链接，点击开始转录" in html
+    # 说明文案随「连接扩展」一起搬进了设置弹窗，并补上小鹅通；
+    # 第 3 步也从「在上方粘贴链接」改成更准确的「在视频页点扩展图标」。
+    assert "YouTube、B 站、抖音与小鹅通的统一导入入口" in html
+    assert "在 YouTube、B 站、抖音或小鹅通的视频页点扩展图标，选「转录当前视频」" in html
     assert "createBrowserPlatformTask('youtube', requestedURL)" in script
     assert "api('/api/tasks/url'" in script
     assert "VT_YOUTUBE_START" in pair and "VT_YOUTUBE_RESULT" in pair
