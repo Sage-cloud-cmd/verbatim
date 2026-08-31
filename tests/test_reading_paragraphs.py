@@ -5,7 +5,7 @@ import tempfile
 
 os.environ.setdefault("VIDEO_TRANSCRIBER_DATA_DIR", tempfile.mkdtemp(prefix="vt-paras-pytest-"))
 
-from summary_exports import build_obsidian_note, group_segments_for_reading
+from videotranscriber.services.content import build_obsidian_note, group_segments_for_reading
 
 
 def test_close_segments_merge_into_one_paragraph():

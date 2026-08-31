@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from platform_urls import PlatformURLError, classify_platform_url, extract_platform_url, platform_source_key
+from videotranscriber.integrations.platform_urls import PlatformURLError, classify_platform_url, extract_platform_url, platform_source_key
 
 
 DOUYIN_SHARE_TEXT = (

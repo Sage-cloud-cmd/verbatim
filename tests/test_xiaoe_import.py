@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
-import auth
-import storage
-import xiaoe_browser_source
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.infrastructure import storage
+from videotranscriber.integrations import xiaoe as xiaoe_browser_source
 
 
 EMAIL = "xiaoe-import@example.com"

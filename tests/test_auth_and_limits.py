@@ -9,10 +9,10 @@ os.environ.setdefault("VIDEO_TRANSCRIBER_COOKIE_SECURE", "0")
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
-import auth
-import storage
-from media_limits import MediaLimitError
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.infrastructure import storage
+from videotranscriber.domain.media_limits import MediaLimitError
 
 EMAIL = "limits@example.com"
 PASSWORD = "right-pass-123"

@@ -16,8 +16,8 @@ def test_production_has_separate_web_and_worker_units_with_shared_env() -> None:
     worker = _read(DEPLOY / "video-transcriber-worker.service")
     assert "EnvironmentFile=@PROJECT_DIR@/.env" in web
     assert "EnvironmentFile=@PROJECT_DIR@/.env" in worker
-    assert "uvicorn app:app" in web
-    assert "worker.py" in worker
+    assert "uvicorn videotranscriber.web.application:app" in web
+    assert "python -m videotranscriber.jobs.transcription_worker" in worker
     assert "video-transcriber-worker.service" in web
     assert "Restart=on-failure" in web
     assert "Restart=on-failure" in worker
@@ -33,8 +33,8 @@ def test_setup_installs_enables_and_starts_both_services() -> None:
 
 def test_worker_count_variable_is_consistent_across_production_contract() -> None:
     files = [
-        ROOT / "worker.py",
-        ROOT / "app.py",
+        ROOT / "videotranscriber/jobs/transcription_worker.py",
+        ROOT / "videotranscriber/web/application.py",
         ROOT / ".env.example",
         DEPLOY / "env.example",
         DEPLOY / "setup.sh",

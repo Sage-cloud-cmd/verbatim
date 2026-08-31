@@ -10,7 +10,7 @@ VIDEO_TRANSCRIBER_DATA_DIR 早已被导出并指向真实数据目录,于是 set
 (本项目确实已因此真实丢失过一次转录数据。)
 
 pytest 会在收集/导入任何测试模块之前最先加载 conftest.py。放在项目根目录,即可覆盖
-tests/ 下所有用例以及根目录的 test_backend.py。这里无条件把数据目录改写为全新临时目录,
+tests/ 下所有用例。这里无条件把数据目录改写为全新临时目录,
 让后续一切读写都落到临时目录上,从根上堵死误删。
 """
 from __future__ import annotations

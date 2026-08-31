@@ -17,9 +17,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
-import auth
-import storage
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.infrastructure import storage
 
 ROOT = Path(__file__).resolve().parents[1]
 PASSWORD = "queue-suite-123"

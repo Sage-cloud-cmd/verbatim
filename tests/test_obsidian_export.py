@@ -10,10 +10,10 @@ os.environ.setdefault("VIDEO_TRANSCRIBER_COOKIE_SECURE", "0")
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
-import auth
-import storage
-from summary_exports import build_obsidian_note
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.infrastructure import storage
+from videotranscriber.services.content import build_obsidian_note
 
 EMAIL = "obsidian@example.com"
 PASSWORD = "ObsidianPass123!"

@@ -5,7 +5,7 @@ import urllib.error
 
 import pytest
 
-import douyin_browser_source as source
+from videotranscriber.integrations import douyin as source
 
 
 AUDIO_URL = "https://v26-web.douyinvod.com/path/media-audio-und-mp4a/object?sig=test-only"

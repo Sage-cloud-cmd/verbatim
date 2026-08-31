@@ -38,7 +38,8 @@ def test_local_launcher_rejects_port_conflicts_without_killing_owner() -> None:
 
 def test_local_launcher_owns_worker_lifecycle() -> None:
     launcher = _read("start_local.sh")
-    assert ".venv/bin/python worker.py &" in launcher
+    assert ".venv/bin/python -m videotranscriber.jobs.transcription_worker &" in launcher
+    assert "videotranscriber.web.application:app" in launcher
     assert "worker_pid=$!" in launcher
     assert 'kill "$worker_pid"' in launcher
     assert 'wait "$worker_pid"' in launcher

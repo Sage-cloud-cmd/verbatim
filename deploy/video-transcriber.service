@@ -10,7 +10,7 @@ User=@APP_USER@
 WorkingDirectory=@PROJECT_DIR@
 EnvironmentFile=@PROJECT_DIR@/.env
 ExecStartPre=/usr/bin/test -x @PROJECT_DIR@/.venv/bin/uvicorn
-ExecStart=@PROJECT_DIR@/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8765 --proxy-headers
+ExecStart=@PROJECT_DIR@/.venv/bin/uvicorn videotranscriber.web.application:app --host 127.0.0.1 --port 8765 --proxy-headers
 Restart=on-failure
 RestartSec=3
 

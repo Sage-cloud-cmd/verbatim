@@ -4,10 +4,10 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
-import auth
-import media_pipeline
-import storage
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.services import transcription as media_pipeline
+from videotranscriber.infrastructure import storage
 
 ADMIN_EMAIL = "boss@example.com"
 USER_EMAIL = "friend@example.com"

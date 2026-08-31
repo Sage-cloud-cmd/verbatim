@@ -5,8 +5,8 @@ import re
 
 import pytest
 
-import summary_exports as se
-from summary_exports import AIServiceError, answer_question, classify_notes_summary, export_content, generate_notes, local_notes
+from videotranscriber.services import content as se
+from videotranscriber.services.content import AIServiceError, answer_question, classify_notes_summary, export_content, generate_notes, local_notes
 
 
 SEGMENTS = [

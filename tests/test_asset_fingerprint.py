@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-import app
+from videotranscriber.web import application as app
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "static"

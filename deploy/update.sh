@@ -30,7 +30,7 @@ except Exception:
 }
 
 # ── 前置检查 ────────────────────────────────────────────────
-[ -f app.py ] || die "请在项目根目录运行：bash deploy/update.sh"
+[ -f videotranscriber/web/application.py ] || die "请在项目根目录运行：bash deploy/update.sh"
 git rev-parse --git-dir >/dev/null 2>&1 || die "这里不是 git 仓库。请先按 README 用 git clone 部署，再用本脚本更新。"
 
 if [ -n "$(git status --porcelain)" ]; then

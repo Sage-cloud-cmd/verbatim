@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-import summary_exports as se
+from videotranscriber.services import content as se
 
 AI = {"key": "sk-test", "base_url": "https://relay.test/v1", "model": "m"}
 

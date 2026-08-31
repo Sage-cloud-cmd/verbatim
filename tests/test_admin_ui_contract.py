@@ -82,6 +82,6 @@ def test_account_changes_also_refresh_the_seat_counter() -> None:
 
 
 def test_audit_details_are_written_in_chinese_not_raw_status_codes() -> None:
-    app_py = (ROOT / "app.py").read_text(encoding="utf-8")
+    app_py = (ROOT / "videotranscriber/api/routes/admin.py").read_text(encoding="utf-8")
     assert '账号状态改为 {payload.status}' not in app_py
     assert '"approved": "批准账号，可以正常使用"' in app_py

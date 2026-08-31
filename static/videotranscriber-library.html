@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="集中浏览、筛选和重新打开 VideoTranscriber 文件。">
+  <title>全部文件 · VideoTranscriber</title>
+  <link rel="stylesheet" href="/static/videotranscriber-ui.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳到主要内容</a>
+  <div class="app">
+    <button class="nav-scrim" type="button" data-nav-scrim aria-label="关闭导航" hidden></button>
+    <aside class="side" aria-label="主导航" data-od-id="primary-navigation">
+      <a class="brand" href="/"><span class="brand-mark">VT</span><span class="brand-name">VideoTranscriber</span></a>
+      <a class="new-link" href="workbench-home-dark-v2.html#intake-panel" data-od-id="new-transcription"><svg class="icon" aria-hidden="true"><use href="/static/videotranscriber-icons.svg#i-plus"></use></svg><span class="nav-text">新建转录</span></a>
+      <nav class="nav" aria-label="工作台导航">
+        <span class="nav-label">工作台</span>
+        <a class="nav-item" href="/"><svg class="icon" aria-hidden="true"><use href="/static/videotranscriber-icons.svg#i-home"></use></svg><span class="nav-text">工作台</span></a>
+        <a class="nav-item" href="/#recent-files" aria-current="page"><svg class="icon" aria-hidden="true"><use href="/static/videotranscriber-icons.svg#i-files"></use></svg><span class="nav-text">所有文件</span></a>
+        <span class="nav-separator" aria-hidden="true"></span><span class="nav-label">设置</span>
+        <button class="nav-item" type="button" data-phase2><svg class="icon" aria-hidden="true"><use href="/static/videotranscriber-icons.svg#i-ai"></use></svg><span class="nav-text">AI 与模型</span></button>
+        <button class="nav-item" type="button" data-phase2><svg class="icon" aria-hidden="true"><use href="/static/videotranscriber-icons.svg#i-extension"></use></svg><span class="nav-text">浏览器扩展</span><span class="tail">已连接</span></button>
+        <button class="nav-item" type="button" data-phase2><svg class="icon" aria-hidden="true"><use href="/static/videotranscriber-icons.svg#i-storage"></use></svg><span class="nav-text">数据与空间</span><span class="tail">2.4 GB</span></button>
+        <button class="nav-item" type="button" data-logout><svg class="icon" aria-hidden="true"><use href="/static/videotranscriber-icons.svg#i-out"></use></svg><span class="nav-text">退出登录</span></button>
+      </nav>
+      <div class="side-foot"><div class="service" role="status"><span class="service-dot" aria-hidden="true"></span><span class="service-copy"><strong>本地服务已连接</strong><small>内容与密钥由你掌控</small></span></div><button class="side-toggle" type="button" data-nav-toggle aria-expanded="false"><span>›</span><span class="nav-text">展开导航</span></button></div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar" data-od-id="top-toolbar"><div class="topbar-inner">
+        <button class="menu-button" type="button" data-menu-button aria-label="打开导航" aria-expanded="false"><svg class="icon"><use href="/static/videotranscriber-icons.svg#i-menu"></use></svg></button>
+        <div class="top-context"><p class="top-path">本地内容工作区</p><h1>所有文件</h1></div>
+        <button class="search-trigger" type="button" data-search aria-label="搜索标题、来源或正文"><svg class="icon"><use href="/static/videotranscriber-icons.svg#i-search"></use></svg><span>搜索标题、来源或正文</span><kbd>⌘K</kbd></button>
+        <div class="top-actions"><a class="button" href="workbench-home-dark-v2.html#intake-panel">回到工作台导入</a><button class="avatar-button" type="button" aria-label="打开账户菜单">A</button></div>
+      </div></header>
+
+      <main class="content" id="main-content" tabindex="-1" data-od-id="library-page">
+        <div class="section-heading"><div><h2>内容库</h2><p>按来源和处理状态筛选，重新打开时保留上次阅读位置。</p></div><div class="heading-actions"><button class="button text" type="button" id="refresh-library">刷新</button></div></div>
+        <div class="library-toolbar" data-od-id="library-toolbar">
+          <label class="library-query"><svg class="icon" aria-hidden="true"><use href="/static/videotranscriber-icons.svg#i-search"></use></svg><span class="sr-only">按标题筛选</span><input class="input" id="library-query" type="search" autocomplete="off" placeholder="按标题筛选文件"></label>
+          <div class="flat-tabs" role="group" aria-label="处理状态">
+            <button class="flat-tab" type="button" aria-pressed="true" data-status-filter="all">全部</button>
+            <button class="flat-tab" type="button" aria-pressed="false" data-status-filter="success">已完成</button>
+            <button class="flat-tab" type="button" aria-pressed="false" data-status-filter="processing">处理中</button>
+            <button class="flat-tab" type="button" aria-pressed="false" data-status-filter="failed">失败</button>
+          </div>
+          <label><span class="sr-only">排序方式</span><select class="select library-sort" id="library-sort"><option value="recent">最近导入</option><option value="duration">时长最长</option><option value="title">标题排序</option></select></label>
+        </div>
+        <div class="library-summary"><span id="library-count" aria-live="polite">显示 7 个文件</span><button class="button text" type="button" data-search>搜索转录正文</button></div>
+
+        <div class="file-table" id="file-table" data-od-id="file-table">
+          <div class="file-head" aria-hidden="true"><span></span><span>标题</span><span>来源</span><span>导入时间</span><span>状态</span><span></span></div>
+          <a class="file-row" href="/tasks/demo" data-status="processing" data-title="产品周会录屏 08-19 下午场"><span class="source-mark">UP</span><span class="file-title"><strong>产品周会录屏 · 08-19 下午场</strong><small>52:14，中文</small></span><span class="file-cell">本地上传</span><span class="file-cell mono">8-19 14:32</span><span class="file-state is-processing"><i class="status-dot"></i>语义分段 68%</span><span class="row-menu" aria-hidden="true"><svg class="icon"><use href="/static/videotranscriber-icons.svg#i-chevron"></use></svg></span></a>
+          <a class="file-row" href="/tasks/demo" data-status="processing" data-title="Andrej Karpathy Deep Dive into LLMs"><span class="source-mark">YT</span><span class="file-title"><strong>Andrej Karpathy · Deep Dive into LLMs</strong><small>3:31:24，English</small></span><span class="file-cell">YouTube</span><span class="file-cell mono">8-19 14:28</span><span class="file-state is-pending"><i class="status-dot"></i>排队中，第 2 位</span><span class="row-menu" aria-hidden="true"><svg class="icon"><use href="/static/videotranscriber-icons.svg#i-chevron"></use></svg></span></a>
+          <a class="file-row" href="/tasks/demo" data-status="success" data-title="为什么大部分设计系统最后都烂尾了"><span class="source-mark">B</span><span class="file-title"><strong>为什么大部分设计系统最后都烂尾了</strong><small>28:07，中文，9 个章节</small></span><span class="file-cell">Bilibili</span><span class="file-cell mono">8-18 21:05</span><span class="file-state is-success"><i class="status-dot"></i>转录完成</span><span class="row-menu" aria-hidden="true"><svg class="icon"><use href="/static/videotranscriber-icons.svg#i-chevron"></use></svg></span></a>
+          <a class="file-row" href="/tasks/demo" data-status="success" data-title="三分钟讲清 CSS 层叠上下文"><span class="source-mark">抖</span><span class="file-title"><strong>三分钟讲清 CSS 层叠上下文</strong><small>3:42，中文</small></span><span class="file-cell">抖音</span><span class="file-cell mono">8-18 19:47</span><span class="file-state is-success"><i class="status-dot"></i>转录完成</span><span class="row-menu" aria-hidden="true"><svg class="icon"><use href="/static/videotranscriber-icons.svg#i-chevron"></use></svg></span></a>
+          <a class="file-row" href="/tasks/demo" data-status="success" data-title="用户访谈 07 关于导入流程的抱怨"><span class="source-mark">REC</span><span class="file-title"><strong>用户访谈 07 · 关于导入流程的抱怨</strong><small>41:36，中文，已生成 AI 笔记</small></span><span class="file-cell">浏览器录制</span><span class="file-cell mono">8-17 10:12</span><span class="file-state is-success"><i class="status-dot"></i>转录完成</span><span class="row-menu" aria-hidden="true"><svg class="icon"><use href="/static/videotranscriber-icons.svg#i-chevron"></use></svg></span></a>
+          <button class="file-row" type="button" data-status="failed" data-title="课程第 4 讲 排版的节奏" data-retry aria-label="重试课程第 4 讲"><span class="source-mark">鹅</span><span class="file-title"><strong>课程第 4 讲 · 排版的节奏</strong><small>未生成转录</small></span><span class="file-cell">小鹅通</span><span class="file-cell mono">8-17 09:20</span><span class="file-state is-failed"><i class="status-dot"></i>处理失败</span><span class="row-menu" aria-hidden="true"><svg class="icon"><use href="/static/videotranscriber-icons.svg#i-retry"></use></svg></span></button>
+          <a class="file-row" href="/tasks/demo" data-status="success" data-title="Rich Hickey Simple Made Easy"><span class="source-mark">TXT</span><span class="file-title"><strong>Rich Hickey · Simple Made Easy</strong><small>1:01:26，English，粘贴导入</small></span><span class="file-cell">文字记录</span><span class="file-cell mono">8-16 22:41</span><span class="file-state is-success"><i class="status-dot"></i>转录完成</span><span class="row-menu" aria-hidden="true"><svg class="icon"><use href="/static/videotranscriber-icons.svg#i-chevron"></use></svg></span></a>
+          <div class="library-empty" id="library-empty" hidden><svg class="icon" aria-hidden="true"><use href="/static/videotranscriber-icons.svg#i-files"></use></svg><strong>没有符合条件的文件</strong><p>清除筛选，或回到工作台导入内容。</p><a class="button" href="workbench-home-dark-v2.html#intake-panel">回到工作台</a></div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script src="/static/videotranscriber-ui.js"></script>
+  <script>
+    const rows=[...document.querySelectorAll('.file-row')];
+    const filters=[...document.querySelectorAll('[data-status-filter]')];
+    const query=document.getElementById('library-query');
+    const empty=document.getElementById('library-empty');
+    const count=document.getElementById('library-count');
+    let statusFilter='all';
+    function applyFilters(){
+      const q=query.value.trim().toLocaleLowerCase('zh-CN');let visible=0;
+      rows.forEach(row=>{const show=(statusFilter==='all'||row.dataset.status===statusFilter)&&(!q||row.dataset.title.toLocaleLowerCase('zh-CN').includes(q));row.hidden=!show;if(show)visible++});
+      empty.hidden=visible!==0;count.textContent=`显示 ${visible} 个文件`;
+    }
+    filters.forEach(filter=>filter.addEventListener('click',()=>{statusFilter=filter.dataset.statusFilter;filters.forEach(item=>item.setAttribute('aria-pressed',String(item===filter)));applyFilters()}));
+    query.addEventListener('input',applyFilters);
+    document.getElementById('library-sort').addEventListener('change',event=>window.vtShowToast(`已按“${event.target.selectedOptions[0].textContent}”排序。`));
+    document.getElementById('refresh-library').addEventListener('click',()=>window.vtShowToast('文件状态已更新。'));
+    document.querySelector('[data-retry]').addEventListener('click',event=>{event.preventDefault();event.stopPropagation();const row=event.currentTarget.closest('.file-row');row.dataset.status='processing';row.querySelector('.file-state').className='file-state is-processing';row.querySelector('.file-state').innerHTML='<i class="status-dot"></i>正在重试';window.vtShowToast('已重新加入处理队列。');applyFilters()});
+  </script>
+</body>
+</html>

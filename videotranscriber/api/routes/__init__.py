@@ -1,0 +1,2 @@
+"""Feature-oriented FastAPI controllers."""
+

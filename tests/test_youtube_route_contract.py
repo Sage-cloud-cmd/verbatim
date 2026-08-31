@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_legacy_server_side_youtube_source_and_dependencies_are_absent():
     assert not (ROOT / "youtube_source.py").exists()
     combined = "\n".join((ROOT / name).read_text(encoding="utf-8") for name in (
-        "app.py", "media_pipeline.py", "requirements.txt", "start_local.sh", ".env.local.example",
+        "videotranscriber/web/application.py", "videotranscriber/services/transcription.py", "requirements.txt", "start_local.sh", ".env.local.example",
     ))
     for forbidden in ("youtube_transcript_api", "SUPADATA_API_KEY", "_process_youtube", "cookiesfrombrowser"):
         assert forbidden not in combined
@@ -38,10 +38,10 @@ def test_background_uses_main_world_only_as_a_player_response_fallback():
 
 
 def test_transcript_import_marks_its_tasks_so_retry_can_be_safely_disabled():
-    app = (ROOT / "app.py").read_text(encoding="utf-8")
-    storage = (ROOT / "storage.py").read_text(encoding="utf-8")
+    intake = (ROOT / "videotranscriber/api/routes/intake.py").read_text(encoding="utf-8")
+    storage = (ROOT / "videotranscriber/infrastructure/storage.py").read_text(encoding="utf-8")
     home = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
-    assert '"imported_transcript": True' in app
+    assert '"imported_transcript": True' in intake
     assert "imported_transcript INTEGER NOT NULL DEFAULT 0" in storage
     assert "!task.imported_transcript" in home
 

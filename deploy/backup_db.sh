@@ -10,7 +10,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
-# 与 storage.py:17 同一套解析规则：环境变量优先，否则项目内 data/
+# 与 videotranscriber/infrastructure/storage.py 同一套解析规则：环境变量优先，否则项目内 data/
 if [ -f "$PROJECT_DIR/.env" ]; then
   # 只取这一个变量，避免把整个 .env（含 API key）灌进当前 shell
   ENV_DATA_DIR="$(grep -E '^VIDEO_TRANSCRIBER_DATA_DIR=' "$PROJECT_DIR/.env" | tail -1 | cut -d= -f2- | tr -d '"'"'"' ' || true)"

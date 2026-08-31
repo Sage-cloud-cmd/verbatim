@@ -1171,3 +1171,9 @@ alert(r.ok?('已导入 '+s.length+' 句，回工作台查看'):('导入失败：
   }
   loadTasks();
 })();
+
+// Touch device helper
+if (window.matchMedia && window.matchMedia('(hover:none) and (pointer:coarse)').matches) {
+  const urlInput = document.getElementById('url-input');
+  if (urlInput) urlInput.placeholder = '粘贴 Bilibili 链接';
+}

@@ -6,11 +6,11 @@ import json as _json
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
-import auth
-import storage
-import summary_exports
-from summary_exports import AIServiceError
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.infrastructure import storage
+from videotranscriber.services import content as summary_exports
+from videotranscriber.services.content import AIServiceError
 
 EMAIL = "translate@example.com"
 PASSWORD = "TranslatePass123!"
@@ -411,7 +411,7 @@ def test_translate_rejects_unknown_task(client, monkeypatch):
 # --- 纯函数单元测试(不经 HTTP) ---
 
 def test_extract_json_array_forms():
-    from summary_exports import _extract_json_array
+    from videotranscriber.services.content import _extract_json_array
     assert _extract_json_array('["a","b"]') == ["a", "b"]
     assert _extract_json_array('```json\n["x","y"]\n```') == ["x", "y"]
     assert _extract_json_array('好的:["z"] 完成') == ["z"]
@@ -449,7 +449,7 @@ def test_translate_segments_per_line_fallback(monkeypatch):
 # --- 目标语言(0.12.5) ---
 
 def test_normalize_target_lang_whitelist_and_freeform():
-    from summary_exports import normalize_target_lang
+    from videotranscriber.services.content import normalize_target_lang
 
     assert normalize_target_lang("zh") == ("zh", "简体中文")
     assert normalize_target_lang("en") == ("en", "English(英语)")

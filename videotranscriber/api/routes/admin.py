@@ -1,0 +1,318 @@
+"""Owner-console controllers for accounts, capacity, invitations, and shared AI."""
+
+from __future__ import annotations
+
+import shutil
+import urllib.parse
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from fastapi import APIRouter, HTTPException, Request
+
+from videotranscriber.api.schemas import (
+    InviteInput,
+    RegistrationInput,
+    SharedAIInput,
+    StorageSettingsInput,
+    UserStatusInput,
+)
+
+
+@dataclass(frozen=True)
+class AdminRouteDependencies:
+    accounts: Any
+    tasks: Any
+    settings: Any
+    auth_service: Any
+    public_user: Callable[[dict], dict]
+    worker_health: Callable[[], dict]
+    host_points_internal: Callable[[str], bool]
+    version: str
+    queue_limit: int
+    per_user_limit: int
+    data_dir: Path
+    min_free_bytes: int
+
+
+def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
+    router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+    def audit(
+        request: Request,
+        action: str,
+        *,
+        target: dict | None = None,
+        detail: str = "",
+    ) -> None:
+        actor = request.state.user
+        deps.accounts.append_audit(
+            actor_id=actor["id"],
+            actor_email=actor.get("email") or "",
+            action=action,
+            target_id=(target or {}).get("id"),
+            target_email=(target or {}).get("email"),
+            detail=detail,
+        )
+
+    @router.get("/users")
+    def admin_users() -> list[dict]:
+        metrics = deps.accounts.admin_user_metrics()
+        result = []
+        for user in deps.accounts.list_users():
+            item = deps.public_user(user)
+            item["usage"] = metrics.get(user["id"], {
+                "task_count": 0,
+                "active_count": 0,
+                "finished_count": 0,
+                "expired_count": 0,
+                "file_bytes": 0,
+                "data_bytes": 0,
+                "total_bytes": 0,
+                "next_expiry_at": None,
+                "last_active_at": None,
+            })
+            result.append(item)
+        return result
+
+    @router.get("/overview")
+    def admin_overview() -> dict:
+        usage = shutil.disk_usage(deps.data_dir)
+        totals = deps.accounts.account_totals()
+        registration = deps.accounts.registration_settings()
+        return {
+            "version": deps.version,
+            "queue": {
+                "active": totals["tasks_pending"] + totals["tasks_processing"],
+                "limit": deps.queue_limit,
+                "per_user_limit": deps.per_user_limit,
+                "pending": totals["tasks_pending"],
+                "processing": totals["tasks_processing"],
+            },
+            "worker": deps.worker_health(),
+            "disk": {
+                "free_bytes": usage.free,
+                "total_bytes": usage.total,
+                "min_free_bytes": deps.min_free_bytes,
+                "below_threshold": usage.free < deps.min_free_bytes,
+            },
+            "accounts": totals,
+            "registration": registration,
+            "seats_left": max(0, registration["max_users"] - totals["users_total"]),
+            "failures": deps.accounts.platform_failure_counts(),
+        }
+
+    @router.patch("/users/{user_id}/status")
+    def admin_user_status(
+        user_id: str,
+        payload: UserStatusInput,
+        request: Request,
+    ) -> dict:
+        if payload.status not in {"approved", "rejected", "disabled"}:
+            raise HTTPException(400, "状态无效")
+        if user_id == request.state.user["id"] and payload.status != "approved":
+            raise HTTPException(400, "不能禁用当前管理员账号")
+        user = deps.accounts.update_user_status(
+            user_id,
+            payload.status,
+            approved_by=request.state.user["id"],
+        )
+        if not user:
+            raise HTTPException(404, "用户不存在")
+        wording = {
+            "approved": "批准账号，可以正常使用",
+            "rejected": "拒绝账号申请",
+            "disabled": "停用账号，已登出全部设备",
+        }
+        audit(request, f"user.{payload.status}", target=user, detail=wording[payload.status])
+        return deps.public_user(user)
+
+    @router.post("/users/{user_id}/reset-password")
+    def admin_reset_password(user_id: str, request: Request) -> dict:
+        user = next((item for item in deps.accounts.list_users() if item["id"] == user_id), None)
+        if not user:
+            raise HTTPException(404, "用户不存在")
+        if user["role"] == "admin" and user_id != request.state.user["id"]:
+            raise HTTPException(403, "不能重置其他管理员密码")
+        temporary = deps.auth_service.reset_password(user_id)
+        audit(
+            request,
+            "user.reset_password",
+            target=user,
+            detail="已重置密码并要求下次登录修改",
+        )
+        return {"temporary_password": temporary, "must_change_password": True}
+
+    @router.delete("/users/{user_id}")
+    def admin_delete_user(user_id: str, request: Request) -> dict:
+        user = next((item for item in deps.accounts.list_users() if item["id"] == user_id), None)
+        if not user:
+            raise HTTPException(404, "用户不存在")
+        if user_id == request.state.user["id"]:
+            raise HTTPException(400, "不能删除当前登录的管理员账号")
+        if user["role"] == "admin":
+            raise HTTPException(403, "不能删除其他管理员账号")
+        removed = deps.accounts.delete_user(user_id)
+        if not removed:
+            raise HTTPException(404, "用户不存在")
+        audit(
+            request,
+            "user.delete",
+            target=user,
+            detail=f"删除账号并清理 {removed['deleted_tasks']} 个任务",
+        )
+        return {
+            "ok": True,
+            "deleted_tasks": removed["deleted_tasks"],
+            "freed_bytes": removed["freed_bytes"],
+        }
+
+    @router.post("/users/{user_id}/revoke-sessions")
+    def admin_revoke_sessions(user_id: str, request: Request) -> dict:
+        user = next((item for item in deps.accounts.list_users() if item["id"] == user_id), None)
+        if not user:
+            raise HTTPException(404, "用户不存在")
+        deps.accounts.revoke_user_sessions(user_id)
+        audit(request, "user.revoke_sessions", target=user, detail="强制该账号全部设备下线")
+        return {"ok": True}
+
+    @router.patch("/users/{user_id}/retention")
+    def admin_user_retention(
+        user_id: str,
+        payload: StorageSettingsInput,
+        request: Request,
+    ) -> dict:
+        try:
+            user = deps.accounts.set_user_retention_days(user_id, payload.retention_days)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if not user:
+            raise HTTPException(404, "用户不存在")
+        audit(
+            request,
+            "user.retention",
+            target=user,
+            detail=f"保存期限改为 {payload.retention_days} 天",
+        )
+        return deps.public_user(user)
+
+    @router.post("/users/{user_id}/cleanup")
+    def admin_user_cleanup(user_id: str, request: Request) -> dict:
+        user = next((item for item in deps.accounts.list_users() if item["id"] == user_id), None)
+        if not user:
+            raise HTTPException(404, "用户不存在")
+        result = deps.tasks.cleanup_expired_tasks(datetime.now(timezone.utc), owner_id=user_id)
+        deleted = len(result.get("deleted") or [])
+        audit(
+            request,
+            "user.cleanup",
+            target=user,
+            detail=f"代清理过期任务 {deleted} 个",
+        )
+        return {
+            "deleted_count": deleted,
+            "failed_count": len(result.get("failed") or {}),
+            "freed_bytes": result.get("freed_bytes", 0),
+        }
+
+    @router.get("/registration")
+    def admin_get_registration() -> dict:
+        result = deps.accounts.registration_settings()
+        result["users_total"] = deps.accounts.account_totals()["users_total"]
+        result["seats_left"] = max(0, result["max_users"] - result["users_total"])
+        return result
+
+    @router.patch("/registration")
+    def admin_set_registration(payload: RegistrationInput, request: Request) -> dict:
+        try:
+            deps.accounts.set_registration_settings(
+                open_registration=payload.open,
+                max_users=payload.max_users,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        audit(
+            request,
+            "registration.update",
+            detail=f"注册{'开放' if payload.open else '暂停'}，名额 {payload.max_users}",
+        )
+        return admin_get_registration()
+
+    @router.get("/audit")
+    def admin_audit(limit: int = 100) -> list[dict]:
+        return deps.accounts.list_audit(limit)
+
+    @router.get("/invites")
+    def admin_list_invites() -> list[dict]:
+        return deps.accounts.list_invites()
+
+    @router.post("/invites", status_code=201)
+    def admin_create_invite(payload: InviteInput, request: Request) -> dict:
+        try:
+            code, record = deps.accounts.create_invite(
+                label=payload.label,
+                max_uses=payload.max_uses,
+                ttl_days=payload.ttl_days,
+                created_by=request.state.user["id"],
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        audit(
+            request,
+            "invite.create",
+            detail=f"创建邀请码「{record['label'] or '无备注'}」，可用 {record['max_uses']} 次",
+        )
+        return {"code": code, "invite": record}
+
+    @router.delete("/invites/{invite_id}")
+    def admin_revoke_invite(invite_id: str, request: Request) -> dict:
+        if not deps.accounts.revoke_invite(invite_id):
+            raise HTTPException(404, "邀请码不存在")
+        audit(request, "invite.revoke", detail="撤销邀请码")
+        return {"ok": True}
+
+    @router.get("/shared-ai")
+    def admin_get_shared_ai() -> dict:
+        cfg = deps.settings.get_shared_ai_config()
+        return {
+            "enabled": cfg is not None,
+            "base_url": cfg["base_url"] if cfg else "",
+            "model": cfg["model"] if cfg else "",
+            "has_key": cfg is not None,
+        }
+
+    @router.put("/shared-ai")
+    def admin_set_shared_ai(payload: SharedAIInput, request: Request) -> dict:
+        base_url = payload.base_url.strip()
+        if base_url:
+            if not base_url.lower().startswith(("http://", "https://")):
+                raise HTTPException(400, "接口地址要以 http:// 或 https:// 开头")
+            host = (urllib.parse.urlsplit(base_url).hostname or "").lower()
+            if deps.host_points_internal(host):
+                raise HTTPException(400, "接口地址不允许指向本机或内网")
+        try:
+            deps.settings.set_shared_ai_config(payload.key, base_url, payload.model.strip())
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        cfg = deps.settings.get_shared_ai_config()
+        audit(
+            request,
+            "shared_ai.update",
+            detail=f"共享 AI 模型设为 {cfg['model'] or '默认'}",
+        )
+        return {
+            "enabled": True,
+            "base_url": cfg["base_url"],
+            "model": cfg["model"],
+            "has_key": True,
+        }
+
+    @router.delete("/shared-ai")
+    def admin_clear_shared_ai(request: Request) -> dict:
+        deps.settings.clear_shared_ai_config()
+        audit(request, "shared_ai.clear", detail="已取消全站共享 AI 配置")
+        return {"enabled": False, "base_url": "", "model": "", "has_key": False}
+
+    return router
+

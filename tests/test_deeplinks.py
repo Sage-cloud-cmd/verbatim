@@ -5,7 +5,7 @@ import tempfile
 
 os.environ.setdefault("VIDEO_TRANSCRIBER_DATA_DIR", tempfile.mkdtemp(prefix="vt-deeplink-pytest-"))
 
-from summary_exports import build_obsidian_note, export_content, link_timestamps, origin_deeplink
+from videotranscriber.services.content import build_obsidian_note, export_content, link_timestamps, origin_deeplink
 
 SEGMENTS = [
     {"start": 0.0, "end": 4.0, "text": "第一句"},

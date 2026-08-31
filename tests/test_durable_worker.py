@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-import storage
-from worker import WorkerConfig, transcribe_worker_count
+from videotranscriber.infrastructure import storage
+from videotranscriber.jobs.transcription_worker import WorkerConfig, transcribe_worker_count
 
 
 @pytest.fixture()
@@ -68,7 +68,7 @@ def test_separate_processes_never_claim_the_same_task(isolated_store: Path) -> N
     command = [
         sys.executable,
         "-c",
-        "import json,storage,sys; t=storage.claim_next_task(sys.argv[1]); print(json.dumps(t['id'] if t else None))",
+        "from videotranscriber.infrastructure import storage; import json,sys; t=storage.claim_next_task(sys.argv[1]); print(json.dumps(t['id'] if t else None))",
     ]
 
     def claim(index: int) -> str | None:

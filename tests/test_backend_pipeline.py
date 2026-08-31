@@ -9,8 +9,8 @@ os.environ["VIDEO_TRANSCRIBER_DATA_DIR"] = tempfile.mkdtemp(prefix="vt-pytest-")
 
 import pytest
 
-import media_pipeline
-import storage
+from videotranscriber.services import transcription as media_pipeline
+from videotranscriber.infrastructure import storage
 
 
 OWNER_ID = ""

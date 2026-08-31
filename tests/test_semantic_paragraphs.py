@@ -9,10 +9,10 @@ os.environ.setdefault("VIDEO_TRANSCRIBER_COOKIE_SECURE", "0")
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
-import auth
-import storage
-import summary_exports as se
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.infrastructure import storage
+from videotranscriber.services import content as se
 
 EMAIL = "sempara@example.com"
 PASSWORD = "sempara-pass-123"

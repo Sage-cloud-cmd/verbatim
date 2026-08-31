@@ -11,10 +11,11 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from types import SimpleNamespace
 
-import app as app_module
-import auth
-import storage
-from summary_exports import AIServiceError, local_notes
+from videotranscriber.web import application as app_module
+from videotranscriber.api.schemas import QuestionInput, SummaryUpdateInput
+from videotranscriber.services import authentication as auth
+from videotranscriber.infrastructure import storage
+from videotranscriber.services.content import AIServiceError, local_notes
 
 PASSWORD = "ContentPass123!"
 SEGMENTS = [{"start": 0, "end": 2, "text": "只属于当前视频的证据"}]
@@ -59,15 +60,20 @@ def test_route_handlers_bind_all_content_access_to_request_owner(matrix, monkeyp
     owner1, owner2 = matrix
     foreign_id = f"{owner2['id']}-success"
     request = SimpleNamespace(state=SimpleNamespace(user=owner1), headers={})
+    def endpoint(path: str, method: str):
+        return next(
+            route.endpoint for route in app_module.app.routes
+            if getattr(route, "path", None) == path and method in (route.methods or ())
+        )
 
     with pytest.raises(HTTPException) as summary_error:
-        app_module.task_summary(foreign_id, request)
+        endpoint("/api/tasks/{task_id}/summary", "POST")(foreign_id, request)
     assert summary_error.value.status_code == 404
 
     with pytest.raises(HTTPException) as update_error:
-        app_module.task_summary_update(
+        endpoint("/api/tasks/{task_id}/summary", "PATCH")(
             foreign_id,
-            app_module.SummaryUpdateInput(
+            SummaryUpdateInput(
                 summary_md="# 越权",
                 expected_content_revision=0,
                 expected_summary_signature=app_module._mindmap_source_signature("# 原摘要"),
@@ -77,7 +83,7 @@ def test_route_handlers_bind_all_content_access_to_request_owner(matrix, monkeyp
     assert update_error.value.status_code == 404
 
     with pytest.raises(HTTPException) as question_error:
-        app_module.task_question(foreign_id, app_module.QuestionInput(question="证据是什么"), request)
+        endpoint("/api/tasks/{task_id}/questions", "POST")(foreign_id, QuestionInput(question="证据是什么"), request)
     assert question_error.value.status_code == 404
 
 

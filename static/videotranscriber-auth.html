@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="登录或注册 VideoTranscriber 私人转录工作台。">
+  <title>登录 · VideoTranscriber</title>
+  <link rel="stylesheet" href="videotranscriber-ui.css">
+</head>
+<body>
+  <a class="skip-link" href="#account-form">跳到账号表单</a>
+  <main class="auth-page" data-od-id="auth-page">
+    <section class="auth-story" aria-labelledby="auth-message" data-od-id="auth-story">
+      <a class="auth-brand" href="index.html" data-od-id="auth-brand"><span class="brand-mark">VT</span>VideoTranscriber</a>
+      <div class="auth-copy">
+        <h1 id="auth-message">让视频里的信息真正留下来。</h1>
+        <p>先读转录，需要时再回到视频。你的时间戳、笔记和问题始终保留在同一份内容里。</p>
+      </div>
+      <div class="auth-proof" aria-label="产品特性">
+        <div><strong>内容留在本地</strong><span>媒体、转录与密钥由你掌控。</span></div>
+        <div><strong>后台持续处理</strong><span>离开页面不会中断长视频任务。</span></div>
+        <div><strong>证据随时可回看</strong><span>笔记和回答都能回到原始时间戳。</span></div>
+      </div>
+    </section>
+
+    <section class="auth-panel" aria-labelledby="auth-title" data-od-id="account-panel">
+      <div class="auth-card">
+        <h2 id="auth-title">进入你的工作台</h2>
+        <p id="auth-description">使用已有账号继续。</p>
+        <div class="flat-tabs auth-tabs" role="tablist" aria-label="账号操作">
+          <button class="flat-tab" type="button" role="tab" aria-selected="true" data-auth-mode="login" data-od-id="login-tab">登录</button>
+          <button class="flat-tab" type="button" role="tab" aria-selected="false" data-auth-mode="register" data-od-id="register-tab">邀请注册</button>
+        </div>
+        <p class="form-status" id="auth-status" role="status" aria-live="polite"></p>
+        <form class="auth-form" id="account-form" novalidate>
+          <div class="field"><label for="email">邮箱</label><input class="input" id="email" name="email" type="email" autocomplete="email" placeholder="name@example.com" required><small>仅用于登录和账号通知。</small></div>
+          <div class="field" id="invite-field" hidden><label for="invite-code">邀请码</label><input class="input" id="invite-code" name="invite-code" type="text" autocomplete="one-time-code" placeholder="输入管理员提供的邀请码"></div>
+          <div class="field"><label for="password">密码</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" minlength="10" placeholder="至少 10 个字符" required></div>
+          <div class="field" id="confirm-field" hidden><label for="confirm-password">确认密码</label><input class="input" id="confirm-password" name="confirm-password" type="password" autocomplete="new-password" minlength="10" placeholder="再次输入密码"></div>
+          <button class="button primary auth-submit" type="submit" data-od-id="auth-submit">登录</button>
+        </form>
+        <div class="auth-meta"><a href="index.html">查看全部原型</a><button class="button text" type="button" id="forgot-password">忘记密码</button></div>
+      </div>
+    </section>
+  </main>
+  <div class="toast" id="global-toast" role="status" aria-live="polite"></div>
+  <script>
+    const tabs=[...document.querySelectorAll('[data-auth-mode]')];
+    const description=document.getElementById('auth-description');
+    const inviteField=document.getElementById('invite-field');
+    const confirmField=document.getElementById('confirm-field');
+    const inviteCode=document.getElementById('invite-code');
+    const confirmPassword=document.getElementById('confirm-password');
+    const password=document.getElementById('password');
+    const status=document.getElementById('auth-status');
+    const submit=document.querySelector('[data-od-id="auth-submit"]');
+    let mode='login';
+    tabs.forEach(tab=>tab.addEventListener('click',()=>{
+      mode=tab.dataset.authMode;
+      tabs.forEach(item=>item.setAttribute('aria-selected',String(item===tab)));
+      const register=mode==='register';
+      inviteField.hidden=!register;confirmField.hidden=!register;
+      inviteCode.required=register;confirmPassword.required=register;
+      password.autocomplete=register?'new-password':'current-password';
+      description.textContent=register?'使用管理员提供的邀请链接创建账号。':'使用已有账号继续。';
+      submit.textContent=register?'创建账号':'登录';status.textContent='';
+    }));
+    document.getElementById('account-form').addEventListener('submit',event=>{
+      event.preventDefault();
+      const form=event.currentTarget;
+      if(!form.checkValidity()){status.dataset.state='error';status.textContent='请检查邮箱和密码格式。';form.reportValidity();return}
+      if(mode==='register'&&password.value!==confirmPassword.value){status.dataset.state='error';status.textContent='两次输入的密码不一致。';confirmPassword.focus();return}
+      status.dataset.state='success';status.textContent=mode==='register'?'账号已创建，正在进入工作台。':'验证通过，正在进入工作台。';
+      submit.disabled=true;setTimeout(()=>{location.href='workbench-home-dark-v2.html'},500);
+    });
+    document.getElementById('forgot-password').addEventListener('click',()=>{status.dataset.state='success';status.textContent='如果账号存在，重置说明会发送到邮箱。'});
+  </script>
+</body>
+</html>

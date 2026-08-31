@@ -88,7 +88,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-.venv/bin/python worker.py &
+.venv/bin/python -m videotranscriber.jobs.transcription_worker &
 worker_pid=$!
 sleep 0.2
 if ! kill -0 "$worker_pid" 2>/dev/null; then
@@ -98,4 +98,4 @@ if ! kill -0 "$worker_pid" 2>/dev/null; then
 fi
 
 echo "启动 Video Transcriber → http://${VIDEO_TRANSCRIBER_HOST}:${VIDEO_TRANSCRIBER_PORT}（独立 worker=${TRANSCRIBE_WORKERS}，数据=${VIDEO_TRANSCRIBER_DATA_DIR}）"
-.venv/bin/python -m uvicorn app:app --host "$VIDEO_TRANSCRIBER_HOST" --port "$VIDEO_TRANSCRIBER_PORT"
+.venv/bin/python -m uvicorn videotranscriber.web.application:app --host "$VIDEO_TRANSCRIBER_HOST" --port "$VIDEO_TRANSCRIBER_PORT"

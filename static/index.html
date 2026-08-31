@@ -221,7 +221,7 @@
               <div class="url-row"><input id="url-input" type="text" inputmode="url" autocomplete="url" placeholder="粘贴 YouTube / Bilibili 链接，或整段抖音分享文案" required><button id="url-submit" class="button primary" type="submit">开始转录</button></div>
               <p id="url-error" class="form-error" role="alert"></p>
               <small id="url-detected" class="url-detected" hidden></small>
-              <small>Bilibili 走公开链接通路；YouTube 与抖音由已连接的 Chrome 扩展在后台临时打开平台页面并安全导入。</small>
+              <small id="url-help-touch">Bilibili 走公开链接通路；YouTube 与抖音由已连接的 Chrome 扩展在后台临时打开平台页面并安全导入。</small>
             </form>
           </div>
 
@@ -249,10 +249,18 @@
               <div class="extension-column">
                 <!-- 完整的连接面板在「设置 → 浏览器扩展」弹窗里。这里只留一个能被看见的入口:
                      首页导入区寸土寸金,但用户恰恰是在这个页签里意识到自己需要扩展的。 -->
-                <div class="extension-teaser">
+                <div class="extension-teaser pointer-only">
                   <strong>用 YouTube / B 站 / 抖音？</strong>
                   <p>装上 Chrome 扩展，在视频页一键导入，不用手动复制字幕。</p>
                   <button type="button" class="button secondary" data-extension-settings>连接浏览器扩展</button>
+                </div>
+                <div class="extension-teaser touch-only">
+                  <strong>触屏 / 手机端使用指南</strong>
+                  <ol class="touch-import-steps">
+                    <li>复制视频或音频链接直接在上方「链接导入」粘贴</li>
+                    <li>或将音频文件直接上传</li>
+                    <li>支持从第三方 App 导出文本后直接在「粘贴字幕」中整理</li>
+                  </ol>
                 </div>
               </div>
             </div>

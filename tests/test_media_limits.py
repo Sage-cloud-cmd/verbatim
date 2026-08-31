@@ -8,9 +8,9 @@ import sys
 
 import pytest
 
-import bilibili_source
-import media_limits
-import media_pipeline
+from videotranscriber.integrations import bilibili as bilibili_source
+from videotranscriber.domain import media_limits
+from videotranscriber.services import transcription as media_pipeline
 
 
 def _read_limits_from_fresh_process(**overrides):
@@ -26,7 +26,7 @@ def _read_limits_from_fresh_process(**overrides):
         [
             sys.executable,
             "-c",
-            "import json, media_limits; print(json.dumps([media_limits.MAX_MEDIA_BYTES, media_limits.MAX_MEDIA_DURATION_SECONDS]))",
+            "from videotranscriber.domain import media_limits; import json; print(json.dumps([media_limits.MAX_MEDIA_BYTES, media_limits.MAX_MEDIA_DURATION_SECONDS]))",
         ],
         cwd=Path(__file__).resolve().parents[1],
         env=env,
@@ -35,8 +35,8 @@ def _read_limits_from_fresh_process(**overrides):
     return json.loads(output)
 
 
-def test_default_limits_are_4gib_and_four_hours():
-    assert _read_limits_from_fresh_process() == [4 * 1024 ** 3, 14400.0]
+def test_default_limits_are_4gib_and_one_hour():
+    assert _read_limits_from_fresh_process() == [4 * 1024 ** 3, 3600.0]
 
 
 def test_admin_can_adjust_limits_without_hard_cap():

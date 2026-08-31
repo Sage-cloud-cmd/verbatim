@@ -5,9 +5,9 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 
-import app as app_module
-import auth
-import storage
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.infrastructure import storage
 from fastapi.testclient import TestClient
 
 PAST = "2000-01-01T00:00:00+00:00"

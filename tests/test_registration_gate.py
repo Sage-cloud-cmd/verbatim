@@ -4,9 +4,9 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
-import auth
-import storage
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.infrastructure import storage
 
 ADMIN_EMAIL = "gate-owner@example.com"
 PASSWORD = "registration-gate-123"
@@ -14,7 +14,7 @@ PASSWORD = "registration-gate-123"
 
 @pytest.fixture(autouse=True)
 def _no_bootstrap_admin(monkeypatch):
-    """test_backend.py 在导入时就把 VIDEO_TRANSCRIBER_ADMIN_PASSWORD 写进了 os.environ,
+    """test_backend_legacy.py 在导入时就把 VIDEO_TRANSCRIBER_ADMIN_PASSWORD 写进了 os.environ,
     之后每个 TestClient 启动都会 ensure_admin 出一个额外账号,污染人数与名额断言。
     这里按仓库既有做法在每个用例内摘掉它。"""
     monkeypatch.delenv("VIDEO_TRANSCRIBER_ADMIN_PASSWORD", raising=False)

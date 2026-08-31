@@ -2,15 +2,16 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-import app as app_module
-import auth
-import storage
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.infrastructure import storage
 
 
 ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / "static" / "index.html").read_text()
 JS = (ROOT / "static" / "app.js").read_text()
 CSS = (ROOT / "static" / "styles.css").read_text()
+FOUNDATION_CSS = (ROOT / "static" / "foundation.css").read_text()
 GRID_JS = (ROOT / "static" / "ds-grid.js").read_text()
 FLUID_JS = (ROOT / "static" / "ds-fluid-bg.js").read_text()
 
@@ -237,7 +238,7 @@ def test_extension_connection_entry_is_actually_reachable():
     assert '.home-import-workspace .extension-column{display:none}' not in CSS
     # 至少三处入口：顶栏设置菜单、移动侧栏、粘贴字幕页签里的引导卡片
     assert HTML.count('data-extension-settings') >= 3
-    assert 'class="extension-teaser"' in HTML
+    assert 'class="extension-teaser pointer-only"' in HTML
     # 弹窗与它的关键控件
     assert 'id="extension-overlay"' in HTML
     for hook in ('id="pair-extension"', 'id="make-extension-token"',
@@ -246,6 +247,25 @@ def test_extension_connection_entry_is_actually_reachable():
         assert hook in HTML, hook
     # 说明文字搬进弹窗后不能退回默认标题字号
     assert '.extension-dialog>.extension-boundary' in CSS
+
+
+def test_touch_devices_get_a_real_path_instead_of_an_extension_pitch():
+    """手机浏览器装不了扩展,所以触屏设备上不能只把扩展入口一藏了事。
+
+    藏掉是对的——对着装不了扩展的人推销扩展只会让人卡住;但藏掉之后必须补一条
+    真能走通的路,否则「可达性」只是从「点了没用」变成「压根找不到」。
+    所以触屏分支必须同时满足:扩展推销收起、替代步骤露出、链接框不再承诺 YouTube/抖音。
+    """
+    # 分流按「能不能装扩展」(hover/pointer),不能按屏幕宽度——窄窗口的桌面照样能装
+    assert '@media(hover:none) and (pointer:coarse){.touch-only{display:revert}.pointer-only{display:none}}' in FOUNDATION_CSS
+    # 收起扩展推销的同时，必须给出手机能走通的三条路
+    assert 'class="extension-teaser touch-only"' in HTML
+    assert 'touch-import-steps' in HTML
+    # 「粘贴字幕」必须在触屏上被提到第二位:它是手机上唯一能拿到 YouTube 内容的通路
+    assert '#tab-upload{order:1}#tab-paste{order:2}#tab-url{order:3}#tab-record{order:4}' in CSS
+    # 链接框在手机上不能再承诺做不到的事
+    assert "'粘贴 Bilibili 链接'" in JS
+    assert 'id="url-help-touch"' in HTML
 
 
 def test_extension_reports_its_own_pairing_state():

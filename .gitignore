@@ -15,6 +15,7 @@ data/app.db*
 data/backups/
 data/uploads/*
 data/exports/*
+logs/
 !data/uploads/.gitkeep
 !data/exports/.gitkeep
 
@@ -27,6 +28,7 @@ verification_artifacts/
 # 注意：产品实际引用的图在 static/assets/，不在这里
 artifacts/
 dist/
+archive/
 
 # ── 系统 ──
 .DS_Store

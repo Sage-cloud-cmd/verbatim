@@ -46,7 +46,7 @@ def test_douyin_observer_only_exports_trimmed_audio_metadata():
 def test_background_uses_new_audio_import_endpoint_and_never_uses_old_download_stack():
     background = (EXTENSION / "background.js").read_text(encoding="utf-8")
     combined = "\n".join((ROOT / name).read_text(encoding="utf-8") for name in (
-        "app.py", "media_pipeline.py", "requirements.txt", "start_local.sh",
+        "videotranscriber/web/application.py", "videotranscriber/services/transcription.py", "requirements.txt", "start_local.sh",
     ))
     assert "/api/tasks/douyin-audio-import" in background
     assert "audio_url" in background and "X-Import-Token" in background

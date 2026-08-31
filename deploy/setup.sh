@@ -3,7 +3,7 @@
 # 在项目根目录以最终运行服务的普通用户执行: bash deploy/setup.sh
 set -euo pipefail
 
-if [ ! -f app.py ]; then
+if [ ! -f videotranscriber/web/application.py ]; then
   echo "请在项目根目录运行: bash deploy/setup.sh" >&2
   exit 1
 fi

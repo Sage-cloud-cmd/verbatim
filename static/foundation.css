@@ -330,3 +330,5 @@ kbd{min-width:28px;padding:2px 6px;border:1px solid var(--vt-border);border-radi
   .appearance-option{min-height:76px}
   .login-appearance{right:12px;top:12px}
 }
+
+@media(hover:none) and (pointer:coarse){.touch-only{display:revert}.pointer-only{display:none}}

@@ -12,7 +12,7 @@ EnvironmentFile=@PROJECT_DIR@/.env
 ExecStartPre=/usr/bin/test -x /usr/bin/ffmpeg
 ExecStartPre=/usr/bin/test -x /usr/bin/ffprobe
 ExecStartPre=@PROJECT_DIR@/.venv/bin/python -c "import faster_whisper"
-ExecStart=@PROJECT_DIR@/.venv/bin/python worker.py
+ExecStart=@PROJECT_DIR@/.venv/bin/python -m videotranscriber.jobs.transcription_worker
 Restart=on-failure
 RestartSec=3
 

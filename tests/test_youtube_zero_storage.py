@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import media_pipeline
+from videotranscriber.services import transcription as media_pipeline
 
 
 def test_imported_youtube_subtitles_only_enter_the_ai_finishing_stage(monkeypatch):
@@ -20,7 +20,7 @@ def test_imported_youtube_subtitles_only_enter_the_ai_finishing_stage(monkeypatc
 
 
 def test_legacy_youtube_queue_is_explicitly_failed_without_media_download(monkeypatch):
-    import storage
+    from videotranscriber.infrastructure import storage
 
     storage.init_db()
     owner = storage.create_user("legacy-youtube@example.com", "test-hash", status="approved")

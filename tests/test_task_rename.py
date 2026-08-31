@@ -3,9 +3,9 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
-import auth
-import storage
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.infrastructure import storage
 
 
 PASSWORD = "RenamePass123!"
@@ -144,4 +144,3 @@ def test_rename_contract_forbids_unknown_fields(rename_matrix):
             json={"title": "新名称", "expected_title_revision": task["title_revision"], "owner_id": "other"},
         )
     assert response.status_code == 422
-

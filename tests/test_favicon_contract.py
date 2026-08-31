@@ -43,16 +43,17 @@ def test_page_and_extension_brand_assets_use_the_voice_trace_mark() -> None:
 def test_legacy_favicon_request_is_public_and_redirects_to_the_canonical_asset() -> None:
     """未登录也要能拿到图标,且跟随内容指纹——不再硬编码版本号。
 
-    这里断言真实响应而不是 app.py 里的字符串写法:指纹改造之后,
+    这里断言真实响应而不是 application.py 里的字符串写法:指纹改造之后,
     重定向目标由 asset_url() 在运行时算出,源码里已经没有字面量可匹配。
     """
     from fastapi.testclient import TestClient
 
-    import app
+    from videotranscriber.web import application as app
 
-    app_source = (ROOT / "app.py").read_text(encoding="utf-8")
+    app_source = (ROOT / "videotranscriber/web/application.py").read_text(encoding="utf-8")
+    static_source = (ROOT / "videotranscriber/web/static_site.py").read_text(encoding="utf-8")
     assert '"/favicon.ico"' in app_source.split("_AUTH_EXEMPT", 1)[1].split("}", 1)[0]
-    assert '@app.get("/favicon.ico", include_in_schema=False)' in app_source
+    assert '@router.get("/favicon.ico", include_in_schema=False)' in static_source
 
     response = TestClient(app.app).get("/favicon.ico", follow_redirects=False)
     assert response.status_code == 307

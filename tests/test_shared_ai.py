@@ -4,11 +4,11 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
-import auth
-import media_pipeline
-import storage
-import summary_exports as se
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.services import transcription as media_pipeline
+from videotranscriber.infrastructure import storage
+from videotranscriber.services import content as se
 
 EMAIL = "shared@example.com"
 PASSWORD = "shared-pass-123"

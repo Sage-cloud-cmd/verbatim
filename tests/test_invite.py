@@ -16,9 +16,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
-import auth
-import storage
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.infrastructure import storage
 
 ADMIN_EMAIL = "owner@example.com"
 PASSWORD = "invite-suite-123"

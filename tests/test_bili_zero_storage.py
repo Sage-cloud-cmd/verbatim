@@ -7,8 +7,8 @@ os.environ.setdefault("VIDEO_TRANSCRIBER_DATA_DIR", tempfile.mkdtemp(prefix="vt-
 
 import pytest
 
-import bilibili_source
-import media_pipeline
+from videotranscriber.integrations import bilibili as bilibili_source
+from videotranscriber.services import transcription as media_pipeline
 
 TASK = {"source": "https://www.bilibili.com/video/BV1TEST", "language": "auto"}
 

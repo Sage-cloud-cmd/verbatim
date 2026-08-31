@@ -7,8 +7,8 @@ from pathlib import Path
 
 os.environ.setdefault("VIDEO_TRANSCRIBER_DATA_DIR", tempfile.mkdtemp(prefix="vt-retention-pytest-"))
 
-import auth
-import storage
+from videotranscriber.services import authentication as auth
+from videotranscriber.infrastructure import storage
 
 EMAIL = "retention@example.com"
 

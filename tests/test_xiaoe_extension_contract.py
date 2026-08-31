@@ -68,7 +68,7 @@ def test_popup_and_workbench_expose_direct_xiaoe_audio_import():
     detail_js = (ROOT / "static" / "detail.js").read_text(encoding="utf-8")
     assert "hls.js@1.6.13" in detail and "integrity=" in detail
     assert "mountXiaoePlayback" in detail_js and "vt-xiaoe-workbench-v1" in detail_js
-    assert "实时录制" not in (ROOT / "app.py").read_text(encoding="utf-8")
+    assert "实时录制" not in (ROOT / "videotranscriber/web/application.py").read_text(encoding="utf-8")
 
 
 def test_xiaoe_playback_refresh_is_user_triggered_and_never_reaches_the_backend():

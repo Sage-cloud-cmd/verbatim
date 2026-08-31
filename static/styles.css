@@ -1149,3 +1149,5 @@ body:not(:has(#view-home:not([hidden]))) .grid-field{display:none}
 }
 @media(prefers-reduced-transparency:reduce){.workspace-ambient-canvas[data-ambient-ready]{opacity:.24}}
 :root[data-appearance="calm"] .workspace-ambient-canvas{display:none}
+
+@media(hover:none) and (pointer:coarse){#tab-upload{order:1}#tab-paste{order:2}#tab-url{order:3}#tab-record{order:4}}

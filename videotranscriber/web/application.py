@@ -1,0 +1,548 @@
+"""FastAPI application assembly, middleware, lifecycle, and dependency wiring."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import threading
+import time
+import urllib.parse
+import uuid
+from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+
+from videotranscriber.domain.media_limits import (
+    MAX_MEDIA_BYTES, MIN_FREE_BYTES, MediaLimitError, ensure_disk_capacity,
+    validate_media_size,
+)
+from videotranscriber.services.transcription import validate_media, validate_public_url
+from videotranscriber.api.routes.admin import AdminRouteDependencies, build_admin_router
+from videotranscriber.api.routes.auth import AuthRouteDependencies, build_auth_router
+from videotranscriber.api.routes.intake import IntakeRouteDependencies, build_intake_router
+from videotranscriber.api.routes.core import CoreRouteDependencies, build_core_router
+from videotranscriber.api.routes.content import (
+    ContentRouteDependencies,
+    build_content_router,
+    locally_detect_same_language,
+    run_summary_job,
+)
+from videotranscriber.api.routes.conversations import ConversationRouteDependencies, build_conversation_router
+from videotranscriber.api.routes.system import SystemRouteDependencies, build_system_router
+from videotranscriber.infrastructure.runtime import (
+    DATA_DIR, DB_PATH, EXPORT_DIR, UPLOAD_DIR, capabilities, init_db, worker_activity,
+)
+from videotranscriber.infrastructure import storage as storage_repository
+from videotranscriber.integrations.platform_urls import classify_platform_url, extract_platform_url, platform_source_key
+from videotranscriber.repositories.accounts import (
+    cleanup_expired_audit, ensure_admin, get_user, peek_invite, set_user_retention_days,
+)
+from videotranscriber.repositories import accounts as accounts_repository
+from videotranscriber.repositories import settings as settings_repository
+from videotranscriber.repositories import tasks as tasks_repository
+from videotranscriber.repositories.content_jobs import (
+    claim_summary_job, complete_summary_job, fail_summary_job, get_summary_evidence,
+    heartbeat_summary_job, latest_summary_job, merge_translations, reserve_summary_job,
+    reserve_translation_generation, save_summary_evidence, update_summary_job_progress,
+)
+from videotranscriber.repositories.conversations import (
+    append_chat_turn, cleanup_expired_chat_threads, create_chat_thread, delete_chat_thread,
+    delete_task_chat_threads, get_chat_thread, list_chat_messages, list_chat_threads,
+)
+from videotranscriber.repositories.settings import get_shared_ai_config
+from videotranscriber.repositories.tasks import (
+    cleanup_expired_tasks, clear_import_token, create_import_token, create_task,
+    delete_finished_tasks, delete_task, find_task_by_source, get_task, has_import_token,
+    list_task_summaries, list_tasks, sweep_orphan_uploads, update_task,
+    user_id_for_import_token, user_storage_summary,
+)
+from videotranscriber.services import authentication as auth
+from videotranscriber.services.ai import AIServiceError, ai_connectivity_test
+from videotranscriber.services.exports import build_obsidian_note, export_content
+from videotranscriber.services.notes import (
+    classify_notes_summary, generate_notes, local_notes, notes_workload, semantic_paragraphs,
+)
+from videotranscriber.services.questions import answer_question
+from videotranscriber.services.transcript_import import normalize_segments, parse_transcript_text
+from videotranscriber.services.translations import normalize_target_lang, translate_segments
+from videotranscriber.web.static_site import STATIC_DIR, asset_url, mount_static, router as static_site_router
+
+VERSION = "0.25.5"
+CLEANUP_INTERVAL_SECONDS = max(1.0, float(os.getenv("VIDEO_TRANSCRIBER_CLEANUP_INTERVAL_SECONDS", "3600")))
+QUEUE_LIMIT = max(1, int(os.getenv("VIDEO_TRANSCRIBER_QUEUE_LIMIT", "10")))
+# 全局上限管「服务器吃不吃得下」,每人上限管「一个人不能占满全场」。
+# 2 核机器 TRANSCRIBE_WORKERS=1,同时只转 1 个;没有这道闸,一个人连传 10 个
+# 就能让其他人全部排在他后面。
+TRANSCRIBE_ACTIVE_LIMIT_PER_USER = max(1, min(QUEUE_LIMIT, int(
+    os.getenv("TRANSCRIBE_ACTIVE_LIMIT_PER_USER", "3"))))
+# 转录槽数。worker.py 是唯一真正消费它的地方,Web 侧只用来算排队位次和健康检查的期望值。
+# 用函数而不是模块常量:健康检查要能反映运维改完 .env 后的真实期望,测试也要能 monkeypatch。
+def _expected_workers() -> int:
+    try:
+        return max(1, min(3, int(os.getenv("TRANSCRIBE_WORKERS", "1"))))
+    except (TypeError, ValueError):
+        return 1
+WORKER_HEALTH_MAX_AGE_SECONDS = max(1.0, float(os.getenv("TRANSCRIBE_WORKER_HEALTH_MAX_AGE_SECONDS", "90")))
+SUMMARY_WORKERS = max(1, min(3, int(os.getenv("SUMMARY_WORKERS", "1"))))
+SUMMARY_ACTIVE_LIMIT_PER_USER = max(1, min(3, int(os.getenv("SUMMARY_ACTIVE_LIMIT_PER_USER", "1"))))
+SUMMARY_QUEUE_LIMIT = max(SUMMARY_WORKERS, min(50, int(os.getenv("SUMMARY_QUEUE_LIMIT", "10"))))
+SUMMARY_TEMPLATES = {"general", "meeting", "study"}
+AUTH_COOKIE = "vt_session"
+_AUTH_EXEMPT = {
+    "/api/health", "/api/login", "/api/register", "/login", "/favicon.ico",
+    "/api/tasks/url", "/api/tasks/lookup", "/api/tasks/status", "/api/tasks/transcript-import",
+    "/api/tasks/douyin-audio-import", "/api/tasks/xiaoe-audio-import",
+}
+_rate_lock = threading.Lock()
+_rate_attempts: dict[str, deque[float]] = defaultdict(deque)
+_cleanup_stop = threading.Event()
+_cleanup_lock = threading.Lock()
+_cleanup_thread: threading.Thread | None = None
+_summary_executor = ThreadPoolExecutor(max_workers=SUMMARY_WORKERS, thread_name_prefix="summary")
+_summary_runner_id = f"web-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+
+app = FastAPI(title="Video Transcriber", version=VERSION)
+
+
+def _trusts_proxy() -> bool:
+    return os.getenv("VIDEO_TRANSCRIBER_TRUSTED_PROXY", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _client_ip(request: Request) -> str:
+    """The address rate limiting counts against.
+
+    Behind a reverse proxy every request arrives from the proxy itself, so counting
+    ``request.client.host`` would put the whole internet in one bucket.  ``X-Forwarded-For`` is
+    only trusted when the deployment explicitly declares a proxy sits in front, because any
+    client can forge that header when the app is reachable directly.  We take the last hop —
+    the address the trusted proxy itself observed — rather than the client-controlled head.
+    """
+    if _trusts_proxy():
+        forwarded = request.headers.get("x-forwarded-for", "")
+        hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
+        if hops:
+            return hops[-1]
+    return request.client.host if request.client else "unknown"
+
+
+def _limited(request: Request, action: str, limit: int = 8, window: int = 300) -> bool:
+    key = f"{action}:{_client_ip(request)}"
+    now = time.monotonic()
+    with _rate_lock:
+        bucket = _rate_attempts[key]
+        while bucket and bucket[0] <= now - window:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            return True
+        bucket.append(now)
+    return False
+
+
+def _cookie_secure(request: Request) -> bool:
+    # 显式配了就听配置;没配则按请求协议自动判定——http(本机/未上 HTTPS 的部署)不加 Secure,
+    # 否则浏览器会丢弃会话 cookie 导致登录后立刻掉线(Safari 本机、明文部署都会中招)。
+    override = os.getenv("VIDEO_TRANSCRIBER_COOKIE_SECURE")
+    if override is not None:
+        return override.lower() not in {"0", "false", "no"}
+    proto = (request.headers.get("x-forwarded-proto", "").split(",")[0].strip() or request.url.scheme)
+    return proto == "https"
+
+
+def _task_id_from_path(path: str) -> str | None:
+    parts = [part for part in path.split("/") if part]
+    if len(parts) >= 2 and parts[0] == "tasks":
+        return parts[1]
+    if len(parts) >= 3 and parts[:2] == ["api", "tasks"] and parts[2] not in {
+        "upload", "url", "demo", "transcript-import", "douyin-audio-import", "xiaoe-audio-import",
+    }:
+        return parts[2]
+    return None
+
+
+def _public_user(user: dict) -> dict:
+    return {key: user.get(key) for key in ("id", "email", "role", "status", "must_change_password", "retention_days", "created_at", "approved_at")}
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    path = request.url.path
+    if (path in _AUTH_EXEMPT or path.startswith("/static/") or path.startswith("/api/panel/")
+            or path.startswith("/api/invite/")
+            or path == "/api/tasks/xiaoe-audio-import"):
+        return await call_next(request)
+    user = auth.user_for_token(request.cookies.get(AUTH_COOKIE, ""))
+    if not user:
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "需要登录"}, status_code=401)
+        return RedirectResponse(f"/login?next={urllib.parse.quote(path)}", status_code=302)
+    request.state.user = user
+    if user["status"] != "approved":
+        return JSONResponse({"detail": "账号尚未获准使用"}, status_code=403)
+    if user["must_change_password"] and path not in {"/api/me", "/api/logout", "/api/change-password"}:
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "必须先修改临时密码"}, status_code=403)
+        next_path = urllib.parse.quote(path)
+        return RedirectResponse(f"/login?mode=change&next={next_path}", status_code=302)
+    if path.startswith("/api/admin/") and user["role"] != "admin":
+        return JSONResponse({"detail": "需要管理员权限"}, status_code=403)
+    # The console shell itself must be gated too.  Without this a非 admin could open /admin
+    # and see an empty scaffold whose every request then fails with 403.
+    if path == "/admin" and user["role"] != "admin":
+        return RedirectResponse("/", status_code=302)
+    task_id = _task_id_from_path(path)
+    if task_id and not get_task(task_id, owner_id=user["id"]):
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "任务不存在"}, status_code=404)
+        return RedirectResponse("/", status_code=302)
+    return await call_next(request)
+
+
+app.include_router(build_auth_router(AuthRouteDependencies(
+    auth_service=auth,
+    limited=_limited,
+    cookie_secure=_cookie_secure,
+    public_user=_public_user,
+    peek_invite=peek_invite,
+    cookie_name=AUTH_COOKIE,
+)))
+app.include_router(static_site_router)
+
+
+def _worker_health() -> dict:
+    """Worker heartbeat evidence plus the expectation it is judged against.
+
+    ``/api/health`` and the owner console must agree on both the freshness window and the
+    verdict, so the two of them read this one helper instead of each deriving their own.
+    """
+    expected_workers = _expected_workers()
+    activity = worker_activity(WORKER_HEALTH_MAX_AGE_SECONDS)
+    activity["expected_workers"] = expected_workers
+    activity["ok"] = activity["active_workers"] >= expected_workers
+    return activity
+
+
+def _shared_ai_config() -> dict[str, str] | None:
+    """全站共享 AI 配置。0.8.2 起统一解析顺序:站长在网页设的(DB)优先,
+    回落到环境变量 .env.local(bootstrap 兜底),都无则 None。个人 BYOK 仍比这更优先。"""
+    stored = get_shared_ai_config()
+    if stored:
+        return stored
+    key = os.getenv("AI_API_KEY", "").strip()
+    if not key:
+        return None
+    return {"key": key, "base_url": os.getenv("AI_BASE_URL", "").strip(), "model": os.getenv("AI_MODEL", "").strip()}
+
+
+def _shared_ai_enabled() -> bool:
+    return _shared_ai_config() is not None
+
+
+def _host_points_internal(host: str) -> bool:
+    """host 是否指向本机/内网/元数据。纯解析、不做 DNS(尊重 Clash Fake-IP 定案:域名一律放行,
+    出站方向再用禁重定向 opener 兜底)。除规范 IP 字面量外,还用 inet_aton 规范化整数/十六进制/
+    八进制/短式 IPv4(如 2130706433、127.1、0x7f.1),堵住绕过内网白名单打到 127/169.254 元数据。"""
+    import socket
+    import ipaddress
+    host = host.strip().strip("[]").lower()
+    if not host:
+        return False
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        pass
+    try:
+        return not ipaddress.ip_address(socket.inet_aton(host)).is_global
+    except (OSError, ValueError):
+        pass
+    return host == "localhost" or host.endswith(".local")
+
+
+app.include_router(build_admin_router(AdminRouteDependencies(
+    accounts=accounts_repository,
+    tasks=tasks_repository,
+    settings=settings_repository,
+    auth_service=auth,
+    public_user=_public_user,
+    worker_health=_worker_health,
+    host_points_internal=_host_points_internal,
+    version=VERSION,
+    queue_limit=QUEUE_LIMIT,
+    per_user_limit=TRANSCRIBE_ACTIVE_LIMIT_PER_USER,
+    data_dir=DATA_DIR,
+    min_free_bytes=MIN_FREE_BYTES,
+)))
+
+
+def _client_ai_config(request: Request) -> dict[str, str] | None:
+    """读取使用者自带的 AI 配置(BYOK)。key 只在本次请求内使用,不落库不记日志。"""
+    key = (request.headers.get("x-ai-key") or "").strip()
+    if not key:
+        return None
+    base_url = (request.headers.get("x-ai-base-url") or "").strip()
+    if base_url:
+        parsed = urllib.parse.urlsplit(base_url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme not in {"http", "https"} or not host:
+            raise HTTPException(400, "AI 接口地址无效")
+        # 【不做 DNS 解析】用户常在 Clash 等 Fake-IP 代理下,域名会被解析成 198.18.x 假 IP,一解析就误杀所有中转站;
+        # 这里只对 IP 字面量与数字/短式 IPv4 做纯解析校验,域名一律放行,出站再用禁重定向 opener 兜底。
+        if _host_points_internal(host):
+            raise HTTPException(400, "AI 接口地址不允许指向本机或内网")
+    return {
+        "key": key,
+        "base_url": base_url,
+        "model": (request.headers.get("x-ai-model") or "").strip(),
+    }
+
+
+def ensure_intake_capacity(owner_id: str | None = None) -> None:
+    """收任务前的三道闸:全局队列、每人配额、磁盘水位。
+
+    每人配额放在全局之后:先确认服务器还吃得下,再确认这个人没有占过头。
+    """
+    from videotranscriber.infrastructure.storage import count_active_tasks
+
+    if count_active_tasks() >= QUEUE_LIMIT:
+        raise HTTPException(429, f"转录队列已满（{QUEUE_LIMIT} 个进行中），请稍后再试")
+    if owner_id is not None:
+        mine = count_active_tasks(owner_id)
+        if mine >= TRANSCRIBE_ACTIVE_LIMIT_PER_USER:
+            raise HTTPException(429, (
+                f"你已有 {mine} 个任务在排队或转录中（每人最多 {TRANSCRIBE_ACTIVE_LIMIT_PER_USER} 个），"
+                "等一个完成后再提交"
+            ))
+    try:
+        ensure_disk_capacity(DATA_DIR)
+    except MediaLimitError as exc:
+        raise HTTPException(507, str(exc)) from exc
+
+
+def _raise_write_conflict(owner_id: str, detail: str) -> None:
+    owner = get_user(owner_id)
+    if not owner or owner.get("status") != "approved":
+        raise HTTPException(403, "账号已不可用，本次操作未保存")
+    raise HTTPException(409, detail)
+
+
+def run_cleanup_once(now: datetime | None = None) -> dict:
+    current = now or datetime.now(timezone.utc)
+    result = cleanup_expired_tasks(current)
+    result["expired_conversations_removed"] = cleanup_expired_chat_threads(current)
+    result["orphan_uploads_removed"] = sweep_orphan_uploads()
+    result["expired_audit_removed"] = cleanup_expired_audit(current)
+    return result
+
+
+def _user_retention_hours(user: dict) -> int:
+    return max(1, int(user.get("retention_days") or 7)) * 24
+
+
+def _cleanup_loop() -> None:
+    while not _cleanup_stop.wait(CLEANUP_INTERVAL_SECONDS):
+        run_cleanup_once()
+
+
+def start_cleanup_worker() -> None:
+    global _cleanup_thread
+    with _cleanup_lock:
+        if _cleanup_thread is not None and _cleanup_thread.is_alive():
+            return
+        _cleanup_stop.clear()
+        _cleanup_thread = threading.Thread(target=_cleanup_loop, name="cleanup", daemon=True)
+        _cleanup_thread.start()
+
+
+def stop_cleanup_worker() -> None:
+    global _cleanup_thread
+    _cleanup_stop.set()
+    thread = _cleanup_thread
+    if thread is not None and thread.is_alive():
+        thread.join(timeout=min(CLEANUP_INTERVAL_SECONDS + 1.0, 5.0))
+    _cleanup_thread = None
+
+
+@app.on_event("startup")
+def startup() -> None:
+    init_db()
+    admin_email = os.getenv("VIDEO_TRANSCRIBER_ADMIN_EMAIL", "admin@localhost").strip()
+    admin_password = os.getenv("VIDEO_TRANSCRIBER_ADMIN_PASSWORD", "").strip() or os.getenv("VIDEO_TRANSCRIBER_PASSWORD", "").strip()
+    if admin_password:
+        ensure_admin(admin_email, auth.hash_password(admin_password))
+    run_cleanup_once()
+    start_cleanup_worker()
+
+
+@app.on_event("shutdown")
+def shutdown() -> None:
+    stop_cleanup_worker()
+
+
+app.include_router(build_intake_router(IntakeRouteDependencies(
+    # Lambdas intentionally resolve this module at request time: existing tests and operators can
+    # monkeypatch application-level boundaries without knowing the new route module.
+    upload_dir=lambda: UPLOAD_DIR,
+    max_media_bytes=lambda: MAX_MEDIA_BYTES,
+    ensure_intake_capacity=lambda owner_id: ensure_intake_capacity(owner_id),
+    ensure_disk_capacity=lambda *args: ensure_disk_capacity(*args),
+    validate_media_size=lambda total: validate_media_size(total),
+    validate_media=lambda filename, content_type: validate_media(filename, content_type),
+    validate_public_url=lambda url: validate_public_url(url),
+    classify_platform_url=lambda url: classify_platform_url(url),
+    extract_platform_url=lambda text: extract_platform_url(text),
+    platform_source_key=lambda url: platform_source_key(url),
+    create_task=lambda data: create_task(data),
+    find_task_by_source=lambda owner_id, source: find_task_by_source(owner_id, source),
+    get_task=lambda task_id, **kwargs: get_task(task_id, **kwargs),
+    create_import_token=lambda owner_id: create_import_token(owner_id),
+    clear_import_token=lambda owner_id: clear_import_token(owner_id),
+    has_import_token=lambda owner_id: has_import_token(owner_id),
+    user_id_for_import_token=lambda token: user_id_for_import_token(token),
+    get_user=lambda user_id: get_user(user_id),
+    user_for_session=lambda token: auth.user_for_token(token),
+    auth_cookie=lambda: AUTH_COOKIE,
+    normalize_segments=lambda segments: normalize_segments(segments),
+    parse_transcript_text=lambda text: parse_transcript_text(text),
+)))
+
+
+def _obsidian_target_dir() -> Path | None:
+    vault = os.getenv("OBSIDIAN_VAULT_DIR", "").strip()
+    if not vault:
+        return None
+    vault_path = Path(vault).expanduser()
+    if not vault_path.is_dir():
+        return None
+    subdir = os.getenv("OBSIDIAN_NOTES_SUBDIR", "03  资源-Resource/B站or油管视频笔记").strip().strip("/")
+    target = (vault_path / subdir).resolve()
+    try:
+        target.relative_to(vault_path.resolve())
+    except ValueError:
+        return None
+    return target
+
+
+app.include_router(
+    build_core_router(
+        CoreRouteDependencies(
+            # Late-bound adapters deliberately retain application-level monkeypatch seams.
+            list_task_summaries=lambda *args, **kwargs: list_task_summaries(*args, **kwargs),
+            list_tasks=lambda *args, **kwargs: list_tasks(*args, **kwargs),
+            get_task=lambda *args, **kwargs: get_task(*args, **kwargs),
+            update_task=lambda *args, **kwargs: update_task(*args, **kwargs),
+            create_task=lambda *args, **kwargs: create_task(*args, **kwargs),
+            delete_task=lambda *args, **kwargs: delete_task(*args, **kwargs),
+            user_storage_summary=lambda *args, **kwargs: user_storage_summary(*args, **kwargs),
+            set_user_retention_days=lambda *args, **kwargs: set_user_retention_days(*args, **kwargs),
+            cleanup_expired_tasks=lambda *args, **kwargs: cleanup_expired_tasks(*args, **kwargs),
+            delete_finished_tasks=lambda *args, **kwargs: delete_finished_tasks(*args, **kwargs),
+            ensure_intake_capacity=lambda *args, **kwargs: ensure_intake_capacity(*args, **kwargs),
+            raise_write_conflict=lambda *args, **kwargs: _raise_write_conflict(*args, **kwargs),
+            classify_notes_summary=lambda *args, **kwargs: classify_notes_summary(*args, **kwargs),
+            # Resolve through the module when invoked so existing reliability tests and
+            # operations monkeypatches remain effective after controller extraction.
+            queue_task=lambda *args, **kwargs: storage_repository.queue_task(*args, **kwargs),
+            upload_dir=UPLOAD_DIR,
+        )
+    )
+)
+
+app.include_router(
+    build_system_router(
+        SystemRouteDependencies(
+            capabilities=lambda: capabilities(),
+            data_dir=DATA_DIR,
+            db_path=DB_PATH,
+            upload_dir=UPLOAD_DIR,
+            export_dir=EXPORT_DIR,
+            expected_workers=_expected_workers,
+            worker_health=_worker_health,
+            shared_ai_config=_shared_ai_config,
+            version=VERSION,
+        )
+    )
+)
+_content_dependencies = ContentRouteDependencies(
+    # Every adapter resolves this module at invocation time so existing test and operations
+    # monkeypatch seams survive the controller extraction.
+    get_task=lambda *args, **kwargs: get_task(*args, **kwargs),
+    update_task=lambda *args, **kwargs: update_task(*args, **kwargs),
+    raise_write_conflict=lambda *args, **kwargs: _raise_write_conflict(*args, **kwargs),
+    client_ai_config=lambda request: _client_ai_config(request),
+    shared_ai_config=lambda: _shared_ai_config(),
+    summary_templates=lambda: SUMMARY_TEMPLATES,
+    local_notes=lambda *args, **kwargs: local_notes(*args, **kwargs),
+    notes_workload=lambda *args, **kwargs: notes_workload(*args, **kwargs),
+    generate_notes=lambda *args, **kwargs: generate_notes(*args, **kwargs),
+    classify_notes_summary=lambda *args, **kwargs: classify_notes_summary(*args, **kwargs),
+    latest_summary_job=lambda *args, **kwargs: latest_summary_job(*args, **kwargs),
+    reserve_summary_job=lambda *args, **kwargs: reserve_summary_job(*args, **kwargs),
+    summary_active_limit=lambda: SUMMARY_ACTIVE_LIMIT_PER_USER,
+    summary_queue_limit=lambda: SUMMARY_QUEUE_LIMIT,
+    summary_executor=lambda: _summary_executor,
+    run_summary_job=lambda *args, **kwargs: _run_summary_job(*args, **kwargs),
+    summary_runner_id=lambda: _summary_runner_id,
+    claim_summary_job=lambda *args, **kwargs: claim_summary_job(*args, **kwargs),
+    heartbeat_summary_job=lambda *args, **kwargs: heartbeat_summary_job(*args, **kwargs),
+    fail_summary_job=lambda *args, **kwargs: fail_summary_job(*args, **kwargs),
+    update_summary_job_progress=lambda *args, **kwargs: update_summary_job_progress(*args, **kwargs),
+    get_summary_evidence=lambda *args, **kwargs: get_summary_evidence(*args, **kwargs),
+    save_summary_evidence=lambda *args, **kwargs: save_summary_evidence(*args, **kwargs),
+    complete_summary_job=lambda *args, **kwargs: complete_summary_job(*args, **kwargs),
+    normalize_target_lang=lambda *args, **kwargs: normalize_target_lang(*args, **kwargs),
+    reserve_translation_generation=lambda *args, **kwargs: reserve_translation_generation(*args, **kwargs),
+    translate_segments=lambda *args, **kwargs: translate_segments(*args, **kwargs),
+    merge_translations=lambda *args, **kwargs: merge_translations(*args, **kwargs),
+    semantic_paragraphs=lambda *args, **kwargs: semantic_paragraphs(*args, **kwargs),
+    ai_connectivity_test=lambda *args, **kwargs: ai_connectivity_test(*args, **kwargs),
+    answer_question=lambda *args, **kwargs: answer_question(*args, **kwargs),
+    get_chat_thread=lambda *args, **kwargs: get_chat_thread(*args, **kwargs),
+    list_chat_messages=lambda *args, **kwargs: list_chat_messages(*args, **kwargs),
+    append_chat_turn=lambda *args, **kwargs: append_chat_turn(*args, **kwargs),
+    user_retention_hours=lambda user: _user_retention_hours(user),
+)
+
+# Compatibility alias for callers that historically invoked the background worker directly.
+def _run_summary_job(job_id: str, ai_config: dict[str, str]) -> None:
+    """Compatibility adapter for callers of the former application helper."""
+    run_summary_job(job_id, ai_config, _content_dependencies)
+
+
+_content_router = build_content_router(_content_dependencies)
+
+
+def _mindmap_source_signature(summary_md: str) -> str:
+    """Compatibility adapter for summary-edit and mindmap callers."""
+    return hashlib.sha256(summary_md.encode("utf-8")).hexdigest()[:24]
+
+
+def _locally_detect_same_language(segments: list[dict], target: str) -> str | None:
+    """Compatibility adapter for the conservative translation short-circuit."""
+    return locally_detect_same_language(segments, target)
+
+
+app.include_router(_content_router)
+app.include_router(
+    build_conversation_router(
+        ConversationRouteDependencies(
+            get_task=get_task,
+            cleanup_expired_chat_threads=cleanup_expired_chat_threads,
+            list_chat_threads=list_chat_threads,
+            create_chat_thread=create_chat_thread,
+            get_chat_thread=get_chat_thread,
+            list_chat_messages=list_chat_messages,
+            delete_chat_thread=delete_chat_thread,
+            delete_task_chat_threads=delete_task_chat_threads,
+            export_content=export_content,
+            obsidian_target_dir=_obsidian_target_dir,
+            build_obsidian_note=build_obsidian_note,
+            vault_root=lambda: Path(os.getenv("OBSIDIAN_VAULT_DIR", "")).expanduser().resolve(),
+            user_retention_hours=_user_retention_hours,
+        )
+    )
+)
+
+mount_static(app)

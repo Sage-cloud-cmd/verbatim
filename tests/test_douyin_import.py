@@ -3,10 +3,10 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
-import auth
-import douyin_browser_source
-import storage
+from videotranscriber.web import application as app_module
+from videotranscriber.services import authentication as auth
+from videotranscriber.integrations import douyin as douyin_browser_source
+from videotranscriber.infrastructure import storage
 
 
 EMAIL = "douyin-import@example.com"

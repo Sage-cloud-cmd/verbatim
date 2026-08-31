@@ -7,7 +7,7 @@ os.environ.setdefault("VIDEO_TRANSCRIBER_DATA_DIR", tempfile.mkdtemp(prefix="vt-
 
 import pytest
 
-import bilibili_source as bili
+from videotranscriber.integrations import bilibili as bili
 
 
 def test_is_bilibili_url_matches_only_whitelisted_hosts():
