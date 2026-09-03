@@ -1,0 +1,140 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+
+import { useAsyncAction, type AsyncActionOptions } from "../hooks/useAsyncAction";
+import { Button, type ButtonSize, type ButtonVariant } from "./Button";
+import styles from "./ConfirmAction.module.css";
+
+/**
+ * 行内二次确认，取代原生 confirm()。
+ *
+ * 审计结论：老代码同时存在原生 confirm（6 处）、prompt、alert 和优雅的行内
+ * 二次确认四种方式。原生弹窗会阻塞主线程、样式不可控、移动端表现不一致，
+ * 而且和页面的视觉体系完全脱节。这里把老代码里做得好的那一种固化下来：
+ * 第一次点击把按钮变成「确认…？」，再点一次才真正执行。
+ *
+ * 比弹窗轻的代价是「误触发」风险，所以：
+ *   - 超时自动撤防（默认 4 秒，有一条走完的倒计时细线）
+ *   - 失焦、按 Esc 立即撤防
+ *   - 破坏性操作用 danger 变体，撤防态和待确认态视觉必须不同
+ *   - 执行阶段走 useAsyncAction，天然防连点
+ */
+
+export interface ConfirmActionProps {
+  /** 平时的按钮文案。 */
+  label: ReactNode;
+  /** 待确认时的文案，应当把后果说清楚，例如「确认删除？」。 */
+  confirmLabel: ReactNode;
+  onConfirm: () => Promise<unknown> | unknown;
+  /** 平时的按钮变体。 */
+  variant?: ButtonVariant | undefined;
+  /** 待确认时的按钮变体，默认 danger。 */
+  confirmVariant?: ButtonVariant | undefined;
+  size?: ButtonSize | undefined;
+  disabled?: boolean | undefined;
+  /** 自动撤防时间（毫秒），传 0 表示不自动撤防。 */
+  timeout?: number | undefined;
+  loadingLabel?: ReactNode | undefined;
+  actionOptions?: AsyncActionOptions<unknown> | undefined;
+}
+
+export function ConfirmAction({
+  label,
+  confirmLabel,
+  onConfirm,
+  variant = "ghost",
+  confirmVariant = "danger",
+  size = "md",
+  disabled = false,
+  timeout = 4000,
+  loadingLabel,
+  actionOptions,
+}: ConfirmActionProps) {
+  const [armed, setArmed] = useState(false);
+  const wrapRef = useRef<HTMLSpanElement | null>(null);
+
+  const action = useAsyncAction(
+    async () => {
+      const result = await onConfirm();
+      setArmed(false);
+      return result;
+    },
+    actionOptions ?? {},
+  );
+
+  const disarm = useCallback(() => setArmed(false), []);
+
+  useEffect(() => {
+    if (!armed || timeout <= 0) return;
+    const timer = window.setTimeout(disarm, timeout);
+    return () => window.clearTimeout(timer);
+  }, [armed, timeout, disarm]);
+
+  useEffect(() => {
+    if (!armed) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") disarm();
+    };
+    // 点到别处也撤防：待确认状态不应该跨越用户的注意力转移而存活。
+    const onPointerDown = (event: PointerEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) disarm();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [armed, disarm]);
+
+  return (
+    <span
+      ref={wrapRef}
+      className={styles.wrap}
+      style={{ "--confirm-timeout": `${timeout}ms` } as CSSProperties}
+    >
+      <Button
+        variant={armed ? confirmVariant : variant}
+        size={size}
+        disabled={disabled}
+        loading={action.pending}
+        {...(loadingLabel === undefined ? {} : { loadingLabel })}
+        onClick={() => {
+          if (!armed) {
+            setArmed(true);
+            return;
+          }
+          void action.run();
+        }}
+        onBlur={() => {
+          if (armed) disarm();
+        }}
+      >
+        {armed ? confirmLabel : label}
+      </Button>
+      {armed && !action.pending && timeout > 0 ? (
+        <span className={styles.countdown} aria-hidden="true" />
+      ) : null}
+      {/* 状态变化必须被读屏软件念出来，否则键盘用户不知道按钮语义已经变了。 */}
+      <span
+        aria-live="polite"
+        style={{
+          position: "absolute",
+          width: 1,
+          height: 1,
+          overflow: "hidden",
+          clip: "rect(0 0 0 0)",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {armed ? "请再点一次确认，或按 Esc 取消" : ""}
+      </span>
+    </span>
+  );
+}

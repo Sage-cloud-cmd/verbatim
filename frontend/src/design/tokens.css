@@ -1,0 +1,334 @@
+/* ===========================================================================
+ * 设计 token —— 全站唯一色值、尺寸、字阶与动效来源
+ *
+ * 命名规则：--<类别>-<角色>-<变体>
+ * 类别封闭为：surface / text / line / brand / state / space / radius /
+ *             shadow / fs / lh / tr / fw / dur / ease
+ * 本文件里出现这 14 个类别之外的自定义属性一律视为违规。
+ * 组件内部的参数化变量（如 Dialog 的 --dialog-width）只允许定义在各自的
+ * CSS Module 里，不得提升到这里，也不参与全局 token 命名空间。
+ *
+ * 主题实现（三态：亮 / 暗 / 跟随系统）：
+ *   1. `:root` 定义**完整**亮色 token —— 任何颜色都不允许只存在于媒体查询
+ *      或 [data-theme] 块里，否则「手动选亮色 + 系统是暗色」这类组合会取不到值。
+ *   2. `@media (prefers-color-scheme: dark)` 里用 `:root:not([data-theme="light"])`
+ *      覆盖 —— 跟随系统时生效，手动选亮色时让位。
+ *   3. `:root[data-theme="dark"]` 再覆盖一次 —— 让「系统是亮色 + 手动选暗色」也生效。
+ *   下面第 2、3 块的内容必须**逐行一致**，改一处必须同步改另一处。
+ *
+ * 层级（z-index）不设 token（类别封闭，没有 z 类别）。全站层级阶梯在此备案，
+ * 组件 CSS 里直接写字面量并注明：
+ *   顶栏 sticky = 50 / Dialog 遮罩与内容 = 1000 / 弹出菜单与 Tooltip = 1100 /
+ *   Toast = 2000（必须高于一切弹层，老代码正因为 toast 低于弹层才被迫写了第二套）
+ * =========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* ── surface：表面与材质 ───────────────────────────────────────────── */
+  --surface-canvas: #f5f1ea; /* 页面底：浅暖米 */
+  --surface-canvas-alt: #efe9e0; /* 次级底：分区、侧栏 */
+  --surface-raised: #fffcf8; /* 卡片 */
+  --surface-raised-hover: #fffefb;
+  --surface-sunken: #ece5db; /* 凹陷：输入框、进度槽 */
+  --surface-overlay: #fffcf8; /* 弹层：Dialog / 菜单 / Toast */
+  --surface-scrim: rgba(45, 35, 24, 0.32); /* 遮罩 */
+  --surface-veil: rgba(250, 247, 242, 0.72); /* 顶栏毛玻璃底（唯一允许使用毛玻璃的位置） */
+  --surface-hover: rgba(74, 56, 38, 0.05); /* 中性 hover 覆盖层 */
+  --surface-active: rgba(74, 56, 38, 0.1);
+  --surface-selected: rgba(168, 90, 46, 0.09);
+  --surface-disabled: #eae4da;
+
+  /* ── text：文字 ────────────────────────────────────────────────────── */
+  --text-primary: #2c241b;
+  --text-secondary: #6c5f51;
+  --text-tertiary: #948676;
+  --text-disabled: #b3a698;
+  --text-inverse: #fffcf8;
+  --text-brand: #8f4a24;
+  --text-danger: #a3352b;
+
+  /* ── line：描边与分隔 ──────────────────────────────────────────────── */
+  --line-subtle: rgba(74, 56, 38, 0.08);
+  --line-default: rgba(74, 56, 38, 0.14);
+  --line-strong: rgba(74, 56, 38, 0.26);
+  --line-focus: #a85a2e;
+  --line-danger: #c0453a;
+
+  /* ── brand：品牌主色（温润陶土橙）─────────────────────────────────── */
+  --brand-primary: #a85a2e; /* 白字对比度 ≈ 5.0:1 */
+  --brand-primary-hover: #944e27;
+  --brand-primary-active: #7f4321;
+  --brand-on-primary: #fffcf8;
+  --brand-soft: #f7e7da; /* 浅色底：选中项、轻量强调 */
+  --brand-soft-hover: #f2ddcb;
+  --brand-on-soft: #83431f;
+
+  /* ── 危险色（破坏性操作）──────────────────────────────────────────── */
+  --brand-danger: #b23a2e;
+  --brand-danger-hover: #9c3126;
+  --brand-danger-active: #85291f;
+  --brand-on-danger: #fffcf8;
+  --brand-danger-soft: #fae3df;
+  --brand-on-danger-soft: #8d2b21;
+
+  /* ╔═════════════════════════════════════════════════════════════════════╗
+     ║  状态色 —— 占位值，待 v2 效果图定案后整体替换                        ║
+     ║                                                                     ║
+     ║  ⚠ 这一段是唯一允许出现任务状态色的地方。组件（StatusBadge 等）      ║
+     ║    只准引用 --state-* token，禁止在 CSS Module 里写死状态色值。      ║
+     ║    v2 定案后只需替换本区块（含下方暗色两处同名区块），全站生效。      ║
+     ║                                                                     ║
+     ║  对应后端四个枚举：pending / processing / success / failed          ║
+     ║  StatusBadge 另外为每个状态配了不同图标形状，不依赖颜色区分。        ║
+     ╚═════════════════════════════════════════════════════════════════════╝ */
+  --state-pending: #7a6a55; /* 占位 · 待 v2 定案 */
+  --state-pending-bg: #ece4d6; /* 占位 · 待 v2 定案 */
+  --state-processing: #2f6b8f; /* 占位 · 待 v2 定案 */
+  --state-processing-bg: #dfeaf2; /* 占位 · 待 v2 定案 */
+  --state-success: #3d7a4e; /* 占位 · 待 v2 定案 */
+  --state-success-bg: #dfeee2; /* 占位 · 待 v2 定案 */
+  --state-failed: #a63b30; /* 占位 · 待 v2 定案 */
+  --state-failed-bg: #f8e2de; /* 占位 · 待 v2 定案 */
+  /* ══════════════ 状态色占位区块结束 ══════════════════════════════════ */
+
+  /* ── space：4px 阶梯 ──────────────────────────────────────────────── */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+  --space-9: 56px;
+  --space-10: 72px;
+
+  /* ── radius：大圆角，卡片 14–18 / 控件 10–12 ──────────────────────── */
+  --radius-panel: 18px;
+  --radius-card: 16px;
+  --radius-popover: 14px;
+  --radius-control: 12px;
+  --radius-control-sm: 10px;
+  --radius-chip: 8px;
+  --radius-pill: 999px;
+
+  /* ── shadow：暖色三层叠加，绝不用中性灰（灰投影在暖底上会显脏）────── */
+  --shadow-hairline: 0 0 0 1px rgba(74, 56, 38, 0.06);
+  --shadow-sm:
+    0 0 0 1px rgba(74, 56, 38, 0.04), 0 1px 2px rgba(74, 56, 38, 0.05),
+    0 2px 6px -1px rgba(74, 56, 38, 0.05);
+  --shadow-md:
+    0 0 0 1px rgba(74, 56, 38, 0.04), 0 2px 5px -1px rgba(74, 56, 38, 0.06),
+    0 10px 22px -6px rgba(74, 56, 38, 0.1);
+  --shadow-lg:
+    0 0 0 1px rgba(74, 56, 38, 0.05), 0 4px 10px -2px rgba(74, 56, 38, 0.07),
+    0 22px 44px -12px rgba(74, 56, 38, 0.14);
+  --shadow-overlay:
+    0 0 0 1px rgba(74, 56, 38, 0.06), 0 8px 20px -6px rgba(74, 56, 38, 0.1),
+    0 32px 64px -20px rgba(74, 56, 38, 0.2);
+  --shadow-inset: inset 0 1px 2px rgba(74, 56, 38, 0.06);
+  --shadow-focus: 0 0 0 3px rgba(168, 90, 46, 0.26);
+  --shadow-focus-danger: 0 0 0 3px rgba(178, 58, 46, 0.26);
+
+  /* ── fs / lh / tr / fw：6 级字阶（已定案，不得新增级别）───────────── */
+  /* 正文下限 13px，次要信息下限 12px，禁止出现 9–11px。 */
+  --fs-display: 28px;
+  --lh-display: 1.25;
+  --tr-display: -0.02em;
+  --fw-display: 600;
+
+  --fs-title: 20px;
+  --lh-title: 1.35;
+  --tr-title: -0.01em;
+  --fw-title: 600;
+
+  --fs-subject: 16px;
+  --lh-subject: 1.45;
+  --tr-subject: -0.005em;
+  --fw-subject: 600;
+
+  --fs-body: 14px;
+  --lh-body: 1.5;
+  --tr-body: 0;
+  --fw-body: 450;
+
+  --fs-support: 13px;
+  --lh-support: 1.55;
+  --tr-support: 0;
+  --fw-support: 450;
+
+  --fs-meta: 12px;
+  --lh-meta: 1.5;
+  --tr-meta: 0;
+  --fw-meta: 450;
+
+  /* 与字阶正交的字重档位 */
+  --fw-regular: 450;
+  --fw-medium: 500;
+  --fw-strong: 600;
+
+  /* ── dur / ease：动效基元（默认值，待 v2 效果图对齐）──────────────── */
+  --dur-instant: 90ms; /* 按下反馈 */
+  --dur-fast: 160ms; /* hover / 小范围位移 */
+  --dur-base: 220ms; /* 弹层进出场 */
+  --dur-slow: 320ms; /* 大面积转场 */
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); /* 快出慢停，最常用 */
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(0.34, 1.42, 0.5, 1); /* 轻微过冲，按下回弹用 */
+}
+
+/* ═══ 暗色 ①：跟随系统。手动选了亮色（data-theme="light"）时让位 ═══════
+   ⚠ 本块与下方 `:root[data-theme="dark"]` 必须逐行一致。 */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --surface-canvas: #1a1613;
+    --surface-canvas-alt: #171310;
+    --surface-raised: #241f1a;
+    --surface-raised-hover: #2a241e;
+    --surface-sunken: #14110e;
+    --surface-overlay: #292319;
+    --surface-scrim: rgba(10, 7, 4, 0.6);
+    --surface-veil: rgba(26, 22, 19, 0.72);
+    --surface-hover: rgba(255, 236, 214, 0.06);
+    --surface-active: rgba(255, 236, 214, 0.11);
+    --surface-selected: rgba(232, 160, 107, 0.14);
+    --surface-disabled: #221d18;
+
+    --text-primary: #f2e9dd;
+    --text-secondary: #bcada0;
+    --text-tertiary: #91847a;
+    --text-disabled: #6a5f56;
+    --text-inverse: #1a1613;
+    --text-brand: #eaa774;
+    --text-danger: #f0a094;
+
+    --line-subtle: rgba(255, 236, 214, 0.09);
+    --line-default: rgba(255, 236, 214, 0.16);
+    --line-strong: rgba(255, 236, 214, 0.3);
+    --line-focus: #e8a06b;
+    --line-danger: #e58273;
+
+    --brand-primary: #e09257;
+    --brand-primary-hover: #eaa16c;
+    --brand-primary-active: #f0ae7d;
+    --brand-on-primary: #221507;
+    --brand-soft: #3a2a1c;
+    --brand-soft-hover: #453221;
+    --brand-on-soft: #f0bc90;
+
+    --brand-danger: #d8604f;
+    --brand-danger-hover: #e2705f;
+    --brand-danger-active: #ea8171;
+    --brand-on-danger: #23100c;
+    --brand-danger-soft: #3d211c;
+    --brand-on-danger-soft: #f0a094;
+
+    /* ╔═══ 状态色（暗色）—— 占位值，待 v2 效果图定案后整体替换 ═══╗ */
+    --state-pending: #b8a68d;
+    --state-pending-bg: #322a20;
+    --state-processing: #86b7d6;
+    --state-processing-bg: #1e2b34;
+    --state-success: #8ec79c;
+    --state-success-bg: #1d2b21;
+    --state-failed: #ef9184;
+    --state-failed-bg: #351f1b;
+    /* ╚═══ 状态色占位区块结束 ═══════════════════════════════════╝ */
+
+    --shadow-hairline: 0 0 0 1px rgba(255, 236, 214, 0.07);
+    --shadow-sm:
+      0 0 0 1px rgba(255, 236, 214, 0.05), 0 1px 2px rgba(0, 0, 0, 0.3),
+      0 2px 6px -1px rgba(0, 0, 0, 0.28);
+    --shadow-md:
+      0 0 0 1px rgba(255, 236, 214, 0.06), 0 2px 5px -1px rgba(0, 0, 0, 0.34),
+      0 10px 22px -6px rgba(0, 0, 0, 0.44);
+    --shadow-lg:
+      0 0 0 1px rgba(255, 236, 214, 0.07), 0 4px 10px -2px rgba(0, 0, 0, 0.38),
+      0 22px 44px -12px rgba(0, 0, 0, 0.5);
+    --shadow-overlay:
+      0 0 0 1px rgba(255, 236, 214, 0.08), 0 8px 20px -6px rgba(0, 0, 0, 0.44),
+      0 32px 64px -20px rgba(0, 0, 0, 0.6);
+    --shadow-inset: inset 0 1px 2px rgba(0, 0, 0, 0.34);
+    --shadow-focus: 0 0 0 3px rgba(224, 146, 87, 0.34);
+    --shadow-focus-danger: 0 0 0 3px rgba(216, 96, 79, 0.34);
+  }
+}
+
+/* ═══ 暗色 ②：手动选择暗色。系统是亮色时也必须生效 ═════════════════════
+   ⚠ 本块与上方媒体查询块必须逐行一致。 */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --surface-canvas: #1a1613;
+  --surface-canvas-alt: #171310;
+  --surface-raised: #241f1a;
+  --surface-raised-hover: #2a241e;
+  --surface-sunken: #14110e;
+  --surface-overlay: #292319;
+  --surface-scrim: rgba(10, 7, 4, 0.6);
+  --surface-veil: rgba(26, 22, 19, 0.72);
+  --surface-hover: rgba(255, 236, 214, 0.06);
+  --surface-active: rgba(255, 236, 214, 0.11);
+  --surface-selected: rgba(232, 160, 107, 0.14);
+  --surface-disabled: #221d18;
+
+  --text-primary: #f2e9dd;
+  --text-secondary: #bcada0;
+  --text-tertiary: #91847a;
+  --text-disabled: #6a5f56;
+  --text-inverse: #1a1613;
+  --text-brand: #eaa774;
+  --text-danger: #f0a094;
+
+  --line-subtle: rgba(255, 236, 214, 0.09);
+  --line-default: rgba(255, 236, 214, 0.16);
+  --line-strong: rgba(255, 236, 214, 0.3);
+  --line-focus: #e8a06b;
+  --line-danger: #e58273;
+
+  --brand-primary: #e09257;
+  --brand-primary-hover: #eaa16c;
+  --brand-primary-active: #f0ae7d;
+  --brand-on-primary: #221507;
+  --brand-soft: #3a2a1c;
+  --brand-soft-hover: #453221;
+  --brand-on-soft: #f0bc90;
+
+  --brand-danger: #d8604f;
+  --brand-danger-hover: #e2705f;
+  --brand-danger-active: #ea8171;
+  --brand-on-danger: #23100c;
+  --brand-danger-soft: #3d211c;
+  --brand-on-danger-soft: #f0a094;
+
+  /* ╔═══ 状态色（暗色）—— 占位值，待 v2 效果图定案后整体替换 ═══╗ */
+  --state-pending: #b8a68d;
+  --state-pending-bg: #322a20;
+  --state-processing: #86b7d6;
+  --state-processing-bg: #1e2b34;
+  --state-success: #8ec79c;
+  --state-success-bg: #1d2b21;
+  --state-failed: #ef9184;
+  --state-failed-bg: #351f1b;
+  /* ╚═══ 状态色占位区块结束 ═══════════════════════════════════╝ */
+
+  --shadow-hairline: 0 0 0 1px rgba(255, 236, 214, 0.07);
+  --shadow-sm:
+    0 0 0 1px rgba(255, 236, 214, 0.05), 0 1px 2px rgba(0, 0, 0, 0.3),
+    0 2px 6px -1px rgba(0, 0, 0, 0.28);
+  --shadow-md:
+    0 0 0 1px rgba(255, 236, 214, 0.06), 0 2px 5px -1px rgba(0, 0, 0, 0.34),
+    0 10px 22px -6px rgba(0, 0, 0, 0.44);
+  --shadow-lg:
+    0 0 0 1px rgba(255, 236, 214, 0.07), 0 4px 10px -2px rgba(0, 0, 0, 0.38),
+    0 22px 44px -12px rgba(0, 0, 0, 0.5);
+  --shadow-overlay:
+    0 0 0 1px rgba(255, 236, 214, 0.08), 0 8px 20px -6px rgba(0, 0, 0, 0.44),
+    0 32px 64px -20px rgba(0, 0, 0, 0.6);
+  --shadow-inset: inset 0 1px 2px rgba(0, 0, 0, 0.34);
+  --shadow-focus: 0 0 0 3px rgba(224, 146, 87, 0.34);
+  --shadow-focus-danger: 0 0 0 3px rgba(216, 96, 79, 0.34);
+}

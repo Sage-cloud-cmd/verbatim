@@ -1,0 +1,120 @@
+/* Toast 是全站唯一的结果反馈通道。
+   z-index 2000 是硬性要求：必须高于 Dialog(1000) 和弹出菜单(1100)。
+   老代码的 toast 层级低于弹层，被弹层盖住看不见，于是有人又写了第二套 toast。 */
+.viewport {
+  position: fixed;
+  z-index: 2000;
+  top: var(--space-4);
+  right: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  width: min(380px, calc(100vw - var(--space-8)));
+  /* 容器不吃事件，只有卡片本身可点，避免整块透明区域挡住页面。 */
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .viewport {
+    top: auto;
+    bottom: var(--space-4);
+    left: var(--space-4);
+    right: var(--space-4);
+    width: auto;
+    align-items: stretch;
+  }
+}
+
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-popover);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-overlay);
+}
+
+.icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: var(--radius-pill);
+}
+
+.success .icon {
+  background: var(--state-success-bg);
+  color: var(--state-success);
+}
+
+.error .icon {
+  background: var(--state-failed-bg);
+  color: var(--state-failed);
+}
+
+.warning .icon {
+  background: var(--state-pending-bg);
+  color: var(--state-pending);
+}
+
+.info .icon {
+  background: var(--brand-soft);
+  color: var(--brand-on-soft);
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-strong);
+  line-height: var(--lh-body);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.description {
+  margin-top: 2px;
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.close {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+
+.close:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.close:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}

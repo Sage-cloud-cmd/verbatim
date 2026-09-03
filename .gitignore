@@ -3,6 +3,9 @@
 .env.local
 .claude/settings.local.json
 
+# ── 前端依赖（本地构建产物 static/app/ 入库，依赖本身不入库）──
+node_modules/
+
 # ── Python ──
 __pycache__/
 *.py[cod]

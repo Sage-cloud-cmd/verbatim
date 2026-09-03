@@ -1,0 +1,119 @@
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.labelRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.label {
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+.required {
+  margin-left: 2px;
+  color: var(--text-danger);
+}
+
+.optional {
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+
+.control {
+  width: 100%;
+  min-height: 40px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  box-shadow: var(--shadow-inset);
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard);
+}
+
+@media (pointer: coarse) {
+  .control {
+    min-height: 44px;
+    /* iOS 在字号 < 16px 的输入框聚焦时会强制放大整页。 */
+    font-size: var(--fs-subject);
+  }
+}
+
+.control::placeholder {
+  color: var(--text-tertiary);
+}
+
+.control:hover:not(:disabled) {
+  border-color: var(--line-strong);
+}
+
+.control:focus {
+  outline: none;
+  border-color: var(--line-focus);
+  box-shadow: var(--shadow-focus);
+}
+
+.control:disabled {
+  background: var(--surface-disabled);
+  color: var(--text-disabled);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.invalid,
+.invalid:hover:not(:disabled) {
+  border-color: var(--line-danger);
+}
+
+.invalid:focus {
+  border-color: var(--line-danger);
+  box-shadow: var(--shadow-focus-danger);
+}
+
+.textarea {
+  min-height: 96px;
+  resize: vertical;
+  line-height: var(--lh-body);
+}
+
+.footer {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--space-4);
+}
+
+.hint {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-tertiary);
+}
+
+.error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-danger);
+}
+
+.errorIcon {
+  flex: none;
+}

@@ -1,0 +1,88 @@
+/* ===========================================================================
+ * 全局基线：重置、排版默认值、降低动效。
+ * 只做「所有页面都成立」的事，任何组件专属样式都归各自的 CSS Module。
+ * =========================================================================== */
+
+@import "./tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* 用户改过浏览器默认字号时不要覆盖它；页面自身用 token 控制字阶。 */
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro SC", "SF Pro Text", "PingFang SC",
+    "HarmonyOS Sans SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--tr-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+figure {
+  margin: 0;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+a {
+  color: var(--text-brand);
+  text-underline-offset: 0.18em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--line-focus);
+  outline-offset: 2px;
+}
+
+/* Dialog 打开期间锁滚动。
+   老代码有两个锁滚动类名在 CSS 里根本没有对应规则（写了 class 但没生效）；
+   这里的规则由 Radix 的 body 样式配合，仅作兜底。 */
+body[data-scroll-locked] {
+  overflow: hidden;
+}
+
+/* ── 降低动效 ───────────────────────────────────────────────────────────
+   一刀切禁用会连「正在加载」这类必要反馈一起干掉，所以豁免
+   [data-motion="essential"]（Spinner、处理中状态图标）。 */
+@media (prefers-reduced-motion: reduce) {
+  *:not([data-motion="essential"]),
+  *:not([data-motion="essential"])::before,
+  *:not([data-motion="essential"])::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* 必要指示器保留旋转，但放慢到不刺激的速度。 */
+  [data-motion="essential"] {
+    animation-duration: 1.6s !important;
+  }
+}

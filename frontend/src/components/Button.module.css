@@ -1,0 +1,204 @@
+/* 按钮是全站最关键的控件：所有状态都必须在这一个文件里定义完，
+   任何页面都不准再手写一套按钮状态机（老代码「个别按钮好用」正是因为
+   有人单独手写了状态机，而共享基类只有 hover/active/opacity 三件事）。 */
+
+.button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font-family: inherit;
+  font-weight: var(--fw-medium);
+  letter-spacing: var(--tr-body);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard),
+    transform var(--dur-base) var(--ease-spring);
+}
+
+/* ── 尺寸：最小点击区 ≥ 32px；粗指针（触屏）下抬到 ≥ 44px ───────────── */
+.sm {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  font-size: var(--fs-support);
+  border-radius: var(--radius-control-sm);
+}
+
+.md {
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  font-size: var(--fs-body);
+}
+
+.lg {
+  min-height: 48px;
+  padding: 0 var(--space-5);
+  font-size: var(--fs-subject);
+  font-weight: var(--fw-strong);
+}
+
+@media (pointer: coarse) {
+  .sm {
+    min-height: 44px;
+    padding: 0 var(--space-4);
+  }
+
+  .md,
+  .lg {
+    min-height: 44px;
+  }
+}
+
+.iconOnly.sm {
+  width: 32px;
+  padding: 0;
+}
+
+.iconOnly.md {
+  width: 40px;
+  padding: 0;
+}
+
+.iconOnly.lg {
+  width: 48px;
+  padding: 0;
+}
+
+@media (pointer: coarse) {
+  .iconOnly.sm,
+  .iconOnly.md,
+  .iconOnly.lg {
+    width: 44px;
+  }
+}
+
+.fullWidth {
+  width: 100%;
+}
+
+/* ── 变体 ──────────────────────────────────────────────────────────── */
+.primary {
+  background: var(--brand-primary);
+  color: var(--brand-on-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--brand-primary-hover);
+  box-shadow: var(--shadow-md);
+}
+
+.primary:active:not(:disabled) {
+  background: var(--brand-primary-active);
+}
+
+.secondary {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  border-color: var(--line-default);
+  box-shadow: var(--shadow-sm);
+}
+
+.secondary:hover:not(:disabled) {
+  background: var(--surface-raised-hover);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-md);
+}
+
+.secondary:active:not(:disabled) {
+  background: var(--surface-sunken);
+}
+
+.ghost {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.ghost:active:not(:disabled) {
+  background: var(--surface-active);
+}
+
+.danger {
+  background: var(--brand-danger);
+  color: var(--brand-on-danger);
+  box-shadow: var(--shadow-sm);
+}
+
+.danger:hover:not(:disabled) {
+  background: var(--brand-danger-hover);
+  box-shadow: var(--shadow-md);
+}
+
+.danger:active:not(:disabled) {
+  background: var(--brand-danger-active);
+}
+
+/* ── 交互状态 ───────────────────────────────────────────────────────── */
+/* 按下回弹：按下瞬间收缩用极短的线性时长，松开时走弹性曲线弹回来。 */
+.button:active:not(:disabled) {
+  transform: scale(0.97);
+  transition-duration: var(--dur-instant);
+}
+
+.button:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.danger:focus-visible {
+  box-shadow: var(--shadow-focus-danger);
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+/* 普通禁用：整体降透明度但保持形状可读。 */
+.button:disabled:not([data-loading="true"]) {
+  background: var(--surface-disabled);
+  border-color: transparent;
+  color: var(--text-disabled);
+}
+
+.ghost:disabled:not([data-loading="true"]) {
+  background: transparent;
+}
+
+/* loading：仍是 disabled，但保留变体配色——把它变灰会让用户以为操作被拒绝。 */
+.button[data-loading="true"] {
+  cursor: wait;
+}
+
+/* 文案在 loading 期间保持占位，避免按钮宽度跳动导致鼠标脱离目标。 */
+.label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.button[data-loading="true"] .label {
+  opacity: 0.75;
+}
+
+.spinnerSlot {
+  display: inline-flex;
+  align-items: center;
+}

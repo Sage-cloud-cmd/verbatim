@@ -1,0 +1,57 @@
+/* 状态色一律来自 tokens.css 的 --state-* 占位区块，
+   这里禁止出现任何字面色值——v2 定案后只改 token 就能全站生效。 */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 3px var(--space-2) 3px 6px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.md {
+  padding: 5px var(--space-3) 5px var(--space-2);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+}
+
+.icon {
+  flex: none;
+}
+
+.pending {
+  background: var(--state-pending-bg);
+  color: var(--state-pending);
+}
+
+.processing {
+  background: var(--state-processing-bg);
+  color: var(--state-processing);
+}
+
+.success {
+  background: var(--state-success-bg);
+  color: var(--state-success);
+}
+
+.failed {
+  background: var(--state-failed-bg);
+  color: var(--state-failed);
+}
+
+/* 「处理中」的弧线转起来，是四个状态里唯一带动效的，
+   黑白打印下靠形状区分，屏幕上再多一层运动线索。 */
+.spin {
+  animation: badgeSpin 1s linear infinite;
+  transform-origin: center;
+}
+
+@keyframes badgeSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
