@@ -37,7 +37,7 @@ import {
   SearchIcon,
   ShieldIcon,
   SparkIcon,
-} from "./icons";
+} from "../design/icons";
 import styles from "./workbench.module.css";
 
 /** 尚未在 /next 实现、暂时回旧版工作台的功能。入口留着，去向说清楚。 */

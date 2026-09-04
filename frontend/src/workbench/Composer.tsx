@@ -27,7 +27,7 @@ import {
 import type { CapacitySnapshot } from "./useTasks";
 import { intakeBlockReason } from "./capacity";
 import { formatBytes } from "./format";
-import { ArrowRightIcon, BlockIcon, LinkIcon, UploadIcon } from "./icons";
+import { ArrowRightIcon, BlockIcon, LinkIcon, UploadIcon } from "../design/icons";
 import { detect } from "./platform";
 import styles from "./workbench.module.css";
 

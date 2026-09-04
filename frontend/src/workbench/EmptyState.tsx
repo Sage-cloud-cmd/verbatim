@@ -8,7 +8,7 @@
  * 含 3px 圆头描边后包围盒 34.5~97.5，中心 66；容器 rect 16~116，中心也是 66。
  * 形状对称 ⇒ 视觉重心 = 包围盒中心，两个中心同时对齐，左右间距各 18.5。
  */
-import { BiliIcon, FileIcon, PuzzleIcon } from "./icons";
+import { BiliIcon, FileIcon, PuzzleIcon } from "../design/icons";
 import styles from "./workbench.module.css";
 
 export function EmptyState() {

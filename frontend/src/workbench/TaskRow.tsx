@@ -22,7 +22,7 @@ import { cx } from "../lib/cx";
 import { focusWhenExposed } from "../lib/focus";
 import type { TaskSummary } from "../api/tasks";
 import { formatDuration, formatEta, formatWhen } from "./format";
-import { MoreIcon, OpenIcon, RenameIcon, RetryIcon, TrashIcon } from "./icons";
+import { MoreIcon, OpenIcon, RenameIcon, RetryIcon, TrashIcon } from "../design/icons";
 import { platformOf } from "./platform";
 import { RollingNumber } from "./RollingNumber";
 import { StatusTile } from "./StatusTile";

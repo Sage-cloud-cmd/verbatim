@@ -210,3 +210,120 @@ export const BellOffIcon = (props: IconProps) => (
     <path d="M4 4l16 16" />
   </Icon>
 );
+
+/* ── 详情页新增 ────────────────────────────────────────────────────────── */
+
+/** 返回工作台。 */
+export const ArrowLeftIcon = (props: IconProps) => (
+  <Icon {...props} strokeWidth={2}>
+    <path d="M19 12H6" />
+    <path d="M11 6l-6 6 6 6" />
+  </Icon>
+);
+
+/** 导出（下载到本地）。 */
+export const DownloadIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 4v11" />
+    <path d="M8 11l4 4 4-4" />
+    <path d="M4 17v1.5A1.5 1.5 0 005.5 20h13a1.5 1.5 0 001.5-1.5V17" />
+  </Icon>
+);
+
+/** 分享。 */
+export const ShareIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 15V4" />
+    <path d="M8.5 7.2L12 3.7l3.5 3.5" />
+    <path d="M5 13v5.5A1.5 1.5 0 006.5 20h11a1.5 1.5 0 001.5-1.5V13" />
+  </Icon>
+);
+
+/** 确认 / 保存。 */
+export const CheckIcon = (props: IconProps) => (
+  <Icon {...props} strokeWidth={2.1}>
+    <path d="M4.5 12.5l4.6 4.6L19.5 6.7" />
+  </Icon>
+);
+
+/** 专注模式：把左栏收起来，只看 AI 工作区。 */
+export const FocusIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="3.2" y="4.5" width="17.6" height="15" rx="2.4" />
+    <path d="M9.6 4.5v15" />
+    <path d="M6.4 10.4l-1.6 1.6 1.6 1.6" />
+  </Icon>
+);
+
+/** 退出专注：把左栏放回来。 */
+export const FocusExitIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="3.2" y="4.5" width="17.6" height="15" rx="2.4" />
+    <path d="M9.6 4.5v15" />
+    <path d="M4.8 10.4l1.6 1.6-1.6 1.6" />
+  </Icon>
+);
+
+/** 播放器区域。 */
+export const PlayIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M10.2 9.1l5 2.9-5 2.9z" />
+  </Icon>
+);
+
+/** 转录正文。 */
+export const TranscriptIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5 4.8h14" />
+    <path d="M5 9.6h14" />
+    <path d="M5 14.4h9.5" />
+    <path d="M5 19.2h6" />
+  </Icon>
+);
+
+/** AI 笔记。 */
+export const NoteIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M6 3.6h8.2L19 8.4v12H6z" />
+    <path d="M14.2 3.6v4.8H19" />
+    <path d="M9 12.6h7" />
+    <path d="M9 16.2h4.6" />
+  </Icon>
+);
+
+/** 问 AI。 */
+export const ChatIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M20 12.4c0 3.8-3.6 6.9-8 6.9a9.6 9.6 0 01-2.6-.35L4.6 20.4l1.2-3.5A6.5 6.5 0 014 12.4c0-3.8 3.6-6.9 8-6.9s8 3.1 8 6.9z" />
+  </Icon>
+);
+
+/** 思维导图。 */
+export const MindmapIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.8" y="9.6" width="6" height="4.8" rx="1.4" />
+    <rect x="15.2" y="4" width="6" height="4.4" rx="1.4" />
+    <rect x="15.2" y="15.6" width="6" height="4.4" rx="1.4" />
+    <path d="M8.8 12h3.2v-5.8h3.2" />
+    <path d="M12 12v5.8h3.2" />
+  </Icon>
+);
+
+/** 时间戳（跳到视频这一刻）。 */
+export const ClockIcon = (props: IconProps) => (
+  <Icon {...props} strokeWidth={1.8}>
+    <circle cx="12" cy="12" r="8.4" />
+    <path d="M12 7.4V12l3.1 1.9" />
+  </Icon>
+);
+
+/** 存入 Obsidian（本地知识库）。 */
+export const VaultIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 3.4l7.6 4.3v8.6L12 20.6 4.4 16.3V7.7z" />
+    <path d="M12 12l7.6-4.3" />
+    <path d="M12 12v8.6" />
+    <path d="M12 12L4.4 7.7" />
+  </Icon>
+);

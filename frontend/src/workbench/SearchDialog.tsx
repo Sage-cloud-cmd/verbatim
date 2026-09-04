@@ -13,7 +13,7 @@ import { Dialog } from "../components/Dialog";
 import { Spinner } from "../components/Spinner";
 import { searchTranscripts, type SearchResult } from "../api/tasks";
 import { formatDuration } from "./format";
-import { SearchIcon } from "./icons";
+import { SearchIcon } from "../design/icons";
 import styles from "./workbench.module.css";
 
 const DEBOUNCE_MS = 280; // 与老代码一致

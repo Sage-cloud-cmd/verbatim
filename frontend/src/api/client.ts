@@ -25,6 +25,11 @@ export interface RequestOptions {
   /** 401 时不跳转登录页，只抛错。轮询、探测类请求必须开。 */
   silent401?: boolean | undefined;
   signal?: AbortSignal | undefined;
+  /**
+   * 额外请求头。目前唯一的用途是转发用户自带的 AI 配置（`X-AI-*`，见 api/ai.ts）。
+   * 值可能含密钥，所以这里既不打日志也不进 URL——只作为请求头发出去。
+   */
+  headers?: Record<string, string> | undefined;
 }
 
 /** 登录页地址，带上当前路径以便登录后回来。 */
@@ -57,13 +62,15 @@ async function readDetail(response: Response): Promise<string> {
 }
 
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body, silent401 = false, signal } = options;
+  const { method = "GET", body, silent401 = false, signal, headers } = options;
   const init: RequestInit = { method, credentials: "same-origin" };
   if (signal) init.signal = signal;
+  const merged: Record<string, string> = { ...headers };
   if (body !== undefined) {
-    init.headers = { "Content-Type": "application/json" };
+    merged["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
+  if (Object.keys(merged).length > 0) init.headers = merged;
 
   const response = await fetch(path, init);
   if (response.status === 401) {
