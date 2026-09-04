@@ -7,8 +7,10 @@
 (() => {
   const SOURCE = 'vt-xiaoe-workbench-v1';
 
+  // 老详情页 /tasks/<id> 与重构版 /next/tasks/<id> 是同一条任务的两个地址。
+  // 只放宽前缀,任务 id 的形状与长度上限不变。
   function taskId() {
-    const match = location.pathname.match(/^\/tasks\/([A-Za-z0-9_-]{1,64})\/?$/);
+    const match = location.pathname.match(/^(?:\/next)?\/tasks\/([A-Za-z0-9_-]{1,64})\/?$/);
     return match ? match[1] : '';
   }
 

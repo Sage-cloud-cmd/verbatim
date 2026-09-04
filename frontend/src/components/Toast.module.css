@@ -1,10 +1,22 @@
 /* Toast 是全站唯一的结果反馈通道。
    z-index 2000 是硬性要求：必须高于 Dialog(1000) 和弹出菜单(1100)。
-   老代码的 toast 层级低于弹层，被弹层盖住看不见，于是有人又写了第二套 toast。 */
+   老代码的 toast 层级低于弹层，被弹层盖住看不见，于是有人又写了第二套 toast。
+
+   ⚠ 位置固定在**右下角**，不允许改回右上角。原因是右上角在每一个页面、
+   每一个断点上都归 sticky 顶栏的操作簇所有：
+     · 详情页 = 专注 / 分享 / 导出 / 头像
+     · 工作台 = 搜索 / 头像
+   而这些操作恰恰是最常触发 toast 的按钮。点完「导出」，toast 就落在刚才那颗
+   按钮上、也落在鼠标底下，于是同时踩两个坑：按钮被盖住点不到，卡片自身的
+   「悬停暂停倒计时」还会把计时器无限期挂起。
+   「按顶栏高度下移」不选，因为顶栏高度不是一个常数：详情页 ≤820px 多一排
+   分栏切换、≤620px 标题再换一行，Toast 要想让开就得随时知道另一个页面的
+   排版，这种耦合迟早失效。右下角与页面结构无关，而且 ≤640px 本来就已经是
+   右下角——统一之后反而少了一处「桌面与移动不一样」的分叉。 */
 .viewport {
   position: fixed;
   z-index: 2000;
-  top: var(--space-4);
+  bottom: var(--space-4);
   right: var(--space-4);
   display: flex;
   flex-direction: column;
@@ -17,8 +29,6 @@
 
 @media (max-width: 640px) {
   .viewport {
-    top: auto;
-    bottom: var(--space-4);
     left: var(--space-4);
     right: var(--space-4);
     width: auto;

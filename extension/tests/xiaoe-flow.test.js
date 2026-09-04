@@ -510,3 +510,97 @@ test('playback refresh reopens the course page, stores only a new signature, and
   const noop = await background.completeXiaoePlaybackRefresh(4242, { payload: { videoUrl: SIGNED } });
   assert.equal(noop, null, 'an unrelated tab is not treated as a refresh');
 });
+
+// 同一条任务现在有两个详情页地址:老页面 /tasks/<id> 与重构版 /next/tasks/<id>。
+// 画面签名对两者是同一件东西,但「可信发送方」的判据不能因此变松 —— 任务 id
+// 仍须精确匹配,别的路径一概不认。
+test('playback credentials reach both detail page paths and nothing else', async () => {
+  const local = {
+    workbenchBase: 'http://127.0.0.1:8765',
+    'xiaoePlayback:xiaoe-task': {
+      taskId: 'xiaoe-task',
+      videoUrl: VIDEO_URL,
+      workbenchBase: 'http://127.0.0.1:8765',
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 3600_000,
+    },
+  };
+  const context = {
+    URL, Promise, Set, JSON, Date, Number, Math, setTimeout, clearTimeout,
+    fetch() { throw new Error('reading a stored signature must not touch the network'); },
+    chrome: {
+      storage: {
+        local: {
+          async get(query) {
+            if (query === null || query === undefined) return { ...local };
+            if (typeof query === 'string') return { [query]: local[query] };
+            const out = {};
+            for (const [key, fallback] of Object.entries(query)) {
+              out[key] = key in local ? local[key] : fallback;
+            }
+            return out;
+          },
+          async set(values) { Object.assign(local, values); },
+          async remove(keys) { [].concat(keys).forEach(key => { delete local[key]; }); },
+        },
+        session: { async get() { return {}; }, async set() {}, async remove() {} },
+        onChanged: { addListener() {} },
+      },
+      tabs: { onUpdated: { addListener() {} }, onRemoved: { addListener() {} } },
+      alarms: { async clear() {}, create() {}, onAlarm: { addListener() {} } },
+      runtime: { onMessage: { addListener() {} } },
+      action: { async setBadgeText() {}, async setBadgeBackgroundColor() {} },
+      scripting: { executeScript: async () => [] },
+    },
+    __VT_TEST__: {},
+  };
+  loadScript('background.js', context);
+  const background = context.__VT_TEST__.background;
+  const ask = url => background.getXiaoePlayback({ taskId: 'xiaoe-task' }, { tab: { id: 7, url } });
+
+  for (const url of [
+    'http://127.0.0.1:8765/tasks/xiaoe-task',
+    'http://127.0.0.1:8765/next/tasks/xiaoe-task',
+  ]) {
+    const granted = await ask(url);
+    assert.equal(granted.found, true, url);
+    assert.equal(granted.videoUrl, VIDEO_URL, url);
+  }
+
+  for (const url of [
+    'http://127.0.0.1:8765/next/tasks/other-task',
+    'http://127.0.0.1:8765/next/tasks/xiaoe-task/extra',
+    'http://127.0.0.1:8765/next/next/tasks/xiaoe-task',
+    'http://127.0.0.1:8765/tasks',
+    'http://127.0.0.1:8765/',
+    'https://evil.test/next/tasks/xiaoe-task',
+  ]) {
+    const refused = await ask(url);
+    assert.equal(refused.code, 'UNTRUSTED_SENDER', url);
+  }
+});
+
+test('the workbench bridge also runs on the rebuilt detail page', async () => {
+  const posts = [];
+  const context = {
+    Promise,
+    location: { origin: 'http://127.0.0.1:8765', pathname: '/next/tasks/xiaoe-task' },
+    window: {
+      addEventListener() {},
+      postMessage(message, origin) { posts.push({ message, origin }); },
+    },
+    chrome: {
+      runtime: {
+        async sendMessage() {
+          return { ok: true, found: true, taskId: 'xiaoe-task', videoUrl: VIDEO_URL, expiresAt: null };
+        },
+        onMessage: { addListener() {} },
+      },
+    },
+  };
+  loadScript('xiaoe-workbench.js', context);
+  await flush();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].message.type, 'VT_XIAOE_PLAYBACK');
+  assert.equal(posts[0].message.taskId, 'xiaoe-task');
+});

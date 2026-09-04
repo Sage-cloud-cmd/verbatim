@@ -1,0 +1,381 @@
+/* ===========================================================================
+ * 播放器 · 视觉实现
+ *
+ * 与详情页同一套语言：tokens.css 的颜色、4px 间距阶梯、6 级字阶。
+ * 纪律与 detail.module.css 完全一致，并由 tests/test_detail_player_contract.py
+ * 一起守着：
+ *   · 字号只允许 --fs-* 六支 token，禁止字面量 px
+ *   · 可点控件 ≥24×24，粗指针下 44×44，且不依赖 hover 显形
+ *
+ * 唯一的例外是画面底板的颜色，见 --player-plate 的注释。
+ * =========================================================================== */
+
+.panel {
+  flex: none;
+  overflow: hidden;
+}
+
+/* ── 折叠 ────────────────────────────────────────────────────────────────
+   1fr → 0fr 的行高动画，比 height/max-height 更准：内容多高就从多高收起，
+   不需要提前知道一个数值。
+   收起**不是** display:none —— iframe 一旦被卸载，YouTube 要重新起播、
+   B 站要重新缓冲，展开后用户拿到的是一个回到 0 秒的播放器。 */
+.stageWrap {
+  display: grid;
+  grid-template-rows: 1fr;
+  /* 必须裁切：舞台的高度来自 aspect-ratio，行高收到 0 也不会把它压扁，
+     不裁就会有一条画面漏在外面，并且盖住下面的控制条（真实浏览器里实测到）。 */
+  overflow: hidden;
+  transition: grid-template-rows var(--dur-base) var(--ease-standard);
+}
+
+.stageWrap[data-collapsed="true"] {
+  grid-template-rows: 0fr;
+}
+
+.stage {
+  /* 画面底板。这是全文件唯一写死的颜色：视频的信箱边（letterbox）在亮色下
+     也必须是深的——把 16:9 的画面放在暖纸底上，露出的两条边会被读成
+     「这里坏了」。它不随主题变化，因此不适合做成 token。 */
+  --player-plate: #0d0f12;
+
+  position: relative;
+  min-height: 0;
+  aspect-ratio: 16 / 9;
+  max-height: 42vh;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  background: var(--player-plate);
+}
+
+/* 抖音官方嵌入页是竖屏画布，按它自己的比例给位，否则上下会各留一大条黑边。 */
+.stagePortrait {
+  aspect-ratio: 1280 / 755;
+}
+
+.surface,
+.douyinStage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--player-plate);
+}
+
+.video,
+.frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--player-plate);
+  object-fit: contain;
+}
+
+/* 纯音频：画面位置换成一张封面卡，不让用户对着黑屏等一个不会出现的画面。 */
+.surface[data-audio="true"] {
+  background: var(--surface-sunken);
+}
+
+.surface[data-audio="true"] .video {
+  /* 音轨仍然需要那条原生控制栏，所以不隐藏元素本身，只把它压到卡片下面。 */
+  position: absolute;
+  bottom: 0;
+  height: auto;
+  background: transparent;
+}
+
+.audioCover {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: var(--space-5);
+  text-align: center;
+}
+
+.audioBadge {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface-quiet);
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.08em;
+}
+
+.audioTitle {
+  max-width: 32ch;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--fs-subject);
+  font-weight: var(--fw-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audioNote {
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.surfaceNote {
+  position: absolute;
+  right: var(--space-3);
+  bottom: var(--space-3);
+  left: var(--space-3);
+  padding: var(--space-2);
+  border-radius: var(--radius-chip);
+  background: var(--surface-overlay);
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  text-align: center;
+}
+
+/* ── B 站画面控制层 ──────────────────────────────────────────────────────
+   只做一件事：把「点画面 = 播放 / 暂停」这个最基本的期待补回来。
+   B 站内嵌页自己的中央按钮会跳到 bilibili.com，把用户从阅读里带走。
+   底部那条官方控制栏没有被遮住，仍可直接操作。 */
+.surfaceToggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  /* 留出底部的官方控制栏。 */
+  bottom: 52px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+
+.surfaceToggleIcon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  min-width: 48px;
+  height: 48px;
+  min-height: 48px;
+  border-radius: var(--radius-pill);
+  background: rgba(12, 14, 18, 0.44);
+  font-size: var(--fs-support);
+  opacity: 0.9;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.surfaceToggle:hover .surfaceToggleIcon {
+  opacity: 1;
+}
+
+.surfaceToggle:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* ── 抖音 ────────────────────────────────────────────────────────────────
+   官方嵌入页在窄容器里仍按 1280px 桌面画布渲染，直接 width:100% 只会露出
+   左上角。舞台按实测的完整画布等比缩放；iframe 本身仍是官方页面、官方视频流。 */
+.douyinFrame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 1280px;
+  height: 755px;
+  max-width: none;
+  border: 0;
+  background: var(--player-plate);
+  transform: scale(var(--douyin-scale, 0.5));
+  transform-origin: 0 0;
+}
+
+.douyinStage::after {
+  content: "正在连接抖音官方播放器";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  background: var(--player-plate);
+  color: #aeb8c8;
+  font-size: var(--fs-meta);
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.douyinStage[data-ready="true"]::after {
+  content: "";
+  opacity: 0;
+}
+
+/* ── 无法页内播放：原站卡片 ─────────────────────────────────────────── */
+.originCard {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  max-width: 46ch;
+  padding: var(--space-5);
+  color: var(--text-inverse);
+  text-align: center;
+}
+
+.originTitle {
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+}
+
+.originDetail {
+  color: rgba(255, 255, 255, 0.66);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.originLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin-top: var(--space-1);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-control-sm);
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text-inverse);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.originLink:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.originLink:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--player-plate), 0 0 0 4px var(--line-focus);
+}
+
+/* ── 控制条 ─────────────────────────────────────────────────────────── */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--space-1) 0;
+}
+
+.barNote {
+  min-width: 0;
+  flex: 1 1 12ch;
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.deepLink {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+}
+
+.deepLinkLabel {
+  color: var(--text-secondary);
+  font-weight: var(--fw-medium);
+}
+
+.deepLinkHint {
+  min-width: 0;
+}
+
+/* ── 小鹅通状态条 ───────────────────────────────────────────────────── */
+.xiaoeBar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-canvas-alt);
+}
+
+.xiaoeStatus {
+  min-width: 0;
+  flex: 1 1 20ch;
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+/* 过期是要用户做点什么的状态，让它比常态更显眼一档。 */
+.xiaoeBar[data-state="expired"] .xiaoeStatus {
+  color: var(--text-primary);
+}
+
+.xiaoeActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 0 0 auto;
+}
+
+.xiaoeToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.checkbox {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  margin: 0;
+  accent-color: var(--brand-primary);
+  cursor: pointer;
+}
+
+.checkbox:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* ── 触屏：热区抬到 44px ────────────────────────────────────────────── */
+@media (pointer: coarse) {
+  .originLink,
+  .checkbox,
+  .xiaoeToggle {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .surfaceToggleIcon {
+    width: 56px;
+    min-width: 56px;
+    height: 56px;
+    min-height: 56px;
+  }
+}
+
+/* ── ≤820px：单栏 ───────────────────────────────────────────────────── */
+@media (max-width: 820px) {
+  .stage {
+    max-height: 34vh;
+  }
+
+  .xiaoeActions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

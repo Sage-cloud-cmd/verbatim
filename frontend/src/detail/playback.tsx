@@ -13,15 +13,16 @@
  *   2. 外观：`<Timestamp seconds index />`
  *      —— Timestamp.tsx。所有 7 个入口共用同一个组件。
  *
- * 播放器本身由 T2 实现。T2 只需要在挂载时 `attach(adapter)`：
+ * 播放器本身在 `src/player/` 实现（T2）。它在**真正能跳了**的那一刻
+ * `attach(adapter)`：
  *
- *     const { attach } = usePlayback();
- *     useEffect(() => attach({ seek: (s) => { video.currentTime = s; return true; } }), [attach]);
+ *     const detach = attach({ seek: (s) => { video.currentTime = s; return true; } });
  *
- * 没有 adapter（T1 现在的状态，或零存储任务播放器加载失败）时，seek 会退回
+ * 没有 adapter（播放器还没就绪，或这条任务根本没有页内播放器）时，seek 会退回
  * `originLink`：在原站打开并定位。这正是老实现 K1 缺陷的场景——
  * `seekFromHash` 里 `if(!player.getAttribute('src'))return;` 让 B站/YouTube/抖音
  * 任务的 `#t=` 深链**静默失效**，而从工作台搜索结果点时间点跳过来走的就是这条路。
+ * 新版的判据是「有没有一个能跳的适配器」，与「有没有本地 src」无关。
  */
 import {
   createContext,
@@ -35,10 +36,33 @@ import {
 
 import { useToast } from "../components/Toast";
 
-/** T2 的播放器实现这个接口。返回 false = 此刻跳不了（还没就绪 / 平台不支持）。 */
+/**
+ * T2 的播放器实现这个接口。
+ *
+ * `seek` 是必选项，其余是**能力声明**：五种来源开放给我们的控制面并不一样，
+ * 与其让每个调用方去 `if (sourceType === 'douyin')`，不如让适配器如实说出
+ * 自己能做什么。少一个方法 = 这个平台做不到，界面据此决定要不要显示那个控件，
+ * 而不是给一个按下去没反应的按钮。
+ *
+ *   本地媒体   seek / toggle / nudge / 位置上报（timeupdate，约 4Hz）
+ *   YouTube    seek / toggle / nudge / 位置上报（IFrame API 无 timeupdate，500ms 轮询）
+ *   B 站       seek / toggle（带 t= 重载 iframe），无 nudge、无位置上报
+ *   抖音       seek（官方嵌入页 + 扩展的 nonce 校验桥），其余都没有
+ *   小鹅通     恢复出画面后就是本地媒体那一套（HLS 挂在同一个 <video> 上）
+ *
+ * 返回 false = 此刻做不到（还没就绪 / 平台不支持）。`seek` 返回 false 时
+ * PlaybackProvider 会退回原站定位。
+ */
 export interface PlayerAdapter {
   seek: (seconds: number) => boolean;
+  /** 播放 / 暂停切换。空格键用它。 */
+  toggle?: (() => boolean) | undefined;
+  /** 相对快进快退（秒，可负）。←/→ 用它。 */
+  nudge?: ((deltaSeconds: number) => boolean) | undefined;
 }
+
+/** 播放位置订阅者。单位是秒。 */
+export type PositionListener = (seconds: number) => void;
 
 export interface PlaybackApi {
   /**
@@ -55,8 +79,33 @@ export interface PlaybackApi {
   setActiveIndex: (index: number) => void;
   /** 播放器已就绪，能真的跳。false 时 seek 会走原站回落。 */
   canSeek: boolean;
+  /** 播放器开放了播放/暂停控制（本地媒体、YouTube、B 站有；抖音没有）。 */
+  canControl: boolean;
+  /**
+   * 播放器开放了相对快进快退（本地媒体、YouTube 有；B 站没有——它读不到
+   * 当前时间）。界面据此决定要不要承诺 ←/→，不要写一条按了没反应的提示。
+   */
+  canNudge: boolean;
   /** T2 在播放器挂载时调用，返回卸载函数。 */
   attach: (adapter: PlayerAdapter | null) => () => void;
+
+  /* ── 播放位置：T2 生产，T3 消费 ──────────────────────────────────────
+   *
+   * 这条通道**刻意不是 React state**。T3 的「播放跟随高亮」要在一条上千段的
+   * 转录里跟着播放头走，而位置每秒会更新 4 次（本地媒体的 timeupdate）——
+   * 若走 state，每秒 4 次整棵转录树重渲染，正是审计 H5 记的那条性能缺陷。
+   * 所以位置用发布/订阅推给需要它的那一个组件，由它自己决定改哪一个 DOM 节点。
+   */
+
+  /** T2 的播放器每次知道新位置时调用。 */
+  publishPosition: (seconds: number) => void;
+  /**
+   * 订阅播放位置，返回退订函数。订阅那一刻若已有已知位置，会立即回调一次，
+   * 订阅者不必空等到下一个 tick 才对齐高亮。
+   */
+  subscribePosition: (listener: PositionListener) => () => void;
+  /** 最近一次已知位置；播放器没上报过（B 站 / 抖音）时是 null。 */
+  getPosition: () => number | null;
 }
 
 const PlaybackContext = createContext<PlaybackApi | null>(null);
@@ -112,21 +161,51 @@ export function PlaybackProvider({ resolveOriginLink, children }: PlaybackProvid
   const toast = useToast();
   const adapter = useRef<PlayerAdapter | null>(null);
   const [canSeek, setCanSeek] = useState(false);
+  const [canControl, setCanControl] = useState(false);
+  const [canNudge, setCanNudge] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   // 回落链接每次都现算（source 可能随轮询更新），所以放 ref 而不是进依赖。
   const resolve = useRef(resolveOriginLink);
   resolve.current = resolveOriginLink;
 
+  const listeners = useRef(new Set<PositionListener>());
+  const position = useRef<number | null>(null);
+
   const attach = useCallback((next: PlayerAdapter | null) => {
     adapter.current = next;
     setCanSeek(Boolean(next));
+    setCanControl(Boolean(next?.toggle));
+    setCanNudge(Boolean(next?.nudge));
     return () => {
       if (adapter.current === next) {
         adapter.current = null;
         setCanSeek(false);
+        setCanControl(false);
+        setCanNudge(false);
+        // 播放器换了（小鹅通恢复画面、任务轮询换源）之后，上一个播放器的最后
+        // 一个位置不再代表任何东西。留着它会让订阅者在新播放器起播前先跳一次
+        // 到旧位置的高亮。
+        position.current = null;
       }
     };
   }, []);
+
+  const publishPosition = useCallback((seconds: number) => {
+    const value = Number(seconds);
+    if (!Number.isFinite(value)) return;
+    position.current = Math.max(0, value);
+    for (const listener of listeners.current) listener(position.current);
+  }, []);
+
+  const subscribePosition = useCallback((listener: PositionListener) => {
+    listeners.current.add(listener);
+    if (position.current !== null) listener(position.current);
+    return () => {
+      listeners.current.delete(listener);
+    };
+  }, []);
+
+  const getPosition = useCallback(() => position.current, []);
 
   const seek = useCallback(
     (seconds: number, index?: number) => {
@@ -139,14 +218,35 @@ export function PlaybackProvider({ resolveOriginLink, children }: PlaybackProvid
         window.open(link, "vt-origin", "noopener,noreferrer");
         return;
       }
-      toast.info("这条任务还没有可跳转的播放器", "视频播放会在下一批上线；原站地址也不可用");
+      toast.info("这一刻跳不过去", "这条任务既没有可播放的媒体，也没有可定位的原站地址");
     },
     [toast],
   );
 
   const api = useMemo<PlaybackApi>(
-    () => ({ seek, activeIndex, setActiveIndex, canSeek, attach }),
-    [seek, activeIndex, canSeek, attach],
+    () => ({
+      seek,
+      activeIndex,
+      setActiveIndex,
+      canSeek,
+      canControl,
+      canNudge,
+      attach,
+      publishPosition,
+      subscribePosition,
+      getPosition,
+    }),
+    [
+      seek,
+      activeIndex,
+      canSeek,
+      canControl,
+      canNudge,
+      attach,
+      publishPosition,
+      subscribePosition,
+      getPosition,
+    ],
   );
 
   return <PlaybackContext.Provider value={api}>{children}</PlaybackContext.Provider>;

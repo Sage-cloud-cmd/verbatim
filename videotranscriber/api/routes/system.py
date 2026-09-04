@@ -21,6 +21,9 @@ class SystemRouteDependencies:
     expected_workers: Callable[[], int]
     worker_health: Callable[[], dict]
     shared_ai_config: Callable[[], dict[str, str] | None]
+    # 只回布尔。适配器负责把「库目录存不存在」折算成 True/False，
+    # 路由层拿不到、也就不可能泄漏 Obsidian 库的绝对路径。
+    obsidian_configured: Callable[[], bool]
     version: str
 
 
@@ -45,6 +48,10 @@ def build_system_router(deps: SystemRouteDependencies) -> APIRouter:
         }
         expected_workers = deps.expected_workers()
         activity = deps.worker_health()
+        # ⚠ 顺序是硬性要求：dependencies_ok 只能由**转录依赖**决定。
+        # obsidian_configured 是一个可选的本地增强项，未配置是常态，
+        # 若把它塞进 caps 再 all(...)，没配 Obsidian 的部署会被判成
+        # transcription_dependencies_ready=false、/api/health 整体 ok=false。
         dependencies_ok = all(caps.values())
         if not activity["ok"]:
             gates.append(f"启动独立转录 worker（活跃 {activity['active_workers']}/{expected_workers}）")
@@ -53,7 +60,9 @@ def build_system_router(deps: SystemRouteDependencies) -> APIRouter:
             "ok": dependencies_ok and all(storage_health.values()) and activity["ok"],
             "version": deps.version,
             "shared_ai": {"enabled": bool(shared), "model": (shared["model"] if shared else "")},
-            "capabilities": caps, "transcription_dependencies_ready": dependencies_ok,
+            # 前端「存入 Obsidian」菜单项只看这个布尔；它在 dependencies_ok 算完之后才并进来。
+            "capabilities": {**caps, "obsidian_configured": deps.obsidian_configured()},
+            "transcription_dependencies_ready": dependencies_ok,
             "worker": activity, "gates": gates, "storage": storage_health,
         })
 

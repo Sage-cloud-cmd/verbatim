@@ -197,6 +197,14 @@ async function rememberXiaoePlayback(taskId, payload, workbenchBase) {
   });
 }
 
+// 同一条任务有两个详情页地址:老页面 /tasks/<id> 与重构版 /next/tasks/<id>。
+// 两者同源、同一个任务、同一个账号,画面签名对它们是同一件东西。这里只放宽
+// 「路径前缀」,任务 id 必须仍然精确匹配 —— 可信发送方的判据没有变松。
+function isTaskDetailPath(pathname, taskId) {
+  const id = encodeURIComponent(taskId);
+  return pathname === `/tasks/${id}` || pathname === `/next/tasks/${id}`;
+}
+
 function xiaoePlaybackExpired(entry) {
   const expiresAt = Number(entry && entry.expiresAt || 0)
     || (Number(entry && entry.createdAt || 0) + XIAOE_PLAYBACK_FALLBACK_TTL_MS);
@@ -217,8 +225,7 @@ async function getXiaoePlayback(message, sender) {
   } catch (_) {
     return { ok: false, code: 'UNTRUSTED_SENDER' };
   }
-  if (page.origin !== settings.workbenchBase
-    || page.pathname !== `/tasks/${encodeURIComponent(taskId)}`) {
+  if (page.origin !== settings.workbenchBase || !isTaskDetailPath(page.pathname, taskId)) {
     return { ok: false, code: 'UNTRUSTED_SENDER' };
   }
   const key = xiaoePlaybackKey(taskId);
@@ -314,7 +321,7 @@ async function startXiaoePlaybackRefresh(message, sender) {
     return { ok: false, code: 'UNTRUSTED_SENDER' };
   }
   // 只有工作台自己的该任务详情页可以为它续签。
-  if (page.origin !== workbenchBase || page.pathname !== `/tasks/${encodeURIComponent(taskId)}`) {
+  if (page.origin !== workbenchBase || !isTaskDetailPath(page.pathname, taskId)) {
     return { ok: false, code: 'UNTRUSTED_SENDER' };
   }
 

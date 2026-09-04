@@ -134,7 +134,3 @@ export function AsideSkeleton() {
     </div>
   );
 }
-
-export function PlayerSkeleton() {
-  return <Skeleton shape="block" width="100%" height="100%" />;
-}

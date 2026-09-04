@@ -487,6 +487,8 @@ app.include_router(
             expected_workers=_expected_workers,
             worker_health=_worker_health,
             shared_ai_config=_shared_ai_config,
+            # 折算成布尔后再交出去：健康检查只需要「能不能存」，不需要知道存到哪里。
+            obsidian_configured=lambda: _obsidian_target_dir() is not None,
             version=VERSION,
         )
     )

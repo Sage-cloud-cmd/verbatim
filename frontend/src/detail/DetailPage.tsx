@@ -1,9 +1,11 @@
 /**
  * 转录详情页（/next/tasks/:id）· T1 骨架。
  *
- * 本批交付：版面与分栏、契约层、偏好分区、任务加载与 3 秒轮询、骨架屏、
+ * T1 交付：版面与分栏、契约层、偏好分区、任务加载与 3 秒轮询、骨架屏、
  * 顶栏的任务级操作（导出四格式 + 存入 Obsidian + 重命名 + 分享）。
- * 播放器（T2）、转录正文与搜索（T3）、AI 笔记（T4）、AI 问答（T5）留占位。
+ * T2 交付：五种来源的播放适配、播放器折叠、快捷键、深链 `#t=` 自动跳转
+ *          （见 ../player/）。转录正文与搜索（T3）、AI 笔记（T4）、
+ *          AI 问答（T5）仍留占位。
  *
  * 思维导图按产品决策**延后**：入口保留，点了说明它仍在旧版详情页并跳过去。
  * 理由是它靠正则解析 AI 笔记的 Markdown 构树，笔记形态定稿前重建必然返工。
@@ -15,15 +17,9 @@ import { Button } from "../components/Button";
 import { useToast } from "../components/Toast";
 import { ApiError } from "../api/client";
 import { fetchMe, type CurrentUser } from "../api/session";
-import type { TaskDetail } from "../api/detail";
 import { cx } from "../lib/cx";
-import {
-  ChatIcon,
-  MindmapIcon,
-  NoteIcon,
-  PlayIcon,
-  TranscriptIcon,
-} from "../design/icons";
+import { ChatIcon, MindmapIcon, NoteIcon, TranscriptIcon } from "../design/icons";
+import { TaskPlayer } from "../player/TaskPlayer";
 import { DetailTopBar } from "./DetailTopBar";
 import {
   AsideSkeleton,
@@ -31,12 +27,10 @@ import {
   Panel,
   PanelHead,
   PanelTabs,
-  PlayerSkeleton,
   TranscriptSkeleton,
 } from "./Panels";
 import { originLink, PlaybackProvider, readHashTime } from "./playback";
 import { PARTITIONED_KEYS } from "./preferences";
-import { Timestamp } from "./Timestamp";
 import { patchTask, useDetailTask, useHealth, useRefreshOnVisible } from "./useDetailTask";
 import { useDetailPreferences } from "./usePreferences";
 import { clampPaneSize, PANE_DEFAULT, Workspace, type MobilePane } from "./Workspace";
@@ -89,6 +83,11 @@ export function DetailPage() {
 
   const prefs = useDetailPreferences(taskId, user?.id, identityResolved);
   const focusMode = prefs.values[PARTITIONED_KEYS.focusMode] === "1";
+  const playerCollapsed = prefs.values[PARTITIONED_KEYS.playerCollapsed] === "1";
+  const setPlayerCollapsed = useCallback(
+    (next: boolean) => prefs.set(PARTITIONED_KEYS.playerCollapsed, next ? "1" : "0"),
+    [prefs],
+  );
   const paneSize = clampPaneSize(Number(prefs.values[PARTITIONED_KEYS.leftPaneSize]) || PANE_DEFAULT);
 
   const setPaneSize = useCallback(
@@ -165,7 +164,13 @@ export function DetailPage() {
           mobilePane={mobilePane}
           left={
             <>
-              <PlayerRegion task={task} loading={query.isPending} deepLink={deepLinkSeconds} />
+              <TaskPlayer
+                task={task}
+                loading={query.isPending}
+                deepLink={deepLinkSeconds}
+                collapsed={playerCollapsed}
+                onCollapsedChange={setPlayerCollapsed}
+              />
               <Panel className={styles.transcriptPanel}>
                 <PanelHead title="转录" icon={<TranscriptIcon size={15} />}>
                   <PanelTabs
@@ -233,54 +238,6 @@ export function DetailPage() {
         />
       </div>
     </PlaybackProvider>
-  );
-}
-
-/**
- * 播放器区域（T2 实现）。
- *
- * T1 在这里做两件真事：把版面高度占准，以及接住深链 `#t=`。
- * 老实现的 `seekFromHash` 有一句 `if(!player.getAttribute('src'))return;`，
- * 于是 B站 / YouTube / 抖音这类零存储任务的深链**静默失效**（审计 K1），
- * 而从工作台搜索结果点一条命中跳过来走的正是这条路。新版把深链变成一个
- * 明确可点的时间戳：播放器就绪就跳播放器，没就绪就去原站定位。
- */
-function PlayerRegion({
-  task,
-  loading,
-  deepLink,
-}: {
-  task: TaskDetail | undefined;
-  loading: boolean;
-  deepLink: number | null;
-}) {
-  return (
-    <Panel className={styles.playerPanel}>
-      <div className={styles.playerStage} aria-busy={loading || undefined}>
-        {loading ? (
-          <PlayerSkeleton />
-        ) : (
-          <div className={styles.playerPending}>
-            <PlayIcon size={26} />
-            <p className={styles.playerPendingTitle}>视频播放将在下一批接入</p>
-            <p className={styles.playerPendingDetail}>
-              本地媒体、B 站、YouTube、抖音与小鹅通五种来源各有一套播放适配，单独作为一批交付。
-            </p>
-          </div>
-        )}
-      </div>
-      {deepLink !== null && !loading ? (
-        <div className={styles.playerDeepLink}>
-          <span className={styles.playerDeepLinkLabel}>链接指向</span>
-          <Timestamp seconds={deepLink} />
-          <span className={styles.playerDeepLinkHint}>
-            {task && originLink(task.source_type, task.source, deepLink)
-              ? "播放器就绪前，点它会在原站定位"
-              : "播放器接入后，点它会跳到这一刻"}
-          </span>
-        </div>
-      ) : null}
-    </Panel>
   );
 }
 

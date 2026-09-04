@@ -159,8 +159,17 @@ function ToastItem({
       // 失败必须打断读屏，其余顺次播报。
       role={record.variant === "error" ? "alert" : "status"}
       aria-live={record.variant === "error" ? "assertive" : "polite"}
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
+      /*
+       * 悬停暂停用 pointermove 而不是 mouseenter 触发，理由是「意图」不同：
+       *   · 鼠标移到卡片上 = 想读它 → 必须暂停（这条行为是对的，保留）
+       *   · 卡片自己弹到静止不动的鼠标底下 = 用户根本没打算读它
+       * mouseenter 两种情况都会触发，于是第二种会把倒计时无限期挂起——
+       * 卡片改到右下角前，点顶栏「导出」正好是这个场景。pointermove 只在
+       * 指针真的在卡片上动过时才暂停，静止的指针不会挂住计时器。
+       */
+      onPointerMove={() => setPaused(true)}
+      onPointerLeave={() => setPaused(false)}
+      // 键盘用户走焦点：Tab 到关闭按钮上时同样不能让它消失。
       onFocusCapture={() => setPaused(true)}
       onBlurCapture={() => setPaused(false)}
     >
