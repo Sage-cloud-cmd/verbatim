@@ -1,0 +1,238 @@
+/**
+ * 顶栏：品牌 + 全局搜索（⌘K）+ 用户头像菜单。
+ *
+ * 老工作台有三套外壳（顶栏 / 侧栏 / 移动顶栏）并存，同一个功能最多 5 个入口，
+ * 而侧栏在桌面端从来不显示。这里只有一套，每个功能一个入口。
+ *
+ * 头像菜单里的 AI 设置 / 数据与空间 / 浏览器扩展 / 站长后台 属于后续批次，
+ * **入口保留但不假装已经实现**：点击会说明它还在旧版工作台，并给一个跳转。
+ */
+import { useEffect, type RefObject } from "react";
+
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+} from "../components/DropdownMenu";
+import { useToast } from "../components/Toast";
+import { useTheme, type ThemePreference } from "../design/theme";
+import { useAsyncAction } from "../hooks/useAsyncAction";
+import { BrandMark } from "../brand/BrandMark";
+import type { CurrentUser } from "../api/session";
+import { logout } from "../api/session";
+import type { CompletionNotice } from "./useCompletionNotice";
+import {
+  BellIcon,
+  BellOffIcon,
+  ChevronDownIcon,
+  DatabaseIcon,
+  LogoutIcon,
+  PuzzleIcon,
+  CaptionIcon,
+  MicIcon,
+  SearchIcon,
+  ShieldIcon,
+  SparkIcon,
+} from "./icons";
+import styles from "./workbench.module.css";
+
+/** 尚未在 /next 实现、暂时回旧版工作台的功能。入口留着，去向说清楚。 */
+const LEGACY_TARGET = "/";
+
+const THEME_LABEL: Record<ThemePreference, string> = {
+  system: "跟随系统",
+  light: "浅色",
+  dark: "深色",
+};
+
+export interface TopBarProps {
+  user: CurrentUser | undefined;
+  /** 「完成时通知我」的开关。入口放在头像菜单里：它是一个跟着账号走的偏好，
+      不是新建任务这一屏的操作，放进新建区会和「开始转录」抢主视觉。 */
+  notice: CompletionNotice;
+  onOpenSearch: () => void;
+  /** 搜索弹层关闭后要把焦点还回来的那个按钮。⌘K 唤起时 Radix 没有触发元素可还原。 */
+  searchTriggerRef?: RefObject<HTMLButtonElement | null> | undefined;
+}
+
+export function TopBar({ user, notice, onOpenSearch, searchTriggerRef }: TopBarProps) {
+  const toast = useToast();
+  const { preference, setPreference } = useTheme();
+
+  // ⌘K / Ctrl+K 唤起搜索。挂在 document 上，输入框里也能用。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        onOpenSearch();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onOpenSearch]);
+
+  const signOut = useAsyncAction(
+    async () => {
+      await logout();
+      window.location.assign("/login");
+    },
+    { silent: true },
+  );
+
+  const notYet = (name: string) => {
+    toast.info(`${name}还在旧版工作台`, "已为你打开旧版页面，功能完全可用");
+    window.setTimeout(() => window.location.assign(LEGACY_TARGET), 600);
+  };
+
+  const onToggleNotice = () => {
+    void notice.toggle().then((next) => {
+      if (next === "on") {
+        toast.success("已开启完成通知", "任务跑完时，如果你不在这个页面上，会收到一条系统通知");
+      } else if (next === "off") {
+        toast.info("已关闭完成通知");
+      } else if (next === "denied") {
+        // 被拒绝之后再调 requestPermission 不会有任何界面，必须把恢复路径说出来，
+        // 而不是留一个点了没反应的开关。
+        toast.error(
+          "浏览器阻止了本站的通知",
+          "请在地址栏左侧的站点设置里把「通知」改成允许，然后回来重新打开这个开关",
+        );
+      } else {
+        toast.error("这个浏览器不支持网页通知", "换用 Chrome / Edge / Firefox 的桌面版可以使用");
+      }
+    });
+  };
+
+  const initial = (user?.email ?? "?").slice(0, 1).toUpperCase();
+
+  return (
+    <header className={styles.topbar}>
+      <a className={styles.brand} href="/next">
+        <span className={styles.brandMark}>
+          <BrandMark size={15} />
+        </span>
+        <span className={styles.brandName}>VideoTranscriber</span>
+      </a>
+      <div className={styles.spacer} />
+
+      <button
+        type="button"
+        ref={searchTriggerRef}
+        className={styles.searchTrigger}
+        onClick={onOpenSearch}
+      >
+        <SearchIcon size={15} />
+        <span className={styles.searchTriggerText}>搜索任务与文稿</span>
+        <kbd className={styles.kbd}>⌘K</kbd>
+      </button>
+
+      <DropdownMenu
+        align="end"
+        trigger={
+          <button type="button" className={styles.avatarButton} aria-label="账号与设置">
+            <span className={styles.avatar} aria-hidden="true">
+              {initial}
+            </span>
+            <ChevronDownIcon size={14} className={styles.chevron} />
+          </button>
+        }
+      >
+        <DropdownMenuLabel>{user?.email ?? "已登录"}</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+
+        <DropdownMenuLabel>外观 · {THEME_LABEL[preference]}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={preference}
+          onValueChange={(next) => setPreference(next as ThemePreference)}
+        >
+          <DropdownMenuRadioItem value="system">跟随系统</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="light">浅色</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="dark">深色</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>通知</DropdownMenuLabel>
+        <DropdownMenuCheckboxItem
+          checked={notice.state === "on"}
+          disabled={notice.state === "denied" || notice.state === "unsupported"}
+          onCheckedChange={onToggleNotice}
+        >
+          {notice.state === "denied" || notice.state === "unsupported" ? (
+            <BellOffIcon size={16} />
+          ) : (
+            <BellIcon size={16} />
+          )}
+          完成时通知我
+        </DropdownMenuCheckboxItem>
+        {/* 被拒绝 / 不支持时把原因写成菜单里的一行说明。禁用项不可聚焦，
+            光把开关置灰等于让用户猜为什么点不动。 */}
+        {notice.state === "denied" ? (
+          <DropdownMenuLabel>
+            浏览器已阻止本站通知，需要在站点设置里改回「允许」
+          </DropdownMenuLabel>
+        ) : null}
+        {notice.state === "unsupported" ? (
+          <DropdownMenuLabel>当前浏览器不支持网页通知</DropdownMenuLabel>
+        ) : null}
+
+        <DropdownMenuSeparator />
+        {/* 后续批次才在 /next 实现的导入方式。入口留着，点了明确说明去向，
+            不做半成品，也不假装它们不存在。 */}
+        <DropdownMenuLabel>其他导入方式</DropdownMenuLabel>
+        <DropdownMenuItem onSelect={() => notYet("录音转录")}>
+          <MicIcon size={16} />
+          录音转录
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => notYet("粘贴字幕导入")}>
+          <CaptionIcon size={16} />
+          粘贴字幕导入
+        </DropdownMenuItem>
+
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => notYet("AI 设置")}>
+          <SparkIcon size={16} />
+          AI 设置
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => notYet("数据与空间")}>
+          <DatabaseIcon size={16} />
+          数据与空间
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => notYet("浏览器扩展")}>
+          <PuzzleIcon size={16} />
+          浏览器扩展
+        </DropdownMenuItem>
+        {user?.role === "admin" ? (
+          <DropdownMenuItem onSelect={() => window.location.assign("/admin")}>
+            <ShieldIcon size={16} />
+            站长后台
+          </DropdownMenuItem>
+        ) : null}
+
+        <DropdownMenuSeparator />
+        <DropdownMenuItem danger disabled={signOut.pending} onSelect={() => void signOut.run()}>
+          <LogoutIcon size={16} />
+          {signOut.pending ? "正在退出…" : "退出登录"}
+        </DropdownMenuItem>
+      </DropdownMenu>
+
+      {/* 主题标记只在图标上体现不够，读屏用户需要一句话。 */}
+      <span
+        aria-live="polite"
+        style={{
+          position: "absolute",
+          width: 1,
+          height: 1,
+          overflow: "hidden",
+          clip: "rect(0 0 0 0)",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {`外观：${THEME_LABEL[preference]}`}
+      </span>
+    </header>
+  );
+}

@@ -42,8 +42,15 @@
   /* ── text：文字 ────────────────────────────────────────────────────── */
   --text-primary: #2c241b;
   --text-secondary: #6c5f51;
-  --text-tertiary: #948676;
-  --text-disabled: #b3a698;
+  /* 实测修正：#948676 在卡片上只有 3.46:1、在页面底 3.15:1，低于正文 4.5 门槛。
+     只压明度不动色相（仍是同一支暖灰），改后卡片 5.13:1 / 页面底 4.66:1。
+     ⚠ 凹陷面（--surface-sunken）上仍到不了 4.5——那几处（placeholder、
+     快捷键标签、分段计数）改用 --text-secondary，而不是把这一档继续压黑，
+     否则三级文字层级会塌成两级。 */
+  --text-tertiary: #776a5c;
+  /* 禁用态在 WCAG 1.4.3 里属于豁免项，但 #b3a698 在 --surface-disabled 上只有
+     1.88:1，形状都读不出来。压到 3.22:1：仍明显弱于正文，但看得见。 */
+  --text-disabled: #8d7b67;
   --text-inverse: #fffcf8;
   --text-brand: #8f4a24;
   --text-danger: #a3352b;
@@ -55,10 +62,16 @@
   --line-focus: #a85a2e;
   --line-danger: #c0453a;
 
-  /* ── brand：品牌主色（温润陶土橙）─────────────────────────────────── */
-  --brand-primary: #a85a2e; /* 白字对比度 ≈ 5.0:1 */
-  --brand-primary-hover: #944e27;
-  --brand-primary-active: #7f4321;
+  /* ── brand：品牌主色（v3 效果图的 --brand，温润琥珀陶土）───────────
+     ⚠ 这是**图形**用色（进度条、容量点、焦点环、图标底盘），不是文字底色。
+     主操作按钮用的是墨色反相面（--text-primary 底 / --text-inverse 字，14.93:1），
+     不是品牌色实填充：琥珀底配近白字实测只有 3.40:1。实现在 Button 的 .primary，
+     工作台不再单独写一套。需要「品牌色当文字」时一律用 --text-brand
+     （页面底 5.88:1 / 卡片 6.47:1）；--brand-primary-hover 只作填充色，
+     拿它当文字在页面底上只有 4.18:1。 */
+  --brand-primary: #c0793c;
+  --brand-primary-hover: #a5642e; /* v3 --brand-strong */
+  --brand-primary-active: #8d5426;
   --brand-on-primary: #fffcf8;
   --brand-soft: #f7e7da; /* 浅色底：选中项、轻量强调 */
   --brand-soft-hover: #f2ddcb;
@@ -73,24 +86,44 @@
   --brand-on-danger-soft: #8d2b21;
 
   /* ╔═════════════════════════════════════════════════════════════════════╗
-     ║  状态色 —— 占位值，待 v2 效果图定案后整体替换                        ║
+     ║  状态色（亮色）—— v3 效果图定案值，已落地                            ║
      ║                                                                     ║
      ║  ⚠ 这一段是唯一允许出现任务状态色的地方。组件（StatusBadge 等）      ║
      ║    只准引用 --state-* token，禁止在 CSS Module 里写死状态色值。      ║
-     ║    v2 定案后只需替换本区块（含下方暗色两处同名区块），全站生效。      ║
      ║                                                                     ║
      ║  对应后端四个枚举：pending / processing / success / failed          ║
-     ║  StatusBadge 另外为每个状态配了不同图标形状，不依赖颜色区分。        ║
+     ║  命名：无后缀 = 图形色（环 / 进度条 / 角标底 / 行左缘竖条，≥3:1）    ║
+     ║        -ink   = 文字色（徽章文字与状态文案，≥4.5:1）                 ║
+     ║        -bg    = 浅底色（徽章底 / tile 底盘）                         ║
+     ║                                                                     ║
+     ║  failed 是四个状态里唯一被反相的一个：徽章走 -solid 实填充 + -on     ║
+     ║  近白字（6.14:1），整行另有 -tint 染色、-edge 边框、-glow 投影。      ║
+     ║  因此 --state-failed-bg 不再用于徽章，只用于 tile 底盘与重试按钮静底。║
      ╚═════════════════════════════════════════════════════════════════════╝ */
-  --state-pending: #7a6a55; /* 占位 · 待 v2 定案 */
-  --state-pending-bg: #ece4d6; /* 占位 · 待 v2 定案 */
-  --state-processing: #2f6b8f; /* 占位 · 待 v2 定案 */
-  --state-processing-bg: #dfeaf2; /* 占位 · 待 v2 定案 */
-  --state-success: #3d7a4e; /* 占位 · 待 v2 定案 */
-  --state-success-bg: #dfeee2; /* 占位 · 待 v2 定案 */
-  --state-failed: #a63b30; /* 占位 · 待 v2 定案 */
-  --state-failed-bg: #f8e2de; /* 占位 · 待 v2 定案 */
-  /* ══════════════ 状态色占位区块结束 ══════════════════════════════════ */
+  --state-pending: #7c858b;
+  --state-pending-ink: #575f65;
+  --state-pending-bg: #f1f3f4;
+  /* 实测修正：#c0793c 的进度弧对环轨道只有 2.42:1、进度条对轨道 2.62:1，
+     角标白符号在圆上 3.40:1 也只是擦线。深一档（就是 --brand-primary-hover
+     那一档琥珀，不是新色）后分别是 3.37 / 3.67 / 4.60。 */
+  --state-processing: #a5642e;
+  --state-processing-ink: #8a5416;
+  --state-processing-bg: #f7ede0;
+  --state-processing-track: rgba(165, 100, 46, 0.16); /* 与弧同色系、更淡：弧/轨道差值靠两边一起让 */
+  --state-success: #4c7a5b;
+  --state-success-ink: #3c6449;
+  --state-success-bg: #e7efe9;
+  --state-failed: #b23a31;
+  --state-failed-ink: #8a2b22;
+  --state-failed-bg: #fadfd9; /* tile 底盘 / 重试按钮静态底（不再用于徽章） */
+  --state-failed-solid: #a8352c; /* 徽章实填充底 */
+  --state-failed-on: #fff6f3; /* 实填充上的文字（对 solid 6.14:1） */
+  --state-failed-tint: #fef6f3; /* 失败任务行的整行染色 */
+  /* 实测修正：0.28 的红边合成后对卡外页面底只有 1.45:1，失败行的边界等于没有。
+     0.75 后 3.35:1。这是四个状态里唯一需要「一眼跳出来」的，加重方向与语义一致。 */
+  --state-failed-edge: rgba(178, 58, 49, 0.75); /* 失败行边框 */
+  --state-failed-glow: rgba(178, 58, 49, 0.1); /* 失败行的极淡投影 */
+  /* ══════════════ 状态色区块结束 ══════════════════════════════════════ */
 
   /* ── space：4px 阶梯 ──────────────────────────────────────────────── */
   --space-1: 4px;
@@ -128,8 +161,12 @@
     0 0 0 1px rgba(74, 56, 38, 0.06), 0 8px 20px -6px rgba(74, 56, 38, 0.1),
     0 32px 64px -20px rgba(74, 56, 38, 0.2);
   --shadow-inset: inset 0 1px 2px rgba(74, 56, 38, 0.06);
-  --shadow-focus: 0 0 0 3px rgba(168, 90, 46, 0.26);
-  --shadow-focus-danger: 0 0 0 3px rgba(178, 58, 46, 0.26);
+  /* 实测修正：原来的 3px 琥珀柔光合成后对卡片只有 1.35:1，键盘用户根本看不见
+     焦点落在哪。改成「2px 本体色内圈 + 2px 实色外圈」：内圈把外圈和深色控件
+     隔开，于是在卡片(4.93:1)、页面底(4.48:1)、凹陷面(4.03:1)和墨色主按钮上
+     都成立，不必为某一种底色单独让步。 */
+  --shadow-focus: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--line-focus);
+  --shadow-focus-danger: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--line-danger);
 
   /* ── fs / lh / tr / fw：6 级字阶（已定案，不得新增级别）───────────── */
   /* 正文下限 13px，次要信息下限 12px，禁止出现 9–11px。 */
@@ -168,15 +205,21 @@
   --fw-medium: 500;
   --fw-strong: 600;
 
-  /* ── dur / ease：动效基元（默认值，待 v2 效果图对齐）──────────────── */
-  --dur-instant: 90ms; /* 按下反馈 */
-  --dur-fast: 160ms; /* hover / 小范围位移 */
-  --dur-base: 220ms; /* 弹层进出场 */
-  --dur-slow: 320ms; /* 大面积转场 */
-  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); /* 快出慢停，最常用 */
-  --ease-in: cubic-bezier(0.4, 0, 1, 1);
-  --ease-spring: cubic-bezier(0.34, 1.42, 0.5, 1); /* 轻微过冲，按下回弹用 */
+  /* ── dur / ease：动效基元（数值已按 v3 效果图落地）──────────────────
+     v3 的命名 → 本文件的命名：tap→instant / hover→fast / move→base /
+     enter→slow / tick→tick。名字沿用底座，数值一律取 v3。
+     stagger（45ms）不在封闭的 token 类别里，写在各自的 CSS Module。 */
+  --dur-instant: 150ms; /* v3 --dur-tap：按下反馈 */
+  --dur-fast: 220ms; /* v3 --dur-hover：hover / 小范围位移 */
+  --dur-base: 300ms; /* v3 --dur-move：弹层进出场、FLIP 重排 */
+  --dur-slow: 400ms; /* v3 --dur-enter：入场 */
+  --dur-tick: 600ms; /* v3 新增：转录进度推进的节拍，必须与轮询/推进的 JS 节拍严格相等 */
+  --ease-standard: cubic-bezier(0.62, 0, 0.38, 1); /* v3 --ease-inout */
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1); /* 快出慢停，最常用 */
+  --ease-in: cubic-bezier(0.55, 0, 0.85, 0.35);
+  --ease-spring: cubic-bezier(0.34, 1.42, 0.64, 1); /* 轻微过冲，按下回弹用 */
+  --ease-spring-soft: cubic-bezier(0.32, 1.16, 0.52, 1); /* 大面积位移，过冲更小 */
+  --ease-bounce: cubic-bezier(0.18, 1.62, 0.42, 1); /* 徽章/角标弹入 */
 }
 
 /* ═══ 暗色 ①：跟随系统。手动选了亮色（data-theme="light"）时让位 ═══════

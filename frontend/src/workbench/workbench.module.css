@@ -1,0 +1,1612 @@
+/* ===========================================================================
+ * 工作台 · 视觉实现
+ *
+ * 全部取自已确认的 v3 效果图：构图、尺寸、字阶、间距、圆角、阴影、动效参数、
+ * 同心套叠的每一个数字（容器 40 / 环 r 18.25 / 描边 2.5，失败 3.2 / 图标 18 /
+ * 角标 13）都照搬。颜色一律走 tokens.css 的 token，模块里不写死任何状态色，
+ * 于是暗色版落地时这一层不需要改。
+ *
+ * 效果图里的「顶部控制条」和「自动循环演示装置」是效果图专用，实现里没有。
+ * =========================================================================== */
+
+.page {
+  /* v3 的布局常量。组件级参数化变量按 token 规范留在模块里，不上升到全局。 */
+  --wb-max: 1120px;
+  --wb-topbar-h: 60px;
+  --wb-stagger: 45ms;
+  --wb-inverse: var(--text-primary);
+  --wb-inverse-hover: color-mix(in srgb, var(--text-primary) 88%, var(--text-inverse));
+  --wb-row-processing: var(--surface-raised);
+  --wb-row-processing: color-mix(in srgb, var(--state-processing-bg) 22%, var(--surface-raised));
+
+  min-height: 100vh;
+  background: var(--surface-canvas);
+}
+
+/* ── 顶栏 ─────────────────────────────────────────────────────────────── */
+.topbar {
+  position: sticky;
+  top: 0;
+  /* 层级阶梯见 tokens.css 抬头：顶栏 = 50。 */
+  z-index: 50;
+  height: var(--wb-topbar-h);
+  padding: 0 var(--space-6);
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  background: var(--surface-veil);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--line-default);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  text-decoration: none;
+  color: inherit;
+  border-radius: var(--radius-control-sm);
+  padding: var(--space-1);
+  margin: calc(var(--space-1) * -1);
+}
+
+.brandMark {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, var(--brand-primary), var(--brand-primary-active));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--brand-on-primary);
+  box-shadow:
+    0 1px 2px rgba(74, 56, 38, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+
+.brand:hover .brandMark {
+  transform: rotate(-6deg) scale(1.06);
+}
+
+.brandName {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-strong);
+  letter-spacing: -0.01em;
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* 顶栏搜索：点开就是 ⌘K 那个弹层，所以这里是个按钮而不是输入框——
+   老代码有四个搜索入口且长相各不相同，这里只保留一个。 */
+.searchTrigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 260px;
+  min-height: 34px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface-raised) 70%, transparent);
+  border: 1px solid var(--line-default);
+  color: var(--text-tertiary);
+  font-size: var(--fs-support);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.searchTrigger:hover {
+  background: var(--surface-raised);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.searchTrigger:focus-visible {
+  outline: none;
+  border-color: var(--brand-primary);
+  box-shadow: var(--shadow-focus);
+}
+
+.searchTriggerText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kbd {
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  /* 凹陷面(--surface-sunken)上三级文字最高只到 4.2:1，这里降一级用二级文字。
+     下面的 placeholder 和分段计数同理。 */
+  color: var(--text-secondary);
+  padding: 2px 6px;
+  border-radius: var(--radius-chip);
+  background: var(--surface-sunken);
+  border: 1px solid var(--line-subtle);
+}
+
+.avatarButton {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 34px;
+  padding: 3px 6px 3px 3px;
+  border: 0;
+  background: none;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.avatarButton:hover {
+  background: var(--surface-hover);
+}
+
+.avatarButton:active {
+  transform: scale(0.95);
+}
+
+.avatarButton:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(180deg, var(--brand-soft), var(--brand-soft-hover));
+  color: var(--brand-on-soft);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+}
+
+.chevron {
+  color: var(--text-tertiary);
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+
+.avatarButton[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+/* ── 主区 ─────────────────────────────────────────────────────────────── */
+.main {
+  padding: var(--space-8) var(--space-6) var(--space-10);
+}
+
+.wrap {
+  max-width: var(--wb-max);
+  margin: 0 auto;
+}
+
+/* ── 新建转录：一个统一输入框，粘贴链接和拖放文件都走这里 ──────────────── */
+.composer {
+  background: var(--surface-raised);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-5);
+  transition:
+    box-shadow var(--dur-base) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.composer:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+.composer[data-dragging="true"] {
+  border-color: var(--brand-primary);
+  box-shadow: var(--shadow-md), var(--shadow-focus);
+  transform: none;
+}
+
+.composerRow {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 52px;
+  padding: 0 var(--space-2) 0 var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  border: 1px solid transparent;
+  box-shadow: var(--shadow-inset);
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.field:hover {
+  background: color-mix(in srgb, var(--surface-sunken) 88%, var(--text-primary) 3%);
+}
+
+.field:focus-within {
+  background: var(--surface-raised);
+  border-color: var(--brand-primary);
+  box-shadow: var(--shadow-focus);
+}
+
+.fieldIcon {
+  color: var(--text-tertiary);
+  flex: none;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.field:focus-within .fieldIcon {
+  color: var(--text-brand);
+  transform: rotate(-12deg) scale(1.08);
+}
+
+.field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  font-size: 15px;
+  color: var(--text-primary);
+}
+
+.field input::placeholder {
+  color: var(--text-secondary);
+}
+
+.field input:disabled {
+  color: var(--text-disabled);
+}
+
+.attach {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: none;
+  border-radius: var(--radius-control-sm);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--dur-instant) var(--ease-out),
+    color var(--dur-instant) var(--ease-out),
+    transform var(--dur-instant) var(--ease-spring);
+}
+
+.attach:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.attach:active {
+  transform: scale(0.95);
+}
+
+.attach:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* 主操作按钮：墨色反相面。
+   底色 / 前景 / hover / active / focus / disabled / loading 现在全部由组件库的
+   Button `.primary` 提供（见 components/Button.module.css）——这里曾经手抄过
+   一整套一模一样的状态机，那正是「共享组件不够用就地再写一个」的老毛病。
+   现在这里只剩这一屏特有的几何：52px 高、15px 字、以及箭头的 hover 位移。 */
+.primaryAction {
+  flex: none;
+  min-height: 52px;
+  padding: 0 var(--space-6);
+  font-size: 15px;
+  letter-spacing: 0.01em;
+}
+
+.primaryAction svg {
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+
+.primaryAction:hover:not(:disabled) svg {
+  transform: translateX(3px);
+}
+
+/* 「现在提交不了，因为……」——写成正文而不是 title：
+   触屏没有 hover、读屏也不念 title，只放在 title 里等于没有说明。
+   文字色用 --state-failed-ink（在这块浅红底上 6.79:1）。 */
+.blockNotice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control-sm);
+  background: var(--state-failed-bg);
+  color: var(--state-failed-ink);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  font-weight: var(--fw-medium);
+}
+
+.blockNotice svg {
+  flex: none;
+}
+
+/* 满了的时候容量水位本身也表态，不再只靠一个 title。 */
+.capacity[data-blocked="true"] {
+  color: var(--state-failed-ink);
+  font-weight: var(--fw-medium);
+}
+
+.composerFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+  padding: 0 var(--space-1);
+  flex-wrap: wrap;
+}
+
+.hint {
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+  line-height: var(--lh-meta);
+}
+
+.hint b {
+  font-weight: var(--fw-medium);
+  color: var(--text-secondary);
+}
+
+.hintError {
+  color: var(--text-danger);
+}
+
+.hintOk {
+  color: var(--text-brand);
+}
+
+.capacity {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+
+.capacityDots {
+  display: flex;
+  gap: 3px;
+}
+
+.capacityDots i {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  display: block;
+  background: var(--line-default);
+  transition:
+    background var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-bounce);
+}
+
+.capacityDots i[data-on="true"] {
+  background: var(--brand-primary);
+  transform: scale(1.18);
+}
+
+/* 上传进度：带取消。老代码的 XHR 没有 abort，也没有取消入口。 */
+.uploadBar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+}
+
+.uploadName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-support);
+  color: var(--text-secondary);
+}
+
+.uploadTrack {
+  flex: 2;
+  min-width: 80px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--state-processing-track);
+  overflow: hidden;
+}
+
+.uploadFill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  /* 用状态色而不是品牌色：这条就是「转录中」的进度，和行首状态环同源，
+     顺带让它对轨道达到 3:1（品牌琥珀只有 2.27:1）。 */
+  background: var(--state-processing);
+  width: calc(var(--p, 0) * 100%);
+  transition: width var(--dur-fast) linear;
+}
+
+.uploadPercent {
+  flex: none;
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 区块头 + 分段筛选 ────────────────────────────────────────────────── */
+.sectionHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-8) 0 var(--space-4);
+  flex-wrap: wrap;
+}
+
+.sectionTitle {
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--tr-title);
+  font-weight: var(--fw-title);
+  margin: 0;
+}
+
+.sectionCount {
+  font-size: var(--fs-support);
+  color: var(--text-tertiary);
+}
+
+.grow {
+  flex: 1;
+}
+
+.segmented {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface-sunken);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-inset);
+}
+
+.segThumb {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  height: 30px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  pointer-events: none;
+  box-shadow:
+    0 1px 2px rgba(74, 56, 38, 0.08),
+    0 2px 6px rgba(74, 56, 38, 0.06);
+  transition:
+    transform var(--dur-base) var(--ease-standard),
+    width var(--dur-base) var(--ease-standard);
+}
+
+.segThumb[data-instant="true"] {
+  transition: none;
+}
+
+.seg {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 var(--space-4);
+  border: 0;
+  background: none;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-instant) var(--ease-spring);
+}
+
+.seg em {
+  font-style: normal;
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.seg:hover {
+  color: var(--text-primary);
+}
+
+.seg:active {
+  transform: scale(0.94);
+}
+
+.seg:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.seg[aria-selected="true"] {
+  color: var(--text-primary);
+  font-weight: var(--fw-strong);
+}
+
+.seg[aria-selected="true"] em {
+  color: var(--text-secondary);
+}
+
+/* 触屏上分段控件仍要够大：30px 不达标，粗指针下整体抬到 44。 */
+@media (pointer: coarse) {
+  .seg {
+    min-height: 38px;
+    padding: 0 var(--space-3);
+  }
+
+  .segThumb {
+    height: 38px;
+  }
+}
+
+/* ── 任务行 ───────────────────────────────────────────────────────────── */
+.tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.task {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-raised);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-sm);
+  transition:
+    transform var(--dur-fast) var(--ease-spring),
+    box-shadow var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    background var(--dur-slow) var(--ease-out);
+}
+
+.task:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-md);
+  border-color: var(--line-default);
+}
+
+.task:focus-within {
+  border-color: var(--line-default);
+}
+
+.task[data-state="processing"] {
+  background: var(--wb-row-processing);
+}
+
+/* 入场 stagger。序号由 JSX 写进 --i；只在首屏播一次。 */
+.task[data-enter="true"] {
+  animation: rise-in var(--dur-slow) var(--ease-spring-soft) backwards;
+  animation-delay: calc(var(--i, 0) * var(--wb-stagger));
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+
+  60% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 新任务落下（不是首屏入场，而是提交后插到列表头）。 */
+.task[data-fresh="true"] {
+  animation: task-drop var(--dur-slow) var(--ease-spring-soft);
+}
+
+@keyframes task-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.96);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ── 失败行：整行被标记 ──────────────────────────────────────────────────
+   v3 的诊断：只让徽章承担警示是不够的，20px 高的徽章在一屏七条里面积占比
+   不到 1%。改成底色、边框、左缘竖条、按钮四处同时表态，每一处都压得很轻。 */
+.task[data-state="failed"] {
+  background: var(--state-failed-tint);
+  border-color: var(--state-failed-edge);
+  box-shadow: var(--shadow-sm), 0 3px 12px var(--state-failed-glow);
+}
+
+.task[data-state="failed"]:hover {
+  border-color: color-mix(in srgb, var(--state-failed) 44%, transparent);
+  box-shadow: var(--shadow-md), 0 4px 16px color-mix(in srgb, var(--state-failed) 13%, transparent);
+}
+
+.task[data-state="failed"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  z-index: 1;
+  top: 16px;
+  bottom: 16px;
+  width: 3px;
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  background: var(--state-failed);
+  transform-origin: 50% 50%;
+}
+
+.task[data-state="failed"][data-enter="true"]::before {
+  animation: fail-bar-in 480ms var(--ease-spring-soft) backwards;
+  animation-delay: calc(var(--i, 0) * var(--wb-stagger) + 140ms);
+}
+
+@keyframes fail-bar-in {
+  from {
+    transform: scaleY(0);
+    opacity: 0;
+  }
+
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+/* ── 行首：平台图标 + 状态环 + 状态角标（同心套叠）────────────────────── */
+.tile {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--state-pending-bg);
+  transition: background var(--dur-slow) var(--ease-out);
+}
+
+.tileRing {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.tileRing circle {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.ringTrack,
+.ringBar,
+.ringDash {
+  transition:
+    stroke var(--dur-slow) var(--ease-out),
+    opacity var(--dur-slow) var(--ease-out);
+}
+
+.ringTrack {
+  stroke: var(--state-processing-track);
+  opacity: 0;
+}
+
+.ringBar {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  opacity: 0;
+}
+
+.ringDash {
+  stroke: var(--state-pending);
+  stroke-dasharray: 2.2 4.6;
+  opacity: 0;
+}
+
+.tilePlat {
+  position: relative;
+  z-index: 1;
+  width: 18px;
+  height: 18px;
+  color: var(--text-secondary);
+  transition:
+    color var(--dur-slow) var(--ease-out),
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.task:hover .tilePlat {
+  transform: scale(1.08);
+}
+
+.tileFlag {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  z-index: 2;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--brand-on-primary);
+  background: var(--state-pending);
+  box-shadow: 0 0 0 2px var(--surface-raised);
+  transition:
+    background var(--dur-slow) var(--ease-out),
+    box-shadow var(--dur-slow) var(--ease-out);
+}
+
+.tileFlag svg {
+  width: 9px;
+  height: 9px;
+  animation: flag-pop var(--dur-fast) var(--ease-bounce);
+}
+
+@keyframes flag-pop {
+  from {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* 状态 → 底盘 / 环 / 角标 的映射。 */
+.task[data-state="pending"] .tile {
+  background: var(--state-pending-bg);
+}
+
+.task[data-state="processing"] .tile {
+  background: var(--state-processing-bg);
+}
+
+.task[data-state="success"] .tile {
+  background: var(--state-success-bg);
+}
+
+.task[data-state="failed"] .tile {
+  background: var(--state-failed-bg);
+}
+
+.task[data-state="pending"] .ringDash {
+  opacity: 1;
+}
+
+.task[data-state="processing"] .ringTrack {
+  opacity: 1;
+}
+
+.task[data-state="processing"] .ringBar {
+  opacity: 1;
+  stroke: var(--state-processing);
+  stroke-dashoffset: calc((1 - var(--p, 0)) * 100);
+  /* 与进度条同一个数据源、同一个补间时长，三层一起连续推进。 */
+  transition:
+    stroke var(--dur-slow) var(--ease-out),
+    opacity var(--dur-slow) var(--ease-out),
+    stroke-dashoffset var(--wb-tween, var(--dur-tick)) linear;
+}
+
+.task[data-state="success"] .ringBar {
+  opacity: 1;
+  stroke: var(--state-success);
+  stroke-dashoffset: 0;
+}
+
+.task[data-state="failed"] .ringBar {
+  opacity: 1;
+  stroke: var(--state-failed);
+  stroke-dasharray: 64 8 19 9;
+  stroke-dashoffset: 0;
+  stroke-width: 3.2;
+}
+
+.task[data-state="pending"] .tileFlag {
+  background: var(--state-pending);
+}
+
+.task[data-state="processing"] .tileFlag {
+  background: var(--state-processing);
+  box-shadow: 0 0 0 2px var(--wb-row-processing);
+}
+
+.task[data-state="success"] .tileFlag {
+  background: var(--state-success);
+}
+
+.task[data-state="failed"] .tileFlag {
+  background: var(--state-failed);
+  /* 角标外描边跟着行底色走，否则会在染色行上露出一圈白。 */
+  box-shadow: 0 0 0 2px var(--state-failed-tint);
+}
+
+/* ── 行内容 ───────────────────────────────────────────────────────────── */
+.taskBody {
+  min-width: 0;
+}
+
+.taskTitle {
+  /* 必须是块级：<a> 默认是 inline，inline 元素上的 overflow/text-overflow 不生效，
+     长标题会把 grid 列撑开——375px 下实测横向溢出 117px 就是这么来的。 */
+  display: block;
+  font-size: var(--fs-subject);
+  line-height: var(--lh-subject);
+  letter-spacing: var(--tr-subject);
+  font-weight: var(--fw-subject);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color var(--dur-instant) var(--ease-out);
+}
+
+.taskTitleLink {
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-chip);
+}
+
+.taskTitleLink:hover {
+  /* 品牌色当文字一律走 --text-brand：--brand-primary-hover 是填充色，
+     拿它写字在页面底上只有 4.18:1。 */
+  color: var(--text-brand);
+}
+
+/* 触屏上标题本身也是主入口（点它进详情页），19px 的行高够不着 32px 的标准。
+   用上下内边距把命中区抬到 31px，再用等量负外边距抵消，视觉排版一点不动。 */
+@media (pointer: coarse) {
+  .taskTitleLink {
+    padding-block: 6px;
+    margin-block: -6px;
+  }
+}
+
+.taskMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-tertiary);
+  flex-wrap: wrap;
+}
+
+.metaDot {
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+  flex: none;
+}
+
+.viaExtension {
+  color: var(--text-brand);
+}
+
+.failReason {
+  color: var(--state-failed-ink);
+  font-weight: var(--fw-medium);
+}
+
+/* ── 状态徽章：颜色 + 形状 + 文字，三重冗余 ─────────────────────────── */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 20px;
+  padding: 0 8px;
+  border-radius: var(--radius-chip);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-strong);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  background: var(--state-pending-bg);
+  color: var(--state-pending-ink);
+  transition:
+    background var(--dur-slow) var(--ease-out),
+    color var(--dur-slow) var(--ease-out);
+}
+
+.badge svg {
+  width: 10px;
+  height: 10px;
+}
+
+.task[data-state="pending"] .badge {
+  background: var(--state-pending-bg);
+  color: var(--state-pending-ink);
+}
+
+.task[data-state="processing"] .badge {
+  background: var(--state-processing-bg);
+  color: var(--state-processing-ink);
+}
+
+.task[data-state="success"] .badge {
+  background: var(--state-success-bg);
+  color: var(--state-success-ink);
+}
+
+/* 四个状态里唯一被反相的一个：浅底深字 → 实填充近白字。 */
+.task[data-state="failed"] .badge {
+  background: var(--state-failed-solid);
+  color: var(--state-failed-on);
+  box-shadow: 0 1px 2px rgba(122, 36, 28, 0.22);
+}
+
+.task[data-state="failed"][data-enter="true"] .badge {
+  animation: fail-badge-in 380ms var(--ease-bounce) backwards;
+  animation-delay: calc(var(--i, 0) * var(--wb-stagger) + 180ms);
+}
+
+@keyframes fail-badge-in {
+  from {
+    transform: scale(0.82);
+    opacity: 0;
+  }
+
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+/* ── 进度 ─────────────────────────────────────────────────────────────── */
+.progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: 10px;
+  overflow: hidden;
+}
+
+.progressTrack {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--state-processing-track);
+  overflow: hidden;
+}
+
+/* 全页唯一的常驻动画：转录中的进度推进本身。
+   宽度、环弧、百分比三层同一个数据源；补间时长 --wb-tween 由 JS 写成
+   「与真实数据到达的节拍相等」（轮询 2000ms），于是每一格刚好接上下一格，
+   中间没有静止期 —— 它是连续在走的，不是每两秒跳一下。
+   v3 砍掉的四处装饰动画（环呼吸、进度条微光、stage 脉冲、pending 环自转）
+   这里一处都没有。 */
+.progressBar {
+  position: relative;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  /* 与状态环、百分比同一支颜色；对进度轨道实测 3.67:1。 */
+  background: var(--state-processing);
+  box-shadow: inset 0 0 0 1px rgba(165, 100, 46, 0.12);
+  width: calc(var(--p, 0) * 100%);
+  transition: width var(--wb-tween, var(--dur-tick)) linear;
+}
+
+/* 静止的「推进头」：这段亮边自己不动，动的是它所在的位置。 */
+.progressBar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(255, 246, 236, 0), rgba(255, 246, 236, 0.6));
+}
+
+.progressText {
+  flex: none;
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.progressText b {
+  font-weight: var(--fw-strong);
+  color: var(--state-processing-ink);
+}
+
+/* ── 行内操作 ─────────────────────────────────────────────────────────── */
+.rowActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ghostButton {
+  min-height: 34px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-control-sm);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  color: var(--text-secondary);
+  border: 1px solid var(--line-default);
+  background: var(--surface-raised);
+  white-space: nowrap;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-decoration: none;
+  transition:
+    background var(--dur-instant) var(--ease-out),
+    color var(--dur-instant) var(--ease-out),
+    border-color var(--dur-instant) var(--ease-out),
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.ghostButton:hover:not(:disabled) {
+  background: var(--surface-raised-hover);
+  color: var(--text-primary);
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+
+.ghostButton:active:not(:disabled) {
+  transform: translateY(0) scale(0.955);
+  transition-duration: var(--dur-instant);
+}
+
+.ghostButton:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.ghostButton:disabled {
+  cursor: not-allowed;
+  color: var(--text-disabled);
+  background: var(--surface-disabled);
+  border-color: transparent;
+}
+
+/* 失败行的主操作升权重：静态就是浅红实底 + 半粗字，hover 变实填充。
+   在四个状态的行里，它是唯一一个非中性的按钮。 */
+.retryButton:not(:disabled) {
+  color: var(--state-failed-ink);
+  font-weight: var(--fw-strong);
+  background: var(--state-failed-bg);
+  border-color: var(--state-failed-edge);
+  box-shadow: 0 1px 2px rgba(122, 36, 28, 0.1);
+}
+
+.retryButton:not(:disabled):hover {
+  background: var(--state-failed-solid);
+  color: var(--state-failed-on);
+  border-color: transparent;
+  box-shadow: 0 2px 8px rgba(122, 36, 28, 0.24);
+}
+
+.retryButton svg {
+  width: 13px;
+  height: 13px;
+  transition: transform var(--dur-base) var(--ease-spring);
+}
+
+.retryButton:not(:disabled):hover svg {
+  transform: rotate(-180deg);
+}
+
+.iconButton {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  background: none;
+  border-radius: var(--radius-control-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition:
+    background var(--dur-instant) var(--ease-out),
+    color var(--dur-instant) var(--ease-out),
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.iconButton:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.iconButton:active {
+  transform: scale(0.9);
+}
+
+.iconButton:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.iconButton[aria-expanded="true"] {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+
+/* 触屏：34px 不达标，粗指针下一律抬到 44。
+   ⚠ 绝不用 hover 显形来收纳操作 —— 老代码把删除/重试藏在 :hover 里，
+   触屏上永久点不到，那是功能缺失级的缺陷。 */
+@media (pointer: coarse) {
+  .ghostButton,
+  .iconButton {
+    min-height: 44px;
+  }
+
+  .iconButton {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* 行内重命名 */
+.renameForm {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.renameInput {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-control-sm);
+  border: 1px solid var(--brand-primary);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-subject);
+  font-weight: var(--fw-subject);
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.renameInput[aria-invalid="true"] {
+  border-color: var(--line-danger);
+  box-shadow: var(--shadow-focus-danger);
+}
+
+.renameError {
+  margin-top: var(--space-2);
+  font-size: var(--fs-meta);
+  color: var(--text-danger);
+}
+
+/* ── 骨架屏 ───────────────────────────────────────────────────────────── */
+.skeletonList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skeletonRow {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 96px;
+  align-items: center;
+  column-gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-raised);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-sm);
+}
+
+.skeletonLines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ── 错误态 ───────────────────────────────────────────────────────────── */
+.errorPanel {
+  margin-top: var(--space-4);
+  padding: var(--space-6);
+  border-radius: var(--radius-panel);
+  background: var(--state-failed-tint);
+  border: 1px solid var(--state-failed-edge);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.errorPanel h3 {
+  font-size: var(--fs-subject);
+  font-weight: var(--fw-subject);
+  color: var(--state-failed-ink);
+  margin-bottom: var(--space-1);
+}
+
+.errorPanel p {
+  font-size: var(--fs-support);
+  color: var(--text-secondary);
+}
+
+.errorActions {
+  margin-top: var(--space-4);
+}
+
+/* ── 空态 ─────────────────────────────────────────────────────────────── */
+.empty {
+  margin-top: var(--space-4);
+  background: var(--surface-raised);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-10) var(--space-8) var(--space-9);
+  text-align: center;
+}
+
+.emptyArt {
+  display: flex;
+  justify-content: center;
+  margin-bottom: var(--space-6);
+}
+
+.emptyArt svg {
+  animation: art-float 5.5s var(--ease-standard) infinite;
+}
+
+@keyframes art-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+.emptyWave path {
+  animation: wave-beat 1.9s var(--ease-standard) infinite;
+  transform-origin: center;
+}
+
+/* 延迟也做成左右镜像（0/.12/.24/.36/.24/.12/0）：波形在每一帧都是对称的，
+   于是不只是静止时居中，运动中视觉重心也不会左右漂。 */
+.emptyWave path:nth-child(2),
+.emptyWave path:nth-child(6) {
+  animation-delay: 0.12s;
+}
+
+.emptyWave path:nth-child(3),
+.emptyWave path:nth-child(5) {
+  animation-delay: 0.24s;
+}
+
+.emptyWave path:nth-child(4) {
+  animation-delay: 0.36s;
+}
+
+@keyframes wave-beat {
+  0%,
+  100% {
+    transform: scaleY(0.6);
+  }
+
+  50% {
+    transform: scaleY(1.25);
+  }
+}
+
+.empty h3 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--fs-display);
+  line-height: var(--lh-display);
+  letter-spacing: var(--tr-display);
+  font-weight: var(--fw-display);
+}
+
+.emptyLead {
+  margin: 0 auto;
+  max-width: 500px;
+  font-size: var(--fs-body);
+  color: var(--text-secondary);
+}
+
+.emptyCards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-3);
+  margin-top: var(--space-8);
+  text-align: left;
+}
+
+.emptyCard {
+  padding: var(--space-4);
+  background: var(--surface-canvas);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-card);
+  transition:
+    transform var(--dur-fast) var(--ease-spring),
+    box-shadow var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out);
+}
+
+.emptyCard:hover {
+  transform: translateY(-4px);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-md);
+}
+
+.emptyCardIcon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-control-sm);
+  background: var(--brand-soft);
+  color: var(--brand-on-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: var(--space-3);
+  transition:
+    transform var(--dur-fast) var(--ease-spring),
+    background var(--dur-fast) var(--ease-out);
+}
+
+.emptyCard:hover .emptyCardIcon {
+  transform: scale(1.1) rotate(-5deg);
+  background: var(--brand-soft-hover);
+}
+
+.emptyCard h4 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-strong);
+}
+
+.emptyCard p {
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: 1.6;
+  color: var(--text-tertiary);
+}
+
+/* ── 搜索弹层 ─────────────────────────────────────────────────────────── */
+.searchBox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  border: 1px solid transparent;
+  box-shadow: var(--shadow-inset);
+}
+
+.searchBox:focus-within {
+  background: var(--surface-raised);
+  border-color: var(--brand-primary);
+  box-shadow: var(--shadow-focus);
+}
+
+.searchBox input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  font-size: var(--fs-subject);
+  color: var(--text-primary);
+}
+
+/* 不写就落到浏览器默认的 placeholder 灰，各家取值不同且都不达标。 */
+.searchBox input::placeholder {
+  color: var(--text-secondary);
+}
+
+.searchResults {
+  margin-top: var(--space-4);
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.searchGroup {
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+.searchGroupTitle {
+  display: block;
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-strong);
+  color: var(--text-primary);
+  text-decoration: none;
+  background: var(--surface-canvas);
+}
+
+.searchGroupTitle:hover {
+  background: var(--surface-hover);
+}
+
+.searchHit {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line-subtle);
+  font-size: var(--fs-support);
+  color: var(--text-secondary);
+  text-decoration: none;
+  min-height: 44px;
+  align-items: center;
+}
+
+.searchHit:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.searchHitTime {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-brand);
+}
+
+.searchNote {
+  margin-top: var(--space-4);
+  font-size: var(--fs-support);
+  color: var(--text-tertiary);
+}
+
+/* ── 响应式 ───────────────────────────────────────────────────────────── */
+@media (max-width: 860px) {
+  .main {
+    padding: var(--space-6) var(--space-4) var(--space-9);
+  }
+
+  .composerRow {
+    flex-direction: column;
+  }
+
+  .primaryAction {
+    width: 100%;
+  }
+
+  .emptyCards {
+    grid-template-columns: 1fr;
+  }
+
+  .searchTrigger {
+    width: auto;
+    flex: none;
+  }
+
+  .searchTriggerText,
+  .kbd {
+    display: none;
+  }
+
+  .searchTrigger {
+    width: 40px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  /* 行改成两段式：图标 + 内容一行，操作另起一行并铺满。
+     绝不隐藏操作 —— 触屏上看不见就等于没有。 */
+  .task {
+    grid-template-columns: 40px minmax(0, 1fr);
+    row-gap: var(--space-3);
+  }
+
+  .rowActions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+
+  .ghostButton {
+    flex: 1;
+  }
+}
+
+@media (max-width: 460px) {
+  .topbar {
+    padding: 0 var(--space-4);
+    gap: var(--space-3);
+  }
+
+  .brandName {
+    display: none;
+  }
+
+  .empty {
+    padding: var(--space-8) var(--space-4) var(--space-7);
+  }
+}
+
+/* ── 降低动效 ─────────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .emptyArt svg,
+  .emptyWave path,
+  .tileFlag svg {
+    animation: none !important;
+  }
+
+  .progressBar,
+  .task[data-state="processing"] .ringBar {
+    transition: none !important;
+  }
+}

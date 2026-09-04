@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { focusWhenExposed } from "../lib/focus";
 import { useAsyncAction, type AsyncActionOptions } from "../hooks/useAsyncAction";
 import { Button, type ButtonSize, type ButtonVariant } from "./Button";
 import styles from "./ConfirmAction.module.css";
@@ -42,6 +43,16 @@ export interface ConfirmActionProps {
   timeout?: number | undefined;
   loadingLabel?: ReactNode | undefined;
   actionOptions?: AsyncActionOptions<unknown> | undefined;
+  /**
+   * 挂载时直接处于待确认态并自动聚焦。
+   *
+   * 用于「破坏性操作是从菜单里选进来的」这种场景：第一次点击已经发生在菜单项上，
+   * 行内再要求点两次就变成三步。撤防的全部保护（倒计时、Esc、失焦、点外部）
+   * 一条不减，所以它不是「少一道确认」，只是把已经发生的那一次点击算进来。
+   */
+  autoArm?: boolean | undefined;
+  /** 撤防时回调。调用方用它把「删除中」这类行状态收回去。 */
+  onDisarm?: (() => void) | undefined;
 }
 
 export function ConfirmAction({
@@ -55,9 +66,21 @@ export function ConfirmAction({
   timeout = 4000,
   loadingLabel,
   actionOptions,
+  autoArm = false,
+  onDisarm,
 }: ConfirmActionProps) {
-  const [armed, setArmed] = useState(false);
+  const [armed, setArmed] = useState(autoArm);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+
+  // 从菜单选进来时焦点还在触发按钮上（Radix 会还原），必须主动接过来，
+  // 否则键盘用户按 Enter 会再次打开菜单而不是确认。
+  useEffect(() => {
+    if (!autoArm) return;
+    // 不能同步聚焦：触发它的菜单还在做关闭动画，这期间 Radix 给页面主体挂着
+    // aria-hidden，焦点落进去会被浏览器判为「隐藏的焦点」。
+    return focusWhenExposed(() => buttonRef.current);
+  }, [autoArm]);
 
   const action = useAsyncAction(
     async () => {
@@ -68,7 +91,10 @@ export function ConfirmAction({
     actionOptions ?? {},
   );
 
-  const disarm = useCallback(() => setArmed(false), []);
+  const disarm = useCallback(() => {
+    setArmed(false);
+    onDisarm?.();
+  }, [onDisarm]);
 
   useEffect(() => {
     if (!armed || timeout <= 0) return;
@@ -100,6 +126,7 @@ export function ConfirmAction({
       style={{ "--confirm-timeout": `${timeout}ms` } as CSSProperties}
     >
       <Button
+        ref={buttonRef}
         variant={armed ? confirmVariant : variant}
         size={size}
         disabled={disabled}

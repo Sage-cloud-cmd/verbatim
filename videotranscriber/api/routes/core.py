@@ -13,6 +13,7 @@ from typing import Any, Callable, Optional
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
+from videotranscriber.domain.task_retry import retry_block_reason
 from videotranscriber.api.schemas import (
     MindmapUpdateInput,
     SegmentUpdateInput,
@@ -41,6 +42,11 @@ class CoreRouteDependencies:
     classify_notes_summary: Callable[[str, list[dict], str], str]
     queue_task: Callable[..., dict | None]
     upload_dir: Path
+    count_active_tasks: Callable[..., int]
+    queue_limit: int
+    per_user_active_limit: int
+    # 磁盘水位只以布尔形式跨出这一层:可用字节数、分区和数据目录路径是服务器内部信息。
+    disk_has_headroom: Callable[[], bool]
 
 
 def build_core_router(deps: CoreRouteDependencies) -> APIRouter:
@@ -64,6 +70,34 @@ def build_core_router(deps: CoreRouteDependencies) -> APIRouter:
         if view == "list":
             return deps.list_task_summaries(owner_id=owner_id)
         return deps.list_tasks(owner_id=owner_id)
+
+    @router.get("/api/capacity")
+    def intake_capacity(request: Request) -> dict:
+        """提交前的容量水位:自己占了几个、全局队列还剩多少、磁盘还收不收。
+
+        提交按钮要在「已经满了」的时候就是禁用的并说明原因,而不是等用户点完
+        再回一个 429/507。全局在跑的任务数对普通用户不可见,所以这里只回聚合计数,
+        不回任何别人的任务信息。
+
+        `disk_ok` 是**布尔值**,不是剩余容量:它对应 `ensure_intake_capacity` 里
+        那道磁盘闸(`ensure_disk_capacity(DATA_DIR)`,阈值 MIN_FREE_BYTES)。
+        剩余字节数、分区名和数据目录路径都是服务器内部信息,普通用户不需要拿到,
+        站长要看详细水位有 `/api/admin/*` 那条线。
+        """
+        owner_id = request.state.user["id"]
+        mine = deps.count_active_tasks(owner_id)
+        total = deps.count_active_tasks()
+        disk_ok = deps.disk_has_headroom()
+        return {
+            "active_mine": mine,
+            "per_user_limit": deps.per_user_active_limit,
+            "active_total": total,
+            "queue_limit": deps.queue_limit,
+            "disk_ok": disk_ok,
+            "accepting": (
+                mine < deps.per_user_active_limit and total < deps.queue_limit and disk_ok
+            ),
+        }
 
     @router.get("/api/storage")
     def storage_status(request: Request) -> dict:
@@ -295,22 +329,11 @@ def build_core_router(deps: CoreRouteDependencies) -> APIRouter:
         item = deps.get_task(task_id, owner_id=owner_id)
         if not item:
             raise HTTPException(404, "任务不存在")
-        if item["status"] != "failed":
-            raise HTTPException(409, "只有失败任务可以重试")
-        if item["source_type"] == "demo":
-            raise HTTPException(409, "演示任务没有真实媒体，不能重试")
-        if item.get("imported_transcript"):
-            raise HTTPException(409, "浏览器导入的字幕不能重新转录；请回到原视频页再次导入")
-        if item["source_type"] == "douyin":
-            raise HTTPException(409, "抖音临时音频不会保留；请从原视频页面重新导入")
-        if item["source_type"] in {"upload", "xiaoe"}:
-            media_path = item.get("media_path")
-            if not media_path or not Path(media_path).is_file():
-                if item["source_type"] == "xiaoe":
-                    message = "小鹅通临时音频已不存在，请回到原视频页重新导入"
-                else:
-                    message = "上传媒体已不存在，请重新上传"
-                raise HTTPException(409, message)
+        # 判定与任务列表的 retryable / retry_block_reason 同源(见 domain/task_retry.py)。
+        # 两边共用一个函数,前端就不会再显示一个点下去必得 409 的按钮。
+        blocked = retry_block_reason(item)
+        if blocked:
+            raise HTTPException(409, blocked)
         retried = deps.queue_task(
             task_id,
             expected_owner_id=owner_id,

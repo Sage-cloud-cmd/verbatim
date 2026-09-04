@@ -327,6 +327,22 @@ def ensure_intake_capacity(owner_id: str | None = None) -> None:
         raise HTTPException(507, str(exc)) from exc
 
 
+def _disk_has_headroom() -> bool:
+    """磁盘水位这一道闸现在还放不放行。
+
+    `ensure_intake_capacity` 里磁盘和队列是同一道闸的三个条件,但队列满会在提交前
+    就把按钮禁用,磁盘满却只能等提交后回 507——同样是「提交不了」,两种表现不一致。
+    这里把同一个判定以布尔形式暴露给 `/api/capacity`,让前端能用同一道闸挡住。
+
+    ⚠ 只回布尔值。剩余字节数、分区名、DATA_DIR 的绝对路径都不跨出这个函数。
+    """
+    try:
+        ensure_disk_capacity(DATA_DIR)
+    except MediaLimitError:
+        return False
+    return True
+
+
 def _raise_write_conflict(owner_id: str, detail: str) -> None:
     owner = get_user(owner_id)
     if not owner or owner.get("status") != "approved":
@@ -452,6 +468,10 @@ app.include_router(
             # operations monkeypatches remain effective after controller extraction.
             queue_task=lambda *args, **kwargs: storage_repository.queue_task(*args, **kwargs),
             upload_dir=UPLOAD_DIR,
+            count_active_tasks=lambda *args, **kwargs: storage_repository.count_active_tasks(*args, **kwargs),
+            queue_limit=QUEUE_LIMIT,
+            per_user_active_limit=TRANSCRIBE_ACTIVE_LIMIT_PER_USER,
+            disk_has_headroom=lambda: _disk_has_headroom(),
         )
     )
 )

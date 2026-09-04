@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="VideoTranscriber">
+  <!--
+    /next 系列页面的站点图标。品牌符号「转 / Turn」（图标方案 C）装在暖白圆角方底里。
+    刻意不改 static/favicon.svg —— 那一张是老页面在用的，线上还靠它。
+    自包含：不引用外部资源，不使用 url()，可直接作为 <link rel="icon"> 使用。
+  -->
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFDFA"/>
+      <stop offset="1" stop-color="#F0E8DE"/>
+    </linearGradient>
+    <linearGradient id="turn" gradientUnits="userSpaceOnUse" x1="20.9" y1="19.9" x2="39.1" y2="37.7">
+      <stop offset="0" stop-color="#C0793C"/>
+      <stop offset=".34" stop-color="#C0793C"/>
+      <stop offset=".66" stop-color="#221F1B"/>
+      <stop offset="1" stop-color="#221F1B"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="64" rx="14.5" fill="url(#plate)"/>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="14" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="1"/>
+  <rect x="0.25" y="0.25" width="63.5" height="63.5" rx="14.25" fill="none" stroke="rgba(60,45,30,.10)" stroke-width="0.5"/>
+  <g transform="translate(13 13) scale(1.5833)">
+    <path d="M5 4.4V10.4A3.8 3.8 0 0 0 8.8 14.2H19.8" fill="none" stroke="url(#turn)" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M8.8 19.8H15.6" fill="none" stroke="#221F1B" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
+</svg>

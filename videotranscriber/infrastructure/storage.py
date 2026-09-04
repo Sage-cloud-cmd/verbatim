@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from videotranscriber.domain.task_retry import retry_block_reason
 from videotranscriber.integrations.platform_urls import platform_source_key
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -804,10 +805,13 @@ def list_task_summaries(owner_id: str | None = None) -> list[dict[str, Any]]:
     Media references, transcripts, notes, translations and mind maps belong to the full task
     route. The list stays metadata-only so frequent polling never downloads private content.
     """
+    # media_path 只用于在服务端算出 retryable,不会出现在返回值里(见下方 pop)。
+    # 「媒体文件还在不在」只有服务端知道,前端自己判不出来,老前端正因此会显示
+    # 一个点下去必得 409 的重试按钮。
     fields = """
       id,title,source_type,status,progress,stage,error,duration,language,
       title_revision,title_user_edited,content_revision,imported_transcript,created_at,updated_at,completed_at,
-      queued_at,started_at,attempts
+      queued_at,started_at,attempts,media_path
     """
     sql, params = f"SELECT {fields} FROM tasks", []
     if owner_id is not None:
@@ -824,6 +828,10 @@ def list_task_summaries(owner_id: str | None = None) -> list[dict[str, Any]]:
         item["title_user_edited"] = bool(item.get("title_user_edited"))
         item["imported_transcript"] = bool(item.get("imported_transcript"))
         item["content_revision"] = max(0, int(item.get("content_revision") or 0))
+        reason = retry_block_reason(item) if item.get("status") == "failed" else "只有失败任务可以重试"
+        item.pop("media_path", None)  # 媒体路径绝不进列表响应
+        item["retryable"] = reason is None
+        item["retry_block_reason"] = reason
         tasks.append(_with_queue_metadata(item, metrics))
     return tasks
 

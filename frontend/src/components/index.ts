@@ -9,9 +9,12 @@ export { ConfirmAction, type ConfirmActionProps } from "./ConfirmAction";
 export { Dialog, DialogClose, DialogPrimitive, type DialogProps } from "./Dialog";
 export {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuPrimitive,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   type DropdownMenuItemProps,
   type DropdownMenuProps,

@@ -6,27 +6,34 @@
  *   - JS 侧（motion 驱动的进出场、列表 stagger）读本文件
  * 改动效时两边一起改，否则同一个「弹出」在不同组件里手感会不一致。
  *
- * ⚠ 具体数值待 v2 效果图对齐；这里给的是结构与合理默认值。
+ * 数值已按 v3 效果图落地。
  * 降低动效由 <MotionConfig reducedMotion="user">（见 AppProviders）与
  * global.css 的媒体查询共同兜住，组件里不需要各自判断。
  */
 import type { Transition, Variants } from "motion/react";
 
-/** 与 tokens.css 的 --dur-* 保持一致（单位：秒，motion 用秒）。 */
+/** 与 tokens.css 的 --dur-* 保持一致（单位：秒，motion 用秒）。数值取自 v3 效果图。 */
 export const duration = {
-  instant: 0.09,
-  fast: 0.16,
-  base: 0.22,
-  slow: 0.32,
+  instant: 0.15,
+  fast: 0.22,
+  base: 0.3,
+  slow: 0.4,
+  /** 转录进度推进的节拍。CSS 侧的补间时长必须与它严格相等，否则会出现静止期。 */
+  tick: 0.6,
 } as const;
 
 /** 与 tokens.css 的 --ease-* 保持一致。 */
 export const ease = {
-  standard: [0.2, 0.8, 0.2, 1],
-  out: [0.16, 1, 0.3, 1],
-  in: [0.4, 0, 1, 1],
-  spring: [0.34, 1.42, 0.5, 1],
+  standard: [0.62, 0, 0.38, 1],
+  out: [0.22, 0.61, 0.36, 1],
+  in: [0.55, 0, 0.85, 0.35],
+  spring: [0.34, 1.42, 0.64, 1],
+  springSoft: [0.32, 1.16, 0.52, 1],
+  bounce: [0.18, 1.62, 0.42, 1],
 } as const;
+
+/** 列表入场 stagger（秒）。与 v3 的 --stagger: 45ms 对齐。 */
+export const stagger = 0.045;
 
 /** 弹性物理感：用真实弹簧而不是缓动曲线，打断时不会突然跳变。 */
 export const spring: Transition = {
@@ -54,7 +61,7 @@ export const fadeUp: Variants = {
 /** 列表容器：子项依次入场。配合 fadeUp 使用。 */
 export const staggerList: Variants = {
   hidden: {},
-  visible: { transition: { staggerChildren: 0.045, delayChildren: 0.02 } },
+  visible: { transition: { staggerChildren: stagger, delayChildren: 0.02 } },
   exit: { transition: { staggerChildren: 0.02, staggerDirection: -1 } },
 };
 

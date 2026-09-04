@@ -1,5 +1,6 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
+import { useEnterSubmit } from "../hooks/useEnterSubmit";
 import { cx } from "../lib/cx";
 import styles from "./Field.module.css";
 
@@ -11,15 +12,9 @@ import styles from "./Field.module.css";
  *   2. Enter（单行）与 Cmd/Ctrl+Enter（多行）提交
  *   3. 输入法组字保护
  *
- * 关于第 3 点：中文、日文输入法在组字期间按 Enter 是「确认候选词」，不是提交。
- * 老代码在详情页做对了（`event.isComposing || event.keyCode === 229`），
- * 但别的页面没有，于是打一半字按回车就把半句话提交出去了。
- * 这里在那个判断之外再加一道时间窗：部分输入法（Safari 上的注音、部分安卓
- * 输入法）会在 keydown 之前就派发 compositionend，此时 isComposing 已经是
- * false，只靠标志位仍会误提交。
+ * 第 2、3 点的实现在 hooks/useEnterSubmit.ts —— 工作台的统一输入框和任务行的
+ * 重命名输入框不长成 Field 的样子，但必须共用同一套组字保护，所以抽了出去。
  */
-
-const COMPOSITION_TAIL_MS = 80;
 
 type CommonProps = {
   label: ReactNode;
@@ -74,38 +69,11 @@ export function Field(props: FieldProps) {
   const hintId = `${fieldId}-hint`;
   const errorId = `${fieldId}-error`;
 
-  const composing = useRef(false);
-  const composingEndedAt = useRef(0);
+  const submitHandlers = useEnterSubmit(onSubmit, { multiline: props.multiline === true });
 
   const describedBy =
     cx(error ? errorId : undefined, hint !== undefined && hint !== null ? hintId : undefined) ||
     undefined;
-
-  const isComposing = (event: KeyboardEvent): boolean => {
-    const native = event.nativeEvent as KeyboardEvent["nativeEvent"] & {
-      isComposing?: boolean;
-      keyCode?: number;
-    };
-    if (composing.current) return true;
-    if (native.isComposing) return true;
-    // 229 是「输入法正在处理这次按键」的历史约定，老浏览器只给这个信号。
-    if (native.keyCode === 229) return true;
-    return Date.now() - composingEndedAt.current < COMPOSITION_TAIL_MS;
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    if (!onSubmit || event.key !== "Enter") return;
-    if (isComposing(event)) return;
-    if (props.multiline) {
-      if (event.metaKey || event.ctrlKey) {
-        event.preventDefault();
-        onSubmit();
-      }
-      return;
-    }
-    event.preventDefault();
-    onSubmit();
-  };
 
   const shared = {
     id: fieldId,
@@ -114,14 +82,9 @@ export function Field(props: FieldProps) {
     required,
     "aria-invalid": error ? (true as const) : undefined,
     "aria-describedby": describedBy,
-    onKeyDown: handleKeyDown,
-    onCompositionStart: () => {
-      composing.current = true;
-    },
-    onCompositionEnd: () => {
-      composing.current = false;
-      composingEndedAt.current = Date.now();
-    },
+    onKeyDown: submitHandlers.onKeyDown,
+    onCompositionStart: submitHandlers.onCompositionStart,
+    onCompositionEnd: submitHandlers.onCompositionEnd,
     className: cx(styles.control, error && styles.invalid),
     ...(name === undefined ? {} : { name }),
     ...(placeholder === undefined ? {} : { placeholder }),
