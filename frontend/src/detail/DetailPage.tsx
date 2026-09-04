@@ -19,7 +19,9 @@ import { ApiError } from "../api/client";
 import { fetchMe, type CurrentUser } from "../api/session";
 import { cx } from "../lib/cx";
 import { ChatIcon, MindmapIcon, NoteIcon, TranscriptIcon } from "../design/icons";
+import { collapsedNow, reduceCollapse, type CollapseAction } from "../player/collapse";
 import { TaskPlayer } from "../player/TaskPlayer";
+import { TranscriptPanel, type TranscriptView } from "../transcript/TranscriptPanel";
 import { DetailTopBar } from "./DetailTopBar";
 import {
   AsideSkeleton,
@@ -83,11 +85,32 @@ export function DetailPage() {
 
   const prefs = useDetailPreferences(taskId, user?.id, identityResolved);
   const focusMode = prefs.values[PARTITIONED_KEYS.focusMode] === "1";
-  const playerCollapsed = prefs.values[PARTITIONED_KEYS.playerCollapsed] === "1";
-  const setPlayerCollapsed = useCallback(
-    (next: boolean) => prefs.set(PARTITIONED_KEYS.playerCollapsed, next ? "1" : "0"),
+  /**
+   * 折叠有两层：`preferredCollapsed` 是用户主动设置、会落盘的长期偏好；
+   * `revealed` 是点时间戳跳转时的临时展开，只活在这一次页面会话里。
+   * 分开的理由与作用域见 ../player/collapse.ts。
+   */
+  const preferredCollapsed = prefs.values[PARTITIONED_KEYS.playerCollapsed] === "1";
+  const [revealed, setRevealed] = useState(false);
+  const playerCollapsed = collapsedNow(preferredCollapsed, revealed);
+
+  const applyCollapse = useCallback(
+    (action: CollapseAction) => {
+      const outcome = reduceCollapse(action);
+      // persist 为 null 的动作(跳转顺带展开)一个字节都不许写进偏好。
+      if (outcome.persist !== null) prefs.set(PARTITIONED_KEYS.playerCollapsed, outcome.persist);
+      setRevealed(outcome.revealed);
+    },
     [prefs],
   );
+
+  /** 顶栏那颗「展开视频 / 收起视频」按钮：这是表态，写偏好。 */
+  const setPlayerCollapsed = useCallback(
+    (next: boolean) => applyCollapse({ type: "user-toggle", collapsed: next }),
+    [applyCollapse],
+  );
+  /** 点时间戳跳转顺带露出画面：只在本次会话里展开，不改用户的长期习惯。 */
+  const revealPlayer = useCallback(() => applyCollapse({ type: "seek-reveal" }), [applyCollapse]);
   const paneSize = clampPaneSize(Number(prefs.values[PARTITIONED_KEYS.leftPaneSize]) || PANE_DEFAULT);
 
   const setPaneSize = useCallback(
@@ -170,9 +193,13 @@ export function DetailPage() {
                 deepLink={deepLinkSeconds}
                 collapsed={playerCollapsed}
                 onCollapsedChange={setPlayerCollapsed}
+                onReveal={revealPlayer}
               />
               <Panel className={styles.transcriptPanel}>
                 <PanelHead title="转录" icon={<TranscriptIcon size={15} />}>
+                  {task?.segments?.length ? (
+                    <span className={styles.panelCount}>{task.segments.length} 句</span>
+                  ) : null}
                   <PanelTabs
                     label="转录视图"
                     options={LEFT_TABS}
@@ -181,15 +208,10 @@ export function DetailPage() {
                   />
                 </PanelHead>
                 <div className={styles.panelBody} aria-busy={query.isPending || undefined}>
-                  {query.isPending ? (
+                  {query.isPending || !task ? (
                     <TranscriptSkeleton />
                   ) : (
-                    <ComingSoon
-                      title="转录正文、逐句跳转、搜索与翻译"
-                      detail="这一块包含阅读分段、播放跟随高亮、双击编辑片段、⌘F 页内搜索、智能分段与整篇翻译。它是本次重建里体量最大的一块，单独作为下一批交付。"
-                      legacyHref={task ? `/tasks/${task.id}` : null}
-                      lines={5}
-                    />
+                    <TranscriptPanel task={task} view={leftTab as TranscriptView} />
                   )}
                 </div>
               </Panel>

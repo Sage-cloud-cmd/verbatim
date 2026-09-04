@@ -8,6 +8,8 @@
  *   2. **折叠**。收起用高度动画而不是 display:none —— iframe 一旦被卸载，
  *      YouTube 播放器要重新起播，B 站要重新缓冲，用户展开后得到的是一个
  *      回到 0 秒的播放器。这条是老实现的正确决定，原样保留。
+ *      跳转时的自动展开走 `onReveal`（临时、不落盘），控制条上的按钮走
+ *      `onCollapsedChange`（表态、落盘）。为什么必须分开见 ./collapse.ts。
  *   3. **快捷键**。空格 / ←→，带完整的输入焦点保护（见 shortcuts.ts）。
  *   4. **深链 `#t=` 补跳（审计 K1）**。播放器真正就绪的那一刻跳一次。
  *      老实现在这里有一句 `if(!player.getAttribute('src'))return;`，
@@ -49,8 +51,12 @@ export interface TaskPlayerProps {
   loading: boolean;
   /** 地址里的 `#t=NN`。没有就是 null。 */
   deepLink: number | null;
+  /** 此刻画面是不是收着的（= 持久化偏好 − 本次会话的临时展开）。 */
   collapsed: boolean;
+  /** 用户亲手按了控制条上的按钮。这是表态，调用方会写持久化偏好。 */
   onCollapsedChange: (next: boolean) => void;
+  /** 跳转顺带露出画面。**只临时展开，调用方不会写偏好**——见 ./collapse.ts。 */
+  onReveal: () => void;
 }
 
 export function TaskPlayer({
@@ -59,6 +65,7 @@ export function TaskPlayer({
   deepLink,
   collapsed,
   onCollapsedChange,
+  onReveal,
 }: TaskPlayerProps) {
   const toast = useToast();
   const { attach, publishPosition, canSeek, canControl, canNudge } = usePlayback();
@@ -92,8 +99,8 @@ export function TaskPlayer({
   const adapter = useRef<PlayerAdapter | null>(null);
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
-  const expand = useRef(onCollapsedChange);
-  expand.current = onCollapsedChange;
+  const reveal = useRef(onReveal);
+  reveal.current = onReveal;
   const pendingDeepLink = useRef(deepLink);
   const applied = useRef<{ key: string; at: number } | null>(null);
 
@@ -102,10 +109,14 @@ export function TaskPlayer({
       // 包一层，把「跳转前先把画面露出来」收在一处：折叠状态下跳过去，
       // 用户只会听见声音，看不到画面。老实现只在思维导图那一条路径上做了
       // 这件事（revealVideoForTimestampJump），其余入口漏了。
+      //
+      // 这里走的是 onReveal 而不是 onCollapsedChange(false)：跳转是临时行为，
+      // 展开画面是为了这一次看得见，不代表用户改了「收起播放器只看文字稿」的
+      // 长期习惯。写偏好只能由控制条上那颗按钮触发。
       const wrapped: PlayerAdapter = {
         seek: (seconds) => {
           const ok = next.seek(seconds);
-          if (ok && collapsedRef.current) expand.current(false);
+          if (ok && collapsedRef.current) reveal.current();
           return ok;
         },
         ...(next.toggle ? { toggle: next.toggle } : {}),

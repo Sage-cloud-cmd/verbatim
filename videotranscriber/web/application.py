@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import threading
 import time
@@ -39,7 +40,8 @@ from videotranscriber.infrastructure.runtime import (
 from videotranscriber.infrastructure import storage as storage_repository
 from videotranscriber.integrations.platform_urls import classify_platform_url, extract_platform_url, platform_source_key
 from videotranscriber.repositories.accounts import (
-    cleanup_expired_audit, ensure_admin, get_user, peek_invite, set_user_retention_days,
+    adopt_orphan_tasks, cleanup_expired_audit, ensure_admin, find_usable_admin, get_user,
+    peek_invite, set_user_retention_days,
 )
 from videotranscriber.repositories import accounts as accounts_repository
 from videotranscriber.repositories import settings as settings_repository
@@ -70,6 +72,8 @@ from videotranscriber.services.questions import answer_question
 from videotranscriber.services.transcript_import import normalize_segments, parse_transcript_text
 from videotranscriber.services.translations import normalize_target_lang, translate_segments
 from videotranscriber.web.static_site import STATIC_DIR, asset_url, mount_static, router as static_site_router
+
+LOGGER = logging.getLogger("videotranscriber.web")
 
 VERSION = "0.25.5"
 CLEANUP_INTERVAL_SECONDS = max(1.0, float(os.getenv("VIDEO_TRANSCRIBER_CLEANUP_INTERVAL_SECONDS", "3600")))
@@ -387,13 +391,100 @@ def stop_cleanup_worker() -> None:
     _cleanup_thread = None
 
 
+ADMIN_EMAIL_FALLBACK = "admin@localhost"
+
+
+def _admin_email_source(admin_email: str, *, from_env: bool) -> str:
+    """把「这个邮箱是哪来的」说清楚:是环境变量写错了,还是压根没配走了默认回退。"""
+    if from_env:
+        return f"环境变量 VIDEO_TRANSCRIBER_ADMIN_EMAIL={admin_email!r} 不是一个能用来登录的邮箱"
+    return (
+        f"没有设置 VIDEO_TRANSCRIBER_ADMIN_EMAIL,回退到了默认值 {ADMIN_EMAIL_FALLBACK!r},"
+        "而这个默认值本身就不是一个能用来登录的邮箱"
+    )
+
+
+def _bootstrap_admin(admin_email: str, admin_password: str, *, from_env: bool) -> None:
+    """按环境变量确保站长账号存在。
+
+    邮箱不合法(或压根没配、回退到了 `admin@localhost`)时分两种情况,**判据是库里
+    有没有一个真的能登进去的站长账号**:
+
+    * 库里没有 —— 这是全新部署。放行只会建出一个「建得成、永远登不进」的废账号
+      (登录路径的 `normalize_email` 要求域名带点号,`admin@localhost` 永远匹配不
+      上),用户在页面上只看得到「邮箱或密码不正确」。这里**拒绝启动**,一行都不建。
+    * 库里已经有 —— 这是一个已经在正常服务、站长也登得进去的老实例。它从来没用到
+      过这个环境变量,不该因为它重启不起来。降级成一条**足够醒目**的警告,照常启动。
+
+    降级只是「不建新号」,不是「少做事」:``ensure_admin`` 的另一项职责——把
+    ``owner_id IS NULL`` 的历史任务认领到站长名下——在降级分支里照常执行。
+    """
+    try:
+        auth.normalize_email(admin_email)
+    except ValueError as exc:
+        existing = find_usable_admin()
+        source = _admin_email_source(admin_email, from_env=from_env)
+        if existing is None:
+            raise RuntimeError(
+                f"站长账号无法创建,已拒绝启动。{source}。{exc} "
+                "请把 VIDEO_TRANSCRIBER_ADMIN_EMAIL 改成一个真实可用的邮箱后重启。"
+            ) from exc
+        LOGGER.warning(
+            "【站长账号配置需要修复,服务已照常启动】%s。"
+            "本次启动沿用数据库里已有的站长账号 %s:没有创建新账号,也没有改动任何账号的密码。"
+            "请尽快把 .env 里的 VIDEO_TRANSCRIBER_ADMIN_EMAIL 改成你本人正在使用的真实邮箱"
+            "(域名必须带点号;admin@localhost、admin@server 这类地址建得出账号却永远登不进去,"
+            "配置模板里留的占位邮箱同样进不去,不要照抄),"
+            "改完重启服务。提醒:换到一台还没有这个数据库的新机器时,同样的配置会直接启动失败。",
+            source,
+            existing["email"],
+        )
+        # 降级的是「建号」,不是 ensure_admin 的全部职责:无主任务照样要认领。
+        adopt_orphan_tasks(existing["id"])
+        return
+
+    try:
+        ensure_admin(admin_email, auth.hash_password(admin_password))
+    except ValueError as exc:
+        # 邮箱本身已经过校验,走到这里说明是别的冲突(例如该邮箱已被普通用户占用)。
+        # 这类冲突不在降级范围内:它是操作者**明确写了**一个用不了的邮箱,继续保持 fail-closed。
+        raise RuntimeError(
+            f"站长账号无法创建,已拒绝启动。环境变量 VIDEO_TRANSCRIBER_ADMIN_EMAIL={admin_email!r}。{exc} "
+            "请把 VIDEO_TRANSCRIBER_ADMIN_EMAIL 改成一个真实可用的邮箱后重启。"
+        ) from exc
+
+
+def _warn_unreachable_accounts() -> None:
+    """只读体检:数据库里若还留着登不进去的历史账号,启动时说清楚,但**不动它们**。
+
+    这些账号是在修复之前建出来的(建号不校验、登录校验)。删号会连带删掉名下的任务、
+    媒体和导出文件,那是用户的数据,处置方式必须由用户决定;这里只负责让他知道。
+    """
+    try:
+        stale = auth.unreachable_accounts()
+    except Exception:  # noqa: BLE001 - 体检失败绝不能拖垮启动
+        return
+    if not stale:
+        return
+    LOGGER.warning(
+        "检测到 %d 个永远登不进去的历史账号(邮箱未经规范化就入库):%s。"
+        "现已不会再产生这类账号。存量数据未做任何改动,请自行决定是删除还是保留;"
+        "需要新的可登录账号时,用一个合法邮箱重新创建。",
+        len(stale),
+        "、".join(stale),
+    )
+
+
 @app.on_event("startup")
 def startup() -> None:
     init_db()
-    admin_email = os.getenv("VIDEO_TRANSCRIBER_ADMIN_EMAIL", "admin@localhost").strip()
+    # 设成空串等于没设:再往下报「环境变量写错了」会指着回退值 admin@localhost 说是用户填的。
+    configured_email = (os.getenv("VIDEO_TRANSCRIBER_ADMIN_EMAIL") or "").strip()
+    admin_email = configured_email or ADMIN_EMAIL_FALLBACK
     admin_password = os.getenv("VIDEO_TRANSCRIBER_ADMIN_PASSWORD", "").strip() or os.getenv("VIDEO_TRANSCRIBER_PASSWORD", "").strip()
     if admin_password:
-        ensure_admin(admin_email, auth.hash_password(admin_password))
+        _bootstrap_admin(admin_email, admin_password, from_env=bool(configured_email))
+    _warn_unreachable_accounts()
     run_cleanup_once()
     start_cleanup_worker()
 

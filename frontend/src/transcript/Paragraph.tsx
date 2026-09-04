@@ -1,0 +1,184 @@
+/**
+ * 一个阅读段落。
+ *
+ * 这是全页面重渲染代价最高的组件（一条长转录有上百个），所以它是 `memo` 的，
+ * 而且**每一个 prop 都被刻意压成原始值**：
+ *   · 「光标在不在我这一段」压成 `cursorIndex: number | null`
+ *   · 「我这一段的译文」压成一个已经拼好的字符串
+ *   · 「有没有在编辑我这一段」压成 `editingIndex: number | null`
+ * 于是移动光标只重渲染两段（离开的和进入的），译文分批回填只重渲染被那 16 条
+ * 覆盖到的两三段 —— 而不是老实现的整棵树 `replaceChildren`（审计 H1/H3）。
+ *
+ * 播放跟随高亮**不在这里**：它由 useHighlight 直接写 `data-active` 属性，
+ * React 不知道那个属性的存在，因此重渲染也不会把它擦掉。
+ */
+import { memo, useEffect, useRef, type ReactNode } from "react";
+
+import { Button } from "../components/Button";
+import { Timestamp } from "../detail/Timestamp";
+import { formatTimecode } from "../detail/format";
+import { COLLAPSE_THRESHOLD, type ReadingParagraph } from "./grouping";
+import { SegmentEditor } from "./SegmentEditor";
+import styles from "./transcript.module.css";
+
+/**
+ * T3b 的搜索扩展点：把一句话的文本换成带 `<mark>` 的节点。
+ *
+ * 必须是稳定引用（useCallback），否则 memo 会失效、每次渲染都重建全部段落。
+ * 刻意做成「返回 ReactNode」而不是老实现那种 TreeWalker 就地改文本节点
+ * （审计 H4）：后者会把 React 管理的 DOM 改得面目全非，下一次重渲染时
+ * React 与真实 DOM 就对不上了。
+ */
+export type SentenceDecorator = (text: string, segmentIndex: number) => ReactNode;
+
+export const plainSentence: SentenceDecorator = (text) => text;
+
+export interface ParagraphProps {
+  paragraph: ReadingParagraph;
+  /** 键盘光标落在本段的哪一句上。null = 光标不在本段，本段全部元素不可 Tab。 */
+  cursorIndex: number | null;
+  expanded: boolean;
+  /** 本段译文（T3b 填）。空串 = 不显示译文行。 */
+  translation: string;
+  /** 译文语言标签，供读屏与断字使用。 */
+  translationLang: string | null;
+  /** 正在编辑本段的哪一句。null = 本段没有编辑器。 */
+  editingIndex: number | null;
+  decorate: SentenceDecorator;
+  onSeek: (seconds: number, index: number) => void;
+  onCursor: (index: number) => void;
+  onEdit: (index: number) => void;
+  onCloseEditor: () => void;
+  onSaveSegment: (index: number, text: string) => Promise<unknown>;
+  onCopy: (paragraph: ReadingParagraph) => void;
+  onToggleExpand: (key: string) => void;
+}
+
+function ParagraphView({
+  paragraph,
+  cursorIndex,
+  expanded,
+  translation,
+  translationLang,
+  editingIndex,
+  decorate,
+  onSeek,
+  onCursor,
+  onEdit,
+  onCloseEditor,
+  onSaveSegment,
+  onCopy,
+  onToggleExpand,
+}: ParagraphProps) {
+  const articleRef = useRef<HTMLElement | null>(null);
+  const commits = useRef(0);
+  useEffect(() => {
+    // 与 TranscriptDocument 同一条契约的段落级形式：**播放跟随期间这个数字
+    // 必须一动不动**。它是可观测的——真实浏览器里用 MutationObserver 盯住
+    // 转录子树，播放时若出现 data-commits 的变更，就说明高亮又走回 React 了。
+    commits.current += 1;
+    articleRef.current?.setAttribute("data-commits", String(commits.current));
+  });
+
+  const collapsible = paragraph.length > COLLAPSE_THRESHOLD;
+  const owned = cursorIndex !== null;
+  /** roving tabindex：只有光标所在的这一段是可 Tab 的。 */
+  const tab = owned ? 0 : -1;
+  const editing = editingIndex !== null;
+  const editTarget = cursorIndex ?? paragraph.firstIndex;
+  const editSegment = paragraph.items.find((item) => item.index === editingIndex);
+
+  return (
+    <article
+      ref={articleRef}
+      className={styles.paragraph}
+      data-para={paragraph.key}
+      data-collapsed={collapsible && !expanded ? "true" : undefined}
+    >
+      <Timestamp
+        seconds={paragraph.start}
+        className={styles.paragraphTime}
+        tabIndex={tab}
+      />
+
+      <p className={styles.text}>
+        {paragraph.items.map(({ segment, index }) => (
+          <span
+            key={index}
+            // span 而不是 button：<button> 不能在行内文本里跨行断开，
+            // 一句话被挤到行尾就会整句掉到下一行，段落会变成锯齿状。
+            role="button"
+            tabIndex={index === cursorIndex ? 0 : -1}
+            data-seg={index}
+            className={styles.sentence}
+            // 空格刻意**不**绑定：它在全站是播放/暂停，而阅读转录时手指就停在
+            // 空格上。Enter 跳转、F2 编辑，两者都写进 aria-keyshortcuts。
+            aria-keyshortcuts="Enter F2"
+            onFocus={() => onCursor(index)}
+            onClick={() => onSeek(Number(segment.start) || 0, index)}
+            onDoubleClick={(event) => {
+              // 鼠标用户的老习惯，保留。它是三条入口里的一条，不再是唯一一条。
+              event.preventDefault();
+              onEdit(index);
+            }}
+          >
+            {decorate(String(segment.text || ""), index)}
+          </span>
+        ))}
+      </p>
+
+      {translation ? (
+        <p
+          className={styles.translation}
+          {...(translationLang ? { lang: translationLang } : {})}
+        >
+          {translation}
+        </p>
+      ) : null}
+
+      {editing && editSegment ? (
+        <SegmentEditor
+          index={editSegment.index}
+          start={Number(editSegment.segment.start) || 0}
+          initialText={String(editSegment.segment.text || "")}
+          onSave={(text) => onSaveSegment(editSegment.index, text)}
+          onClose={onCloseEditor}
+        />
+      ) : null}
+
+      {/* 段落工具条。**不靠 hover 显形**（审计 D1：老实现是 opacity:0 +
+          :hover，触屏上永久点不到）。这里静态是 62% 不透明度——看得见、
+          不抢戏，指针悬停或键盘落进本段时到 100%，粗指针下始终 100%。 */}
+      <div className={styles.tools}>
+        {owned && !editing ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            tabIndex={tab}
+            onClick={() => onEdit(editTarget)}
+          >
+            编辑这句 {formatTimecode(
+              paragraph.items.find((item) => item.index === editTarget)?.segment.start ?? 0,
+            )}
+          </Button>
+        ) : null}
+        <Button variant="ghost" size="sm" tabIndex={tab} onClick={() => onCopy(paragraph)}>
+          复制本段
+        </Button>
+        {collapsible ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            tabIndex={tab}
+            aria-expanded={expanded}
+            onClick={() => onToggleExpand(paragraph.key)}
+          >
+            {expanded ? "收起段落" : "展开段落"}
+          </Button>
+        ) : null}
+      </div>
+    </article>
+  );
+}
+
+export const Paragraph = memo(ParagraphView);

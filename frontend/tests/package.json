@@ -1,0 +1,4 @@
+{
+  "//": "只为消掉 node --test 的 MODULE_TYPELESS_PACKAGE_JSON 警告。根 package.json 刻意不写 type:module（那会让 extension/tests/*.test.js 这些 CommonJS 测试全部报错），所以在这一层单独声明。这里没有任何依赖，也不参与 Vite 构建。",
+  "type": "module"
+}

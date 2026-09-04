@@ -41,6 +41,20 @@ fi
 from pathlib import Path
 import sys
 
+
+def unquote(value: str) -> str:
+    """按 systemd 读 EnvironmentFile 的方式剥掉成对引号。
+
+    systemd 对 EnvironmentFile 的值会做引号剥离，服务真正拿到的是去引号后的字符串。
+    这里必须跟它看到同一个值，否则 ADMIN_EMAIL="you@example.com" 会带着引号进来，
+    与任何样例值都不相等，于是整道闸门被一对引号绕过去。
+    """
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
 path = Path(sys.argv[1])
 values = {}
 for raw in path.read_text(encoding="utf-8").splitlines():
@@ -48,14 +62,45 @@ for raw in path.read_text(encoding="utf-8").splitlines():
     if not line or line.startswith("#") or "=" not in line:
         continue
     key, value = line.split("=", 1)
-    values[key.strip()] = value.strip()
+    values[key.strip()] = unquote(value)
+
+# RFC 2606 / RFC 6761 把这些域名永久保留给文档和测试，注册局不会把它们发给任何人。
+# 所以「邮箱落在这些域名下」等价于「这是模板里没改的占位值」——不存在误伤真实站长的可能。
+# 写成域名规则而不是逐个枚举样例字符串：以后再加一份配置模板，只要它的样例邮箱照惯例
+# 用保留域名，就自动被这道闸门盖住，不需要有人记得回来同步这里。
+RESERVED_DOMAINS = ("example.com", "example.net", "example.org")
+RESERVED_SUFFIXES = (".example", ".test", ".invalid", ".localhost")
+
+
+def is_sample_email(address: str) -> bool:
+    """这个邮箱是不是落在「永远注册不到」的保留域名下。
+
+    只判域名这一类。邮箱语法合不合法(有没有 @、域名带不带点号)不归这里管，那是
+    应用启动时 videotranscriber/domain/email.py 的 normalize_email 的职责：
+    admin@localhost 这类地址由那道闸门拦，本函数不重复实现，也就不会与它冲突。
+    """
+    _, at, domain = address.rpartition("@")
+    if not at:
+        return False
+    domain = domain.strip().rstrip(".").lower()
+    if not domain:
+        return False
+    if domain in RESERVED_DOMAINS:
+        return True
+    if any(domain.endswith("." + reserved) for reserved in RESERVED_DOMAINS):
+        return True
+    return domain.endswith(RESERVED_SUFFIXES)
+
 
 email = values.get("VIDEO_TRANSCRIBER_ADMIN_EMAIL", "")
 password = values.get("VIDEO_TRANSCRIBER_ADMIN_PASSWORD", "")
 bad_passwords = {"", "CHANGE_ME_TO_A_STRONG_UNIQUE_PASSWORD", "请改成只有你知道的强密码"}
 errors = []
-if not email or email == "you@example.com":
-    errors.append("请设置 VIDEO_TRANSCRIBER_ADMIN_EMAIL 为你自己的邮箱")
+if not email or is_sample_email(email):
+    errors.append(
+        "请设置 VIDEO_TRANSCRIBER_ADMIN_EMAIL 为你自己的真实邮箱"
+        f"(当前是 {email!r}；example.com/.test/.invalid 等保留域名只供文档举例，收不到信)"
+    )
 if password in bad_passwords or len(password) < 10:
     errors.append("请设置至少 10 个字符、且从未在别处使用过的 VIDEO_TRANSCRIBER_ADMIN_PASSWORD")
 if errors:

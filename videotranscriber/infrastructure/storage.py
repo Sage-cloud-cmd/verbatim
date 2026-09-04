@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from videotranscriber.domain.email import is_reachable_email, normalize_email
 from videotranscriber.domain.task_retry import retry_block_reason
 from videotranscriber.integrations.platform_urls import platform_source_key
 
@@ -258,7 +259,13 @@ def create_user(email: str, password_hash: str, *, role: str = "user", status: s
 
     核销与建号在同一个 ``BEGIN IMMEDIATE`` 事务内完成。缺了这一步,并发注册会出现
     「码消耗了但建号失败」,或两人同时抢到最后一个名额。
+
+    邮箱在**进入事务之前**先过 ``normalize_email``——和登录路径同一个函数。放在这里
+    (而不是各调用方各自处理)是因为它是所有建号路径的唯一入口:注册、邀请码、站长
+    引导都要经过。不合法就抛 ``ValueError`` 直接中止,绝不建一个登不进去的账号;
+    顺序上也必须早于 ``_consume_invite``,否则邀请码会为一个建不出来的账号白白核销。
     """
+    email = normalize_email(email)
     settings = registration_settings()
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -282,6 +289,17 @@ def create_user(email: str, password_hash: str, *, role: str = "user", status: s
 
 
 def ensure_admin(email: str, password_hash: str) -> dict[str, Any]:
+    """站长引导:确保这个邮箱存在且是 admin。
+
+    ``normalize_email`` 必须在**查库之前**执行,而不是只靠 ``create_user`` 兜底:
+    查库用的键要和登录时用的键一致,否则「已存在」判断会漏掉,接着建号又撞 UNIQUE,
+    最后抛出来的是一句看不懂的「无法完成注册」。
+
+    邮箱不合法时这里直接抛 ``ValueError``,由调用方(启动流程)把它变成明确的启动
+    失败。宁可服务起不来,也不要像以前那样默默建出一个 `admin@localhost` ——
+    那个账号建得成、登不进,用户完全看不出为什么。
+    """
+    email = normalize_email(email)
     user = get_user_by_email(email)
     if user:
         if user["role"] != "admin":
@@ -289,9 +307,51 @@ def ensure_admin(email: str, password_hash: str) -> dict[str, Any]:
     else:
         user = create_user(email, password_hash, role="admin", status="approved",
                            must_change_password=False, bypass_gate=True)
-    with connect() as conn:
-        conn.execute("UPDATE tasks SET owner_id = ? WHERE owner_id IS NULL", (user["id"],))
+    adopt_orphan_tasks(user["id"])
     return user
+
+
+def adopt_orphan_tasks(owner_id: str) -> int:
+    """把没有归属的历史任务挂到这个账号名下,返回本次改动的行数。
+
+    这是站长引导的第二项职责,和「建号」是两回事:早期版本的任务行 ``owner_id`` 为
+    NULL,不认领就没有任何人能在列表里看到它们。启动流程即便因为邮箱配置有问题走了
+    降级分支(不建号、沿用库里已有的站长),这一步也必须照常执行,否则「不阻止启动」
+    会顺手退化成「悄悄少做一件事」。
+
+    只认领 ``owner_id IS NULL`` 的行,不会把别人名下的任务改走。
+    """
+    with connect() as conn:
+        return conn.execute("UPDATE tasks SET owner_id = ? WHERE owner_id IS NULL", (owner_id,)).rowcount
+
+
+def find_usable_admin() -> dict[str, Any] | None:
+    """库里是否已经有一个**真的能登进去**的站长账号?没有就返回 ``None``。
+
+    启动流程用它决定:``VIDEO_TRANSCRIBER_ADMIN_EMAIL`` 不合法或没配时,是拒绝启动
+    (全新部署,不挡就会建出废账号),还是降级成警告(老实例已经在正常服务)。判据
+    必须严格到「拿这一行当降级依据是安全的」,四条缺一不可:
+
+      1. 行存在;
+      2. ``role='admin'`` —— 普通用户进不了站长后台;
+      3. ``status='approved'`` —— pending/rejected/disabled 会被 ``verify_login`` 和
+         ``get_session_user`` 挡在门外,等于登不进去;
+      4. ``is_reachable_email(email)`` —— 邮箱本身规范化后仍等于自己。修复之前建出的
+         ``admin@localhost`` 也是 role=admin、status=approved 的,但登录查库用的是规范
+         形式,永远匹配不上。拿这种废账号当「已有可用站长」等于把 fail-closed 保护
+         绕过去了。
+
+    这里**只读**,不建号、不改号、不动密码。
+    """
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM users WHERE role = 'admin' AND status = 'approved' ORDER BY created_at"
+        ).fetchall()
+    for row in rows:
+        user = dict(row)
+        if is_reachable_email(str(user.get("email") or "")):
+            return user
+    return None
 
 
 def get_user(user_id: str) -> dict[str, Any] | None:

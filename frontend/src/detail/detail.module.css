@@ -25,6 +25,15 @@
 
   min-height: 100vh;
   min-height: 100dvh;
+  /* 高度必须**钉死**，光给 min-height 不行。
+     「两栏各自滚动」的前提是工作区拿得到一个确定的高度；只有 min-height 时
+     flex 容器会被内容撑开，于是 620 句转录把整个文档撑到两万像素，页面整体
+     滚动——顶栏滚走、两栏各自记住的阅读位置全部失效、移动端 pane 切换也失去
+     参照。T1/T2 期间左栏放的是「即将上线」占位，内容太短，看不出来；
+     T3a 第一次往里放长内容就暴露了。 */
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
   background: var(--surface-canvas);
   display: flex;
   flex-direction: column;
@@ -439,6 +448,16 @@
   min-width: var(--space-2);
 }
 
+/* 片段计数。老页面的 #segment-count，重建里不该丢——它是「这条转录有多长」
+   的唯一数字，用户靠它判断要不要先看章节。 */
+.panelCount {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .panelBody {
   flex: 1;
   min-height: 0;
@@ -734,9 +753,19 @@
     min-height: 40px;
   }
 
+  /* 本文件抬头承诺的是「粗指针下 ≥44×44」，之前这里写的是 36——T1 期间时间戳
+     只出现在播放器旁边，没被当回事；T3a 之后它是转录里每一段的主入口，
+     实测 375px 下 61×36，低于移动端 44 的承诺。 */
   .timestamp {
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 var(--space-3);
+  }
+
+  /* 行内密度不跟着抬：它嵌在正文行里（笔记的 [mm:ss]、字幕行前缀），
+     属于 WCAG 2.5.8 的 inline 豁免项——命中区受正文行高约束。
+     抬到 44 会把一行字撑成一块砖。仍然守住 32px。 */
+  .timestampCompact {
+    min-height: 32px;
   }
 
   /* 分栏手柄在触屏上没有意义（单栏布局），直接隐藏而不是留一条点不中的线。 */

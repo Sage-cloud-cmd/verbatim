@@ -38,10 +38,18 @@ export interface TimestampProps {
   className?: string | undefined;
   /** 当前正在播放这一段。只加一层选中底色，不改结构。 */
   active?: boolean | undefined;
+  /**
+   * roving tabindex 用。
+   *
+   * 转录正文里有上千个可聚焦元素，若每一个都是 Tab 停靠点，键盘用户要按上千次
+   * 才能走出正文。T3 的做法是「同一时刻只有光标所在的那一段可 Tab」，
+   * 段落时间戳作为该段的第一个停靠点，需要能被外部改成 -1。
+   */
+  tabIndex?: number | undefined;
 }
 
 export const Timestamp = forwardRef<HTMLButtonElement, TimestampProps>(function Timestamp(
-  { seconds, index, density = "regular", children, className, active = false },
+  { seconds, index, density = "regular", children, className, active = false, tabIndex },
   ref,
 ) {
   const { seek, canSeek } = usePlayback();
@@ -52,6 +60,7 @@ export const Timestamp = forwardRef<HTMLButtonElement, TimestampProps>(function 
       type="button"
       className={cx(styles.timestamp, density === "compact" && styles.timestampCompact, className)}
       data-active={active ? "true" : undefined}
+      {...(tabIndex === undefined ? {} : { tabIndex })}
       // 播放器没就绪时依然可点——会退回原站定位。所以这里说的是「去哪」而不是「能不能」。
       aria-label={canSeek ? `跳到 ${code}` : `在原站打开并定位到 ${code}`}
       onClick={() => seek(seconds, index)}

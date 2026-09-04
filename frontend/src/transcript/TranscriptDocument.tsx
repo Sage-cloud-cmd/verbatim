@@ -1,0 +1,302 @@
+/**
+ * 转录正文。
+ *
+ * ── 键盘 / 触屏 / 鼠标三者等价 ────────────────────────────────────────────
+ *
+ * 老实现里这一块对键盘和触屏是**完全不可用**的（审计 E1/E2/E3）：句子是没有
+ * tabindex 的 `<span>`，跳转靠 onclick、编辑靠 ondblclick、提示只写在 title 里。
+ * 键盘用户聚焦不到任何一句话，触屏用户既没有双击语义也看不到 title。
+ *
+ * 新版对「跳转」和「编辑」各给出三条对等的路径：
+ *
+ *              跳转到这一句                进入编辑
+ *   鼠标       单击句子                    双击句子 / 点「编辑这句」
+ *   触屏       轻点句子                    点段落工具条上的「编辑这句」
+ *   键盘       Enter                       F2
+ *
+ * 「编辑这句」按钮只长在**光标所在的那一段**上，标签带着目标句的时间码
+ * （「编辑这句 03:12」），所以三种输入方式看到的是同一个可见控件，
+ * 而不是一条只有鼠标用户知道的隐藏手势。
+ *
+ * ── 焦点管理：roving tabindex ────────────────────────────────────────────
+ *
+ * 一条长转录有上千句。若每句都是 Tab 停靠点，键盘用户要按上千次才能走出正文，
+ * 这跟「聚焦不到」一样糟。所以同一时刻**只有光标所在的那一段**可 Tab，
+ * 段内是 5 个停靠点：
+ *
+ *   段落时间戳 → 光标句 → 编辑这句 → 复制本段 → 展开段落
+ *
+ * 无论转录多长，穿过正文都只要 5 次 Tab。段内换句用 ↑/↓，换段用 PageUp/PageDown，
+ * Home/End 到首尾。
+ *
+ * ⚠ 空格刻意**不**绑定在句子上：它在全站是播放/暂停，而读转录时手就停在空格上。
+ *   代价是 role="button" 的默认语义少了一半，所以每句都写了
+ *   `aria-keyshortcuts="Enter F2"`，正文上方另有一行读屏可见的操作说明。
+ *
+ * ── 播放跟随高亮 ─────────────────────────────────────────────────────────
+ *
+ * 不走 React。见 useHighlight.ts。本文件为此提供两样东西：
+ *   · 每句 `data-seg`、每段 `data-para`，供高亮做**一次** querySelector；
+ *   · `data-commits` —— 提交计数器。这是一条**设计契约的可观测形式**：
+ *     播放跟随期间这个数字必须一动不动。它变了就说明有人把播放位置接回了
+ *     React state，那正是审计 H5 记的那条性能缺陷。
+ */
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type Ref,
+} from "react";
+
+import type { Segment } from "../api/detail";
+import { groupSegments, segmentStarts, type ReadingParagraph } from "./grouping";
+import { Paragraph, plainSentence, type SentenceDecorator } from "./Paragraph";
+import { usePlaybackHighlight } from "./useHighlight";
+import styles from "./transcript.module.css";
+
+/** 供 T3b（搜索）驱动正文的最小接口。 */
+export interface TranscriptHandle {
+  /**
+   * 把某一句带进视野。命中落在折叠段落里时先展开——否则 line-clamp 会把它
+   * 藏在裁掉的行里，用户看到「找到了 3/18」却什么也没变。
+   */
+  revealSegment: (index: number, options?: { focus?: boolean }) => void;
+  /** 当前键盘光标所在的片段下标。 */
+  cursor: () => number;
+}
+
+export interface TranscriptDocumentProps {
+  segments: readonly Segment[];
+  /** 任务里存的 AI 语义断点。空则跑本地 DP。 */
+  paragraphs: readonly number[] | null;
+  /** 逐句译文，下标与 segments 对齐（T3b 填）。 */
+  translations: readonly string[];
+  showTranslation: boolean;
+  translationLang: string | null;
+  /** T3b 的搜索标记扩展点。必须是稳定引用。 */
+  decorate?: SentenceDecorator | undefined;
+  expanded: ReadonlySet<string>;
+  onToggleExpand: (key: string) => void;
+  onExpand: (key: string) => void;
+  editingIndex: number | null;
+  onEdit: (index: number) => void;
+  onCloseEditor: () => void;
+  onSaveSegment: (index: number, text: string) => Promise<unknown>;
+  onCopy: (paragraph: ReadingParagraph) => void;
+  /** 跳到某一刻。由面板层接到 seek 契约上。 */
+  onSeek: (seconds: number) => void;
+  handleRef?: Ref<TranscriptHandle> | undefined;
+}
+
+export function TranscriptDocument({
+  segments,
+  paragraphs,
+  translations,
+  showTranslation,
+  translationLang,
+  decorate = plainSentence,
+  expanded,
+  onToggleExpand,
+  onExpand,
+  editingIndex,
+  onEdit,
+  onCloseEditor,
+  onSaveSegment,
+  onCopy,
+  onSeek,
+  handleRef,
+}: TranscriptDocumentProps) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [cursor, setCursor] = useState(0);
+
+  const grouped = useMemo(() => groupSegments(segments, paragraphs), [segments, paragraphs]);
+  const starts = useMemo(() => segmentStarts(segments), [segments]);
+  const ends = useMemo(
+    () => segments.map((segment, i) => Number(segment.end) || (starts[i] ?? 0)),
+    [segments, starts],
+  );
+
+  /** 片段下标 → 它所属段落的 key。光标归属与搜索跳转都要 O(1) 查到段。 */
+  const ownerKey = useMemo(() => {
+    const map: string[] = new Array<string>(segments.length).fill("");
+    for (const paragraph of grouped) {
+      for (const item of paragraph.items) map[item.index] = paragraph.key;
+    }
+    return map;
+  }, [grouped, segments.length]);
+
+  // 编辑期间关掉自动滚动：正在改字的时候被滚走，光标就跑出视野了。
+  const highlight = usePlaybackHighlight({
+    rootRef,
+    starts,
+    ends,
+    follow: editingIndex === null,
+  });
+
+  // 段落断点变了（智能分段、保存片段）之后 React 会换掉整批 <article>，
+  // 写在 DOM 属性上的高亮不会自己回来，补贴一次。
+  useEffect(() => {
+    highlight.reapply();
+  }, [grouped, highlight]);
+
+  const commits = useRef(0);
+  useEffect(() => {
+    // 没有依赖数组 = 每次提交后都跑一次，因此这个数字就是本组件的提交次数。
+    commits.current += 1;
+    rootRef.current?.setAttribute("data-commits", String(commits.current));
+  });
+
+  const focusSegment = useCallback((index: number) => {
+    rootRef.current?.querySelector<HTMLElement>(`[data-seg="${index}"]`)?.focus();
+  }, []);
+
+  const reveal = useCallback(
+    (index: number, options?: { focus?: boolean }) => {
+      const key = ownerKey[index];
+      if (key) onExpand(key);
+      const node = rootRef.current?.querySelector<HTMLElement>(`[data-seg="${index}"]`);
+      if (!node) return;
+      if (options?.focus) node.focus();
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      node.scrollIntoView({
+        block: "center",
+        behavior: reduced || document.hidden ? "auto" : "smooth",
+      });
+    },
+    [ownerKey, onExpand],
+  );
+
+  useImperativeHandle(handleRef, () => ({ revealSegment: reveal, cursor: () => cursor }), [
+    reveal,
+    cursor,
+  ]);
+
+  const seekTo = useCallback(
+    (seconds: number, index: number) => {
+      // 先把高亮钉住再跳：播放器回报新位置最多要 250ms，等它就会有半秒空窗。
+      // 刻意不走 seek(seconds, index) 的 index 参数——那条路会把 activeIndex
+      // 推进 React context，于是每一个 <Timestamp> 消费者都要重渲染一次。
+      highlight.setActive(index);
+      onSeek(seconds);
+    },
+    [highlight, onSeek],
+  );
+
+  const onKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      const target = event.target as HTMLElement | null;
+      const raw = target?.getAttribute?.("data-seg");
+      if (raw === null || raw === undefined) return; // 焦点不在句子上，交给别人
+      const index = Number(raw);
+      if (!Number.isInteger(index)) return;
+
+      const last = segments.length - 1;
+      const clamp = (value: number) => Math.max(0, Math.min(last, value));
+      const paragraphStep = (direction: 1 | -1) => {
+        const key = ownerKey[index];
+        let cursorAt = index;
+        // 走到相邻段落的首句：先离开本段，再退回该段第一句。
+        while (cursorAt >= 0 && cursorAt <= last && ownerKey[cursorAt] === key) {
+          cursorAt += direction;
+        }
+        if (cursorAt < 0 || cursorAt > last) return clamp(direction > 0 ? last : 0);
+        const nextKey = ownerKey[cursorAt];
+        while (cursorAt > 0 && ownerKey[cursorAt - 1] === nextKey) cursorAt -= 1;
+        return cursorAt;
+      };
+
+      let next: number | null = null;
+      switch (event.key) {
+        case "ArrowDown":
+          next = clamp(index + 1);
+          break;
+        case "ArrowUp":
+          next = clamp(index - 1);
+          break;
+        case "PageDown":
+          next = paragraphStep(1);
+          break;
+        case "PageUp":
+          next = paragraphStep(-1);
+          break;
+        case "Home":
+          next = 0;
+          break;
+        case "End":
+          next = last;
+          break;
+        case "Enter": {
+          event.preventDefault();
+          const segment = segments[index];
+          if (segment) seekTo(Number(segment.start) || 0, index);
+          return;
+        }
+        case "F2":
+          event.preventDefault();
+          onEdit(index);
+          return;
+        default:
+          return;
+      }
+      event.preventDefault();
+      // 直接 focus 目标节点：tabIndex 还是 -1 也能被 focus()，
+      // 随后它的 onFocus 会把光标状态推过去，不必等一次渲染。
+      focusSegment(next);
+    },
+    [segments, ownerKey, seekTo, onEdit, focusSegment],
+  );
+
+  if (!segments.length) return null;
+
+  const cursorOwner = ownerKey[cursor] ?? "";
+
+  return (
+    <div
+      ref={rootRef}
+      className={styles.document}
+      data-transcript-root="true"
+      role="group"
+      aria-label="转录正文"
+      aria-describedby="transcript-keys"
+      onKeyDown={onKeyDown}
+    >
+      <p id="transcript-keys" className={styles.keyHint}>
+        点一句话跳到那一刻。键盘：<kbd>↑</kbd>/<kbd>↓</kbd> 换句，
+        <kbd>PgUp</kbd>/<kbd>PgDn</kbd> 换段，<kbd>Enter</kbd> 跳转，
+        <kbd>F2</kbd> 编辑，<kbd>空格</kbd> 播放/暂停。
+      </p>
+      {grouped.map((paragraph) => (
+        <Paragraph
+          key={paragraph.key}
+          paragraph={paragraph}
+          cursorIndex={paragraph.key === cursorOwner ? cursor : null}
+          expanded={expanded.has(paragraph.key)}
+          translation={
+            showTranslation
+              ? paragraph.items
+                  .map((item) => translations[item.index] ?? "")
+                  .filter(Boolean)
+                  .join(" ")
+              : ""
+          }
+          translationLang={translationLang}
+          editingIndex={
+            editingIndex !== null && ownerKey[editingIndex] === paragraph.key ? editingIndex : null
+          }
+          decorate={decorate}
+          onSeek={seekTo}
+          onCursor={setCursor}
+          onEdit={onEdit}
+          onCloseEditor={onCloseEditor}
+          onSaveSegment={onSaveSegment}
+          onCopy={onCopy}
+          onToggleExpand={onToggleExpand}
+        />
+      ))}
+    </div>
+  );
+}

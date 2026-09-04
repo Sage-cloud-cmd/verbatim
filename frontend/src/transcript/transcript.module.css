@@ -1,0 +1,439 @@
+/* ===========================================================================
+ * 转录正文 · 视觉实现
+ *
+ * 与详情页骨架同一套语言：tokens.css 的颜色、4px 间距阶梯、6 级字阶。
+ * 这里一个色值都不写死，亮/暗/跟随系统三态靠 token 自动成立。
+ *
+ * 三条纪律（有测试守着）：
+ *   1. 字号只取 --fs-* 六支 token。老 detail.css 的转录区用了 9.5 / 10.5 / 12 /
+ *      13 / 13.5 五档，其中 9.5px（段落工具条）和 10.5px（展开段落）低于可读下限。
+ *      正文取 --fs-body（14px），高于本次重建定下的 13px 底线。
+ *   2. 命中区 ≥24×24，粗指针下 ≥44×44。
+ *   3. **不许有任何东西靠 hover 才显形**。老实现的「复制本段」是 opacity:0 +
+ *      :hover（审计 D1），触屏上永久不可见不可点——而作者在思维导图里已经
+ *      修对过同一个问题，只是漏了这一处。这里段落工具条的静态不透明度是 .62：
+ *      看得见、不抢戏，指针悬停或键盘落进本段升到 1，粗指针下恒为 1。
+ * =========================================================================== */
+
+.document {
+  display: grid;
+  gap: var(--space-1);
+}
+
+/* 操作说明写在正文里，不是写在 title 属性里（审计 E3：title 在触屏上不存在）。 */
+.keyHint {
+  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line-subtle);
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.keyHint kbd {
+  display: inline-block;
+  min-width: 24px;
+  margin: 0 2px;
+  padding: 1px var(--space-1);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-chip);
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  line-height: 1.4;
+  text-align: center;
+}
+
+/* ── 段落 ────────────────────────────────────────────────────────────── */
+.paragraph {
+  --playback-progress: 0;
+
+  position: relative;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  column-gap: var(--space-3);
+  padding: var(--space-3) var(--space-2) var(--space-3) var(--space-3);
+  border-radius: var(--radius-card);
+  scroll-margin: var(--space-6) 0;
+  transition: background var(--dur-fast) var(--ease-out);
+
+  /* 长转录（数千句）的渲染成本几乎全在「不在视野里的那几千行」上。
+     content-visibility 把它们的布局与绘制交给浏览器按需做，而 DOM 仍然完整
+     ——所以 Cmd+F 页内查找、querySelector、focus()、整页复制全都照常工作。
+     这比手写虚拟滚动安全：虚拟滚动会让上面四件事一起坏掉。
+     contain-intrinsic-size 的 auto 关键字让浏览器记住上次的真实高度，
+     滚动条不会随着滚动来回跳。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 132px;
+}
+
+.paragraph + .paragraph {
+  border-top: 1px solid var(--line-subtle);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.paragraph:hover {
+  background: var(--surface-hover);
+}
+
+/* 播放位置是一条竖轨：轨道本身表示「这一段正在播」，填充高度是段内进度。
+   老实现把进度画成整行底色的渐变，长段落里几乎看不出变化。 */
+.paragraph::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: var(--space-2);
+  bottom: var(--space-2);
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.paragraph:hover::before {
+  background: var(--line-default);
+}
+
+.paragraph[data-active="true"] {
+  background: var(--surface-selected);
+}
+
+.paragraph[data-active="true"]::before {
+  background: linear-gradient(
+    to bottom,
+    var(--brand-primary) calc(var(--playback-progress) * 100%),
+    var(--brand-soft) 0
+  );
+}
+
+.paragraphTime {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: start;
+  justify-self: start;
+}
+
+.paragraph[data-active="true"] .paragraphTime {
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+  color: var(--brand-on-soft);
+}
+
+/* ── 正文与句子 ──────────────────────────────────────────────────────── */
+.text {
+  grid-column: 2;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-body);
+  line-height: 1.85;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 折叠：只留 6 行。
+ *
+ * ⚠ 刻意**不用** `-webkit-line-clamp`（老实现用的就是它）。
+ * 它是 2009 年那版 flexbox 的遗留特性，各家浏览器正在把它迁到标准的
+ * `line-clamp` / `continue: discard` 上，迁移期的行为不一致：同一份样式，
+ * Chrome 148 实测盒高 155px（正好 6 行、末行带省略号），Chrome 152 实测
+ * `display` 的使用值变成 flow-root、盒高报 96px 却照样画出 7 行，
+ * 于是相邻段落在视觉上叠在一起——真实浏览器截图里一眼就能看到。
+ * 一个「按浏览器版本决定要不要塌陷」的折叠不能上线。
+ *
+ * 换成 max-height + 渐隐遮罩：行为完全确定（6 × 行高），跨浏览器一致，
+ * 而且「下缘化开」比「中间某行末尾一个省略号」更能说明「下面还有」。
+ */
+.paragraph[data-collapsed="true"] .text {
+  max-height: calc(1.85em * 6);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 74%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 74%, transparent 100%);
+}
+
+.sentence {
+  border-radius: var(--radius-chip);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: pointer;
+  transition:
+    background var(--dur-instant) var(--ease-out),
+    color var(--dur-instant) var(--ease-out);
+}
+
+.sentence:hover {
+  background: var(--brand-soft);
+  color: var(--brand-on-soft);
+}
+
+.sentence:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* 播放跟随高亮。由 useHighlight 直接写属性，React 不参与——
+   所以这条规则是「播放位置」的唯一视觉出口。 */
+.sentence[data-active="true"] {
+  background: var(--brand-soft-hover);
+  color: var(--brand-on-soft);
+  font-weight: var(--fw-medium);
+}
+
+/* ── 译文行（T3b 填充；结构先立好，免得那一批再改一次版式）────────────── */
+.translation {
+  grid-column: 2;
+  min-width: 0;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--brand-primary);
+  border-radius: 0 var(--radius-control-sm) var(--radius-control-sm) 0;
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ── 段落工具条 ──────────────────────────────────────────────────────── */
+.tools {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0 calc(var(--space-2) * -1);
+  opacity: 0.62;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.paragraph:hover .tools,
+.paragraph:focus-within .tools,
+.paragraph[data-active="true"] .tools {
+  opacity: 1;
+}
+
+/* ── 行内编辑器 ──────────────────────────────────────────────────────── */
+.editor {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-canvas-alt);
+}
+
+.editorHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+}
+
+.editorLabel {
+  font-weight: var(--fw-medium);
+}
+
+.editorCount {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.editorInput {
+  width: 100%;
+  min-height: 96px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  resize: vertical;
+}
+
+.editorInput:focus-visible {
+  outline: none;
+  border-color: var(--brand-primary);
+  box-shadow: var(--shadow-focus);
+}
+
+.editorInput[aria-invalid="true"] {
+  border-color: var(--line-danger);
+}
+
+.editorError {
+  color: var(--text-danger);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.editorActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* 级联失效必须在**按下保存之前**就说清楚：它是用户没要求过的副作用。 */
+.editorHint {
+  flex: 1 1 18ch;
+  min-width: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.editorButtons {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* 只为拿到「放弃修改？」那颗按钮的引用而存在，不参与排版。 */
+.discardSlot {
+  display: contents;
+}
+
+/* ── 字幕逐条 ────────────────────────────────────────────────────────── */
+.subtitles {
+  display: grid;
+  gap: var(--space-1);
+  list-style: none;
+}
+
+.subtitleRow {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  column-gap: var(--space-3);
+  align-items: start;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-radius: var(--radius-control-sm);
+}
+
+.subtitleRow + .subtitleRow {
+  border-top: 1px solid var(--line-subtle);
+  border-radius: 0;
+}
+
+.subtitleRow:hover {
+  background: var(--surface-hover);
+}
+
+.subtitleTime {
+  justify-self: start;
+}
+
+.subtitleText {
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  overflow-wrap: anywhere;
+}
+
+/* ── 章节 ────────────────────────────────────────────────────────────── */
+.chapters {
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+}
+
+.chapter {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-card);
+  background: var(--surface-canvas-alt);
+}
+
+.chapterSummary {
+  color: var(--text-secondary);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  overflow-wrap: anywhere;
+}
+
+/* ── 空态 ────────────────────────────────────────────────────────────── */
+.empty {
+  max-width: 46ch;
+  margin: var(--space-8) auto;
+  color: var(--text-secondary);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  text-align: center;
+}
+
+/* ── 触屏：热区抬到 44px，工具条恒定可见 ─────────────────────────────── */
+@media (pointer: coarse) {
+  .paragraph {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-2);
+  }
+
+  .paragraphTime,
+  .text,
+  .translation,
+  .tools {
+    grid-column: 1;
+  }
+
+  /* 触屏没有 hover，工具条必须一直看得见——这正是审计 D1 的修复点。 */
+  .tools {
+    opacity: 1;
+  }
+
+  .text {
+    /* 手指点句子时，行高就是命中区高度。1.85×14 ≈ 26px，触屏抬到 ≈ 30px。 */
+    line-height: 2.1;
+  }
+
+  .subtitleRow {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+}
+
+/* ── ≤620px：时间戳单独一行，正文占满宽度 ───────────────────────────── */
+@media (max-width: 620px) {
+  .paragraph {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-2);
+    padding-inline: var(--space-2);
+  }
+
+  .paragraphTime,
+  .text,
+  .translation,
+  .tools {
+    grid-column: 1;
+  }
+
+  .tools {
+    margin-left: 0;
+  }
+
+  .subtitleRow {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .paragraph,
+  .paragraph::before,
+  .sentence,
+  .tools {
+    transition: none;
+  }
+}
