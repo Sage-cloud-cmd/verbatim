@@ -3,11 +3,12 @@
 钉的都是「改错了不会报错、只会悄悄跑偏」的那一类：
 
   1. 亮色状态色是 v3 效果图的定案值，且只在 tokens.css 里出现一次
-  2. tokens.css 的两处暗色块必须逐行一致（文件抬头自己写着这条规则，
-     但没有任何东西在守它；暗色版正在并行设计，最容易在这里漏改一处）
+  2. tokens.css 的两处暗色块必须逐行一致，且**一个不漏**地覆盖亮色的每一支
+     颜色 token —— 漏掉的那一支会静默回退到亮色值（失败行的白底粉字就是这么来的）
   3. /next 系列页面用自己的站点图标，**不动** static/favicon.svg —— 那一张
      还在给老页面用，换掉会直接影响线上
-  4. 主按钮是墨色面而不是品牌色实填充，而且只有一处实现
+  4. 主按钮的面色只经由 --surface-action 这一支 token 分主题，组件里没有主题分支，
+     而且全站只有一处实现
   5. 完成通知的偏好键与旧工作台**同一个**，否则两边各存各的、互相看不见
 """
 from __future__ import annotations
@@ -99,6 +100,56 @@ def test_state_colors_are_declared_only_in_tokens_css() -> None:
             assert value not in text.lower(), f"{module.name} 写死了状态色 {value}"
 
 
+def _dark_blocks(source: str) -> tuple[str, str]:
+    """两处暗色块的块体（媒体查询里的那一块，以及 [data-theme="dark"] 那一块）。"""
+    media = source.index("@media (prefers-color-scheme: dark)")
+    manual = source.index(':root[data-theme="dark"] {')
+    return (
+        source[source.index(':root:not([data-theme="light"]) {', media) : manual],
+        source[manual:],
+    )
+
+
+# 颜色类 token 才有明暗之分；space/radius/fs/lh/tr/fw/dur/ease 是主题无关的，
+# 只在亮色块里声明一次。
+THEMED_CATEGORIES = ("surface", "text", "line", "brand", "state", "shadow")
+
+
+def _themed_names(block: str) -> list[str]:
+    return [
+        name
+        for name in re.findall(r"(--[a-z0-9-]+)\s*:", block)
+        if name.split("-")[2] in THEMED_CATEGORIES
+    ]
+
+
+def test_dark_declares_every_colour_token_the_light_block_has() -> None:
+    """漏一个 token，暗色下它就静默回退到亮色值。
+
+    这不是假设：暗色块曾经缺了 10 个 state token（三个 -ink、-solid、-on、
+    -tint、-edge、-glow、-processing-track），于是失败的任务行在暗色下
+    整行是白底粉字——没有任何报错，只是看起来坏了。
+    """
+    source = TOKENS.read_text(encoding="utf-8")
+    light = _themed_names(_light_block(source))
+    for block in _dark_blocks(source):
+        dark = _themed_names(block)
+        assert set(light) == set(dark), sorted(set(light) ^ set(dark))
+        assert light == dark, "顺序也要一致，否则 review 时看不出漏改"
+
+
+def test_token_names_stay_inside_the_closed_category_list() -> None:
+    """抬头写着类别是封闭的。新增角色可以，新增类别不行。"""
+    categories = {
+        "surface", "text", "line", "brand", "state", "space", "radius",
+        "shadow", "fs", "lh", "tr", "fw", "dur", "ease",
+    }
+    source = TOKENS.read_text(encoding="utf-8")
+    for block in (_light_block(source), *_dark_blocks(source)):
+        for name in re.findall(r"(--[a-z0-9-]+)\s*:", block):
+            assert name.split("-")[2] in categories, name
+
+
 def test_the_two_dark_blocks_stay_line_identical() -> None:
     """tokens.css 抬头自己写着这条规则：媒体查询块与 [data-theme="dark"] 块必须逐行一致。
 
@@ -143,7 +194,7 @@ def test_next_pages_use_their_own_icon_and_leave_the_legacy_one_alone() -> None:
         assert f'href="/static/app/{NEXT_FAVICON}"' in html, name
 
 
-# ── 主按钮：墨色面，且只有一处实现 ────────────────────────────────────────
+# ── 主按钮：面色走 token，且只有一处实现 ──────────────────────────────────
 BUTTON_CSS = ROOT / "frontend" / "src" / "components" / "Button.module.css"
 WORKBENCH_CSS = ROOT / "frontend" / "src" / "workbench" / "workbench.module.css"
 
@@ -159,16 +210,64 @@ def _rule_body(css: str, selector: str) -> str:
     return match.group(1)
 
 
-def test_primary_button_is_an_ink_surface_not_a_brand_fill() -> None:
-    """品牌琥珀底 + 近白字实测 3.40:1，低于正文 4.5 的门槛。
+def test_primary_button_face_comes_from_tokens_not_a_theme_branch() -> None:
+    """主按钮两个主题两种面，但组件里不准出现 [data-theme] 分支。
 
-    主按钮必须是墨色面（--text-primary 底 / --text-inverse 字，14.93:1）。
-    这两个 token 在暗色下自动互换，所以只钉 token 名，不钉具体色值。
+    亮色是墨色面（14.93:1）；暗色是品牌琥珀实填充（7.52:1）。之所以不能沿用
+    「--text-primary 底 / --text-inverse 字」的自动互换：暗色下 --text-primary
+    是近白，互换出来是一块对页底 17.72:1 的实块，在深炭底上像一盏灯。
     """
-    body = _rule_body(BUTTON_CSS.read_text(encoding="utf-8"), ".primary")
-    assert "background: var(--text-primary)" in body, body
-    assert "color: var(--text-inverse)" in body, body
-    assert "--brand-primary" not in body, "主按钮又回到品牌色实填充了"
+    css = BUTTON_CSS.read_text(encoding="utf-8")
+    body = _rule_body(css, ".primary")
+    assert "background: var(--surface-action)" in body, body
+    assert "color: var(--text-on-action)" in body, body
+    # 直接引用 --text-primary 会让暗色退回近白实块；直接引用 --brand-primary
+    # 会让亮色退回 3.40:1 的琥珀底。两者都必须经由 --surface-action。
+    assert "--text-primary" not in body, "主按钮又直接吃 --text-primary 了"
+    assert "--brand-primary" not in body, "主按钮又直接吃 --brand-primary 了"
+    assert "data-theme" not in _rules(css), "按钮组件里不准写主题分支"
+
+
+def test_the_action_surface_is_ink_in_light_and_amber_in_dark() -> None:
+    """--surface-action 是主按钮那处主题差异的唯一落点，两个方向都要钉住。"""
+    source = TOKENS.read_text(encoding="utf-8")
+    light = _declarations(_light_block(source))
+    assert light["--surface-action"] == "var(--text-primary)"
+    assert light["--text-on-action"] == "var(--text-inverse)"
+
+    dark = _declarations(_dark_blocks(source)[0])
+    assert dark["--surface-action"] == "var(--brand-primary)"
+    assert dark["--text-on-action"] == "var(--brand-on-primary)"
+
+
+def test_quiet_surface_exists_so_ghost_buttons_are_not_invisible() -> None:
+    """ghost 按钮原来和卡片同色，只靠一条 1.28:1 的发丝描边被认出来。
+
+    改法是给它们一支极淡填充。必须是**半透明**的：同一支 token 要铺在卡片、
+    浮层和「转录中」那一行的暖色底上，固定色值在其中任何一处都会撞成同色。
+    """
+    source = TOKENS.read_text(encoding="utf-8")
+    for block in (_light_block(source), *_dark_blocks(source)):
+        declarations = _declarations(block)
+        for name in ("--surface-quiet", "--surface-quiet-hover"):
+            assert declarations.get(name, "").startswith("rgba("), (name, block[:40])
+
+    for css in (BUTTON_CSS, WORKBENCH_CSS):
+        text = _rules(css.read_text(encoding="utf-8"))
+        assert "var(--surface-quiet)" in text, css.name
+
+
+def test_no_surface_goes_below_the_page_floor_inside_a_panel() -> None:
+    """--surface-canvas 是页底色。把它铺进卡片/面板里就是分层往下走，
+
+    亮色下只是「稍微灰一点」，暗色下页底是近黑、面板是深炭，那块面会读成
+    挖在面板上的洞。工作台里唯一一处（空态小卡）已经改掉了。
+    """
+    css = _rules(WORKBENCH_CSS.read_text(encoding="utf-8"))
+    page_body = _rule_body(WORKBENCH_CSS.read_text(encoding="utf-8"), ".page")
+    assert "var(--surface-canvas)" in page_body, "页面本体仍应该用页底色"
+    # .page 之外不准再出现页底色。
+    assert css.count("var(--surface-canvas)") == 1, "又有元素把页底色铺进面板里了"
 
 
 def test_the_workbench_does_not_keep_a_second_primary_button_state_machine() -> None:

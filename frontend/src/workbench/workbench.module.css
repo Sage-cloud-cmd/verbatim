@@ -14,8 +14,6 @@
   --wb-max: 1120px;
   --wb-topbar-h: 60px;
   --wb-stagger: 45ms;
-  --wb-inverse: var(--text-primary);
-  --wb-inverse-hover: color-mix(in srgb, var(--text-primary) 88%, var(--text-inverse));
   --wb-row-processing: var(--surface-raised);
   --wb-row-processing: color-mix(in srgb, var(--state-processing-bg) 22%, var(--surface-raised));
 
@@ -1091,6 +1089,12 @@
   gap: var(--space-2);
 }
 
+/* 「查看文稿 / 查看进度 / 取消上传」这一类行内按钮。
+   原来 background 用 --surface-raised，和它所在的任务卡**完全同色**，
+   整个按钮只能靠一条 1.28:1 的发丝描边被认出来。改成 --surface-quiet
+   极淡填充：按钮先是一块面，描边退成第二层线索。
+   （在这套奶油底配色里任何浅描边都到不了 3:1，加重会让整页变成描线稿——
+   所以走面色，不走加重描边。暗色下 --line-default 本身就有 3.93:1。） */
 .ghostButton {
   min-height: 34px;
   padding: 0 var(--space-4);
@@ -1099,7 +1103,7 @@
   font-weight: var(--fw-medium);
   color: var(--text-secondary);
   border: 1px solid var(--line-default);
-  background: var(--surface-raised);
+  background: var(--surface-quiet);
   white-space: nowrap;
   cursor: pointer;
   display: inline-flex;
@@ -1115,7 +1119,7 @@
 }
 
 .ghostButton:hover:not(:disabled) {
-  background: var(--surface-raised-hover);
+  background: var(--surface-quiet-hover);
   color: var(--text-primary);
   border-color: var(--line-strong);
   transform: translateY(-1px);
@@ -1143,13 +1147,19 @@
 .retryButton:not(:disabled) {
   color: var(--state-failed-ink);
   font-weight: var(--fw-strong);
-  background: var(--state-failed-bg);
+  /* 只铺 --state-failed-bg 是不够的：暗色下它（#43231c）和失败行的
+     --state-failed-tint（#3e251f）实测 1.00:1，按钮的面整块消失，只剩一圈边。
+     再叠一层和 ghost 按钮同源的静面——亮色压墨、暗色提光，两个方向都是
+     「离行底更远」，所以这一层不需要按主题分叉。 */
+  background-color: var(--state-failed-bg);
+  background-image: linear-gradient(var(--surface-quiet), var(--surface-quiet));
   border-color: var(--state-failed-edge);
   box-shadow: 0 1px 2px rgba(122, 36, 28, 0.1);
 }
 
 .retryButton:not(:disabled):hover {
-  background: var(--state-failed-solid);
+  background-color: var(--state-failed-solid);
+  background-image: none;
   color: var(--state-failed-on);
   border-color: transparent;
   box-shadow: 0 2px 8px rgba(122, 36, 28, 0.24);
@@ -1389,9 +1399,13 @@
   text-align: left;
 }
 
+/* 空态里的三张小卡嵌在 --surface-raised 面板里。原来铺 --surface-canvas
+   ——那是**页底**色，是全页唯一一处分层往下走的地方；暗色下页底是 #0b0b0c、
+   面板是 #212226，小卡会读成挖在面板上的三个洞。改成和 ghost 按钮同一支
+   静面 token：亮色压墨、暗色提光，两个主题都往「浮在面板之上」的方向走。 */
 .emptyCard {
   padding: var(--space-4);
-  background: var(--surface-canvas);
+  background: var(--surface-quiet);
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius-card);
   transition:
@@ -1402,7 +1416,7 @@
 
 .emptyCard:hover {
   transform: translateY(-4px);
-  background: var(--surface-raised);
+  background: var(--surface-quiet-hover);
   box-shadow: var(--shadow-md);
 }
 
@@ -1436,7 +1450,10 @@
   margin: 0;
   font-size: var(--fs-meta);
   line-height: 1.6;
-  color: var(--text-tertiary);
+  /* 小卡改铺静面之后，三级文字在这块被提亮的面上只剩 4.31:1（暗色实测），
+     和顶栏 .kbd、输入框 placeholder 同一类情况：降一级用二级文字，
+     而不是把三级文字整档改亮——那会把全站的三级层级一起拉塌。 */
+  color: var(--text-secondary);
 }
 
 /* ── 搜索弹层 ─────────────────────────────────────────────────────────── */
@@ -1488,6 +1505,9 @@
   overflow: hidden;
 }
 
+/* 分组标题条也是可点的链接。原来铺 --surface-canvas —— 同一处「把页底色
+   铺进浮层里」的毛病：暗色下浮层是 #313239、页底是 #0b0b0c，这条会变成
+   夹在弹层中间的黑带。改成和 ghost 按钮同一支静面。 */
 .searchGroupTitle {
   display: block;
   padding: var(--space-3) var(--space-4);
@@ -1495,11 +1515,11 @@
   font-weight: var(--fw-strong);
   color: var(--text-primary);
   text-decoration: none;
-  background: var(--surface-canvas);
+  background: var(--surface-quiet);
 }
 
 .searchGroupTitle:hover {
-  background: var(--surface-hover);
+  background: var(--surface-quiet-hover);
 }
 
 .searchHit {

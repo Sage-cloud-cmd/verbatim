@@ -87,27 +87,30 @@
 }
 
 /* ── 变体 ──────────────────────────────────────────────────────────── */
-/* 主按钮是**墨色面**，不是品牌琥珀实填充。
-   琥珀底(#c0793c) + 近白字实测 3.40:1，低于正文 4.5 的门槛；墨色面是 14.93:1，
-   而且 --text-primary / --text-inverse 在暗色下自动互换，语义不会翻车。
+/* 主按钮的面色由 --surface-action / --text-on-action 这一对 token 决定，
+   两个主题各给一套值，组件里**没有** [data-theme] 分支：
+
+     亮色 = 墨色面（#2c241b / #fffcf8，14.93:1）。亮色的品牌琥珀底配近白字
+            只有 3.40:1，做不了主按钮。
+     暗色 = 品牌琥珀实填充（#e0913f / #150f07，7.52:1）。这里不能沿用
+            「--text-primary 底 / --text-inverse 字」的自动互换：暗色下
+            --text-primary 是 #f2f3f5，互换后是一块对页底 17.72:1 的近白实块，
+            在深炭底上像一盏灯。琥珀面对页底 7.77:1，亮度只有近白块的一半不到。
+
+   落影同理走 --shadow-action：亮色暖墨影、暗色纯黑，暖影在深炭底上会叠出
+   浑浊的中间调。
    工作台的主操作按钮原先自己手写了一模一样的一套状态机（.primaryAction），
    已经合并到这里：那边现在只剩尺寸和箭头位移几行几何差异。 */
 .primary {
-  background: var(--text-primary);
-  color: var(--text-inverse);
-  box-shadow:
-    0 1px 2px rgba(74, 56, 38, 0.2),
-    0 6px 16px rgba(74, 56, 38, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  background: var(--surface-action);
+  color: var(--text-on-action);
+  box-shadow: var(--shadow-action);
 }
 
 .primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text-primary) 88%, var(--text-inverse));
+  background: var(--surface-action-hover);
   transform: translateY(-2px);
-  box-shadow:
-    0 2px 4px rgba(74, 56, 38, 0.2),
-    0 12px 26px rgba(74, 56, 38, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow: var(--shadow-action-hover);
 }
 
 .secondary {
@@ -127,13 +130,21 @@
   background: var(--surface-sunken);
 }
 
+/* ghost：不是「透明按钮」，是**极淡填充**的按钮。
+   原来 background: transparent + 无边框，整个按钮和它所在的卡片同色，
+   只能靠文字猜出这里可以点。改成 --surface-quiet（半透明墨/光，所以铺在
+   卡片、浮层、转录中那一行的暖底上都能拉开）+ --line-default 描边：
+   暗色下描边合成后对卡片 3.93:1，已经过 1.4.11 的 3:1；亮色的奶油底做不到
+   3:1（见 tokens.css 的说明），靠「面差 + 描边 + 标签」三层一起承担。 */
 .ghost {
-  background: transparent;
+  background: var(--surface-quiet);
   color: var(--text-secondary);
+  border-color: var(--line-default);
 }
 
 .ghost:hover:not(:disabled) {
-  background: var(--surface-hover);
+  background: var(--surface-quiet-hover);
+  border-color: var(--line-strong);
   color: var(--text-primary);
 }
 
@@ -166,6 +177,7 @@
 /* 主按钮 hover 时抬起 2px，按下必须把位移一起写回去，否则会落回上面这条通用规则
    （两者特指度相同，靠书写顺序定胜负），按下瞬间反而往上跳一格。 */
 .primary:active:not(:disabled) {
+  background: var(--surface-action-active);
   transform: translateY(0) scale(0.97);
 }
 
@@ -191,9 +203,8 @@
   color: var(--text-disabled);
 }
 
-.ghost:disabled:not([data-loading="true"]) {
-  background: transparent;
-}
+/* ghost 现在是有面的按钮，禁用时不再抹成透明——抹掉之后禁用的 ghost
+   既没有面也没有边，只剩一行灰字，用户会以为那里根本不是按钮。 */
 
 /* loading：仍是 disabled，但保留变体配色——把它变灰会让用户以为操作被拒绝。 */
 .button[data-loading="true"] {
