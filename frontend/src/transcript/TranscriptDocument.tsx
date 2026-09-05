@@ -269,34 +269,38 @@ export function TranscriptDocument({
         <kbd>PgUp</kbd>/<kbd>PgDn</kbd> 换段，<kbd>Enter</kbd> 跳转，
         <kbd>F2</kbd> 编辑，<kbd>空格</kbd> 播放/暂停。
       </p>
-      {grouped.map((paragraph) => (
-        <Paragraph
-          key={paragraph.key}
-          paragraph={paragraph}
-          cursorIndex={paragraph.key === cursorOwner ? cursor : null}
-          expanded={expanded.has(paragraph.key)}
-          translation={
-            showTranslation
-              ? paragraph.items
-                  .map((item) => translations[item.index] ?? "")
-                  .filter(Boolean)
-                  .join(" ")
-              : ""
-          }
-          translationLang={translationLang}
-          editingIndex={
-            editingIndex !== null && ownerKey[editingIndex] === paragraph.key ? editingIndex : null
-          }
-          decorate={decorate}
-          onSeek={seekTo}
-          onCursor={setCursor}
-          onEdit={onEdit}
-          onCloseEditor={onCloseEditor}
-          onSaveSegment={onSaveSegment}
-          onCopy={onCopy}
-          onToggleExpand={onToggleExpand}
-        />
-      ))}
+      {grouped.map((paragraph) => {
+        const translation = showTranslation
+          ? paragraph.items
+              .map((item) => translations[item.index] ?? "")
+              .filter(Boolean)
+              .join(" ")
+          : "";
+        return (
+          <Paragraph
+            key={paragraph.key}
+            paragraph={paragraph}
+            cursorIndex={paragraph.key === cursorOwner ? cursor : null}
+            expanded={expanded.has(paragraph.key)}
+            translation={translation}
+            // 没有译文的段落把语言也压成 null。否则整轮翻译刚开始、task.translation_lang
+            // 从 null 变成 'zh' 的那一刻，46 个段落会因为一个它们根本用不到的 prop
+            // 全部重渲染一次（实测：改前首批 46 段，改后 2 段）。
+            translationLang={translation ? translationLang : null}
+            editingIndex={
+              editingIndex !== null && ownerKey[editingIndex] === paragraph.key ? editingIndex : null
+            }
+            decorate={decorate}
+            onSeek={seekTo}
+            onCursor={setCursor}
+            onEdit={onEdit}
+            onCloseEditor={onCloseEditor}
+            onSaveSegment={onSaveSegment}
+            onCopy={onCopy}
+            onToggleExpand={onToggleExpand}
+          />
+        );
+      })}
     </div>
   );
 }

@@ -19,6 +19,7 @@ import { ApiError } from "../api/client";
 import { fetchMe, type CurrentUser } from "../api/session";
 import { cx } from "../lib/cx";
 import { ChatIcon, MindmapIcon, NoteIcon, TranscriptIcon } from "../design/icons";
+import { AskPanel } from "../chat/AskPanel";
 import { collapsedNow, reduceCollapse, type CollapseAction } from "../player/collapse";
 import { TaskPlayer } from "../player/TaskPlayer";
 import { TranscriptPanel, type TranscriptView } from "../transcript/TranscriptPanel";
@@ -112,6 +113,17 @@ export function DetailPage() {
   /** 点时间戳跳转顺带露出画面：只在本次会话里展开，不改用户的长期习惯。 */
   const revealPlayer = useCallback(() => applyCollapse({ type: "seek-reveal" }), [applyCollapse]);
   const paneSize = clampPaneSize(Number(prefs.values[PARTITIONED_KEYS.leftPaneSize]) || PANE_DEFAULT);
+
+  /**
+   * 翻译目标语言（T3b）。偏好键 `vt-translate-lang` 按账号分区，与旧详情页共享，
+   * 所以它必须由持有 prefs 的页面层读写，不能让转录面板自己去碰 localStorage
+   * ——两处各写各的就会出现新旧页面选的语言不一致。
+   */
+  const translateLang = prefs.values[PARTITIONED_KEYS.translateLang] || "zh";
+  const setTranslateLang = useCallback(
+    (code: string) => prefs.set(PARTITIONED_KEYS.translateLang, code),
+    [prefs],
+  );
 
   const setPaneSize = useCallback(
     (percent: number) => {
@@ -211,7 +223,13 @@ export function DetailPage() {
                   {query.isPending || !task ? (
                     <TranscriptSkeleton />
                   ) : (
-                    <TranscriptPanel task={task} view={leftTab as TranscriptView} />
+                    <TranscriptPanel
+                      task={task}
+                      view={leftTab as TranscriptView}
+                      translateLang={translateLang}
+                      onTranslateLang={setTranslateLang}
+                      user={user}
+                    />
                   )}
                 </div>
               </Panel>
@@ -239,7 +257,7 @@ export function DetailPage() {
                 />
               </PanelHead>
               <div className={styles.panelBody} aria-busy={query.isPending || undefined}>
-                {query.isPending ? (
+                {query.isPending || !task ? (
                   <AsideSkeleton />
                 ) : rightTab === "notes" ? (
                   <ComingSoon
@@ -248,11 +266,9 @@ export function DetailPage() {
                     legacyHref={task ? `/tasks/${task.id}` : null}
                   />
                 ) : (
-                  <ComingSoon
-                    title="向 AI 提问"
-                    detail="包含多轮对话、开场推荐问题、追问建议、对话线程的切换与导出，以及基于当前字幕版本的只读保护。"
-                    legacyHref={task ? `/tasks/${task.id}` : null}
-                  />
+                  // T5：AI 问答与对话线程。整块自带三段式版面（线程条 / 对话 / 输入框），
+                  // 高度取满 panelBody，于是只有中间的对话区滚动。
+                  <AskPanel task={task} user={user} />
                 )}
               </div>
             </Panel>

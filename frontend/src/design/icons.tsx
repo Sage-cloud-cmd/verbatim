@@ -327,3 +327,52 @@ export const VaultIcon = (props: IconProps) => (
     <path d="M12 12L4.4 7.7" />
   </Icon>
 );
+
+/* ── T3b：转录内搜索 / 翻译 / 智能分段 ───────────────────────────────── */
+
+/** 翻译。地球，与老页面的 #translate-btn 同一个意象。 */
+export const GlobeIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="12" cy="12" r="8.4" />
+    <path d="M3.6 12h16.8" />
+    <path d="M12 3.6c2.2 2.4 3.3 5.2 3.3 8.4s-1.1 6-3.3 8.4c-2.2-2.4-3.3-5.2-3.3-8.4S9.8 6 12 3.6z" />
+  </Icon>
+);
+
+/** 显示译文。 */
+export const EyeIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.6 12S6.4 5.6 12 5.6 21.4 12 21.4 12 17.6 18.4 12 18.4 2.6 12 2.6 12z" />
+    <circle cx="12" cy="12" r="2.9" />
+  </Icon>
+);
+
+/** 隐藏译文。 */
+export const EyeOffIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M9.9 5.9A9.6 9.6 0 0112 5.6c5.6 0 9.4 6.4 9.4 6.4a17 17 0 01-3 3.7" />
+    <path d="M6.5 7.3A17 17 0 002.6 12S6.4 18.4 12 18.4a9.3 9.3 0 004.1-.94" />
+    <path d="M10 10a2.9 2.9 0 004.1 4.1" />
+    <path d="M4 4l16 16" />
+  </Icon>
+);
+
+/** 仅显示命中段落。 */
+export const FilterIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M4 5.4h16l-6.2 7.3v5.6l-3.6 2v-7.6z" />
+  </Icon>
+);
+
+export const ChevronUpIcon = (props: IconProps) => (
+  <Icon {...props} strokeWidth={2}>
+    <path d="M6 15l6-6 6 6" />
+  </Icon>
+);
+
+/** 停止正在跑的批处理（翻译）。 */
+export const StopIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="6.6" y="6.6" width="10.8" height="10.8" rx="2.2" />
+  </Icon>
+);

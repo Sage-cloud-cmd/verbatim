@@ -79,15 +79,22 @@ export function DropdownMenuRadioGroup({
 export function DropdownMenuRadioItem({
   value,
   children,
+  closeOnSelect = false,
 }: {
   value: string;
   children: ReactNode;
+  /**
+   * 选中后关掉菜单。默认 false（连着试两下再决定，例如主题）。
+   * 「翻译目标语言」这类**选完就要接着点别的按钮**的场景传 true，
+   * 否则菜单挡在翻译按钮上面，用户还要先按一次 Esc。
+   */
+  closeOnSelect?: boolean | undefined;
 }) {
   return (
     <Radix.RadioItem
       value={value}
       className={styles.item}
-      onSelect={(event) => event.preventDefault()}
+      {...(closeOnSelect ? {} : { onSelect: (event) => event.preventDefault() })}
     >
       <span style={{ width: 16, display: "inline-flex", justifyContent: "center" }}>
         <Radix.ItemIndicator>

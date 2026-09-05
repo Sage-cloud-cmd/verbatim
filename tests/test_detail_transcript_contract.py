@@ -185,12 +185,18 @@ def test_editing_has_a_visible_entry_for_every_input_method() -> None:
     assert 'case "F2"' in document, "键盘要有一条不依赖鼠标的编辑入口"
 
 
+#: HTML 元素上的 title 属性。React 组件的 `title` prop（例如 <Dialog title=…>）
+#: 是对话框的可见标题，不是悬停提示，因此只按小写标签名匹配。
+_HTML_TITLE_ATTR = re.compile(r"<[a-z][a-zA-Z0-9-]*\b[^<>]*\btitle=")
+
+
 def test_hints_are_rendered_not_hidden_in_a_title_attribute() -> None:
     """title 提示在触屏上根本不存在（审计 E3）。"""
     document = _code(SRC / "TranscriptDocument.tsx")
     assert "keyHint" in document
     for path in _files():
-        assert "title=" not in _code(path), f"{path.name} 又把提示塞进了 title 属性"
+        found = _HTML_TITLE_ATTR.search(_code(path))
+        assert found is None, f"{path.name} 又把提示塞进了 title 属性：{found.group(0)!r}"
 
 
 def test_focus_management_is_a_roving_tabindex() -> None:
