@@ -10,6 +10,16 @@
  *   · `editingIndex` —— 切到字幕再切回来，编辑器不该消失。
  *   · 搜索态 —— 切到字幕再切回来，搜索词与命中不该丢。
  *
+ * ── 面板头由这一层渲染（本次版面改造）────────────────────────────────
+ *
+ * 原来左栏顶上叠着三行「不是内容」的东西：面板头（标题 + 计数 + tab）、
+ * 粘在正文上沿的指挥条（搜索 / 翻译 / 智能分段）、以及一行键盘说明。
+ * 1440×900 下它们一共吃掉 172px，正文只剩九句话。
+ *
+ * 三行合成一行的前提是：tab（页面态）和工具（面板内部态，尤其是搜索）必须由
+ * **同一个组件**渲染，否则工具够不到搜索状态。所以 Panel + PanelHead 从
+ * DetailPage 移到这里，页面只把 tab 的值和回调传进来。
+ *
  * 写入路径只有一条：`updateSegment` → `segmentUpdatePatch` → `patchTask`。
  * 级联失效的 10 个字段 + 4 个派生元数据一次性写回本地缓存，
  * 少写一个下一次写操作就 409（见 segmentUpdate.ts）。
@@ -31,10 +41,12 @@ import { useToast } from "../components/Toast";
 import { useAsyncAction } from "../hooks/useAsyncAction";
 import { updateSegment, type Chapter, type TaskDetail } from "../api/detail";
 import type { CurrentUser } from "../api/session";
+import { Panel, PanelBody, PanelHead, PanelTabs, TranscriptSkeleton } from "../detail/Panels";
 import { Timestamp } from "../detail/Timestamp";
 import { statusExplanation } from "../detail/format";
 import { usePlayback } from "../detail/playback";
 import { patchTask } from "../detail/useDetailTask";
+import { cx } from "../lib/cx";
 import { paragraphText, type ReadingParagraph } from "./grouping";
 import { describeCascade, segmentUpdatePatch } from "./segmentUpdate";
 import { TranscriptDocument, type TranscriptHandle } from "./TranscriptDocument";
@@ -45,9 +57,29 @@ import styles from "./transcript.module.css";
 
 export type TranscriptView = "transcript" | "subtitles" | "chapters";
 
+/**
+ * 三个视图的标签。
+ *
+ * 「转录 / 字幕 / 章节」改成「正文 / 逐句 / 章节」：面板本身就叫转录，里面再放
+ * 一个叫「转录」的 tab 是把同一个词说了两遍；而「字幕」并没有告诉读者它和
+ * 「转录」差在哪。新标签说的是形态——整段读的正文，还是一句一行的逐句表。
+ * 内部键（transcript / subtitles / chapters）一个都不动：它是搜索行模型、
+ * 深链和测试共用的标识。
+ */
+const VIEWS = [
+  { value: "transcript", label: "正文" },
+  { value: "subtitles", label: "逐句" },
+  { value: "chapters", label: "章节" },
+] as const;
+
 export interface TranscriptPanelProps {
-  task: TaskDetail;
+  task: TaskDetail | undefined;
+  /** 任务还在加载。此时只出面板头与骨架屏。 */
+  loading: boolean;
   view: TranscriptView;
+  onView: (next: string) => void;
+  /** 面板在版面里的角色（flex 伸展、容器查询），由页面层给。 */
+  className?: string | undefined;
   /** 翻译目标语言（偏好键 vt-translate-lang，按账号分区，由页面层持有）。 */
   translateLang: string;
   onTranslateLang: (code: string) => void;
@@ -55,13 +87,56 @@ export interface TranscriptPanelProps {
   user: CurrentUser | undefined;
 }
 
+/**
+ * 外壳：只决定「现在有没有内容可渲染」。
+ *
+ * 拆成两层是因为下面那一层挂满了 hook（搜索、翻译、编辑），它们都要求 task
+ * 已经在手；而面板头在加载期间就得占好位置，否则内容到达时整栏会跳一下。
+ */
 export function TranscriptPanel({
   task,
+  loading,
   view,
+  onView,
+  className,
   translateLang,
   onTranslateLang,
   user,
 }: TranscriptPanelProps) {
+  if (loading || !task) {
+    return (
+      <Panel className={className} label="转录">
+        <PanelHead>
+          <PanelTabs label="转录视图" options={VIEWS} value={view} onChange={onView} />
+        </PanelHead>
+        <PanelBody busy>
+          <TranscriptSkeleton />
+        </PanelBody>
+      </Panel>
+    );
+  }
+  return (
+    <LoadedTranscript
+      task={task}
+      view={view}
+      onView={onView}
+      {...(className === undefined ? {} : { className })}
+      translateLang={translateLang}
+      onTranslateLang={onTranslateLang}
+      user={user}
+    />
+  );
+}
+
+function LoadedTranscript({
+  task,
+  view,
+  onView,
+  className,
+  translateLang,
+  onTranslateLang,
+  user,
+}: Omit<TranscriptPanelProps, "task" | "loading"> & { task: TaskDetail }) {
   const client = useQueryClient();
   const toast = useToast();
   const { seek } = usePlayback();
@@ -196,7 +271,7 @@ export function TranscriptPanel({
         ? `搜索 ${segments.length} 条转录`
         : "搜索转录内容"
       : view === "subtitles"
-        ? "搜索字幕"
+        ? "搜索逐句字幕"
         : "搜索章节";
 
   /**
@@ -211,16 +286,6 @@ export function TranscriptPanel({
     translateLang,
   );
 
-  const tools = segments.length ? (
-    <TranscriptTools
-      task={task}
-      search={search}
-      searchPlaceholder={searchPlaceholder}
-      lang={translateLang}
-      onLang={onTranslateLang}
-      user={user}
-    />
-  ) : null;
 
   let body: ReactNode;
   if (!segments.length) {
@@ -289,16 +354,46 @@ export function TranscriptPanel({
   }
 
   return (
-    <div
-      ref={rootRef}
-      className={styles.panelRoot}
-      /* 「仅显示命中段落」。用 CSS 的 :has() 按「这一行里有没有 <mark>」隐藏，
-         不需要把命中集合再推一遍给上百个段落当 prop。 */
-      data-filter-hits={search.filter && search.query && search.hits.length ? "true" : undefined}
-      data-searching={search.query ? "true" : undefined}
+    <Panel
+      // 搜索态是**面板级**的：搜索一打开就要让搜索框把 tab 挤掉（任何宽度都让），
+      // 而 tab 与工具是面板头里的两个兄弟节点，只能由它们共同的祖先把状态传下来。
+      className={cx(className, search.open && styles.searchOpen)}
+      label="转录"
     >
-      {tools}
-      {body}
-    </div>
+      <PanelHead>
+        <span className={styles.headTabs}>
+          <PanelTabs label="转录视图" options={VIEWS} value={view} onChange={onView} />
+        </span>
+        {/* 「64 句」不在这一行上了：它是任务的事实，不是这块内容的控件，
+            现在跟「已完成 · 本地文件 · 8 分钟」排在顶栏的副标题里
+            （见 detail/DetailTopBar.tsx）。它原本是这一行上唯一一段
+            会跟控件抢宽度的静态文字，搬走之后这一行才可能只有一种形态。 */}
+        <span className={styles.headSpacer} />
+        {segments.length ? (
+          <TranscriptTools
+            task={task}
+            search={search}
+            searchPlaceholder={searchPlaceholder}
+            lang={translateLang}
+            onLang={onTranslateLang}
+            user={user}
+          />
+        ) : null}
+      </PanelHead>
+      <PanelBody>
+        <div
+          ref={rootRef}
+          className={styles.panelRoot}
+          /* 「仅显示命中段落」。用 CSS 的 :has() 按「这一行里有没有 <mark>」隐藏，
+             不需要把命中集合再推一遍给上百个段落当 prop。 */
+          data-filter-hits={
+            search.filter && search.query && search.hits.length ? "true" : undefined
+          }
+          data-searching={search.query ? "true" : undefined}
+        >
+          {body}
+        </div>
+      </PanelBody>
+    </Panel>
   );
 }

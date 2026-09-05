@@ -18,20 +18,14 @@ import { useToast } from "../components/Toast";
 import { ApiError } from "../api/client";
 import { fetchMe, type CurrentUser } from "../api/session";
 import { cx } from "../lib/cx";
-import { ChatIcon, MindmapIcon, NoteIcon, TranscriptIcon } from "../design/icons";
+import { ChatIcon, MindmapIcon, NoteIcon } from "../design/icons";
 import { AskPanel } from "../chat/AskPanel";
 import { collapsedNow, reduceCollapse, type CollapseAction } from "../player/collapse";
+import { readHeight, writeHeight } from "../player/seam";
 import { TaskPlayer } from "../player/TaskPlayer";
 import { TranscriptPanel, type TranscriptView } from "../transcript/TranscriptPanel";
 import { DetailTopBar } from "./DetailTopBar";
-import {
-  AsideSkeleton,
-  ComingSoon,
-  Panel,
-  PanelHead,
-  PanelTabs,
-  TranscriptSkeleton,
-} from "./Panels";
+import { AsideSkeleton, ComingSoon, Panel, PanelBody, PanelHead, PanelTabs } from "./Panels";
 import { originLink, PlaybackProvider, readHashTime } from "./playback";
 import { PARTITIONED_KEYS } from "./preferences";
 import { patchTask, useDetailTask, useHealth, useRefreshOnVisible } from "./useDetailTask";
@@ -44,12 +38,6 @@ function taskIdFromLocation(): string {
   const parts = window.location.pathname.split("/").filter(Boolean);
   return decodeURIComponent(parts[parts.length - 1] ?? "");
 }
-
-const LEFT_TABS = [
-  { value: "transcript", label: "转录" },
-  { value: "subtitles", label: "字幕" },
-  { value: "chapters", label: "章节" },
-] as const;
 
 const RIGHT_TABS = [
   { value: "notes", label: "AI 笔记", icon: <NoteIcon size={14} /> },
@@ -94,6 +82,12 @@ export function DetailPage() {
   const preferredCollapsed = prefs.values[PARTITIONED_KEYS.playerCollapsed] === "1";
   const [revealed, setRevealed] = useState(false);
   const playerCollapsed = collapsedNow(preferredCollapsed, revealed);
+  /** 画面高度上限（占左栏可视高度的百分比）。折叠与它是两件事，各存各的。 */
+  const playerHeight = readHeight(prefs.values[PARTITIONED_KEYS.playerHeight]);
+  const setPlayerHeight = useCallback(
+    (percent: number) => prefs.set(PARTITIONED_KEYS.playerHeight, writeHeight(percent)),
+    [prefs],
+  );
 
   const applyCollapse = useCallback(
     (action: CollapseAction) => {
@@ -105,7 +99,7 @@ export function DetailPage() {
     [prefs],
   );
 
-  /** 顶栏那颗「展开视频 / 收起视频」按钮：这是表态，写偏好。 */
+  /** 用户亲手在接缝上收起 / 展开画面：这是表态，写偏好。 */
   const setPlayerCollapsed = useCallback(
     (next: boolean) => applyCollapse({ type: "user-toggle", collapsed: next }),
     [applyCollapse],
@@ -204,35 +198,23 @@ export function DetailPage() {
                 loading={query.isPending}
                 deepLink={deepLinkSeconds}
                 collapsed={playerCollapsed}
+                height={playerHeight}
                 onCollapsedChange={setPlayerCollapsed}
+                onHeightChange={setPlayerHeight}
                 onReveal={revealPlayer}
               />
-              <Panel className={styles.transcriptPanel}>
-                <PanelHead title="转录" icon={<TranscriptIcon size={15} />}>
-                  {task?.segments?.length ? (
-                    <span className={styles.panelCount}>{task.segments.length} 句</span>
-                  ) : null}
-                  <PanelTabs
-                    label="转录视图"
-                    options={LEFT_TABS}
-                    value={leftTab}
-                    onChange={setLeftTab}
-                  />
-                </PanelHead>
-                <div className={styles.panelBody} aria-busy={query.isPending || undefined}>
-                  {query.isPending || !task ? (
-                    <TranscriptSkeleton />
-                  ) : (
-                    <TranscriptPanel
-                      task={task}
-                      view={leftTab as TranscriptView}
-                      translateLang={translateLang}
-                      onTranslateLang={setTranslateLang}
-                      user={user}
-                    />
-                  )}
-                </div>
-              </Panel>
+              {/* 面板头（tab + 计数 + 工具）由转录面板自己渲染：搜索态住在那里，
+                  而搜索框要占的正是这一行。 */}
+              <TranscriptPanel
+                className={styles.transcriptPanel}
+                task={task}
+                loading={query.isPending}
+                view={leftTab as TranscriptView}
+                onView={setLeftTab}
+                translateLang={translateLang}
+                onTranslateLang={setTranslateLang}
+                user={user}
+              />
             </>
           }
           right={
@@ -256,7 +238,7 @@ export function DetailPage() {
                   }}
                 />
               </PanelHead>
-              <div className={styles.panelBody} aria-busy={query.isPending || undefined}>
+              <PanelBody busy={query.isPending}>
                 {query.isPending || !task ? (
                   <AsideSkeleton />
                 ) : rightTab === "notes" ? (
@@ -270,7 +252,7 @@ export function DetailPage() {
                   // 高度取满 panelBody，于是只有中间的对话区滚动。
                   <AskPanel task={task} user={user} />
                 )}
-              </div>
+              </PanelBody>
             </Panel>
           }
         />

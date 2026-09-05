@@ -5,11 +5,12 @@
  *
  *   1. **选形态**（choosePlayback）。形态指纹相同就不重建，
  *      否则 3 秒一次的任务轮询会把正在观看的画面重载掉。
- *   2. **折叠**。收起用高度动画而不是 display:none —— iframe 一旦被卸载，
- *      YouTube 播放器要重新起播，B 站要重新缓冲，用户展开后得到的是一个
- *      回到 0 秒的播放器。这条是老实现的正确决定，原样保留。
- *      跳转时的自动展开走 `onReveal`（临时、不落盘），控制条上的按钮走
- *      `onCollapsedChange`（表态、落盘）。为什么必须分开见 ./collapse.ts。
+ *   2. **高度与折叠**。画面高度由卡片下边缘那道接缝（PlayerSeam）连续调节，
+ *      收起用高度动画而不是 display:none —— iframe 一旦被卸载，YouTube 播放器
+ *      要重新起播，B 站要重新缓冲，用户展开后得到的是一个回到 0 秒的播放器。
+ *      这条是老实现的正确决定，原样保留。
+ *      跳转时的自动展开走 `onReveal`（临时、不落盘），接缝上的表态走
+ *      `onCollapsedChange` / `onHeightChange`（落盘）。为什么必须分开见 ./collapse.ts。
  *   3. **快捷键**。空格 / ←→，带完整的输入焦点保护（见 shortcuts.ts）。
  *   4. **深链 `#t=` 补跳（审计 K1）**。播放器真正就绪的那一刻跳一次。
  *      老实现在这里有一句 `if(!player.getAttribute('src'))return;`，
@@ -17,9 +18,16 @@
  *      而从工作台搜索结果点一条命中跳过来，走的正是这条路。
  *      新版的判据是「有没有一个能跳的适配器」，与「有没有本地 src」无关。
  */
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 
-import { Button } from "../components/Button";
 import { useToast } from "../components/Toast";
 import type { TaskDetail } from "../api/detail";
 import { PlayIcon } from "../design/icons";
@@ -31,10 +39,12 @@ import { cx } from "../lib/cx";
 import { BiliSurface } from "./BiliSurface";
 import { DouyinSurface } from "./DouyinSurface";
 import { MediaSurface } from "./MediaSurface";
+import { PlayerSeam } from "./PlayerSeam";
 import { XiaoeBar } from "./XiaoeBar";
 import { YouTubeSurface } from "./YouTubeSurface";
 import type { PlayerHost } from "./host";
 import { usePlayerShortcuts } from "./shortcuts";
+import { clampHeight, shouldCollapse } from "./seam";
 import { choosePlayback, isAudioOnly, originButtonLabel } from "./sources";
 import { useXiaoePlayback } from "./useXiaoePlayback";
 import styles from "./player.module.css";
@@ -53,8 +63,12 @@ export interface TaskPlayerProps {
   deepLink: number | null;
   /** 此刻画面是不是收着的（= 持久化偏好 − 本次会话的临时展开）。 */
   collapsed: boolean;
-  /** 用户亲手按了控制条上的按钮。这是表态，调用方会写持久化偏好。 */
+  /** 画面高度上限，占左栏可视高度的百分比（偏好键 vt-player-height）。 */
+  height: number;
+  /** 用户亲手拖了接缝或按了折叠。这是表态，调用方会写持久化偏好。 */
   onCollapsedChange: (next: boolean) => void;
+  /** 拖完接缝后的新高度。调用方写 vt-player-height。 */
+  onHeightChange: (percent: number) => void;
   /** 跳转顺带露出画面。**只临时展开，调用方不会写偏好**——见 ./collapse.ts。 */
   onReveal: () => void;
 }
@@ -64,12 +78,47 @@ export function TaskPlayer({
   loading,
   deepLink,
   collapsed,
+  height,
   onCollapsedChange,
+  onHeightChange,
   onReveal,
 }: TaskPlayerProps) {
   const toast = useToast();
-  const { attach, publishPosition, canSeek, canControl, canNudge } = usePlayback();
+  const { attach, publishPosition, canSeek, canControl } = usePlayback();
   const [bailedKey, setBailedKey] = useState<string | null>(null);
+
+  /* ── 画面高度 ──────────────────────────────────────────────────────────
+   *
+   * 高度上限是「左栏可视高度的百分之几」，落到 CSS 上必须是一个**像素**值：
+   * `.stage` 有 aspect-ratio，用百分比的 max-height 会去问它的包含块要高度，
+   * 而那条链路上没有一个确定的高度可问。
+   *
+   * 换算方式在 `1cqh`（给左栏加 container-type: size）和「ResizeObserver 量一次
+   * 写一个 px 自定义属性」之间选了后者，理由是 size 容器化会**关掉内容对尺寸的
+   * 贡献**：≤820px 单栏时左栏是 `height:auto`、由内容撑开的，加上 size 容器化
+   * 会直接塌成 0。而 ResizeObserver 这一条在两种布局下都成立，并且拖左右分栏
+   * （只改宽度）与缩放窗口（改高度）都会如实回调。
+   */
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const paneRef = useRef<HTMLElement | null>(null);
+  const [paneHeight, setPaneHeight] = useState(0);
+  /** 拖拽中的即时高度。不进偏好，松手才落盘。 */
+  const [dragHeight, setDragHeight] = useState<number | null>(null);
+
+  useEffect(() => {
+    const pane = wrapRef.current?.closest<HTMLElement>('[data-pane-role="transcript"]') ?? null;
+    paneRef.current = pane;
+    if (!pane) return;
+    const sync = () => setPaneHeight(pane.clientHeight);
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, []);
+
+  const shownHeight = dragHeight ?? clampHeight(height);
+  // 拖到收起区间时画面立刻收起，松手前就看得到结果，不必猜。
+  const shownCollapsed = dragHeight === null ? collapsed : shouldCollapse(dragHeight);
 
   const notify = useCallback(
     (message: string, kind: "info" | "error" = "info") => {
@@ -204,70 +253,54 @@ export function TaskPlayer({
 
   return (
     <Panel className={styles.panel}>
-      <div className={styles.stageWrap} data-collapsed={collapsed ? "true" : undefined}>
+      <div
+        ref={wrapRef}
+        className={styles.stageWrap}
+        data-collapsed={shownCollapsed ? "true" : undefined}
+        data-dragging={dragHeight === null ? undefined : "true"}
+        style={
+          paneHeight
+            ? ({ "--player-cap": `${Math.round((paneHeight * shownHeight) / 100)}px` } as CSSProperties)
+            : undefined
+        }
+      >
         <div
           className={cx(styles.stage, choice.kind === "douyin" && !bailed && styles.stagePortrait)}
           aria-busy={loading || undefined}
           // 收起时里面的控件不该还能被 Tab 走到——它们此刻是看不见的。
           // 用 inert 而不是 display:none：iframe 留在文档里，播放不中断。
-          inert={collapsed}
+          inert={shownCollapsed}
         >
           {surface}
         </div>
       </div>
 
-      <div className={styles.bar}>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-pressed={collapsed}
-          onClick={() => onCollapsedChange(!collapsed)}
-        >
-          {collapsed ? "展开视频" : "收起视频"}
-        </Button>
-        <p className={styles.barNote}>
-          {playerNote({ canControl, canNudge, canSeek, kind: choice.kind, hasOrigin: Boolean(originHome) })}
-        </p>
-        {deepLink !== null && !loading ? (
-          <div className={styles.deepLink}>
-            <span className={styles.deepLinkLabel}>链接指向</span>
-            <Timestamp seconds={deepLink} />
-            <span className={styles.deepLinkHint}>
-              {canSeek ? "已跳到这一刻" : origin ? "点它在原站定位" : "这条任务无法定位"}
-            </span>
-          </div>
-        ) : null}
-      </div>
+      {/* 深链指示只在地址真的带了 `#t=` 时出现，平时一个像素都不占。 */}
+      {deepLink !== null && !loading ? (
+        <div className={styles.deepLink}>
+          <span className={styles.deepLinkLabel}>链接指向</span>
+          <Timestamp seconds={deepLink} />
+          <span className={styles.deepLinkHint}>
+            {canSeek ? "已跳到这一刻" : origin ? "点它在原站定位" : "这条任务无法定位"}
+          </span>
+        </div>
+      ) : null}
 
       {task?.source_type === "xiaoe" ? <XiaoeBar playback={xiaoe} /> : null}
+
+      <PlayerSeam
+        collapsed={shownCollapsed}
+        height={shownHeight}
+        paneRef={paneRef}
+        onPreview={setDragHeight}
+        onCommit={(percent, next) => {
+          onHeightChange(percent);
+          if (next !== collapsed) onCollapsedChange(next);
+        }}
+        onToggle={() => onCollapsedChange(!collapsed)}
+      />
     </Panel>
   );
-}
-
-/** 控制条上那句话。说的是「此刻你能做什么」，不是平台名词。 */
-function playerNote({
-  canControl,
-  canNudge,
-  canSeek,
-  kind,
-  hasOrigin,
-}: {
-  canControl: boolean;
-  canNudge: boolean;
-  canSeek: boolean;
-  kind: string;
-  hasOrigin: boolean;
-}): string {
-  // 只承诺这个平台真的做得到的事。B 站读不到当前时间，所以它没有 ←/→；
-  // 写上去用户按一下没反应，会以为整个页面的快捷键都坏了。
-  if (canControl && canNudge) return "空格播放暂停，← → 快退快进 5 秒";
-  if (canControl) return "空格播放暂停；跳转请点转录里的时间戳";
-  if (canSeek && kind === "douyin") return "点时间戳可跳转；播放暂停用画面里的官方控件";
-  if (canSeek) return "点转录里的时间戳可以跳到那一刻";
-  if (kind === "douyin") return "页内跳转需要扩展的抖音播放桥；未就绪时点时间戳会去抖音定位";
-  if (hasOrigin) return "这条任务没有页内播放器，点时间戳会在原站定位";
-  // 既没有播放器也没有原站地址时，不要许诺一个不存在的去处。
-  return "这条任务没有可播放的媒体，也没有可定位的原站地址";
 }
 
 /** 无法页内播放时的卡片。不假装能播，直接给出去原站的那一条路。 */
@@ -289,7 +322,7 @@ function OriginCard({
           ? "官方播放器这次没能载入，可以前往原站继续观看。"
           : href
             ? "视频不存在本地。点转录里的时间戳，会在原站打开并定位到那一刻。"
-            : "这条任务只保存了转录与 AI 内容。"}
+            : "这条任务只保存了转录与 AI 内容，点时间戳没有可定位的去处。"}
       </p>
       {href ? (
         <a className={styles.originLink} href={href} target="vt-origin" rel="noreferrer">

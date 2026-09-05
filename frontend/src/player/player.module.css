@@ -33,6 +33,11 @@
   grid-template-rows: 0fr;
 }
 
+/* 拖接缝时高度要跟着手指走，动画会让它慢半拍、看起来像卡住了。 */
+.stageWrap[data-dragging="true"] {
+  transition: none;
+}
+
 .stage {
   /* 画面底板。这是全文件唯一写死的颜色：视频的信箱边（letterbox）在亮色下
      也必须是深的——把 16:9 的画面放在暖纸底上，露出的两条边会被读成
@@ -41,8 +46,18 @@
 
   position: relative;
   min-height: 0;
+  /* 宽度必须是**确定值**。带 aspect-ratio 的网格项在 justify-self 取默认值
+     （normal→start）时，一旦高度上限生效，浏览器就反过来用「高度 × 比例」去
+     推宽度，于是画面缩成一个靠左的黑盒子，右边空出一大条卡片底色，而且拖宽
+     左栏它也不跟着长——那正是本次要修的观感缺陷。
+     写死 width:100% + justify-self:stretch 之后，高度才是被推导的那一边：
+     高度 = min(宽度 ÷ 比例, 上限)；上限生效时画面在底板上居中，两侧留黑边。 */
+  width: 100%;
+  justify-self: stretch;
   aspect-ratio: 16 / 9;
-  max-height: 42vh;
+  /* 上限是用户拖出来的偏好（vt-player-height × 左栏可视高度，由 TaskPlayer
+     的 ResizeObserver 换算成 px）。还没量到时退回 42vh，与旧默认值相同。 */
+  max-height: var(--player-cap, 42vh);
   overflow: hidden;
   border-radius: var(--radius-card);
   background: var(--player-plate);
@@ -68,6 +83,13 @@
   display: block;
   width: 100%;
   height: 100%;
+  /* 网格项的自动最小尺寸（min-height:auto）会拿「宽度 × 视频固有比例」当下限：
+     画面高度被上限压矮之后，<video> 反而长到 450px 顶出底板，被 overflow 裁掉
+     半截，露出来的那块还贴着上边缘——真实浏览器实测（媒体没加载时看不出来，
+     因为那时它没有固有比例）。归零之后 height:100% 才真的说了算，
+     画面由 object-fit: contain 在底板上居中，两侧留黑边。 */
+  min-width: 0;
+  min-height: 0;
   border: 0;
   background: var(--player-plate);
   object-fit: contain;
@@ -180,16 +202,19 @@
    左上角。舞台按实测的完整画布等比缩放；iframe 本身仍是官方页面、官方视频流。 */
 .douyinFrame {
   position: absolute;
-  top: 0;
-  left: 0;
+  /* 缩放比取宽高两个方向里更小的那个（见 DouyinSurface 的 sync），所以画布
+     一定装得下；剩下的那一边靠 translate(-50%,-50%) 在底板上居中，
+     两侧（或上下）留黑边，而不是从左上角开始画、右边露出一条卡片底色。 */
+  top: 50%;
+  left: 50%;
   display: block;
   width: 1280px;
   height: 755px;
   max-width: none;
   border: 0;
   background: var(--player-plate);
-  transform: scale(var(--douyin-scale, 0.5));
-  transform-origin: 0 0;
+  transform: translate(-50%, -50%) scale(var(--douyin-scale, 0.5));
+  transform-origin: 50% 50%;
 }
 
 .douyinStage::after {
@@ -209,6 +234,23 @@
 .douyinStage[data-ready="true"]::after {
   content: "";
   opacity: 0;
+}
+
+/* 嵌入页加载好了、但扩展的播放桥没就绪：此刻点时间戳会去抖音定位，而不是
+   在页内跳。这句话只在「确实做不到页内跳转」时出现，桥一就绪就消失，
+   因此不需要一行常驻的说明文字来讲同一件事。 */
+.douyinStage[data-ready="true"]:not([data-bridge="ready"])::before {
+  content: "点时间戳会去抖音定位";
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 1;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-chip);
+  background: rgba(12, 14, 18, 0.62);
+  color: #aeb8c8;
+  font-size: var(--fs-meta);
+  pointer-events: none;
 }
 
 /* ── 无法页内播放：原站卡片 ─────────────────────────────────────────── */
@@ -257,21 +299,137 @@
   box-shadow: 0 0 0 2px var(--player-plate), 0 0 0 4px var(--line-focus);
 }
 
-/* ── 控制条 ─────────────────────────────────────────────────────────── */
-.bar {
+/* ── 接缝：卡片下边缘的那道把手 ─────────────────────────────────────────
+   它同时是「画面到哪里为止」的视觉收口和「拖动改高度 / 点一下收起」的控件。
+
+   展开时视觉只有 10px：卡片到视频下沿就收住，不再为一颗按钮留出一整条控件带。
+   上一版是 20px 的窄带 + 右端一颗 24px 的折叠按钮，两件事挤在一条边上，
+   而那颗按钮做的正是整条缝本来就在做的事（点一下 = 折叠开关）。
+   按钮删掉之后这条缝回到它该有的厚度，折叠入口一个不少。
+
+   命中区仍由 ::before 撑起来，见下。 */
+.seam {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-2) var(--space-3);
-  flex-wrap: wrap;
-  padding: var(--space-2) var(--space-1) 0;
+  justify-content: center;
+  height: 10px;
+  flex: none;
+  cursor: row-resize;
+  touch-action: none;
 }
 
-.barNote {
-  min-width: 0;
-  flex: 1 1 12ch;
+/* 命中区补到 ≥24px。只向上探：接缝是卡片的最后一个子元素，向下那几像素
+   会被 .panel 的 overflow:hidden 裁掉（真实浏览器实测），白写。
+   10px + 14px = 24px（elementFromPoint 实测 24px）。
+
+   上探的 14px 压在画面下沿。穿透 UA Shadow DOM 量过 Chrome 自带控制栏
+   （592×333 的 <video>，distance = 距画面下沿）：
+     播放 / 静音 / 全屏 / 溢出 四颗按钮   24–72px  ← 完全不受影响
+     进度条元素                            0–24px
+       其中看得见的轨道                   20–24px  ← 仍在热区之上
+       拖动圆点                           16–28px  ← 仍在热区之上
+   也就是说这 14px 只吃掉进度条盒子下面那段空白内边距；可点的进度条从
+   24px 变成 10px，轨道与圆点一格都没少。粗指针下不走这条路——那里整条
+   接缝自己就是 44px（见文件末尾），一个像素都不压在画面上。 */
+.seam::before {
+  content: "";
+  position: absolute;
+  inset: -14px 0 0;
+}
+
+/* 抓手：一条压在中线上的短横，尺寸与左右分栏手柄 .divider::after 同一副
+   （4px 厚、48px 长，只是换了方向），静息处理也一模一样——两个手柄读起来
+   必须是一家人，否则用户要学两次。
+
+   静息**完全不画**。拖画面高度是一天可能用一次的动作，却要在视频正下方
+   常驻一根小灰棍；指针移进这条缝时光标已经变成 row-resize，那才是「这里
+   能拖」的第一手提示，抓手只需要在此刻淡入做个确认。 */
+.seamGrip {
+  width: 48px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+  opacity: 0;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out);
+}
+
+.seam:hover .seamGrip {
+  opacity: 1;
+}
+
+.seam:focus-visible {
+  outline: none;
+}
+
+.seam:focus-visible .seamGrip {
+  opacity: 1;
+  background: var(--line-focus);
+}
+
+/* 拖拽中与聚焦同款。指针快速划出这条缝时 :hover 会瞬间断掉，手柄跟着闪一下，
+   所以拖拽期间由 body 上的类名接管显形，并关掉过渡。类名由 PlayerSeam.tsx 在
+   pointerdown/up 上加减，与分栏手柄的 body.vt-resizing 一一对应。 */
+:global(body.vt-resizing-row) .seamGrip {
+  opacity: 1;
+  background: var(--line-focus);
+  transition: none;
+}
+
+/* 够不到 hover 的指针（触屏、遥控器）：抓手恒显。
+   「悬停才显形」在这些设备上等于「永远看不见」，那正是审计 D1 那条缺陷。
+   用 hover 而不是 pointer 提问，是因为要问的就是「这台设备能不能 hover」。 */
+@media (hover: none) {
+  .seamGrip {
+    opacity: 1;
+  }
+}
+
+/* ── 收起态：这条缝得自报家门 ─────────────────────────────────────────
+   画面收起之后整张卡片就只剩这条缝了。此时它若还是一条 10px 的细边，
+   用户看到的是「视频卡片不见了」，而不是「视频被收起来了」——一条没有名字
+   的细边没有人会去点。所以收起时它换一副长相：一行 ⌄ 视频。
+   仍然是同一个 role="separator" 元素、同一套拖拽与键盘行为，
+   只是把「点我展开」这件事明写出来。
+   刻意不做成按钮：它没有边框、没有底色、用三级文字色——它是一条收起来的
+   卡片边缘，不是版面上又多一颗控件。 */
+.seam[data-collapsed="true"] {
+  height: 30px;
+  /* 收起时最常见的动作是「点开」，不是「拖高度」；拖仍然照常可用。 */
+  cursor: pointer;
+}
+
+/* 这一态自己就有 30px，不必再往画面里探——上面也没有画面可探了。 */
+.seam[data-collapsed="true"]::before {
+  inset: 0;
+}
+
+.seamReveal {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   color: var(--text-tertiary);
   font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
+  line-height: 1;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.seam:hover .seamReveal {
+  color: var(--text-secondary);
+}
+
+/* 收起态没有抓手可以点亮，焦点得落在这条缝自己身上。用 inset 的一圈而不是
+   常规的 --shadow-focus：接缝是卡片最后一个子元素，向外画的环会被
+   .panel 的 overflow:hidden 裁掉三条边。 */
+.seam[data-collapsed="true"]:focus-visible {
+  border-radius: var(--radius-control-sm);
+  box-shadow: inset 0 0 0 2px var(--line-focus);
+}
+
+.seam[data-collapsed="true"]:focus-visible .seamReveal {
+  color: var(--text-secondary);
 }
 
 .deepLink {
@@ -279,6 +437,7 @@
   align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3) 0;
   color: var(--text-tertiary);
   font-size: var(--fs-meta);
 }
@@ -360,6 +519,19 @@
     min-width: 44px;
   }
 
+  /* 粗指针下把整条接缝加高到 44px，而**不是**让 ::before 往上探。
+     两个理由：往下探会被面板的 overflow:hidden 裁掉（实测只剩 32px），
+     往上探则会盖住视频自带控制栏最下面那一条——播放/暂停就点不动了。
+     接缝本身没有底色，加高只是多一点留白，看得见的仍然只有那颗抓手。 */
+  .seam,
+  .seam[data-collapsed="true"] {
+    height: 44px;
+  }
+
+  .seam::before {
+    inset: 0;
+  }
+
   .surfaceToggleIcon {
     width: 56px;
     min-width: 56px;
@@ -370,8 +542,17 @@
 
 /* ── ≤820px：单栏 ───────────────────────────────────────────────────── */
 @media (max-width: 820px) {
+  /* 单栏下左栏是 height:auto，「占左栏的百分之几」没有参照物，
+     所以这里不使用 --player-cap，仍按视口比例封顶；接缝也只当折叠开关用。 */
   .stage {
     max-height: 34vh;
+  }
+
+  .seam {
+    cursor: pointer;
+    /* 拖不动就别拦着页面滚动：手指从接缝上划过去应当滚页面，
+       轻点一下才是折叠开关。 */
+    touch-action: manipulation;
   }
 
   .xiaoeActions {

@@ -17,34 +17,27 @@
 
 .document {
   display: grid;
+  /* ⚠ 这一行不是排版偏好，是**回流的正确性**。
+     隐式的 auto 轨道会取「所有段落 min-content 贡献的最大值」当轨道下限；
+     而段落用了 content-visibility: auto（见 .paragraph），被跳过时它的
+     行内轴尺寸来自 contain-intrinsic-size 记住的**上一次真实宽度**。
+     用户把分栏由宽拖窄时，左栏宽度是通过 --detail-left-pane 这个自定义属性变的，
+     那些被跳过的段落不会重新布局，于是它们把陈旧的旧宽度继续报给轨道：
+     实测 1440×900 下 58% → 32%，面板内容宽 434px，轨道却被撑到 447.83px，
+     滚动容器横向溢出 30px，正文右侧被裁掉——而窗口缩放路径不会（那条路上
+     段落会重新布局）。
+     minmax(0, 1fr) 把轨道下限钉死为 0：列宽只由容器决定，永远不由内容决定。
+     这也是这一列本来就该表达的意思——它是「面板有多宽」，不是「最宽的那段有多宽」。
+     ⚠ 不要改成 contain-intrinsic-size: none …：实测那样更糟（轨道 556.44px，
+     溢出 138px），而且行内轴不再做尺寸容器化，性能也一起丢了。 */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
 }
 
-/* 操作说明写在正文里，不是写在 title 属性里（审计 E3：title 在触屏上不存在）。 */
-.keyHint {
-  margin-bottom: var(--space-2);
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--line-subtle);
-  color: var(--text-tertiary);
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-}
-
-.keyHint kbd {
-  display: inline-block;
-  min-width: 24px;
-  margin: 0 2px;
-  padding: 1px var(--space-1);
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-chip);
-  background: var(--surface-sunken);
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: var(--fs-meta);
-  font-weight: var(--fw-medium);
-  line-height: 1.4;
-  text-align: center;
-}
+/* 操作说明仍然是**渲染出来的文本**，不是 title 属性（审计 E3：title 在触屏上
+   不存在），只是不再占版面：它是 aria-describedby="transcript-keys" 的落点，
+   看得见的那一份在面板头的键盘按钮提示里，并且按平台能力增减。
+   与 .srOnly 共用同一段实现，见文件末尾。 */
 
 /* ── 段落 ────────────────────────────────────────────────────────────── */
 .paragraph {
@@ -439,10 +432,10 @@
 }
 
 /* ===========================================================================
- * T3b · 指挥条（搜索 / 翻译 / 智能分段）与命中标记
+ * T3b · 面板头里的工具（搜索 / 翻译 / 智能分段）与命中标记
  *
  * 两条纪律延续上面那三条：
- *   4. 指挥条上没有一个控件低于 32px（Button size="sm"），粗指针下 44px。
+ *   4. 这一行上没有一个控件低于 32px（Button size="sm"），粗指针下 44px。
  *      老实现这一行里的 ‹ › 漏斗 ✗ 是 23×23（审计 G），手指点不中。
  *   5. 命中标记与播放跟随高亮**必须一眼分得开**。两者都发生在同一段文字上：
  *      播放高亮是「柔和底色 + 字重加粗」，命中是「柔和底色 + 品牌色下划线」，
@@ -453,37 +446,63 @@
 .panelRoot {
   display: block;
   min-width: 0;
-  /* 指挥条负边距要抵掉 panelBody 的内边距，才能顶到面板两侧。
-     这个值必须与 detail.module.css 的 .panelBody padding 保持一致。 */
-  --bar-inset: var(--space-4);
 }
 
-.commandBar {
-  position: sticky;
-  /* 负的 top 抵掉下面那条负 margin：sticky 约束的是**外边距框**，
-     top:0 会让指挥条被自己的 -16px 上边距顶下去 16px，
-     那条缝里能看见正文从底下滑过去（1440px 实测，截图里一眼可见）。 */
-  top: calc(var(--bar-inset) * -1);
-  z-index: 3;
+/* 面板级的搜索态。它长在面板根节点上，因为要影响的是**面板头里的兄弟节点**
+   （把 tab 收起来给搜索框让位），工具自己够不到它们。 */
+.searchOpen {
+  /* 只作状态标记，规则写在文件末尾的 .searchOpen .headTabs。 */
+  isolation: auto;
+}
+
+/* ── 面板头里的两块 ─────────────────────────────────────────────────────
+   顺序：tab · 弹性空隙 · 工具。句数已经搬到顶栏副标题里（见 TranscriptPanel）。
+
+   工具那一组是 flex:none —— 它任何宽度下都是同一排图标，宽度是定值。
+   tab 这一组则是**可收缩**的那一个：容器窄到放不下时它自己横向滚，
+   而不是像上一版那样按阈值把标签一档档扔掉。差别是「连续」与「离散」：
+   拖分栏时容器宽度是连续变化的，凡是按阈值切换的形态都会在拖动中途「啪」
+   地跳一下，那正是用户说的「不跟手」。滚动条藏掉：这条缝只有 3 个 tab，
+   点一下浏览器会自己把它滚进视野。 */
+.headTabs {
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.headTabs::-webkit-scrollbar {
+  display: none;
+}
+
+.headSpacer {
+  flex: 1 1 var(--space-2);
+  min-width: var(--space-1);
+}
+
+/* ── 面板头里的工具组 ──────────────────────────────────────────────────
+   刻意不叫 .tools：那个名字已经被段落里的「复制本段 / 编辑这句」工具条占了，
+   同名会让两处样式互相污染（CSS Modules 只哈希类名，不区分用途）。 */
+.headTools {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex: none;
   gap: var(--space-1);
-  margin: calc(var(--bar-inset) * -1) calc(var(--bar-inset) * -1) var(--space-3);
-  padding: var(--space-2) var(--bar-inset);
-  border-bottom: 1px solid var(--line-subtle);
-  background: var(--surface-raised);
+  min-width: 0;
 }
 
-/* 搜索态整行让给搜索框，与老实现同一个两态思路。行高两态相同，
-   所以切换时下面的转录不位移。 */
-.commandBar[data-mode="search"] .searchField {
-  flex: 1 1 160px;
+/* 搜索态：整条让给搜索框与命中导航。高度两态相同，所以切换时面板头不跳。
+
+   ⚠ 这是这一行**唯一**的形态切换，而它由用户按下搜索键触发，不是版面按宽度
+   替他决定的——上一版只在容器 ≤600px 时才藏 tab，于是同一个动作在宽窗口和
+   窄窗口里给出两种结果。现在任何宽度都藏，见下面的 .searchOpen .headTabs。 */
+.headTools[data-mode="search"] {
+  flex: 1 1 auto;
 }
 
-/* 分组之间的呼吸。用一个空元素而不是 margin，免得换行时留下悬空的边距。 */
-.commandGap {
-  flex: 0 0 var(--space-2);
+.headTools[data-mode="search"] .searchField {
+  flex: 1 1 80px;
 }
 
 /* ── 搜索输入 ────────────────────────────────────────────────────────── */
@@ -552,11 +571,14 @@
 }
 
 /* 目标语言直接印在按钮上：不用悬停看 title 也知道点下去会翻成什么。
-   老实现的 #translate-badge 是同一个用意。 */
+   老实现的 #translate-badge 是同一个用意。
+   翻译进行中时同一格里装的是 `12/80`——同一个位置、同一种长相，
+   所以「开始 → 进行中」的切换只换内容，不换这一行的结构。
+   任何宽度下它都在：它是状态，不是标签。 */
 .langBadge {
   display: inline-flex;
   align-items: center;
-  margin-left: var(--space-1);
+  font-variant-numeric: tabular-nums;
   padding: 0 var(--space-1);
   border-radius: var(--radius-chip);
   background: var(--brand-soft);
@@ -566,21 +588,60 @@
   line-height: 1.4;
 }
 
-/* 当前用的是 AI 语义分段还是本地算法。老实现是按钮角上一个 6px 的小圆点，
-   颜色是唯一的区分手段——色盲用户看不出来。这里直接写字。 */
-.paraMode {
+/* 「当前已是 AI 语义分段」。老实现是按钮角上一个 6px 的小圆点，颜色是唯一的
+   区分手段——色盲用户看不出来；上一版改成按钮旁边一行小字，信息对了但占版面。
+   现在由按钮自己的选中态承担：**面色 + 描边 + 文字色**一起变（不只靠色相），
+   而且按钮的 aria-label 明确写着「当前已是 AI 分段」。 */
+.tool[data-on="true"],
+.tool[data-on="true"]:hover:not(:disabled) {
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+  color: var(--brand-on-soft);
+}
+
+/* ── 面板头里的工具按钮 ────────────────────────────────────────────────
+   全部是图标按钮，**任何容器宽度下都一样宽**。这一行没有一条容器查询，
+   也不该再长出来：宽度连续、形态离散，一挂钩就是「拖着拖着它自己变了」。 */
+.tool {
   flex: none;
-  padding: 0 var(--space-2);
-  color: var(--text-tertiary);
-  font-size: var(--fs-meta);
+}
+
+/* ⋯ 菜单里的快捷键区。菜单自己有 4px 的内边距，这里只补左右对齐用的那点。 */
+.keysBlock {
+  padding: var(--space-1) var(--space-3) var(--space-2);
+  color: var(--text-secondary);
+}
+
+/* 两列表。它既出现在 ⋯ 菜单里（浅底深字），也可能被别处放进气泡（深底浅字），
+   所以按键片只能用 currentColor 调出来，不能挑一支固定的表面色。 */
+.keys {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.keysCombo {
   white-space: nowrap;
 }
 
-.paraMode[data-ai="true"] {
-  color: var(--text-brand);
+.keys kbd {
+  display: inline-block;
+  min-width: 24px;
+  padding: 1px var(--space-1);
+  border: 1px solid color-mix(in srgb, currentColor 34%, transparent);
+  border-radius: var(--radius-chip);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  line-height: 1.4;
+  text-align: center;
 }
 
-.srOnly {
+.srOnly,
+.keyHint {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -621,24 +682,16 @@
   display: none;
 }
 
-/* ── 窄屏：内边距跟着 panelBody 走 ───────────────────────────────────── */
-@media (max-width: 620px) {
-  .panelRoot {
-    --bar-inset: var(--space-3);
-  }
-
-  /* 控件多、屏幕窄：让它自然换行，不要横向溢出。 */
-  .commandBar {
-    row-gap: var(--space-2);
-  }
-
-  .paraMode {
-    display: none;
-  }
+/* ── 搜索态：tab 让位给搜索框 ────────────────────────────────────────
+   任何宽度都让。搜索是用户自己按下去的一次表态，把 tab 换成搜索框是这次表态
+   的直接结果；一关搜索，tab 立刻回来。上一版把它锁在 `@container (max-width:
+   600px)` 里，于是宽窗口下按搜索得到的是「tab 与搜索框挤在一起」，窄窗口下
+   得到的是「tab 消失」——同一个键，两种结果。 */
+.searchOpen .headTabs {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .commandBar,
   .searchField {
     transition: none;
   }

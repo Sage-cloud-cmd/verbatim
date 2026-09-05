@@ -5,18 +5,23 @@
  * （老实现见 static/detail.js 的 preferenceKey / readPreference / writePreference）。
  * 键不一样就会出现「在旧页面收起了播放器，新页面照样展开」——用户会认为开关坏了。
  *
- * 一共 7 个键，分两类：
+ * 一共 8 个键，分两类：
  *
  *   A. 按账号分区（后缀 `:user:{userId}`，拿不到 /api/me 时退化为 `:task:{taskId}`）
  *      vt-translate-lang    翻译目标语言      默认 'zh'
  *      vt-detail-focus      专注模式          默认 '0'
  *      vt-player-collapsed  播放器折叠        默认 '0'
  *      vt-detail-left-pane  左栏宽度百分比    默认 '43'
+ *      vt-player-height     画面高度百分比    默认 '42'   ← 新页面独有
  *
  *   B. 全局，不分区（历史如此，不要「顺手统一」）
  *      vt-xiaoe-silent-refresh  小鹅通静默恢复偏好（设备级习惯，与账号无关）
  *      vt-appearance            外观材质，由老页面的 appearance.js 读写
  *      vt-theme                 主题三态，= design/theme.ts 的 THEME_STORAGE_KEY
+ *
+ * 前四个键与旧详情页**逐字共享**。`vt-player-height` 是新页面独有的（旧页面
+ * 的画面高度写死在 CSS 里，没有对应偏好），所以它不需要、也没有可对齐的旧键；
+ * 但分区规则必须照旧——不分区就会跨账号继承别人的版面习惯。
  *
  * 退化到 `task:{taskId}` 是**安全的**：任务 id 是账主私有的，一个浏览器账号
  * 拿不到另一个账号的任务 id，因此不会跨账号继承。
@@ -24,12 +29,13 @@
  * ⚠ discardLegacyPreferences() 是安全相关行为，不是清理垃圾。见该函数的说明。
  */
 
-/** 按账号分区的 4 个键。 */
+/** 按账号分区的 5 个键。 */
 export const PARTITIONED_KEYS = {
   translateLang: "vt-translate-lang",
   focusMode: "vt-detail-focus",
   playerCollapsed: "vt-player-collapsed",
   leftPaneSize: "vt-detail-left-pane",
+  playerHeight: "vt-player-height",
 } as const;
 
 /** 全局、不分区的 3 个键。新页面只读不改 appearance / theme 由各自模块负责。 */
@@ -47,16 +53,20 @@ export const PREFERENCE_DEFAULTS: Record<PreferenceBase, string> = {
   [PARTITIONED_KEYS.focusMode]: "0",
   [PARTITIONED_KEYS.playerCollapsed]: "0",
   [PARTITIONED_KEYS.leftPaneSize]: "43",
+  // 与 player/seam.ts 的 SEAM_DEFAULT 必须一致。
+  [PARTITIONED_KEYS.playerHeight]: "42",
 };
 
 /**
- * 0.15.4 及更早版本把这 4 个偏好写成**浏览器全局**的无后缀键。
+ * 0.15.4 及更早版本把其中 4 个偏好写成**浏览器全局**的无后缀键。
  *
  * 删掉它们不是为了整洁，而是防止跨账号继承：同一台电脑上 A 登出、B 登入后，
  * 那几个全局键仍然带着 A 的翻译语言、专注模式和分栏宽度，会被 B 当成自己的偏好
  * 读出来——偏好本身泄露了「上一个用户是怎么用这个页面的」。
  *
- * 所以：只删这 4 个分区键的**无后缀**形式；vt-theme / vt-appearance /
+ * 所以：只删这几个分区键的**无后缀**形式（新增的 vt-player-height 一起走这条
+ * 规则：它历史上没有全局形式，多删一个不存在的键是无害的，而漏掉它会在将来
+ * 有人手写这个键时留下同样的继承缺口）；vt-theme / vt-appearance /
  * vt-xiaoe-silent-refresh 是设计上就全局的设备级偏好，不在此列，删了会把
  * 用户手动选的主题打回「跟随系统」。
  */

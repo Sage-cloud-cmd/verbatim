@@ -9,6 +9,7 @@
   5. 抖音 / 小鹅通的临时媒体信息不进日志、不进存储、不进错误回显
   6. 外部脚本只有 YouTube 官方 API 与老页面已经在用的那一份 hls.js
   7. 播放器样式与详情页同一套纪律：字号取 token、命中区 ≥24px、不靠 hover
+     （唯一的淡入是接缝抓手，且 @media (hover: none) 里必须把它写回来）
 """
 from __future__ import annotations
 
@@ -164,8 +165,102 @@ def test_collapsing_the_player_never_unmounts_the_iframe() -> None:
 
 
 def test_collapsed_controls_leave_the_tab_order() -> None:
-    """收起后里面的控件是看不见的，不该还能被 Tab 走到。"""
-    assert "inert={collapsed}" in _code(PLAYER_SRC / "TaskPlayer.tsx")
+    """收起后里面的控件是看不见的，不该还能被 Tab 走到。
+
+    判据用的是**屏幕上此刻收没收起**（shownCollapsed），而不是持久化偏好：
+    拖接缝拖进吸附区时画面已经看不见了，那一刻里面的控件就该退出 Tab 序列。
+    """
+    code = _code(PLAYER_SRC / "TaskPlayer.tsx")
+    assert "inert={shownCollapsed}" in code
+    assert "const shownCollapsed =" in code
+
+
+# ── 4b. 画面宽度：本次版面改造修掉的那条 ────────────────────────────────
+
+
+def test_the_stage_has_a_definite_width_so_the_height_cap_cannot_shrink_it() -> None:
+    """带 aspect-ratio 的网格项若没有确定宽度，高度上限一生效就反过来压缩宽度。
+
+    症状是「画面变成一个靠左的黑盒子，右边空一条卡片底色，拖宽左栏也不跟着长」。
+    修法是给舞台一个确定宽度，让**高度**成为被推导的那一边。
+    """
+    css = re.sub(r"/\*.*?\*/", "", PLAYER_CSS.read_text(encoding="utf-8"), flags=re.S)
+    stage = re.search(r"\.stage\s*\{([^}]*)\}", css)
+    assert stage, "找不到 .stage"
+    body = stage.group(1)
+    assert "width: 100%" in body, "舞台必须有确定宽度，否则高度上限会反过来压缩它"
+    assert "justify-self: stretch" in body, "网格项默认 justify-self 会把它靠左放"
+    assert "aspect-ratio" in body
+    # 上限来自用户偏好（px 自定义属性），没量到时退回旧默认值。
+    assert "max-height: var(--player-cap, 42vh)" in body
+
+
+def test_the_seam_is_a_keyboard_operable_separator() -> None:
+    """高度手柄不能只有鼠标能用：它是唯一的折叠入口，键盘用户也要够得着。"""
+    code = _code(PLAYER_SRC / "PlayerSeam.tsx")
+    assert 'role="separator"' in code and 'aria-orientation="horizontal"' in code
+    assert "tabIndex={0}" in code
+    for key in ('"ArrowUp"', '"ArrowDown"', '"Home"', '"End"', '"Enter"'):
+        assert key in code, f"接缝少了键盘入口 {key}"
+    # 量程三件套一件不少：收起是这条量程真实可达的一端（valuenow 报 0）。
+    for attr in ("aria-valuenow=", "aria-valuemin={0}", "aria-valuemax={SEAM_MAX}"):
+        assert attr in code, f"接缝少了 {attr}"
+    # ↑/↓ 不许冒到正文的段落导航去（那里 ↑/↓ 是换句）。
+    assert "event.stopPropagation()" in code
+    # 纯算术留在可单测的模块里，组件只做接线。
+    assert "from \"./seam\"" in code
+
+
+def test_the_seam_is_the_only_collapse_control() -> None:
+    """折叠开关不再有第二颗按钮。
+
+    上一版在这条窄带右端另钉了一颗 24px 的图标按钮，做的正是整条接缝本来就在
+    做的事（按下→抬起位移小于 SEAM_CLICK_SLOP = 折叠开关）。同一件事两个控件，
+    代价是这条本该只有一条边那么厚的缝被撑成一行控件条。
+
+    按钮删掉之后，「回车能收起 / 展开」这件事只剩一个地方说得清：接缝自己的
+    可及名字。所以这里钉的是**名字里必须写着它**——否则读屏用户只知道能调高度。
+    """
+    code = _code(PLAYER_SRC / "PlayerSeam.tsx")
+    assert "seamButton" not in code, "折叠按钮又回来了"
+    assert "Tooltip" not in code, "接缝上不该再有只有鼠标碰得到的气泡"
+    label = re.search(r'aria-label="([^"]*)"', code)
+    assert label, "接缝没有可及名字"
+    assert "回车" in label.group(1), f"名字里没写回车能折叠：{label.group(1)}"
+
+    css = re.sub(r"/\*.*?\*/", "", PLAYER_CSS.read_text(encoding="utf-8"), flags=re.S)
+    assert ".seamButton" not in css, "折叠按钮的样式还留着"
+
+
+def test_the_collapsed_seam_says_what_it_is() -> None:
+    """收起之后整张卡片就只剩这条缝，它必须自报家门。
+
+    一条没有名字的细边没有人会去点：用户看到的会是「视频卡片不见了」，
+    而不是「视频被收起来了」。所以收起态换一副长相——⌄ 加「视频」二字，
+    恒显、不依赖 hover、不依赖读屏。
+    """
+    code = _code(PLAYER_SRC / "PlayerSeam.tsx")
+    assert 'data-collapsed={collapsed ? "true" : undefined}' in code
+    assert "ChevronDownIcon" in code and "视频" in code
+    css = re.sub(r"/\*.*?\*/", "", PLAYER_CSS.read_text(encoding="utf-8"), flags=re.S)
+    collapsed = re.search(r'\.seam\[data-collapsed="true"\]\s*\{([^}]*)\}', css)
+    assert collapsed, "收起态没有自己的样式"
+    height = re.search(r"height:\s*(\d+)px", collapsed.group(1))
+    assert height and 28 <= int(height.group(1)) <= 32, (
+        f"收起态高度要在 28–32px 之间，实际 {collapsed.group(1).strip()}"
+    )
+    # 这行字不许有任何淡入淡出：它是这张卡片此刻**唯一**的说明。
+    reveal = re.search(r"\.seamReveal\s*\{([^}]*)\}", css)
+    assert reveal and "opacity" not in reveal.group(1)
+
+
+def test_the_douyin_canvas_fits_both_axes() -> None:
+    """只按宽度缩放的话，用户把画面拖矮之后竖屏画布会被裁掉半截。"""
+    code = _code(PLAYER_SRC / "DouyinSurface.tsx")
+    assert "Math.min(width / DOUYIN_EMBED_WIDTH, height / DOUYIN_EMBED_HEIGHT)" in code
+    css = re.sub(r"/\*.*?\*/", "", PLAYER_CSS.read_text(encoding="utf-8"), flags=re.S)
+    frame = re.search(r"\.douyinFrame\s*\{([^}]*)\}", css)
+    assert frame and "translate(-50%, -50%)" in frame.group(1), "缩小后的画布必须居中"
 
 
 # ── 5. 临时媒体信息不外泄 ───────────────────────────────────────────────
@@ -306,13 +401,36 @@ def test_player_hit_areas_clear_the_24px_floor() -> None:
 
 
 def test_nothing_in_the_player_depends_on_hover_to_become_visible() -> None:
+    """豁免有两条，两条都必须证明「够不到 hover 的人照样看得见」。
+
+    1. 由状态属性驱动的淡出（抖音嵌入页就绪后收掉那句占位文案）。它与「悬停
+       才显形」是两回事：触屏用户同样会看到它消失。
+    2. 在 `@media (hover: none)` 里被写回 opacity:1 的类。这不是放宽，是把判据
+       说得更死：淡入只允许发生在**真的能 hover** 的环境里，够不到 hover 的
+       设备一律直接显形。接缝的抓手走的就是这条——它与左右分栏手柄同一套静息
+       处理（静息不画、指针进来才淡入），而分栏手柄在触屏上压根不存在（单栏
+       布局），抓手却仍然在，所以它必须自己补上这一句。
+
+    判据是「@media (hover: none) 里真的有那条 opacity:1」，不是「作者说他补了」。
+    """
     css = re.sub(r"/\*.*?\*/", "", PLAYER_CSS.read_text(encoding="utf-8"), flags=re.S)
+    no_hover = "".join(re.findall(r"@media \(hover: none\)\s*\{(.*?)\n\}", css, flags=re.S))
+    always_on = {
+        name
+        for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", no_hover)
+        if re.search(r"opacity:\s*1\s*;", body)
+        for name in re.findall(r"\.([A-Za-z][\w-]*)", selectors)
+    }
     for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
         if not re.search(r"opacity:\s*0\s*;", body):
             continue
-        # 唯一允许的是由状态属性驱动的淡出（抖音嵌入页就绪后收掉那句占位文案），
-        # 它与「悬停才显形」是两回事：触屏用户同样会看到它消失。
-        assert "[data-" in selector, selector.strip()
+        name = selector.strip()
+        if "[data-" in name:
+            continue
+        classes = set(re.findall(r"\.([A-Za-z][\w-]*)", name))
+        assert classes and classes <= always_on, (
+            f"{name} 靠 hover 才显形，而 @media (hover: none) 里没有把它写回来"
+        )
 
 
 def test_no_native_dialogs_or_bare_downloads_in_the_player() -> None:

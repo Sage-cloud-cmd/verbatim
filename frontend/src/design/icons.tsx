@@ -376,3 +376,12 @@ export const StopIcon = (props: IconProps) => (
     <rect x="6.6" y="6.6" width="10.8" height="10.8" rx="2.2" />
   </Icon>
 );
+
+/** 键盘。转录面板头上那颗「有哪些快捷键」的按钮用它。 */
+export const KeyboardIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.6" y="6" width="18.8" height="12" rx="2.4" />
+    <path d="M6.4 9.6h.01M9.6 9.6h.01M12.8 9.6h.01M16 9.6h.01M17.6 12.8h.01M6.4 12.8h.01" />
+    <path d="M9.6 15.6h4.8" />
+  </Icon>
+);

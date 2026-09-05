@@ -76,6 +76,9 @@ export function DouyinSurface({ host, videoId }: { host: PlayerHost; videoId: st
 
       if (message.type === "ready") {
         if (detach) return;
+        // 桥就绪之前点时间戳会退回抖音站内定位，画面上那句提示说的就是这件事；
+        // 这里把状态写到 DOM 上，让那句提示自己消失（见 player.module.css）。
+        stageNode.dataset.bridge = "ready";
         detach = register({
           seek: (seconds) => {
             const requestId = `seek-${++sequence}`;
@@ -112,11 +115,19 @@ export function DouyinSurface({ host, videoId }: { host: PlayerHost; videoId: st
 
     // 官方嵌入页在窄容器里仍按 1280px 桌面画布渲染，必须等比缩放，
     // 否则只露出左上角。
+    //
+    // 缩放比取**宽高两个方向里更小的那个**：只按宽度算的话，一旦用户把画面
+    // 高度拖矮（vt-player-height），1280×755 的画布就会从底板下缘溢出去，
+    // 被 overflow:hidden 裁掉半截。取小的那一边保证画布整块装得下，
+    // 剩下的那一边由 CSS 居中，两侧留黑边——与本地视频 object-fit:contain 一致。
     const sync = () => {
-      if (!stageNode.isConnected || !stageNode.clientWidth) return;
+      if (!stageNode.isConnected) return;
+      const width = stageNode.clientWidth;
+      const height = stageNode.clientHeight;
+      if (!width || !height) return;
       stageNode.style.setProperty(
         "--douyin-scale",
-        String(stageNode.clientWidth / DOUYIN_EMBED_WIDTH),
+        String(Math.min(width / DOUYIN_EMBED_WIDTH, height / DOUYIN_EMBED_HEIGHT)),
       );
     };
     sync();
@@ -152,6 +163,7 @@ export function DouyinSurface({ host, videoId }: { host: PlayerHost; videoId: st
       observer.disconnect();
       for (const timer of waiting.values()) window.clearTimeout(timer);
       waiting.clear();
+      delete stageNode.dataset.bridge;
       detach?.();
     };
   }, [videoId, register]);

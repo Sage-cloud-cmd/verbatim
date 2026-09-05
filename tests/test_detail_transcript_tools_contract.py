@@ -9,6 +9,8 @@
   5. 译文显隐挂在常驻宿主上，不藏进会消失的菜单（审计 B4）
   6. 搜索保留 debounce / 输入法组字保护 / 两级 Esc / ⌘F / 带快捷键的 aria-label
   7. 反馈只有 Toast + 内联，没有 confirm / prompt / alert（审计 C）
+  8. 面板头那一行**任何宽度下都是同一排图标**：没有一条容器查询改它的形状，
+     语言角标无条件渲染，快捷键在菜单里（不靠 hover），句数搬去了顶栏
 """
 from __future__ import annotations
 
@@ -147,10 +149,15 @@ def test_translation_visibility_toggle_is_not_inside_a_menu() -> None:
 
 
 def test_one_shot_actions_go_through_use_async_action() -> None:
+    """智能分段搬进了 ⋯ 菜单，但「进行中点不动」这条保护一步都不许少。
+
+    它现在是一个勾选项：勾选态就是「当前已是 AI 分段」，disabled 承担防重复。
+    """
     code = _code(TOOLS)
     assert "useAsyncAction(" in code
-    assert "loading={smart.pending}" in code, "智能分段要有加载态"
     assert "requestSmartParagraphs(" in code
+    assert "disabled={!usable || smart.pending}" in code, "智能分段进行中必须真的点不动"
+    assert "smart.pending ?" in code, "进行中要有一句看得见的说法"
 
 
 # ── 4. 搜索交互：老实现里做对了的部分一条都不许退化 ────────────────────
@@ -211,6 +218,224 @@ def test_hit_navigation_expands_the_collapsed_paragraph() -> None:
     hook = _code(SEARCH_HOOK)
     assert "reveal(currentRow);" in hook
     assert "revealSegment" in _code(PANEL), "转录视图要走 T3a 的 revealSegment"
+
+
+# ── 4b. 版面：三行合成一行 ─────────────────────────────────────────────
+
+
+def test_the_tools_live_in_the_panel_head_not_in_a_second_bar() -> None:
+    """原来左栏顶上叠着三行「不是内容」的东西，正文只剩九句话。
+
+    面板头（tab + 计数）、粘在正文上沿的指挥条、以及一行键盘说明——三行说的都是
+    同一块内容的事。合并之后正文多出的高度是实打实的：这条测试钉的是「工具确实
+    长在面板头里」，而不是又悄悄长回一条独立的工具条。
+    """
+    panel = _code(PANEL)
+    # 加载中的外壳也有一个面板头（只放 tab），要看的是拿到内容之后那一个。
+    loaded = panel[panel.index("function LoadedTranscript") :]
+    head = loaded[loaded.index("<PanelHead>") : loaded.index("</PanelHead>")]
+    assert "<TranscriptTools" in head, "工具必须渲染在面板头里"
+    assert "<PanelTabs" in head
+    assert "headCount" not in head, "句数已经搬去顶栏了，不该再回到这一行抢宽度"
+
+    css = (SRC / "transcript.module.css").read_text(encoding="utf-8")
+    assert ".commandBar" not in css, "那条粘在正文上沿的指挥条不该再有样式留着"
+    assert "position: sticky" not in css, "面板头本身就在滚动区外面，不需要 sticky"
+
+    # 面板头只有一行：不允许 flex-wrap 把它撑成两行。
+    block = css[css.index(".headTools {") :]
+    block = block[: block.index("}")]
+    assert "flex-wrap" not in block
+
+
+def test_the_keyboard_hint_stays_reachable_for_screen_readers() -> None:
+    """看得见的那一份说明搬进了 ⋯ 菜单，但 aria-describedby 的落点必须还在。
+
+    菜单是给眼睛看的；读屏用户是顺着正文读下来的，不会先去翻一张菜单。
+    所以正文里那段 srOnly 文本仍然是**唯一**保证「键盘怎么用」讲得清的地方。
+    """
+    document = _code(SRC / "TranscriptDocument.tsx")
+    assert 'aria-describedby="transcript-keys"' in document
+    assert 'id="transcript-keys"' in document
+
+    css = re.sub(r"/\*.*?\*/", "", (SRC / "transcript.module.css").read_text(encoding="utf-8"), flags=re.S)
+    rule = re.search(r"(\.srOnly,\s*\.keyHint|\.keyHint,\s*\.srOnly)\s*\{([^}]*)\}", css)
+    assert rule, "keyHint 必须与 srOnly 共用同一段实现，别各写一份"
+    assert "clip-path: inset(50%)" in rule.group(2)
+
+    # 只列这个平台真做得到的键：能力标志取自 seek 契约，不在这里重判平台。
+    tools = _code(TOOLS)
+    assert "usePlayback()" in tools
+    assert "if (canControl) rows.push" in tools
+    assert "if (canNudge) {" in tools
+
+
+# ── 4c. 这一行只有一种形态 ─────────────────────────────────────────────
+#
+# 上一版按容器宽度分五档降级（627 / 587 / 550 / 464 / 335px）：句数、「翻译」
+# 二字、译文与分段的标签、键盘按钮、语言角标依次消失。左栏本来就是让用户拖的
+# （32%–58%），于是拖一次分栏这一行要变五次形状——用户的原话是「每缩小一点就
+# 变换个形态，很不流畅，也不跟手」。
+#
+# 降级本身没写错，错在**这一行不该有第二种形态**：宽度是连续的，形态是离散的，
+# 两者一挂钩，手就跟不上。下面这几条钉的就是「只有一种形态」这件事本身。
+
+HEAD_ROW_PARTS = ("headTools", "tool", "toolText", "headTabs", "langBadge")
+
+# 会改变「长什么样、占多宽」的属性。改这几样等于换一种形态。
+RESHAPING = ("display", "width", "visibility", "flex", "padding", "margin", "gap", "font-size")
+
+
+def _transcript_css() -> str:
+    """转录样式表，**剥掉注释**。
+
+    注释里为了讲清楚「上一版把这条规则锁在 @container 里」会原样写出
+    `@container`，那是说明，不是规则。不剥注释就会把自己的墓志铭当成尸体。
+    """
+    raw = (SRC / "transcript.module.css").read_text(encoding="utf-8")
+    return re.sub(r"/\*.*?\*/", "", raw, flags=re.S)
+
+
+def _rules(css: str) -> list[tuple[str, str]]:
+    return re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+
+
+def test_no_container_query_reshapes_the_head_row() -> None:
+    """容器宽度不许改这一行的形状。
+
+    钉的不是「一条容器查询都不许有」——段落版式将来要用是它的自由——而是
+    「面板头那一行的形状与容器宽度无关」。拖分栏时容器宽度是连续变化的，
+    凡是按阈值切换的形态都会在拖动中途「啪」地跳一下。
+    """
+    raw = (SRC / "transcript.module.css").read_text(encoding="utf-8")
+    assert "@container" in raw, (
+        "文件里连注释都不再提 @container 了。这条测试的做法是「先剥注释再看规则」，"
+        "注释没了说明有人动过那段说明，先确认做法是不是也换了"
+    )
+    css = _transcript_css()
+    for head, block in re.findall(r"@container([^{]*)\{(.*?)\n\}", css, flags=re.S):
+        for selectors, body in _rules(block):
+            hit = set(re.findall(r"\.([A-Za-z][\w-]*)", selectors)) & set(HEAD_ROW_PARTS)
+            if not hit:
+                continue
+            for prop in RESHAPING:
+                assert not re.search(rf"(^|;|\s){prop}\s*:", body), (
+                    f"@container{head.strip()} 又按容器宽度改 {sorted(hit)} 的 {prop} 了"
+                )
+
+
+def test_the_head_row_is_one_row_of_icons_and_nothing_else() -> None:
+    """全名由 aria-label 与 Tooltip 承担，一个像素都不占。
+
+    分档降级的那几个「可以被扔掉的标签」跟着降级链一起没了：它们存在的唯一
+    理由就是「宽的时候显示、窄的时候藏」，而那正是这次要修掉的东西。
+    """
+    code = _code(TOOLS)
+    css = _transcript_css()
+    for gone in ("toolText", "translateWord", "keysButton", "headCount"):
+        assert f"styles.{gone}" not in code, f"{gone} 又回到这一行上了"
+        assert f".{gone}" not in css, f"{gone} 的样式还留着，等着有人再把它用起来"
+
+
+def test_the_language_badge_is_rendered_unconditionally() -> None:
+    """角标说的是「点下去会翻成什么」「已经翻了几句」——那是状态，不是标签。
+
+    翻译按钮的两种形态（待翻译、翻译中）各有一枚，且都不许被条件包起来：
+    「🌐 中 ▾」读得出「翻译成中文」，「🌐 ▾」读不出。
+    """
+    code = _code(TOOLS)
+    assert code.count("<span className={styles.langBadge}") == 2, (
+        "翻译按钮的两种形态各要有一枚角标"
+    )
+    assert not re.search(r"(\?|&&)\s*\(?\s*<span className=\{styles\.langBadge\}", code), (
+        "角标被条件包住了：它是状态，任何时候都得在"
+    )
+    assert "{badge}" in code, "待翻译那一枚要显示目标语言"
+    assert "translation.progress?.done" in code, "翻译中那一枚要显示 12/80"
+
+
+def test_the_shortcuts_are_in_the_menu_not_in_a_hover_bubble() -> None:
+    """键盘说明原先挂在一颗按钮的 hover 气泡上，触屏根本没有 hover。
+
+    那份说明在触屏上从来就没出现过。进菜单是严格更好的：鼠标、键盘、手指
+    三种人都够得着，而且不占版面。
+    """
+    code = _code(TOOLS)
+    at = code.index("<KeyboardKeys")
+    before = code[:at]
+    opened = len(re.findall(r"<DropdownMenu[\s>]", before))
+    assert opened == before.count("</DropdownMenu>") + 1, "快捷键不在一张打开着的菜单里"
+    assert before.count("<Tooltip") == before.count("</Tooltip>"), (
+        "快捷键又回到 hover 气泡里了——触屏上那等于没有"
+    )
+
+
+def test_search_mode_hides_the_tabs_at_every_width() -> None:
+    """开搜索是用户自己按下去的一次表态，不是版面按宽度替他做的决定。
+
+    上一版把这条规则锁在 `@container (max-width: 600px)` 里：宽窗口下按搜索
+    得到「tab 与搜索框挤在一起」，窄窗口下得到「tab 消失」——同一个键两种结果。
+    """
+    css = _transcript_css()
+    match = re.search(r"\.searchOpen\s+\.headTabs\s*\{([^}]*)\}", css)
+    assert match, "找不到「搜索态藏 tab」这条规则"
+    assert "display: none" in match.group(1)
+    # 必须长在文件顶层。判据：这条规则之前的花括号是配平的——只要它被任何
+    # @media / @container 包着，前面就会多出一个没闭合的 {。
+    before = css[: match.start()]
+    assert before.count("{") == before.count("}"), (
+        "这条规则被包进了某个 @media / @container：同一个键又要有两种结果了"
+    )
+
+
+def test_the_segment_count_lives_in_the_top_bar() -> None:
+    """「64 句」是这条任务的事实，不是这块内容的控件。
+
+    它原先钉在面板头上，于是每次拖分栏都要跟这一行的控件抢宽度，而它一个像素
+    的操作都不承担。搬进顶栏那条「已完成 · 本地文件 · 8 分钟 · 64 句」之后，
+    面板头只剩操作，一行到底不必再为它让位。
+    """
+    top = _code(ROOT / "frontend" / "src" / "detail" / "DetailTopBar.tsx")
+    assert "{task.segments.length} 句" in top, "顶栏副标题里找不到句数"
+    panel = _code(PANEL)
+    assert "句</" not in panel.replace("逐句</", ""), "句数又长回面板头了"
+
+
+def test_every_icon_only_tool_carries_a_tooltip_and_a_name() -> None:
+    """图标按钮的全名要同时给两拨人：读屏走 aria-label，鼠标走 Tooltip。
+
+    两处刻意用**同一个**表达式，不写两遍字面量——写两遍就会有一天只改一处。
+    """
+    code = _code(TOOLS)
+    for tip, aria in (
+        ("content={searchLabel}", "aria-label={searchLabel}"),
+        ("content={`翻译成${label}`}", "aria-label={`翻译成${label}`}"),
+        ("content={stopLabel}", "aria-label={stopLabel}"),
+        (
+            'content={translation.visible ? "隐藏译文" : "显示译文"}',
+            'aria-label={translation.visible ? "隐藏译文" : "显示译文"}',
+        ),
+    ):
+        assert tip in code, f"少了一个提示气泡：{tip}"
+        assert aria in code, f"少了一个可及名字：{aria}"
+    # 一颗都不许漏：每颗 iconOnly 按钮往后 400 字符内必须出现 aria-label。
+    # 菜单触发器只给 aria-label 不套 Tooltip（两层 Radix 的 asChild 会互相吃掉
+    # props），所以这里问的是「有没有名字」，不是「有没有气泡」。
+    for match in re.finditer(r"\biconOnly\b", code):
+        window = code[match.start() : match.start() + 400]
+        assert "aria-label" in window, f"有一颗 iconOnly 按钮没有名字：{window[:120]!r}"
+
+
+def test_the_paragraph_mode_shows_its_state_inside_the_menu() -> None:
+    """「当前用的是 AI 分段还是本地分段」是一句状态，不能只靠一个 6px 的小圆点。
+
+    做成勾选项之后这句状态由 aria-checked 说，读屏与色盲用户拿到的信息一样，
+    而且不占版面。
+    """
+    code = _code(TOOLS)
+    assert "<DropdownMenuCheckboxItem" in code
+    assert "checked={aiParagraphs}" in code, "勾选态就是「当前已是 AI 分段」"
+    assert "当前：AI 语义分段" in code and "当前：本地算法分段" in code
 
 
 # ── 5. 全站约定 ────────────────────────────────────────────────────────

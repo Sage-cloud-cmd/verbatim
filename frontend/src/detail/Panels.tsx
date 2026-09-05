@@ -16,11 +16,17 @@ import styles from "./detail.module.css";
 
 export interface PanelProps {
   className?: string | undefined;
+  /** 面板没有可见标题时的读屏名字。有标题的面板不必传。 */
+  label?: string | undefined;
   children: ReactNode;
 }
 
-export function Panel({ className, children }: PanelProps) {
-  return <section className={cx(styles.panel, className)}>{children}</section>;
+export function Panel({ className, label, children }: PanelProps) {
+  return (
+    <section className={cx(styles.panel, className)} aria-label={label}>
+      {children}
+    </section>
+  );
 }
 
 export function PanelHead({
@@ -28,7 +34,12 @@ export function PanelHead({
   icon,
   children,
 }: {
-  title: ReactNode;
+  /**
+   * 可见标题。**可以不给**：当面板头里已经有一组 tab 在指名内容是什么时，
+   * 再写一遍标题只是把同一个词说两遍（「转录」面板里的「转录」tab），
+   * 而这一行的宽度要留给真正的控件。此时面板的读屏名字由 `Panel label` 提供。
+   */
+  title?: ReactNode | undefined;
   icon?: ReactNode | undefined;
   /** 只放作用于本面板内容的控件。 */
   children?: ReactNode | undefined;
@@ -40,10 +51,19 @@ export function PanelHead({
           {icon}
         </span>
       ) : null}
-      <h2 className={styles.panelTitle}>{title}</h2>
-      <div className={styles.panelHeadSpacer} />
+      {title ? <h2 className={styles.panelTitle}>{title}</h2> : null}
+      {title ? <div className={styles.panelHeadSpacer} /> : null}
       {children}
     </header>
+  );
+}
+
+/** 面板的滚动区。两栏都用它，免得内边距与滚动条留白各写一份。 */
+export function PanelBody({ busy, children }: { busy?: boolean; children: ReactNode }) {
+  return (
+    <div className={styles.panelBody} aria-busy={busy || undefined}>
+      {children}
+    </div>
   );
 }
 

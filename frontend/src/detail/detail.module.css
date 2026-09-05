@@ -377,17 +377,33 @@
   inset: 0 -4px;
 }
 
+/* 把手静息时**完全不画**。
+
+   拖分栏是一天可能用一次的动作，却要在版面正中常驻一个视觉元素——
+   画成整条竖线就是一根滚不动的滚动条，缩成短棒也仍然是一根悬在空处的
+   小灰棍，两版用户都直说难看。真正的问题不是画得不够好，是它根本不该
+   一直在那里：指针移进这条缝时光标已经变成 col-resize，那才是「这里能拖」
+   的第一手提示，抓手只需要在此刻淡入做个确认。
+
+   键盘用户不受影响：:focus-visible 同样让它显形，且用焦点色。 */
 .divider::after {
   content: "";
   position: absolute;
-  inset: 12% 4px;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 4px;
+  height: 48px;
   border-radius: var(--radius-pill);
-  background: var(--line-default);
-  transition: background var(--dur-fast) var(--ease-out);
+  background: var(--line-strong);
+  opacity: 0;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out);
 }
 
 .divider:hover::after {
-  background: var(--line-strong);
+  opacity: 1;
 }
 
 .divider:focus-visible {
@@ -395,8 +411,17 @@
 }
 
 .divider:focus-visible::after {
+  opacity: 1;
   background: var(--line-focus);
-  inset: 6% 3px;
+}
+
+/* 拖拽中与聚焦同款。指针快速划出这条缝时 :hover 会瞬间断掉，手柄跟着
+   闪一下，所以拖拽期间由 body 上的类名接管显形，并关掉过渡。
+   类名由 Workspace.tsx 在 pointerdown/up 上加减。 */
+:global(body.vt-resizing) .divider::after {
+  opacity: 1;
+  background: var(--line-focus);
+  transition: none;
 }
 
 .workspace[data-focus="true"] .divider {
@@ -420,6 +445,13 @@
 .asidePanel {
   flex: 1;
 }
+
+/* ⚠ 这里曾经有 `container-type: inline-size`：转录面板做成尺寸容器，
+   面板头那一行工具按容器宽度分五档降级。现在那一行**只有一种形态**
+   （见 transcript/transcript.module.css 的说明），容器查询一条不剩，
+   容器声明也就跟着撤了——留着它等于给下一个人一句「这里可以按宽度改形态」
+   的邀请，而那正是这次要修掉的东西。
+   注意 container-type 不是免费的：它会给这棵子树开启尺寸容器化。 */
 
 .panelHead {
   display: flex;
@@ -446,16 +478,6 @@
 .panelHeadSpacer {
   flex: 1;
   min-width: var(--space-2);
-}
-
-/* 片段计数。老页面的 #segment-count，重建里不该丢——它是「这条转录有多长」
-   的唯一数字，用户靠它判断要不要先看章节。 */
-.panelCount {
-  flex: none;
-  color: var(--text-tertiary);
-  font-size: var(--fs-meta);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .panelBody {
@@ -507,6 +529,11 @@
   outline: none;
   box-shadow: var(--shadow-focus);
 }
+
+/* ⚠ 这里曾经有一条 `@container (max-width: 420px)`：极窄左栏下把 tab 的
+   左右内边距从 12px 压到 5px。它和面板头那五档降级是同一个毛病——拖分栏时
+   tab 会在某个宽度上突然缩一下。tab 现在恒定 12px 内边距，容器真的放不下时
+   由 .headTabs 自己横向滚（见 transcript.module.css）。 */
 
 /* ── 时间戳：全站唯一的「跳到某一刻」外观 ────────────────────────────── */
 .timestamp {
@@ -873,6 +900,12 @@
 /* 拖分栏时不要让文字被选中，也不要让指针在别的元素上变形。 */
 :global(body.vt-resizing) {
   cursor: col-resize;
+  user-select: none;
+}
+
+/* 拖画面高度（播放器接缝）时同理，只是方向换成上下。 */
+:global(body.vt-resizing-row) {
+  cursor: row-resize;
   user-select: none;
 }
 

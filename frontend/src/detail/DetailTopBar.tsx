@@ -223,13 +223,32 @@ export function DetailTopBar({
                         <span>{formatLength(task.duration)}</span>
                       </>
                     ) : null}
-                    <span
-                      className={cx(styles.metaDot, styles.metaDotTrailing)}
-                      aria-hidden="true"
-                    >
-                      ·
-                    </span>
-                    <span className={styles.metaNote}>{statusExplanation(task)}</span>
+                    {/* 句数从转录面板头搬到这里。它是「这条任务有多长」的事实，
+                        与「已完成 · 本地文件 · 8 分钟」是同一类，本就该排在一起；
+                        留在面板头里它只会跟那一排控件抢宽度。 */}
+                    {task.segments?.length ? (
+                      <>
+                        <span className={styles.metaDot} aria-hidden="true">
+                          ·
+                        </span>
+                        <span>{task.segments.length} 句</span>
+                      </>
+                    ) : null}
+                    {/* 成功的任务不再补一句「转录完成」：左边那枚状态徽标已经把
+                        同一件事说过了，再写一遍只是把副标题撑长。
+                        排队 / 处理中 / 失败三种状态里，这句话带着徽标没有的信息
+                        （还要等多久、失败原因），必须留着。 */}
+                    {task.status !== "success" ? (
+                      <>
+                        <span
+                          className={cx(styles.metaDot, styles.metaDotTrailing)}
+                          aria-hidden="true"
+                        >
+                          ·
+                        </span>
+                        <span className={styles.metaNote}>{statusExplanation(task)}</span>
+                      </>
+                    ) : null}
                   </>
                 ) : (
                   <span className={styles.metaNote}>正在加载任务…</span>

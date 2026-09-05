@@ -2,7 +2,8 @@
 
 只钉「改错了不会报错、只会悄悄跑偏」的那一类：
 
-  1. 7 个 localStorage 键与旧详情页**逐字一致**，分区后缀规则一并保留；
+  1. 与旧详情页共享的 4 个分区键 + 3 个全局键**逐字一致**，分区后缀规则一并
+     保留；新页面自己新增的键（vt-player-height）同样按账号分区；
      `discardLegacyPreferences` 的跨账号防继承行为不能被顺手改掉
   2. 下载只走 `download()`：不准再出现裸 `<a download>`（老代码的「假成功」源头）
   3. 反馈只有 Toast + 内联两套：不准出现 window.confirm / prompt / alert
@@ -42,7 +43,7 @@ def _code(path: Path) -> str:
     return re.sub(r"^\s*//.*$", "", text, flags=re.M)
 
 
-# ── 1. localStorage：7 个键逐字沿用 ──────────────────────────────────────
+# ── 1. localStorage：与旧页面共享的键逐字沿用，新增键同样分区 ────────────
 
 
 def test_partitioned_preference_keys_match_the_legacy_detail_page() -> None:
@@ -77,6 +78,29 @@ def test_global_preference_keys_match_the_legacy_pages() -> None:
     assert 'THEME_STORAGE_KEY = "vt-theme"' in theme
 
 
+def test_the_player_height_key_is_new_and_still_partitioned() -> None:
+    """`vt-player-height` 是本次版面改造新增的键。
+
+    旧详情页把画面高度写死在 CSS 里，没有对应偏好，所以这个键**没有**可对齐的
+    旧键，也不需要对齐。要守的是另一件事：它照样按账号分区。不分区就会出现
+    「同一台电脑上换个账号登录，画面高度还是上一个人拖出来的样子」——
+    这正是 discardLegacyPreferences 那段注释里讲的偏好泄露。
+    """
+    source = PREFERENCES.read_text(encoding="utf-8")
+    block = source[source.index("export const PARTITIONED_KEYS") : source.index("export const GLOBAL_KEYS")]
+    assert '"vt-player-height"' in block, "新键必须落在分区键那一组里"
+    assert "vt-player-height" not in LEGACY_JS.read_text(encoding="utf-8"), (
+        "旧详情页出现了同名键，那就得先确认两边语义是否一致，不能各写各的"
+    )
+    # 默认值三处必须一致：偏好表、纯算术模块、CSS 的兜底。
+    assert '[PARTITIONED_KEYS.playerHeight]: "42"' in source
+    seam = (ROOT / "frontend" / "src" / "player" / "seam.ts").read_text(encoding="utf-8")
+    assert "SEAM_DEFAULT = 42" in seam
+    assert "42vh" in (ROOT / "frontend" / "src" / "player" / "player.module.css").read_text(
+        encoding="utf-8"
+    )
+
+
 def test_preference_scope_falls_back_to_the_task_id() -> None:
     """拿不到 /api/me 时退化为按任务分区。任务 id 是账主私有的，不会跨账号继承。"""
     source = PREFERENCES.read_text(encoding="utf-8")
@@ -84,10 +108,10 @@ def test_preference_scope_falls_back_to_the_task_id() -> None:
     assert "`task:${taskId" in source
 
 
-def test_legacy_cleanup_only_removes_the_four_partitioned_keys() -> None:
+def test_legacy_cleanup_only_removes_the_partitioned_keys() -> None:
     """这是安全行为，不是清理垃圾。
 
-    0.15.4 及更早把这 4 个偏好写成浏览器全局键。同一台电脑上换账号登录后，
+    0.15.4 及更早把其中 4 个偏好写成浏览器全局键。同一台电脑上换账号登录后，
     那几个键仍带着上一个用户的翻译语言、专注模式和分栏宽度。删掉它们是为了
     防止跨账号继承；但 vt-theme / vt-appearance / vt-xiaoe-silent-refresh
     设计上就是全局的设备级偏好，误删会把用户手选的主题打回「跟随系统」。
@@ -183,13 +207,30 @@ def test_touch_pointers_get_a_bigger_hit_area() -> None:
 
 
 def test_nothing_depends_on_hover_to_become_visible() -> None:
-    """老实现的「复制本段」是 opacity:0 + :hover 显形，触屏上永久点不到（审计 D1）。"""
+    """老实现的「复制本段」是 opacity:0 + :hover 显形，触屏上永久点不到（审计 D1）。
+
+    豁免只有两条，且都必须是「触屏上根本没有这个东西」而不是「触屏上看不见」：
+    1. 由状态属性驱动（data-focus 收起左栏），与 hover 无关；
+    2. 宿主元素在 @media (pointer: coarse) 里 display:none —— 例如分栏手柄，
+       触屏是单栏布局，那里压根不存在可拖的分栏。
+    漏掉第 2 条的判定会让「藏起来但仍然点得到」蒙混过关，所以这里要求的是
+    宿主整体消失，不是它自己再补一条 opacity。
+    """
     css = re.sub(r"/\*.*?\*/", "", DETAIL_CSS.read_text(encoding="utf-8"), flags=re.S)
+    coarse = "".join(
+        re.findall(r"@media \(pointer: coarse\)\s*\{(.*?)\n\}", css, flags=re.S)
+    )
     for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
         if not re.search(r"opacity:\s*0\s*;", body):
             continue
-        # 唯一允许的是「专注模式收起左栏 / 手柄」——它由状态属性驱动，不是 hover。
-        assert "data-focus" in selector, selector.strip()
+        name = selector.strip()
+        if "data-focus" in name:
+            continue
+        host = re.split(r"::|:", name)[0].strip()
+        gone = re.search(
+            re.escape(host) + r"\s*\{[^}]*display:\s*none", coarse
+        )
+        assert gone, f"{name} 靠 hover 显形，但它在触屏上仍然存在"
 
 
 # ── 6. 时间跳转：一个契约、一个外观 ─────────────────────────────────────
@@ -319,6 +360,26 @@ def test_detail_build_output_is_committed() -> None:
     assert entry, "detail.html 没有引用自己的入口 chunk"
     assert (BUILD_DIR / entry.group(1)).is_file(), "入口 chunk 没有入库，服务器上会 404"
     assert list(BUILD_DIR.glob("assets/detail-*.css")), "详情页样式没有产出"
+
+
+def test_the_top_bar_does_not_say_the_status_twice() -> None:
+    """成功任务的副标题曾经是「已完成 · 抖音 · 3 分钟 · 转录完成」。
+
+    左边那枚状态徽标写着「已完成」，右边的说明又写一遍「转录完成」，
+    同一件事说了两次，副标题却因此被撑长、真正有信息的来源和时长被挤到中间。
+    成功态去掉这句话；其余三种状态（排队 / 处理中 / 失败）里它带着徽标没有的
+    信息（还要等多久、失败原因），必须留着。
+    """
+    code = _code(DETAIL_SRC / "DetailTopBar.tsx")
+    assert 'task.status !== "success" ? (' in code, "成功态必须被显式排除"
+    guard = code[code.index('task.status !== "success" ? (') :]
+    guard = guard[: guard.index(") : null}")]
+    assert "statusExplanation(task)" in guard, "说明文字只能出现在这个分支里"
+    # 副标题里只有这一处；导出菜单里那一处讲的是「为什么不能导出」，不是同一句话。
+    assert code.count("styles.metaNote}>{statusExplanation(task)}") == 1
+    # 那句话本身没有被删掉：失败任务仍要看到原因。
+    fmt = (DETAIL_SRC / "format.ts").read_text(encoding="utf-8")
+    assert '"转录完成"' in fmt and "转录失败：" in fmt
 
 
 def test_the_legacy_detail_page_is_untouched() -> None:

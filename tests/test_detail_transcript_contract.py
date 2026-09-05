@@ -317,6 +317,35 @@ def test_async_actions_go_through_the_shared_gate() -> None:
 
 # ── 8. 视觉纪律 ─────────────────────────────────────────────────────────
 
+def test_the_paragraph_column_is_sized_by_the_container_not_by_the_paragraphs() -> None:
+    """拖分栏由宽变窄之后正文不回流、右侧被裁。
+
+    根因不在文字排版，在轨道定尺：`.document` 是单列网格，隐式的 auto 轨道会取
+    「所有段落 min-content 贡献的最大值」当下限；而段落用了 content-visibility: auto，
+    被跳过时它报给轨道的是 contain-intrinsic-size 记住的**上一次真实宽度**。
+    左栏宽度是通过 --detail-left-pane 这个自定义属性变的，被跳过的段落不会重新布局，
+    于是旧宽度一直挂着。1440×900 实测 58% → 32%：容器内容宽 434px，轨道 447.83px，
+    滚动容器横向溢出 30px；把轨道下限钉死为 0 之后轨道 401.55px、溢出 0。
+
+    这条测试钉的就是那个 0。它是 CSS 级断言，不能替代浏览器验证，但能挡住
+    「顺手把 grid-template-columns 删掉，反正看起来一样」。
+    """
+    para = "".join(body for selector, body in _css_rules() if selector.strip() == ".paragraph")
+    assert "content-visibility: auto" in para, "前提变了：段落不再用 content-visibility，本测试要重看"
+    assert "contain-intrinsic-size" in para, "前提变了：不再给记忆尺寸，本测试要重看"
+
+    doc = "".join(body for selector, body in _css_rules() if selector.strip() == ".document")
+    track = re.search(r"grid-template-columns:\s*([^;]+);", doc)
+    assert track, ".document 必须显式写列：隐式 auto 轨道会吃段落的 min-content 贡献"
+    assert re.match(r"minmax\(\s*0\s*,", track.group(1).strip()), (
+        f"列的下限必须是 0，现在是 {track.group(1).strip()}"
+    )
+
+    # 段落自己那一列（时间戳 + 正文）本来就守着同一条纪律，别退化。
+    inner = re.search(r"grid-template-columns:\s*([^;]+);", para)
+    assert inner and "minmax(0" in inner.group(1).replace(" ", "")
+
+
 def test_font_sizes_come_only_from_the_token_scale() -> None:
     """老 detail.css 的转录区用了 9.5 / 10.5 / 12 / 13 / 13.5 五档。"""
     css = re.sub(r"/\*.*?\*/", "", CSS.read_text(encoding="utf-8"), flags=re.S)
