@@ -29,17 +29,20 @@
   color: var(--text-tertiary);
 }
 
+/* 输入框静止时**没有投影**：这套语言里「浮着」等于「可以点一下就发生事情」，
+   而输入框要的是「可以往里写」。它靠 2px 墨线 + 卡片面站住，
+   聚焦时才补上黄色焦点环。 */
 .control {
   width: 100%;
   min-height: 40px;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line-default);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-control);
   background: var(--surface-raised);
   color: var(--text-primary);
   font-size: var(--fs-body);
   line-height: var(--lh-body);
-  box-shadow: var(--shadow-inset);
+  box-shadow: none;
   transition:
     border-color var(--dur-fast) var(--ease-standard),
     box-shadow var(--dur-fast) var(--ease-standard),
@@ -58,8 +61,9 @@
   color: var(--text-tertiary);
 }
 
+/* 墨线已经到顶，hover 不靠加深线色，改用极淡的静面提示「这里可写」。 */
 .control:hover:not(:disabled) {
-  border-color: var(--line-strong);
+  background: var(--surface-hover);
 }
 
 .control:focus {
@@ -70,6 +74,7 @@
 
 .control:disabled {
   background: var(--surface-disabled);
+  border-color: var(--line-subtle);
   color: var(--text-disabled);
   cursor: not-allowed;
   box-shadow: none;

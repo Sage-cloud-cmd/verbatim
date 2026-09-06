@@ -199,6 +199,7 @@ export function TranscriptTools({
             variant="ghost"
             size="sm"
             iconOnly
+            className={styles.tool}
             icon={<SearchIcon size={15} />}
             aria-label="退出搜索（Esc）"
             onClick={search.closeSearch}
@@ -225,7 +226,7 @@ export function TranscriptTools({
           {/* role=status：命中数变化要被读屏念出来，否则盲用户不知道找到了几处。 */}
           <span
             id="transcript-search-count"
-            className={styles.searchCount}
+            className={cx(styles.searchCount, "mono")}
             role="status"
             data-none={search.query && !total ? "true" : undefined}
           >
@@ -235,6 +236,7 @@ export function TranscriptTools({
             variant="ghost"
             size="sm"
             iconOnly
+            className={styles.tool}
             icon={<ChevronUpIcon size={15} />}
             aria-label="上一处命中（Shift+Enter）"
             disabled={total < 2}
@@ -244,6 +246,7 @@ export function TranscriptTools({
             variant="ghost"
             size="sm"
             iconOnly
+            className={styles.tool}
             icon={<ChevronDownIcon size={15} />}
             aria-label="下一处命中（Enter）"
             disabled={total < 2}
@@ -253,6 +256,7 @@ export function TranscriptTools({
             variant="ghost"
             size="sm"
             iconOnly
+            className={styles.tool}
             icon={<FilterIcon size={15} />}
             aria-label="只显示有命中的段落"
             aria-pressed={search.filter}
@@ -264,6 +268,7 @@ export function TranscriptTools({
             variant="ghost"
             size="sm"
             iconOnly
+            className={styles.tool}
             icon={<CloseIcon size={15} />}
             aria-label="清空搜索词（Esc）"
             disabled={!search.input}
@@ -302,6 +307,9 @@ export function TranscriptTools({
                   aria-label={stopLabel}
                   onClick={translation.stop}
                 >
+                  {/* 等宽栈刻意不加：这一格里两种形态（`中` / `12/80`）共用同一个
+                      盒子，只有其中一种是数字。跳动的进度靠 .langBadge 自己的
+                      font-variant-numeric: tabular-nums 定住，够了。 */}
                   <span className={styles.langBadge} aria-hidden="true">
                     {translation.progress?.done ?? 0}/{translation.progress?.total ?? 0}
                   </span>

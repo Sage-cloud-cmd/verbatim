@@ -213,11 +213,14 @@ export function Composer({ capacity, onCreated }: ComposerProps) {
               style={{ "--p": upload.ratio } as React.CSSProperties}
             />
           </div>
-          <span className={styles.uploadPercent}>{Math.round(upload.ratio * 100)}%</span>
+          <span className={cx(styles.uploadPercent, "mono")}>
+            {Math.round(upload.ratio * 100)}%
+          </span>
           {/* 老代码没有取消入口，XHR 也没有 abort：传到一半只能刷新页面。 */}
           <button
             type="button"
-            className={styles.ghostButton}
+            className={styles.rowButton}
+            data-press="lift"
             onClick={() => uploadRef.current?.cancel()}
           >
             取消上传
@@ -268,19 +271,14 @@ function Capacity({
   capacity: CapacitySnapshot | undefined;
   reason: string | null;
 }) {
-  if (!capacity) return <div className={styles.capacity}>容量读取中…</div>;
-  const dots = Array.from({ length: capacity.per_user_limit }, (_, index) => index);
+  // 水位是一枚等宽计数药丸：四个数字都会跳，等宽让它们变化时不推动版面。
+  // 上一版在数字前面还挂着一排小圆点做冗余，粗野语言下删掉了——
+  // 药丸本身已经是一块被描边框住的面，点阵只是把同一件事又说了一遍。
+  if (!capacity) return <div className={cx(styles.capacity, "mono")}>容量读取中…</div>;
   return (
-    <div className={styles.capacity} data-blocked={reason ? "true" : undefined}>
-      <span className={styles.capacityDots} aria-hidden="true">
-        {dots.map((index) => (
-          <i key={index} data-on={index < capacity.active_mine ? "true" : "false"} />
-        ))}
-      </span>
-      <span>
-        进行中 {capacity.active_mine} / {capacity.per_user_limit} · 队列 {capacity.active_total} /{" "}
-        {capacity.queue_limit}
-      </span>
+    <div className={cx(styles.capacity, "mono")} data-blocked={reason ? "true" : undefined}>
+      进行中 {capacity.active_mine} / {capacity.per_user_limit} · 队列 {capacity.active_total} /{" "}
+      {capacity.queue_limit}
     </div>
   );
 }

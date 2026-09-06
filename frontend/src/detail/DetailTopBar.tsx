@@ -164,11 +164,11 @@ export function DetailTopBar({
   return (
     <header className={styles.topbar}>
       <div className={styles.topbarMain}>
-        <a className={styles.back} href="/next" aria-label="返回工作台">
+        <a className={styles.back} href="/next" data-press="lift" aria-label="返回工作台">
           <ArrowLeftIcon size={17} />
         </a>
         <span className={styles.brandMark} aria-hidden="true">
-          <BrandMark size={14} />
+          <BrandMark size={20} />
         </span>
 
         <div className={styles.titleZone}>
@@ -207,7 +207,7 @@ export function DetailTopBar({
                   <RenameIcon size={15} />
                 </button>
               </div>
-              <p className={styles.meta}>
+              <p className={cx(styles.meta, "mono")}>
                 {task ? (
                   <>
                     <StatusBadge status={task.status} />
@@ -262,7 +262,8 @@ export function DetailTopBar({
           {/* 专注模式：常驻按钮，不进菜单。它改变的是整块版面。 */}
           <button
             type="button"
-            className={cx(styles.iconButton, styles.actionButton)}
+            className={styles.actionButton}
+            data-press="lift"
             aria-pressed={focusMode}
             onClick={onToggleFocus}
           >
@@ -273,7 +274,7 @@ export function DetailTopBar({
           <DropdownMenu
             align="end"
             trigger={
-              <button type="button" className={cx(styles.iconButton, styles.actionButton)}>
+              <button type="button" className={styles.actionButton} data-press="lift">
                 <ShareIcon size={16} />
                 <span className={styles.actionLabel}>分享</span>
               </button>
@@ -294,7 +295,8 @@ export function DetailTopBar({
             trigger={
               <button
                 type="button"
-                className={cx(styles.iconButton, styles.actionButton)}
+                className={cx(styles.actionButton, styles.primaryAction)}
+                data-press="lift"
                 aria-busy={exportAction.pending || obsidianAction.pending || undefined}
               >
                 <DownloadIcon size={16} />
@@ -341,7 +343,7 @@ export function DetailTopBar({
                 <span className={styles.avatar} aria-hidden="true">
                   {initial}
                 </span>
-                <ChevronDownIcon size={13} />
+                <ChevronDownIcon size={14} className={styles.chevron} />
               </button>
             }
           >
@@ -374,6 +376,7 @@ export function DetailTopBar({
         <button
           type="button"
           className={styles.paneSwitchButton}
+          data-press="lift"
           aria-pressed={mobilePane === "transcript"}
           onClick={() => onMobilePane("transcript")}
         >
@@ -382,6 +385,7 @@ export function DetailTopBar({
         <button
           type="button"
           className={styles.paneSwitchButton}
+          data-press="lift"
           aria-pressed={mobilePane === "aside"}
           onClick={() => onMobilePane("aside")}
         >
@@ -475,6 +479,7 @@ function RenameForm({
         <button
           type="button"
           className={styles.ghostButton}
+          data-press="lift"
           disabled={action.pending}
           onClick={() => void action.run()}
         >
@@ -483,6 +488,7 @@ function RenameForm({
         <button
           type="button"
           className={styles.ghostButton}
+          data-press="lift"
           disabled={action.pending}
           onClick={onCancel}
         >

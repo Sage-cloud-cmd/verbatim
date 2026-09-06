@@ -39,8 +39,8 @@ export function KitchenSink() {
       <header className={styles.hero}>
         <h1 className={styles.display}>设计系统底座</h1>
         <p className={styles.lede}>
-          柔和材质 · 温润亲和。这一页只陈列基础件的全部状态，不是任何产品页面的视觉稿。
-          状态色目前是占位值，等 v2 效果图定案后统一替换 tokens.css 里的 --state-* 区块。
+          新粗野：2px 墨线描边、零模糊的硬投影、平涂的配给色、按下会真的压下去。
+          这一页只陈列基础件的全部状态，不是任何产品页面的视觉稿。
         </p>
       </header>
 
@@ -120,11 +120,12 @@ const SURFACE_TOKENS = [
   "--surface-disabled",
 ];
 const BRAND_TOKENS = [
-  "--brand-primary",
-  "--brand-primary-hover",
+  "--brand-accent",
+  "--brand-accent-hover",
+  "--brand-accent-active",
   "--brand-soft",
+  "--brand-primary",
   "--brand-danger",
-  "--brand-danger-soft",
 ];
 const STATE_TOKENS = [
   "--state-pending",
@@ -138,7 +139,12 @@ const STATE_TOKENS = [
 ];
 const SPACES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const RADII = ["--radius-chip", "--radius-control", "--radius-card", "--radius-panel"];
-const SHADOWS = ["--shadow-sm", "--shadow-md", "--shadow-lg", "--shadow-overlay"];
+const SHADOWS = [
+  "--shadow-control",
+  "--shadow-control-hover",
+  "--shadow-control-pressed",
+  "--shadow-card",
+];
 
 function Swatches({ tokens }: { tokens: string[] }) {
   return (
@@ -146,7 +152,7 @@ function Swatches({ tokens }: { tokens: string[] }) {
       {tokens.map((token) => (
         <div className={styles.swatch} key={token}>
           <div className={styles.chip} style={{ background: `var(${token})` }} />
-          <span className={styles.swatchName} data-token={token}>
+          <span className={`${styles.swatchName} mono`} data-token={token}>
             {token}
           </span>
         </div>
@@ -159,20 +165,20 @@ function TokensSection() {
   return (
     <Section
       title="Token"
-      note="所有色值、间距、圆角、投影的唯一来源。任何组件都不许写死色值；状态色是占位值，集中在 tokens.css 的醒目区块里。"
+      note="所有色值、间距、圆角、投影的唯一来源。任何组件都不许写死色值；状态色集中在 tokens.css 的醒目区块里，两个主题的填充同值。"
     >
       <div className={styles.subhead}>表面</div>
       <Swatches tokens={SURFACE_TOKENS} />
       <div className={styles.subhead}>品牌</div>
       <Swatches tokens={BRAND_TOKENS} />
-      <div className={styles.subhead}>状态（占位值 · 待 v2 定案）</div>
+      <div className={styles.subhead}>状态（填充两个主题同值）</div>
       <Swatches tokens={STATE_TOKENS} />
 
       <div className={styles.subhead}>间距阶梯（4px 基）</div>
       <div className={styles.stack}>
         {SPACES.map((step) => (
           <div className={styles.row} key={step}>
-            <span className={styles.typeMeta}>--space-{step}</span>
+            <span className={`${styles.typeMeta} mono`}>--space-{step}</span>
             <span className={styles.spaceBar} style={{ width: `var(--space-${step})` }} />
           </div>
         ))}
@@ -186,17 +192,17 @@ function TokensSection() {
               className={styles.chip}
               style={{ borderRadius: `var(${token})`, background: "var(--brand-soft)" }}
             />
-            <span className={styles.swatchName}>{token}</span>
+            <span className={`${styles.swatchName} mono`}>{token}</span>
           </div>
         ))}
       </div>
 
-      <div className={styles.subhead}>投影（暖色三层叠加）</div>
+      <div className={styles.subhead}>投影（硬投影，零模糊：6 / 4 / 1px）</div>
       <div className={styles.grid}>
         {SHADOWS.map((token) => (
           <div className={styles.swatch} key={token} style={{ background: "var(--surface-canvas)" }}>
             <div className={styles.shadowBox} style={{ boxShadow: `var(${token})` }} />
-            <span className={styles.swatchName}>{token}</span>
+            <span className={`${styles.swatchName} mono`}>{token}</span>
           </div>
         ))}
       </div>
@@ -221,7 +227,7 @@ function TypographySection() {
     >
       {TYPE_STEPS.map((step) => (
         <div className={styles.typeRow} key={step.name}>
-          <span className={styles.typeMeta}>{step.name}</span>
+          <span className={`${styles.typeMeta} mono`}>{step.name}</span>
           <span
             style={{
               fontSize: `var(--fs-${step.name})`,
@@ -250,7 +256,7 @@ function ButtonSection() {
       <div className={styles.stack}>
         {(["sm", "md", "lg"] as const).map((size) => (
           <div className={styles.row} key={size}>
-            <span className={styles.typeMeta}>size={size}</span>
+            <span className={`${styles.typeMeta} mono`}>size={size}</span>
             {variants.map((variant) => (
               <Button key={variant} variant={variant} size={size}>
                 {variant}

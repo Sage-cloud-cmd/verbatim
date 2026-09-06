@@ -91,12 +91,13 @@ export function ThreadBar({
             <button
               type="button"
               className={styles.threadTrigger}
+              data-press="lift"
               aria-label={`当前对话：${triggerLabel}。切换或新建对话`}
             >
               {loadingList && !active ? <Spinner size={14} /> : null}
               <span className={styles.threadTriggerText}>{triggerLabel}</span>
               {active?.message_count ? (
-                <span className={styles.threadRounds}>
+                <span className={cx(styles.threadRounds, "mono")}>
                   {Math.ceil(active.message_count / 2)} 轮
                 </span>
               ) : null}
@@ -139,6 +140,7 @@ export function ThreadBar({
               <Button
                 size="sm"
                 variant="ghost"
+                className={styles.threadAction}
                 onClick={() => onSelect(null)}
                 disabled={threadId === null}
               >
@@ -152,6 +154,7 @@ export function ThreadBar({
                   <button
                     type="button"
                     className={styles.threadMore}
+                    data-press="lift"
                     aria-label="当前对话的更多操作"
                     disabled={!threadId}
                   >

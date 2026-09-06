@@ -1,6 +1,13 @@
 /* 按钮是全站最关键的控件：所有状态都必须在这一个文件里定义完，
    任何页面都不准再手写一套按钮状态机（老代码「个别按钮好用」正是因为
-   有人单独手写了状态机，而共享基类只有 hover/active/opacity 三件事）。 */
+   有人单独手写了状态机，而共享基类只有 hover/active/opacity 三件事）。
+
+   新粗野语言下按钮的三件套：
+     1. 2px 描边（--line-width）——控件的 3:1 由它承担，不由填充色承担；
+     2. 硬投影（4px 无模糊）——它同时是「这颗按钮浮在纸上」的唯一线索；
+     3. 位移式按下——hover 抬 1px、按下压 3px 并把投影收到 1px。
+        投影收短与位移量相加正好抵消，所以按钮看起来是**压到纸面上**，
+        而不是整体往右下滑走。 */
 
 .button {
   position: relative;
@@ -8,10 +15,10 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  border: 1px solid transparent;
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-control);
   font-family: inherit;
-  font-weight: var(--fw-medium);
+  font-weight: var(--fw-strong);
   letter-spacing: var(--tr-body);
   text-decoration: none;
   white-space: nowrap;
@@ -22,8 +29,8 @@
     background-color var(--dur-fast) var(--ease-standard),
     border-color var(--dur-fast) var(--ease-standard),
     color var(--dur-fast) var(--ease-standard),
-    box-shadow var(--dur-fast) var(--ease-standard),
-    transform var(--dur-base) var(--ease-spring);
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
 /* ── 尺寸：最小点击区 ≥ 32px；粗指针（触屏）下抬到 ≥ 44px ───────────── */
@@ -44,7 +51,7 @@
   min-height: 48px;
   padding: 0 var(--space-5);
   font-size: var(--fs-subject);
-  font-weight: var(--fw-strong);
+  font-weight: var(--fw-bold);
 }
 
 @media (pointer: coarse) {
@@ -87,107 +94,110 @@
 }
 
 /* ── 变体 ──────────────────────────────────────────────────────────── */
-/* 主按钮的面色由 --surface-action / --text-on-action 这一对 token 决定，
-   两个主题各给一套值，组件里**没有** [data-theme] 分支：
-
-     亮色 = 墨色面（#2c241b / #fffcf8，14.93:1）。亮色的品牌琥珀底配近白字
-            只有 3.40:1，做不了主按钮。
-     暗色 = 品牌琥珀实填充（#e0913f / #150f07，7.52:1）。这里不能沿用
-            「--text-primary 底 / --text-inverse 字」的自动互换：暗色下
-            --text-primary 是 #f2f3f5，互换后是一块对页底 17.72:1 的近白实块，
-            在深炭底上像一盏灯。琥珀面对页底 7.77:1，亮度只有近白块的一半不到。
-
-   落影同理走 --shadow-action：亮色暖墨影、暗色纯黑，暖影在深炭底上会叠出
-   浑浊的中间调。
-   工作台的主操作按钮原先自己手写了一模一样的一套状态机（.primaryAction），
-   已经合并到这里：那边现在只剩尺寸和箭头位移几行几何差异。 */
+/* 主按钮 = 品牌黄实填充 + 墨字 + 墨线。
+   --brand-accent 与 --brand-on-accent **两个主题同值**，所以这里没有、
+   也不需要任何 [data-theme] 分支——这正是上一版要靠 --surface-action
+   兜的那件事，现在由 token 本身是主题无关的来保证。
+   描边用 --brand-on-accent 而不是 --line-default：暗色下 --line-default
+   是奶油色，压在黄底上只有 1.19:1，那条边等于没画。墨线对黄 13.20:1。 */
 .primary {
-  background: var(--surface-action);
-  color: var(--text-on-action);
-  box-shadow: var(--shadow-action);
+  background: var(--brand-accent);
+  color: var(--brand-on-accent);
+  border-color: var(--brand-on-accent);
+  box-shadow: var(--shadow-control);
 }
 
 .primary:hover:not(:disabled) {
-  background: var(--surface-action-hover);
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-action-hover);
+  background: var(--brand-accent-hover);
+}
+
+.primary:active:not(:disabled) {
+  background: var(--brand-accent-active);
 }
 
 .secondary {
   background: var(--surface-raised);
   color: var(--text-primary);
   border-color: var(--line-default);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-control);
 }
 
 .secondary:hover:not(:disabled) {
-  background: var(--surface-raised-hover);
-  border-color: var(--line-strong);
-  box-shadow: var(--shadow-md);
+  background: var(--surface-hover);
 }
 
 .secondary:active:not(:disabled) {
-  background: var(--surface-sunken);
+  background: var(--surface-active);
 }
 
-/* ghost：不是「透明按钮」，是**极淡填充**的按钮。
-   原来 background: transparent + 无边框，整个按钮和它所在的卡片同色，
-   只能靠文字猜出这里可以点。改成 --surface-quiet（半透明墨/光，所以铺在
-   卡片、浮层、转录中那一行的暖底上都能拉开）+ --line-default 描边：
-   暗色下描边合成后对卡片 3.93:1，已经过 1.4.11 的 3:1；亮色的奶油底做不到
-   3:1（见 tokens.css 的说明），靠「面差 + 描边 + 标签」三层一起承担。 */
+/* ghost：这套语言里唯一「静止时没有边、也没有影」的按钮。
+   它承担的是密集工具条里的次要动作，若也给一圈墨线 + 硬投影，
+   一屏十几颗按钮会把版面切成马赛克。
+   代价是静止时只有文字可读，所以文字用 --text-primary（满墨，
+   不是上一版的 --text-secondary），hover 时立刻补上面与 2px 墨线，
+   按下再压一层 --surface-quiet ——它是半透明的，铺在卡片、浮层和
+   转录中那一行的暖色底上都能拉开，固定色值在其中任何一处都会撞色。
+   ghost 不做位移：没有投影可收，位移会变成「无缘无故滑了一下」。 */
 .ghost {
-  background: var(--surface-quiet);
-  color: var(--text-secondary);
-  border-color: var(--line-default);
+  background: transparent;
+  color: var(--text-primary);
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .ghost:hover:not(:disabled) {
-  background: var(--surface-quiet-hover);
-  border-color: var(--line-strong);
-  color: var(--text-primary);
+  background: var(--surface-hover);
+  border-color: var(--line-default);
 }
 
 .ghost:active:not(:disabled) {
-  background: var(--surface-active);
+  background: var(--surface-quiet);
 }
 
 .danger {
   background: var(--brand-danger);
   color: var(--brand-on-danger);
-  box-shadow: var(--shadow-sm);
+  border-color: var(--brand-on-accent);
+  box-shadow: var(--shadow-control);
 }
 
 .danger:hover:not(:disabled) {
   background: var(--brand-danger-hover);
-  box-shadow: var(--shadow-md);
 }
 
 .danger:active:not(:disabled) {
   background: var(--brand-danger-active);
 }
 
-/* ── 交互状态 ───────────────────────────────────────────────────────── */
-/* 按下回弹：按下瞬间收缩用极短的线性时长，松开时走弹性曲线弹回来。 */
-.button:active:not(:disabled) {
-  transform: scale(0.97);
-  transition-duration: var(--dur-instant);
+/* ── 交互状态：位移与投影 ───────────────────────────────────────────── */
+/* hover 抬起 1px、投影从 4px 长到 6px；按下压到 +3px、投影收到 1px。 */
+.primary:hover:not(:disabled),
+.secondary:hover:not(:disabled),
+.danger:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
 }
 
-/* 主按钮 hover 时抬起 2px，按下必须把位移一起写回去，否则会落回上面这条通用规则
-   （两者特指度相同，靠书写顺序定胜负），按下瞬间反而往上跳一格。 */
-.primary:active:not(:disabled) {
-  background: var(--surface-action-active);
-  transform: translateY(0) scale(0.97);
+.primary:active:not(:disabled),
+.secondary:active:not(:disabled),
+.danger:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
 }
 
+/* 焦点环叠在硬投影之上：黄环在里、实色外圈在外，硬投影仍然露在右下。
+   顺序不能反——box-shadow 先写的画在上层，投影写在前面会把黄环盖掉一角。 */
 .button:focus-visible {
   outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+.ghost:focus-visible {
   box-shadow: var(--shadow-focus);
 }
 
 .danger:focus-visible {
-  box-shadow: var(--shadow-focus-danger);
+  box-shadow: var(--shadow-focus-danger), var(--shadow-control);
 }
 
 .button:disabled {
@@ -196,17 +206,17 @@
   transform: none;
 }
 
-/* 普通禁用：整体降透明度但保持形状可读。 */
+/* 禁用：灰实填充 + 发丝边 + 没有投影。
+   「没有投影」是这套语言里最强的禁用信号——可用的按钮全都浮着。 */
 .button:disabled:not([data-loading="true"]) {
   background: var(--surface-disabled);
-  border-color: transparent;
+  border-color: var(--line-subtle);
   color: var(--text-disabled);
 }
 
-/* ghost 现在是有面的按钮，禁用时不再抹成透明——抹掉之后禁用的 ghost
-   既没有面也没有边，只剩一行灰字，用户会以为那里根本不是按钮。 */
-
-/* loading：仍是 disabled，但保留变体配色——把它变灰会让用户以为操作被拒绝。 */
+/* loading：仍是 disabled，但保留变体配色——把它变灰会让用户以为操作被拒绝。
+   投影同样收掉（上面的 .button:disabled 已经做了），于是「正在做事」
+   和「浮着等你点」在静态截图上也分得开。 */
 .button[data-loading="true"] {
   cursor: wait;
 }

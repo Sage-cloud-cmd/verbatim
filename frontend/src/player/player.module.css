@@ -8,6 +8,14 @@
  *   · 可点控件 ≥24×24，粗指针下 44×44，且不依赖 hover 显形
  *
  * 唯一的例外是画面底板的颜色，见 --player-plate 的注释。
+ *
+ * ── 材质（T3 起与工作台、详情页骨架同一套：新粗野）───────────────────────
+ *   播放器卡片是一张奶油纸（2px 墨线 + 6px 硬投影，由 detail 的 .panel 给），
+ *   画面**不铺满卡片**：它是一块嵌在纸上的深色底板，四周留 8px 奶油边、
+ *   自己再描一圈 2px 墨线。这样「画面」与「纸」是两层东西，
+ *   而不是一张被涂黑了上半截的卡片。
+ *   卡片下边缘那道接缝里放一颗描边的小药丸——目标稿里它是**静止就画出来**的，
+ *   见 .seamGrip 那一段。
  * =========================================================================== */
 
 .panel {
@@ -23,14 +31,23 @@
 .stageWrap {
   display: grid;
   grid-template-rows: 1fr;
+  /* 画面四周那 8px 奶油边。放在这一层而不是 .stage 上：.stage 必须保持
+     width:100%（见下面那段长注释），再加外边距就会两侧各溢出 8px。
+     下边不留：那一侧交给接缝（.seam 的 10px 就是卡片的下内边距）。 */
+  padding: var(--space-2) var(--space-2) 0;
   /* 必须裁切：舞台的高度来自 aspect-ratio，行高收到 0 也不会把它压扁，
      不裁就会有一条画面漏在外面，并且盖住下面的控制条（真实浏览器里实测到）。 */
   overflow: hidden;
-  transition: grid-template-rows var(--dur-base) var(--ease-standard);
+  transition:
+    grid-template-rows var(--dur-base) var(--ease-standard),
+    padding var(--dur-base) var(--ease-standard);
 }
 
+/* 收起时连那 8px 内边距一起收掉，否则卡片下缘会留一条谁也解释不了的空带。
+   仍然**不是** display:none —— iframe 必须留在文档里。 */
 .stageWrap[data-collapsed="true"] {
   grid-template-rows: 0fr;
+  padding-top: 0;
 }
 
 /* 拖接缝时高度要跟着手指走，动画会让它慢半拍、看起来像卡住了。 */
@@ -59,8 +76,20 @@
      的 ResizeObserver 换算成 px）。还没量到时退回 42vh，与旧默认值相同。 */
   max-height: var(--player-cap, 42vh);
   overflow: hidden;
-  border-radius: var(--radius-card);
+  /* 底板自己描一圈 2px 墨线：它是嵌在奶油纸上的一块，不是被涂黑的半张卡片。
+     四周那 8px 奶油边由 .stageWrap 的内边距给（写在这里会和 width:100% 打架，
+     两侧各溢出 8px）。 */
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
   background: var(--player-plate);
+}
+
+/* 底板上下那两条 2px 墨线也要一起收。box-sizing 是 border-box，高度 0 的盒子
+   仍然要放得下自己的边框，于是行高收到 0 之后底板还剩 4px——两条墨线贴在一起，
+   屏幕上就是收起卡片顶上多出一道谁也解释不了的黑杠（实测 stageWrap 高 4px）。
+   左右两条留着：它们此刻宽度方向没被压，去掉反而会在展开动画里闪一下。 */
+.stageWrap[data-collapsed="true"] .stage {
+  border-block-width: 0;
 }
 
 /* 抖音官方嵌入页是竖屏画布，按它自己的比例给位，否则上下会各留一大条黑边。 */
@@ -95,6 +124,17 @@
   object-fit: contain;
 }
 
+/* 焦点环必须画在**里面**。<video> 铺满 .surface，而 .surface 是 overflow:hidden
+   的底板：全站默认那条 `outline: 2px; outline-offset: 2px` 落在元素外面 4px 处，
+   整圈都被裁掉（实测键盘 Tab 到画面时一个提示像素都没有）。
+   负 offset 把环收进画面里，outline 又不像 inset 阴影那样会被替换内容盖住。
+   用品牌黄：底板是近黑的 --player-plate，黄环在上面最亮。 */
+.video:focus-visible,
+.frame:focus-visible {
+  outline: 3px solid var(--brand-accent);
+  outline-offset: -3px;
+}
+
 /* 纯音频：画面位置换成一张封面卡，不让用户对着黑屏等一个不会出现的画面。 */
 .surface[data-audio="true"] {
   background: var(--surface-sunken);
@@ -117,12 +157,16 @@
 }
 
 .audioBadge {
-  padding: 2px var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-pill);
-  background: var(--surface-quiet);
+  background: var(--surface-raised);
   color: var(--text-secondary);
   font-size: var(--fs-meta);
-  font-weight: var(--fw-medium);
+  font-weight: var(--fw-bold);
   letter-spacing: 0.08em;
 }
 
@@ -148,7 +192,8 @@
   bottom: var(--space-3);
   left: var(--space-3);
   padding: var(--space-2);
-  border-radius: var(--radius-chip);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control-sm);
   background: var(--surface-overlay);
   color: var(--text-secondary);
   font-size: var(--fs-meta);
@@ -278,10 +323,13 @@
 .originLink {
   display: inline-flex;
   align-items: center;
-  min-height: 32px;
+  min-height: 36px;
   margin-top: var(--space-1);
   padding: 0 var(--space-4);
-  border-radius: var(--radius-control-sm);
+  /* 这颗按钮落在深色底板上，描边只能用 --text-inverse：
+     --line-default 在亮色主题下是墨色，压在 #0d0f12 的底板上等于没画。 */
+  border: var(--line-width) solid var(--text-inverse);
+  border-radius: var(--radius-control);
   background: rgba(255, 255, 255, 0.14);
   color: var(--text-inverse);
   font-size: var(--fs-support);
@@ -338,53 +386,53 @@
   inset: -14px 0 0;
 }
 
-/* 抓手：一条压在中线上的短横，尺寸与左右分栏手柄 .divider::after 同一副
-   （4px 厚、48px 长，只是换了方向），静息处理也一模一样——两个手柄读起来
-   必须是一家人，否则用户要学两次。
-
-   静息**完全不画**。拖画面高度是一天可能用一次的动作，却要在视频正下方
-   常驻一根小灰棍；指针移进这条缝时光标已经变成 row-resize，那才是「这里
-   能拖」的第一手提示，抓手只需要在此刻淡入做个确认。 */
+/* 抓手：卡片下边缘正中的一颗**描边小药丸**。
+ *
+ * 上一版是「静息完全不画、指针移进来才淡入」，与左右分栏手柄同一套处理。
+ * 那条理由（拖高度一天用一次，不该常驻一根小灰棍）对**一根小灰棍**成立，
+ * 对这颗药丸不成立：粗野语言里 2px 墨线描边的药丸不是装饰性的灰棍，
+ * 它就是这套语言里「可以抓」的写法——目标稿把它画在卡片下沿，
+ * 它同时也是卡片的下收口（画面到此为止）。
+ *
+ * 换来的好处不只是好看：折叠入口因此在任何指针类型下都看得见。
+ * 上一版这里另有一条 `@media (hover: none) { .seamGrip { opacity: 1 } }`
+ * 把「触屏上永远看不见」补回来，现在没有那个前提了——
+ * 本文件里已经不存在任何靠 opacity 显形的开关。
+ * 左右分栏手柄仍然静息不画：那里没有可收口的边缘，缝的两侧都是内容。
+ *
+ * 焦点用**内描边**而不是 --shadow-focus：接缝是卡片的最后一个子元素，
+ * 向外画的环会被 .panel 的 overflow:hidden 裁掉下面三条边。
+ */
 .seamGrip {
-  width: 48px;
-  height: 4px;
+  width: 44px;
+  height: 10px;
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-pill);
-  background: var(--line-strong);
-  opacity: 0;
-  transition:
-    opacity var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out);
+  background: var(--surface-raised);
+  transition: background-color var(--dur-fast) var(--ease-standard);
 }
 
 .seam:hover .seamGrip {
-  opacity: 1;
+  background: var(--surface-hover);
 }
 
 .seam:focus-visible {
   outline: none;
+  border-radius: var(--radius-control-sm);
+  box-shadow: inset 0 0 0 var(--line-width) var(--line-focus);
 }
 
-.seam:focus-visible .seamGrip {
-  opacity: 1;
-  background: var(--line-focus);
-}
-
-/* 拖拽中与聚焦同款。指针快速划出这条缝时 :hover 会瞬间断掉，手柄跟着闪一下，
-   所以拖拽期间由 body 上的类名接管显形，并关掉过渡。类名由 PlayerSeam.tsx 在
-   pointerdown/up 上加减，与分栏手柄的 body.vt-resizing 一一对应。 */
-:global(body.vt-resizing-row) .seamGrip {
-  opacity: 1;
-  background: var(--line-focus);
+/* 拖拽中把药丸填成品牌黄：此刻用户正在做的事就是这一件，值得那点色。
+   指针快速划出这条缝时 :hover 会瞬间断掉，所以拖拽期间由 body 上的类名
+   接管，并关掉过渡。类名由 PlayerSeam.tsx 在 pointerdown/up 上加减，
+   与分栏手柄的 body.vt-resizing 一一对应。 */
+/* ⚠ 选择器要压过 .seam:hover .seamGrip（同为三级特异度、且写在前面）：
+   拖拽期间指针是被捕获的，:hover 一直成立，写成两级就会被悬停色压住，
+   黄色永远出不来（真实浏览器实测到过）。 */
+:global(body.vt-resizing-row) .seam .seamGrip {
+  background: var(--brand-accent);
+  border-color: var(--text-on-accent);
   transition: none;
-}
-
-/* 够不到 hover 的指针（触屏、遥控器）：抓手恒显。
-   「悬停才显形」在这些设备上等于「永远看不见」，那正是审计 D1 那条缺陷。
-   用 hover 而不是 pointer 提问，是因为要问的就是「这台设备能不能 hover」。 */
-@media (hover: none) {
-  .seamGrip {
-    opacity: 1;
-  }
 }
 
 /* ── 收起态：这条缝得自报家门 ─────────────────────────────────────────
@@ -406,30 +454,28 @@
   inset: 0;
 }
 
+/* 收起时这条缝换成一行看得见的字：⌄ 视频。它是这张卡片此刻**唯一**的说明，
+   所以用二级文字色（页底 10.44:1）而不是三级——上一版的三级色在这一处
+   只有 5.25:1，作为一块卡片的全部内容太轻了。 */
 .seamReveal {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
   line-height: 1;
   transition: color var(--dur-fast) var(--ease-out);
 }
 
 .seam:hover .seamReveal {
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 
-/* 收起态没有抓手可以点亮，焦点得落在这条缝自己身上。用 inset 的一圈而不是
-   常规的 --shadow-focus：接缝是卡片最后一个子元素，向外画的环会被
-   .panel 的 overflow:hidden 裁掉三条边。 */
-.seam[data-collapsed="true"]:focus-visible {
-  border-radius: var(--radius-control-sm);
-  box-shadow: inset 0 0 0 2px var(--line-focus);
-}
-
+/* 收起态的焦点与展开态同一条内描边（见 .seam:focus-visible），
+   这里只把那行字提亮一档。 */
 .seam[data-collapsed="true"]:focus-visible .seamReveal {
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 
 .deepLink {
@@ -437,8 +483,8 @@
   align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
-  padding: var(--space-2) var(--space-3) 0;
-  color: var(--text-tertiary);
+  padding: var(--space-3) var(--space-3) 0;
+  color: var(--text-secondary);
   font-size: var(--fs-meta);
 }
 
@@ -459,9 +505,9 @@
   flex-wrap: wrap;
   margin-top: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line-default);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-control);
-  background: var(--surface-canvas-alt);
+  background: var(--surface-sunken);
 }
 
 .xiaoeStatus {
@@ -489,7 +535,7 @@
   align-items: center;
   gap: var(--space-2);
   min-height: 32px;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-size: var(--fs-meta);
   white-space: nowrap;
   cursor: pointer;

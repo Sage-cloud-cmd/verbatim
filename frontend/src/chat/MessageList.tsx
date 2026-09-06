@@ -91,6 +91,7 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
                   key={prompt}
                   type="button"
                   className={styles.starter}
+                  data-press="lift"
                   disabled={disabled}
                   onClick={() => onSuggest(prompt)}
                 >
@@ -176,6 +177,7 @@ function Turn({
               key={value}
               type="button"
               className={styles.followup}
+              data-press="lift"
               disabled={!allowFollowups}
               onClick={() => onSuggest(value)}
             >

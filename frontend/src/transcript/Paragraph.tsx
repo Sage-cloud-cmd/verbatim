@@ -17,7 +17,9 @@ import { memo, useEffect, useRef, type ReactNode } from "react";
 import { Button } from "../components/Button";
 import { Timestamp } from "../detail/Timestamp";
 import { formatTimecode } from "../detail/format";
+import { cx } from "../lib/cx";
 import { COLLAPSE_THRESHOLD, type ReadingParagraph } from "./grouping";
+import { languageBadge } from "./translate";
 import { SegmentEditor } from "./SegmentEditor";
 import styles from "./transcript.module.css";
 
@@ -93,6 +95,12 @@ function ParagraphView({
       ref={articleRef}
       className={styles.paragraph}
       data-para={paragraph.key}
+      /* 「光标 / 最后点中的那一段」。段落工具条只长在它上面（见
+         transcript.module.css 的 .tools）——切的是 display 不是 opacity，
+         所以其余段落里那两颗按钮既不占位也点不到。
+         ⚠ 名字刻意不叫 data-active：那个属性归 useHighlight 管（「正在播这一段」），
+         由它直接写 DOM、React 不参与；两者同名会互相擦掉。 */
+      data-cursor={owned ? "true" : undefined}
       data-collapsed={collapsible && !expanded ? "true" : undefined}
     >
       <Timestamp
@@ -128,12 +136,23 @@ function ParagraphView({
       </p>
 
       {translation ? (
-        <p
-          className={styles.translation}
-          {...(translationLang ? { lang: translationLang } : {})}
-        >
-          {translation}
-        </p>
+        <div className={styles.translation}>
+          {/* 语种小片。写法与面板头上那颗翻译按钮共用 languageBadge——
+              同一个语言在这一页只该有一种写法（中 / EN / 日 / 한）。
+              读屏不必念它：lang 属性已经把语言说给了朗读引擎，念一遍只是噪音；
+              语言不明时整枚小片不出现，左边那条墨线已经说清了从属关系。 */}
+          {translationLang ? (
+            <span className={cx(styles.translationTag, "mono")} aria-hidden="true">
+              {languageBadge(translationLang)}
+            </span>
+          ) : null}
+          <p
+            className={styles.translationText}
+            {...(translationLang ? { lang: translationLang } : {})}
+          >
+            {translation}
+          </p>
+        </div>
       ) : null}
 
       {editing && editSegment ? (
@@ -147,13 +166,16 @@ function ParagraphView({
       ) : null}
 
       {/* 段落工具条。**不靠 hover 显形**（审计 D1：老实现是 opacity:0 +
-          :hover，触屏上永久点不到）。这里静态是 62% 不透明度——看得见、
-          不抢戏，指针悬停或键盘落进本段时到 100%，粗指针下始终 100%。 */}
+          :hover，触屏上永久点不到）。显隐由段落上的 data-cursor / data-active
+          两个状态属性驱动，切的是 display——于是「不在这一段上」时它既不占位
+          也点不到，而不是「看不见但仍然在」。触屏点一句话就会让那一句取得焦点，
+          走的是与鼠标、键盘完全相同的一条路。 */}
       <div className={styles.tools}>
         {owned && !editing ? (
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
+            className={styles.toolPill}
             tabIndex={tab}
             onClick={() => onEdit(editTarget)}
           >
@@ -162,13 +184,20 @@ function ParagraphView({
             )}
           </Button>
         ) : null}
-        <Button variant="ghost" size="sm" tabIndex={tab} onClick={() => onCopy(paragraph)}>
+        <Button
+          variant="secondary"
+          size="sm"
+          className={styles.toolPill}
+          tabIndex={tab}
+          onClick={() => onCopy(paragraph)}
+        >
           复制本段
         </Button>
         {collapsible ? (
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
+            className={styles.toolPill}
             tabIndex={tab}
             aria-expanded={expanded}
             onClick={() => onToggleExpand(paragraph.key)}

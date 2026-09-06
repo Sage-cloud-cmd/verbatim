@@ -2,6 +2,7 @@
 import { useMemo, useRef } from "react";
 
 import { Skeleton } from "../components/Skeleton";
+import { cx } from "../lib/cx";
 import type { TaskSummary } from "../api/tasks";
 import { EmptyState } from "./EmptyState";
 import { Segmented } from "./Segmented";
@@ -73,10 +74,15 @@ export function TaskList({
   return (
     <section aria-labelledby="task-list-title">
       <div className={styles.sectionHead}>
-        <h2 className={styles.sectionTitle} id="task-list-title">
+        {/* 这一屏的主标题。原来是 <h2>，于是整页没有 h1、标题层级从 2 起跳，
+            而详情页是有 h1 的——同一套壳，两页的层级不该不一样。
+            样式挂在类上，改标签不动任何像素。 */}
+        <h1 className={styles.sectionTitle} id="task-list-title">
           我的转录
-        </h2>
-        {tasks ? <span className={styles.sectionCount}>共 {counts.all} 条</span> : null}
+        </h1>
+        {tasks ? (
+          <span className={cx(styles.sectionCount, "mono")}>共 {counts.all} 条</span>
+        ) : null}
         <div className={styles.grow} />
         {tasks && counts.all > 0 ? (
           <Segmented
@@ -99,7 +105,12 @@ export function TaskList({
             <h3>没能读到任务列表</h3>
             <p>{error instanceof Error ? error.message : "请求失败，请稍后重试"}</p>
             <div className={styles.errorActions}>
-              <button type="button" className={styles.ghostButton} onClick={onReload}>
+              <button
+                type="button"
+                className={styles.rowButton}
+                data-press="lift"
+                onClick={onReload}
+              >
                 重新加载
               </button>
             </div>
@@ -109,7 +120,7 @@ export function TaskList({
         <div className={styles.skeletonList} aria-busy="true" aria-label="正在加载任务">
           {[62, 48, 70, 55].map((width, index) => (
             <div className={styles.skeletonRow} key={index}>
-              <Skeleton shape="circle" width={40} />
+              <Skeleton shape="block" width={44} height={44} className={styles.skeletonTile} />
               <span className={styles.skeletonLines}>
                 <Skeleton height={14} width={`${width}%`} />
                 <Skeleton height={10} width={`${100 - width + 20}%`} />

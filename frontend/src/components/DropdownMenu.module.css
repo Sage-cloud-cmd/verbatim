@@ -5,10 +5,11 @@
   z-index: 1100;
   min-width: 200px;
   padding: var(--space-1);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-popover);
+  border: var(--line-width) solid var(--line-default);
+  /* 菜单用控件圆角而不是卡片圆角：它是从一颗按钮里长出来的。 */
+  border-radius: var(--radius-control);
   background: var(--surface-overlay);
-  box-shadow: var(--shadow-overlay);
+  box-shadow: var(--shadow-card);
   /* Radix 把触发元素的方位写在 data-side 上，缩放原点跟着走才不会「从别处飞来」。 */
   transform-origin: var(--radix-dropdown-menu-content-transform-origin);
   animation: menuIn var(--dur-fast) var(--ease-out);
@@ -25,7 +26,7 @@
   gap: var(--space-2);
   min-height: 32px;
   padding: 0 var(--space-3);
-  border-radius: var(--radius-chip);
+  border-radius: var(--radius-control-sm);
   font-size: var(--fs-body);
   line-height: var(--lh-body);
   color: var(--text-primary);
@@ -69,8 +70,10 @@
   color: var(--text-tertiary);
 }
 
+/* 卡片**内部**的分隔线用细线（1px + 半透明墨），
+   2px 满墨只留给控件与卡片的外轮廓，否则一张菜单会被切成好几块砖。 */
 .separator {
-  height: 1px;
+  height: var(--line-width-thin);
   margin: var(--space-1) var(--space-2);
   background: var(--line-subtle);
 }

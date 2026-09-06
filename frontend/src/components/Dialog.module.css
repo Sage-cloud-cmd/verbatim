@@ -7,9 +7,8 @@
   position: fixed;
   inset: 0;
   z-index: 1000;
+  /* 实心遮罩，没有模糊：这套语言里不存在毛玻璃材质。 */
   background: var(--surface-scrim);
-  /* 遮罩上的极轻模糊，与顶栏毛玻璃是同一套材质语言。 */
-  backdrop-filter: blur(2px);
   animation: overlayIn var(--dur-base) var(--ease-out);
 }
 
@@ -27,10 +26,10 @@
   width: min(var(--dialog-width, 520px), calc(100vw - var(--space-6)));
   max-height: calc(100vh - var(--space-8));
   padding: var(--space-6);
-  border: 1px solid var(--line-subtle);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-panel);
   background: var(--surface-overlay);
-  box-shadow: var(--shadow-overlay);
+  box-shadow: var(--shadow-card);
   transform: translate(-50%, -50%);
   animation: contentIn var(--dur-base) var(--ease-spring);
 }
@@ -69,7 +68,7 @@
 
 .title {
   font-size: var(--fs-title);
-  font-weight: var(--fw-title);
+  font-weight: var(--fw-title); /* 现在是 700：粗野语言的标题要压得住那条 2px 墨线 */
   line-height: var(--lh-title);
   letter-spacing: var(--tr-title);
   color: var(--text-primary);
@@ -91,10 +90,11 @@
   height: 32px;
   margin: -4px -4px 0 0;
   padding: 0;
-  border: 0;
+  /* 透明的 2px 边而不是 border: 0——hover 补边时不会把周围挤开 1px。 */
+  border: var(--line-width) solid transparent;
   border-radius: var(--radius-control-sm);
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-primary);
   cursor: pointer;
   transition:
     background-color var(--dur-fast) var(--ease-standard),
@@ -103,7 +103,7 @@
 
 .close:hover {
   background: var(--surface-hover);
-  color: var(--text-primary);
+  border-color: var(--line-default);
 }
 
 .close:focus-visible {

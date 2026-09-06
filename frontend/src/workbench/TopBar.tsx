@@ -20,6 +20,7 @@ import {
 } from "../components/DropdownMenu";
 import { useToast } from "../components/Toast";
 import { useTheme, type ThemePreference } from "../design/theme";
+import { cx } from "../lib/cx";
 import { useAsyncAction } from "../hooks/useAsyncAction";
 import { BrandMark } from "../brand/BrandMark";
 import type { CurrentUser } from "../api/session";
@@ -113,7 +114,7 @@ export function TopBar({ user, notice, onOpenSearch, searchTriggerRef }: TopBarP
     <header className={styles.topbar}>
       <a className={styles.brand} href="/next">
         <span className={styles.brandMark}>
-          <BrandMark size={15} />
+          <BrandMark size={22} />
         </span>
         <span className={styles.brandName}>VideoTranscriber</span>
       </a>
@@ -127,7 +128,8 @@ export function TopBar({ user, notice, onOpenSearch, searchTriggerRef }: TopBarP
       >
         <SearchIcon size={15} />
         <span className={styles.searchTriggerText}>搜索任务与文稿</span>
-        <kbd className={styles.kbd}>⌘K</kbd>
+        {/* 等宽走 global.css 的 .mono 工具类：快捷键是一串会被逐字读的符号。 */}
+        <kbd className={cx(styles.kbd, "mono")}>⌘K</kbd>
       </button>
 
       <DropdownMenu

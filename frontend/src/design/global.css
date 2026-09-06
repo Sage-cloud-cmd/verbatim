@@ -56,9 +56,23 @@ a {
   text-underline-offset: 0.18em;
 }
 
+/* 兜底焦点环。自己定义了 box-shadow 焦点态的组件会用 --shadow-focus
+   （3px 品牌黄 + 2px 墨外圈）把这条覆盖掉；两者都是「黄环 + 实色外圈」，
+   长相一致。刻意保留 outline 而不是全站改用 box-shadow：Dialog 之类
+   有 overflow 裁剪的容器里，box-shadow 会被裁掉，outline 不会。 */
 :focus-visible {
-  outline: 2px solid var(--line-focus);
+  outline: var(--line-width) solid var(--line-focus);
   outline-offset: 2px;
+}
+
+/* ── .mono：时间戳、计数、时长 ──────────────────────────────────────────
+   等宽栈刻意不做成 token：token 类别是封闭的 14 类，没有 font 类别，
+   为一支字体栈开一个新类别不值得。也刻意不引 Web 字体——站点自建在国内，
+   任何 Google Fonts / 字体文件都会变成一次跨境阻塞请求。
+   tabular-nums 是这个类真正的目的：跳动的秒数不会把后面的文字推来推去。 */
+.mono {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Dialog 打开期间锁滚动。
@@ -78,12 +92,54 @@ body[data-scroll-locked] {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    /* 延迟也要归零。只压时长的话，带 stagger 的入场（工作台任务行是
+       `animation-delay: calc(var(--i) * 45ms)` + `fill-mode: backwards`）会让
+       第 N 行在 N×45ms 里一直停在关键帧的起始态——opacity:0、还带着 -6px 偏移。
+       屏幕上没有位移，但内容变成一格一格弹出来，六行就要 225ms 才到齐。
+       降低动效要的是「一次性到位」，不是「不动地慢慢来」。 */
+    animation-delay: 0s !important;
+    transition-delay: 0s !important;
     scroll-behavior: auto !important;
   }
 
   /* 必要指示器保留旋转，但放慢到不刺激的速度。 */
   [data-motion="essential"] {
     animation-duration: 1.6s !important;
+  }
+}
+
+/* ── 降低动效下的按下反馈 ───────────────────────────────────────────────
+   把 transition-duration 压到 0.01ms 只是让位移**瞬间**发生，位移本身还在：
+   粗野语言的按下是 translate(3px,3px) + 收短投影，瞬移比缓动更晃眼。
+   所以这里把位移整个取消，只留颜色与投影的变化——反馈仍然存在，
+   但屏幕上没有任何东西移动。组件用 [data-press] 声明自己有按压位移。 */
+@media (prefers-reduced-motion: reduce) {
+  [data-press="lift"]:hover,
+  [data-press="lift"]:active,
+  [data-press="lift"]:focus-visible {
+    transform: none !important;
+  }
+}
+
+/* prefers-contrast: more 刻意**不写**任何规则。
+   这套语言的静态态已经是 2px 纯墨描边 + ≥4.5:1 的文字，没有可加的东西；
+   写一个「更粗的边」只会让高对比用户拿到一套没人验证过的版面。
+   （实测：more 与 no-preference 下可见元素数、2px 描边数、投影种类完全相同。）*/
+
+/* ── forced-colors（Windows 高对比）─────────────────────────────────────
+   与 prefers-contrast 相反，这里**必须**写一条。系统会把 box-shadow 直接丢成
+   none（实测：工作台 16 处硬投影、详情页 11 处，全部归零），而卡片和控件的
+   边界本来就由真实的 2px `border` 承担，所以版面本身完好——唯独**焦点环**
+   全站是 `outline: none; box-shadow: var(--shadow-focus)` 这一套，
+   于是高对比模式下键盘用户看不到自己在哪（实测 outline-style:none、
+   box-shadow:none，一点提示都没有）。
+   这里用系统的 Highlight 色补回一条真 outline。!important 是必要的：
+   各组件的 `.x:focus-visible { outline: none }` 特异度都高于 `:focus-visible`。
+   整块只在 forced-colors 下生效，不影响任何常规渲染。 */
+@media (forced-colors: active) {
+  *:focus-visible {
+    outline: 3px solid Highlight !important;
+    outline-offset: 2px;
   }
 }
 

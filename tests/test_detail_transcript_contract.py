@@ -216,6 +216,20 @@ def test_nothing_in_the_transcript_depends_on_hover_to_become_visible() -> None:
 
     有意思的是作者在思维导图里已经修对过同一个问题（detail.css 的 ≤1100px
     强制 opacity:1），只是漏了段落工具条这一处。
+
+    ── 判据在 T3 换过一次（换成更严的那一条）──────────────────────────────
+    段落工具条现在不再是「静态半透明、hover 提到 1」，而是 **display 开关**：
+    静止 display:none，由段落上的状态属性写回 display:flex。所以这里钉两件事：
+
+      1. 全文件仍然没有任何 `opacity: 0`（老缺陷的原形，一个字都不放）；
+      2. 把 .tools 显示出来的每一条选择器都必须是**状态驱动**的
+         （[data-active] / [data-cursor] / :focus-within），一条 :hover 都不许有。
+
+    第 2 条是新加的，它比原来那句 `assert "opacity: 1" in coarse` 严：
+    `.tools{display:none}` + `.paragraph:hover .tools{display:flex}` 能大摇大摆
+    地通过老判据（它只看 opacity），却正是审计 D1 那条缺陷本身。
+    原来那句同时还有一个弱点——它取的是「第一个 @media (pointer: coarse) 之后
+    的全部文本」，文件末尾任何一处 opacity:1 都能让它通过。
     """
     legacy = LEGACY_CSS.read_text(encoding="utf-8")
     assert ".segment-tools{grid-column:2;display:flex;gap:6px;margin-top:5px;opacity:0}" in legacy
@@ -223,9 +237,24 @@ def test_nothing_in_the_transcript_depends_on_hover_to_become_visible() -> None:
     for selector, body in _css_rules():
         assert not re.search(r"opacity:\s*0\s*;", body), selector.strip()
 
-    css = CSS.read_text(encoding="utf-8")
-    coarse = css[css.index("@media (pointer: coarse)") :]
-    assert "opacity: 1" in coarse, "粗指针下工具条必须恒定可见"
+    rules = _css_rules()
+    rest = [b for s, b in rules if s.strip() == ".tools"]
+    assert rest, "找不到 .tools"
+    assert any(re.search(r"display:\s*none", b) for b in rest), (
+        "段落工具条静止必须是 display:none —— 半透明的东西仍然占位、仍然点得到"
+    )
+
+    reveals = [
+        s.strip()
+        for s, b in rules
+        if ".tools" in s and re.search(r"display:\s*(flex|grid|block|inline-flex)", b)
+    ]
+    assert reveals, "没有任何一条规则把 .tools 显示出来，它永远不会出现"
+    for selector in reveals:
+        assert ":hover" not in selector, f"{selector} 靠 hover 显形，触屏上永远点不到"
+        assert re.search(r"\[data-(active|cursor)|:focus-within", selector), (
+            f"{selector} 既不是状态属性也不是焦点驱动，说不清它什么时候出现"
+        )
 
 
 # ── 4. 播放跟随高亮不走 React state（审计 H5）───────────────────────────

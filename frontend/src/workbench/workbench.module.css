@@ -1,27 +1,38 @@
 /* ===========================================================================
- * 工作台 · 视觉实现
+ * 工作台 · 视觉实现（新粗野 / neo-brutalist）
  *
- * 全部取自已确认的 v3 效果图：构图、尺寸、字阶、间距、圆角、阴影、动效参数、
- * 同心套叠的每一个数字（容器 40 / 环 r 18.25 / 描边 2.5，失败 3.2 / 图标 18 /
- * 角标 13）都照搬。颜色一律走 tokens.css 的 token，模块里不写死任何状态色，
- * 于是暗色版落地时这一层不需要改。
+ * 材质只有三件，别的都不要：
+ *   1. 2px 墨线（--line-width / --line-default）—— 卡片与控件的外边界，
+ *      UI 元素的 3:1 由它承担，不由填充色承担；
+ *      卡片**内部**的分隔线才用 --line-width-thin + --line-subtle。
+ *   2. 硬投影，零模糊 —— 卡片 --shadow-card（6px）、控件 --shadow-control（4px）。
+ *      「浮着」= 可以点一下就发生事情，所以输入框、徽章、骨架都**没有**投影。
+ *   3. 位移式按下 —— hover 抬 (-1,-1) 并把影子长到 6px，按下压 (3,3) 并把影子
+ *      收到 1px。带这套反馈的元素必须在 DOM 上写 data-press="lift"，
+ *      global.css 在 prefers-reduced-motion 下靠它把位移整个取消。
  *
- * 效果图里的「顶部控制条」和「自动循环演示装置」是效果图专用，实现里没有。
+ * 色是配给制：饱和填充只出现在「开始转录」、选中的筛选段、状态徽章、
+ * 进度条、以及失败行的「重试」。别的一切都是奶油 + 墨。
+ * 落在饱和填充上的字与描边一律 --text-on-accent —— 暗色下 --line-default 是
+ * 奶油色，压在黄 / 珊瑚 / 薄荷 / 紫上只有 1.19–2.38:1，那圈边等于没画。
+ *
+ * 页面本身不动：这一版删掉了 hover 抬卡、图标转体、空态漂浮与波形跳动。
+ * 常驻动效只剩转录进度条；一次性动效只剩入场的「落下」与筛选重排的 FLIP。
  * =========================================================================== */
 
 .page {
-  /* v3 的布局常量。组件级参数化变量按 token 规范留在模块里，不上升到全局。 */
+  /* 布局常量。组件级参数化变量按 token 规范留在模块里，不上升到全局。 */
   --wb-max: 1120px;
-  --wb-topbar-h: 60px;
+  --wb-topbar-h: 72px;
   --wb-stagger: 45ms;
-  --wb-row-processing: var(--surface-raised);
-  --wb-row-processing: color-mix(in srgb, var(--state-processing-bg) 22%, var(--surface-raised));
 
   min-height: 100vh;
   background: var(--surface-canvas);
 }
 
 /* ── 顶栏 ─────────────────────────────────────────────────────────────── */
+/* 粗野语言里没有毛玻璃：顶栏是一张实色的纸，靠底下那条 2px 墨线和页底分开。
+   （原来这里有 backdrop-filter: saturate(180%) blur(20px)，已随材质一起删掉。） */
 .topbar {
   position: sticky;
   top: 0;
@@ -32,16 +43,14 @@
   display: flex;
   align-items: center;
   gap: var(--space-5);
-  background: var(--surface-veil);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  backdrop-filter: saturate(180%) blur(20px);
-  border-bottom: 1px solid var(--line-default);
+  background: var(--surface-raised);
+  border-bottom: var(--line-width) solid var(--line-default);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
   text-decoration: none;
   color: inherit;
   border-radius: var(--radius-control-sm);
@@ -49,29 +58,35 @@
   margin: calc(var(--space-1) * -1);
 }
 
+.brand:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* 品牌标记：墨色实填充的小方块 + 墨线 + 4px 硬投影。
+   面色走 --surface-action（亮色墨 / 暗色奶油），前景走 --text-on-action，
+   于是两个主题下它都是「反相的那一块」，不需要主题分支。 */
 .brandMark {
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
-  background: linear-gradient(180deg, var(--brand-primary), var(--brand-primary-active));
+  /* 36×36：与头像、详情页顶栏的返回键 / 品牌方块同一尺寸。
+     顶栏里的方块类物件全站只有这一档，两页不能各用各的（原来这里是 38）。 */
+  width: 36px;
+  height: 36px;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--brand-on-primary);
-  box-shadow:
-    0 1px 2px rgba(74, 56, 38, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
-  transition: transform var(--dur-fast) var(--ease-spring);
-}
-
-.brand:hover .brandMark {
-  transform: rotate(-6deg) scale(1.06);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-action);
+  color: var(--text-on-action);
+  box-shadow: var(--shadow-control);
 }
 
 .brandName {
-  font-size: var(--fs-body);
-  font-weight: var(--fw-strong);
-  letter-spacing: -0.01em;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: var(--fw-title);
+  letter-spacing: var(--tr-tight);
 }
 
 .spacer {
@@ -79,36 +94,32 @@
 }
 
 /* 顶栏搜索：点开就是 ⌘K 那个弹层，所以这里是个按钮而不是输入框——
-   老代码有四个搜索入口且长相各不相同，这里只保留一个。 */
+   老代码有四个搜索入口且长相各不相同，这里只保留一个。
+   长得像输入框，就按输入框的规矩来：**静止没有投影**（浮着 = 可以点一下就
+   发生事情，而输入框要的是「可以往里写」），聚焦时才补黄色焦点环。 */
 .searchTrigger {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  width: 260px;
-  min-height: 34px;
-  padding: 0 var(--space-2) 0 var(--space-3);
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--surface-raised) 70%, transparent);
-  border: 1px solid var(--line-default);
-  color: var(--text-tertiary);
+  width: 268px;
+  min-height: 38px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
   font-size: var(--fs-support);
   text-align: left;
   cursor: pointer;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-standard);
 }
 
 .searchTrigger:hover {
-  background: var(--surface-raised);
-  border-color: var(--line-strong);
-  box-shadow: var(--shadow-sm);
+  background: var(--surface-hover);
 }
 
 .searchTrigger:focus-visible {
   outline: none;
-  border-color: var(--brand-primary);
   box-shadow: var(--shadow-focus);
 }
 
@@ -120,40 +131,25 @@
   white-space: nowrap;
 }
 
+/* ⌘K：等宽由 global.css 的 .mono 工具类给（DOM 上同时挂着两个类），
+   这里只管字号与色。凹陷面上三级文字只有 4.85:1，还够；但这一处字号小、
+   字重高，用三级色更稳。 */
 .kbd {
-  font-family: inherit;
   font-size: var(--fs-meta);
-  font-weight: var(--fw-medium);
-  /* 凹陷面(--surface-sunken)上三级文字最高只到 4.2:1，这里降一级用二级文字。
-     下面的 placeholder 和分段计数同理。 */
-  color: var(--text-secondary);
-  padding: 2px 6px;
-  border-radius: var(--radius-chip);
-  background: var(--surface-sunken);
-  border: 1px solid var(--line-subtle);
+  font-weight: var(--fw-bold);
+  color: var(--text-tertiary);
 }
 
 .avatarButton {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: 34px;
-  padding: 3px 6px 3px 3px;
+  min-height: 36px;
+  padding: 0;
   border: 0;
   background: none;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   cursor: pointer;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    transform var(--dur-fast) var(--ease-spring);
-}
-
-.avatarButton:hover {
-  background: var(--surface-hover);
-}
-
-.avatarButton:active {
-  transform: scale(0.95);
 }
 
 .avatarButton:focus-visible {
@@ -162,22 +158,28 @@
 }
 
 .avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(180deg, var(--brand-soft), var(--brand-soft-hover));
-  color: var(--brand-on-soft);
-  font-size: var(--fs-meta);
-  font-weight: var(--fw-strong);
+  width: 36px;
+  height: 36px;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-bold);
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+
+.avatarButton:hover .avatar {
+  background: var(--surface-hover);
 }
 
 .chevron {
   color: var(--text-tertiary);
-  transition: transform var(--dur-fast) var(--ease-spring);
+  transition: transform var(--dur-fast) var(--ease-out);
 }
 
 .avatarButton[aria-expanded="true"] .chevron {
@@ -186,7 +188,7 @@
 
 /* ── 主区 ─────────────────────────────────────────────────────────────── */
 .main {
-  padding: var(--space-8) var(--space-6) var(--space-10);
+  padding: var(--space-9) var(--space-6) var(--space-10);
 }
 
 .wrap {
@@ -195,32 +197,26 @@
 }
 
 /* ── 新建转录：一个统一输入框，粘贴链接和拖放文件都走这里 ──────────────── */
+/* 卡片不做 hover 抬起：这套语言里会动的只有控件，页面本身是钉住的。 */
 .composer {
   background: var(--surface-raised);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-sm);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
   padding: var(--space-5);
-  transition:
-    box-shadow var(--dur-base) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    transform var(--dur-fast) var(--ease-spring);
+  transition: box-shadow var(--dur-fast) var(--ease-out);
 }
 
-.composer:hover {
-  box-shadow: var(--shadow-md);
-  transform: translateY(-1px);
-}
-
+/* 拖文件进来：焦点环画在硬投影之前（先写的在上层），于是黄环完整、
+   投影仍然露在右下。 */
 .composer[data-dragging="true"] {
-  border-color: var(--brand-primary);
-  box-shadow: var(--shadow-md), var(--shadow-focus);
-  transform: none;
+  box-shadow: var(--shadow-focus), var(--shadow-card);
 }
 
 .composerRow {
   display: flex;
-  gap: var(--space-3);
+  align-items: center;
+  gap: var(--space-4);
 }
 
 .field {
@@ -231,49 +227,44 @@
   gap: var(--space-3);
   min-height: 52px;
   padding: 0 var(--space-2) 0 var(--space-4);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-control);
   background: var(--surface-sunken);
-  border: 1px solid transparent;
-  box-shadow: var(--shadow-inset);
   transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out);
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard);
 }
 
 .field:hover {
-  background: color-mix(in srgb, var(--surface-sunken) 88%, var(--text-primary) 3%);
+  background: var(--surface-hover);
 }
 
 .field:focus-within {
   background: var(--surface-raised);
-  border-color: var(--brand-primary);
   box-shadow: var(--shadow-focus);
 }
 
 .fieldIcon {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   flex: none;
-  transition:
-    color var(--dur-fast) var(--ease-out),
-    transform var(--dur-fast) var(--ease-spring);
 }
 
-.field:focus-within .fieldIcon {
-  color: var(--text-brand);
-  transform: rotate(-12deg) scale(1.08);
-}
-
+/* align-self: stretch —— 让输入框本体撑满 52px 的字段高度。
+   不写的话它只有一行文字那么高（实测 23px），字段上下各 14px 的留白点下去
+   落在外层 div 上、光标不进输入框，命中区也够不着 24px 的标准。 */
 .field input {
   flex: 1;
+  align-self: stretch;
   min-width: 0;
   border: 0;
   background: none;
   outline: none;
-  font-size: 15px;
+  font-size: var(--fs-body);
   color: var(--text-primary);
 }
 
+/* 不写就落到浏览器默认的 placeholder 灰；凹陷面上三级文字只有 4.85:1，
+   这里降一级用二级文字（9.64:1）。 */
 .field input::placeholder {
   color: var(--text-secondary);
 }
@@ -282,34 +273,32 @@
   color: var(--text-disabled);
 }
 
+/* 「选择文件」：输入框里的药丸。它嵌在字段里，所以**没有**投影，
+   也就不做位移（没有影子可收，位移会变成无缘无故滑一下）。 */
 .attach {
   flex: none;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
+  min-height: 32px;
   padding: 0 var(--space-3);
-  border: 0;
-  background: none;
-  border-radius: var(--radius-control-sm);
-  font-size: var(--fs-support);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  font-size: var(--fs-meta);
   font-weight: var(--fw-medium);
-  color: var(--text-secondary);
+  color: var(--text-primary);
   cursor: pointer;
   white-space: nowrap;
-  transition:
-    background var(--dur-instant) var(--ease-out),
-    color var(--dur-instant) var(--ease-out),
-    transform var(--dur-instant) var(--ease-spring);
+  transition: background-color var(--dur-fast) var(--ease-standard);
 }
 
-.attach:hover {
+.attach:hover:not(:disabled) {
   background: var(--surface-hover);
-  color: var(--text-primary);
 }
 
-.attach:active {
-  transform: scale(0.95);
+.attach:active:not(:disabled) {
+  background: var(--surface-active);
 }
 
 .attach:focus-visible {
@@ -317,36 +306,35 @@
   box-shadow: var(--shadow-focus);
 }
 
-/* 主操作按钮：墨色反相面。
-   底色 / 前景 / hover / active / focus / disabled / loading 现在全部由组件库的
+.attach:disabled {
+  cursor: not-allowed;
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
+  color: var(--text-disabled);
+}
+
+/* 主操作按钮：品牌黄实填充。
+   底色 / 前景 / hover / active / focus / disabled / loading 全部由组件库的
    Button `.primary` 提供（见 components/Button.module.css）——这里曾经手抄过
    一整套一模一样的状态机，那正是「共享组件不够用就地再写一个」的老毛病。
-   现在这里只剩这一屏特有的几何：52px 高、15px 字、以及箭头的 hover 位移。 */
+   现在这里只剩这一屏特有的几何：52px 高、16px 字。 */
 .primaryAction {
   flex: none;
   min-height: 52px;
   padding: 0 var(--space-6);
-  font-size: 15px;
+  font-size: var(--fs-subject);
   letter-spacing: 0.01em;
 }
 
-.primaryAction svg {
-  transition: transform var(--dur-fast) var(--ease-spring);
-}
-
-.primaryAction:hover:not(:disabled) svg {
-  transform: translateX(3px);
-}
-
 /* 「现在提交不了，因为……」——写成正文而不是 title：
-   触屏没有 hover、读屏也不念 title，只放在 title 里等于没有说明。
-   文字色用 --state-failed-ink（在这块浅红底上 6.79:1）。 */
+   触屏没有 hover、读屏也不念 title，只放在 title 里等于没有说明。 */
 .blockNotice {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin: var(--space-3) 0 0;
   padding: var(--space-2) var(--space-3);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-control-sm);
   background: var(--state-failed-bg);
   color: var(--state-failed-ink);
@@ -359,31 +347,26 @@
   flex: none;
 }
 
-/* 满了的时候容量水位本身也表态，不再只靠一个 title。 */
-.capacity[data-blocked="true"] {
-  color: var(--state-failed-ink);
-  font-weight: var(--fw-medium);
-}
-
 .composerFoot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  margin-top: var(--space-4);
-  padding: 0 var(--space-1);
+  margin-top: var(--space-3);
   flex-wrap: wrap;
 }
 
 .hint {
+  flex: 1;
+  min-width: 0;
   font-size: var(--fs-meta);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   line-height: var(--lh-meta);
 }
 
 .hint b {
-  font-weight: var(--fw-medium);
-  color: var(--text-secondary);
+  font-weight: var(--fw-bold);
+  color: var(--text-primary);
 }
 
 .hintError {
@@ -391,37 +374,31 @@
 }
 
 .hintOk {
-  color: var(--text-brand);
+  color: var(--text-primary);
+  font-weight: var(--fw-medium);
 }
 
+/* 容量水位：一枚等宽计数药丸（等宽由 DOM 上的 .mono 给）。
+   它不是控件，所以没有投影；满了的时候整枚翻成珊瑚实填充——
+   这是配给制允许上色的少数几处之一，因为它就是一个状态。 */
 .capacity {
   flex: none;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  font-size: var(--fs-meta);
-  color: var(--text-tertiary);
-}
-
-.capacityDots {
-  display: flex;
-  gap: 3px;
-}
-
-.capacityDots i {
-  width: 6px;
-  height: 6px;
+  min-height: 26px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-pill);
-  display: block;
-  background: var(--line-default);
-  transition:
-    background var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-bounce);
+  background: var(--surface-sunken);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+  color: var(--text-secondary);
 }
 
-.capacityDots i[data-on="true"] {
-  background: var(--brand-primary);
-  transform: scale(1.18);
+.capacity[data-blocked="true"] {
+  background: var(--state-failed);
+  border-color: var(--text-on-accent);
+  color: var(--text-on-accent);
 }
 
 /* 上传进度：带取消。老代码的 XHR 没有 abort，也没有取消入口。 */
@@ -431,6 +408,7 @@
   gap: var(--space-3);
   margin-top: var(--space-4);
   padding: var(--space-3) var(--space-4);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-control);
   background: var(--surface-sunken);
 }
@@ -448,7 +426,8 @@
 .uploadTrack {
   flex: 2;
   min-width: 80px;
-  height: 6px;
+  height: 12px;
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-pill);
   background: var(--state-processing-track);
   overflow: hidden;
@@ -456,9 +435,8 @@
 
 .uploadFill {
   height: 100%;
-  border-radius: var(--radius-pill);
-  /* 用状态色而不是品牌色：这条就是「转录中」的进度，和行首状态环同源，
-     顺带让它对轨道达到 3:1（品牌琥珀只有 2.27:1）。 */
+  /* 用状态色而不是品牌色：这条就是「转录中」的进度，和任务行的进度条同源，
+     顺带让它对深色轨道达到 3:1（品牌黄对任何浅轨道都到不了）。 */
   background: var(--state-processing);
   width: calc(var(--p, 0) * 100%);
   transition: width var(--dur-fast) linear;
@@ -468,7 +446,6 @@
   flex: none;
   font-size: var(--fs-meta);
   color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
 }
 
 /* ── 区块头 + 分段筛选 ────────────────────────────────────────────────── */
@@ -476,53 +453,55 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  margin: var(--space-8) 0 var(--space-4);
+  margin: var(--space-7) 0 var(--space-4);
   flex-wrap: wrap;
 }
 
 .sectionTitle {
   font-size: var(--fs-title);
   line-height: var(--lh-title);
-  letter-spacing: var(--tr-title);
+  letter-spacing: var(--tr-tight);
   font-weight: var(--fw-title);
   margin: 0;
 }
 
 .sectionCount {
   font-size: var(--fs-support);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .grow {
   flex: 1;
 }
 
+/* 分段筛选：四枚各自描边的药丸，选中那一枚是黄色实填充。
+   黄块是一个**单独的滑块**，铺在药丸底下（药丸内部透明，页底透出来），
+   换筛选时它从旧位置滑到新位置——所以「哪一个被选中」是一个连续的动作，
+   而不是两处同时闪。
+   滑块本身只有黄色的面：墨线与 4px 硬投影长在**药丸**上（见下面的
+   [aria-selected="true"]）。让滑块也带一圈线和一块影，行进途中它会横跨
+   两枚药丸，那圈线与那块影会压在中间那一枚的字上，看起来像渲染坏了；
+   而药丸的描边本来就画在滑块之上，停下来时严丝合缝，一点都不缺。 */
 .segmented {
   position: relative;
   display: flex;
-  gap: 2px;
-  padding: 3px;
-  background: var(--surface-sunken);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-inset);
+  gap: var(--space-2);
 }
 
 .segThumb {
   position: absolute;
-  top: 3px;
+  top: 0;
+  bottom: 0;
   left: 0;
-  height: 30px;
   border-radius: var(--radius-pill);
-  background: var(--surface-raised);
+  background: var(--brand-accent);
   pointer-events: none;
-  box-shadow:
-    0 1px 2px rgba(74, 56, 38, 0.08),
-    0 2px 6px rgba(74, 56, 38, 0.06);
   transition:
     transform var(--dur-base) var(--ease-standard),
     width var(--dur-base) var(--ease-standard);
 }
 
+/* 首帧不要让滑块从 0 滑过来。 */
 .segThumb[data-instant="true"] {
   transition: none;
 }
@@ -533,35 +512,43 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 0 var(--space-4);
-  border: 0;
-  background: none;
+  gap: var(--space-1);
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-pill);
+  background: transparent;
   font-size: var(--fs-support);
   font-weight: var(--fw-medium);
-  color: var(--text-secondary);
+  color: var(--text-primary);
   white-space: nowrap;
   cursor: pointer;
   transition:
-    color var(--dur-fast) var(--ease-out),
-    transform var(--dur-instant) var(--ease-spring);
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
 }
 
+/* 计数是会跳的数字，等宽走 global.css 的 .mono 工具类（DOM 上同时挂着它），
+   与本页别处的数字、以及详情页副标题里的数字同一条规矩。
+   原来这里只写了 font-variant-numeric，字体栈还是正文栈——于是全站
+   「数字用等宽」这条规则在这四枚药丸上是破的。 */
 .seg em {
   font-style: normal;
   font-size: var(--fs-meta);
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
 }
 
 .seg:hover {
-  color: var(--text-primary);
+  background: var(--surface-hover);
 }
 
+/* 按下压进纸里，与详情页面板头的 .tab 逐条一致（那边一直有，这边原来没有，
+   于是同一种药丸在两页上一个会动、一个不会）。
+   静止没有影子的那几枚按下时长出 1px 影 —— 与 .tab 同样的做法。 */
 .seg:active {
-  transform: scale(0.94);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
 }
 
 .seg:focus-visible {
@@ -569,83 +556,77 @@
   box-shadow: var(--shadow-focus);
 }
 
-.seg[aria-selected="true"] {
-  color: var(--text-primary);
-  font-weight: var(--fw-strong);
+/* 选中那一枚自己是透明的，黄色来自底下的滑块；描边与文字改用
+   --text-on-accent（墨），否则暗色下奶油线压在黄底上只有 1.19:1。
+   4px 硬投影也长在这里：整枚药丸因此浮起来，而滑块只管那块黄。 */
+.seg[aria-selected="true"],
+.seg[aria-selected="true"]:hover {
+  background: transparent;
+  border-color: var(--text-on-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+  box-shadow: var(--shadow-control);
+}
+
+/* 选中那一枚按下去也要有反馈。原来 [aria-selected="true"] 的 box-shadow
+   （0,2,0）写在 .seg:active（同为 0,2,0）之后，把压下的 1px 影整个盖掉了：
+   降低动效下位移被取消，于是这一枚按下**什么都不发生**。 */
+.seg[aria-selected="true"]:active {
+  box-shadow: var(--shadow-control-pressed);
+}
+
+/* 选中那一枚的黄色长在底下的滑块上，所以 hover 要变的是滑块的面，
+   不是药丸的面（药丸本身必须保持透明，黄块才透得出来）。
+   与详情页 .tab[aria-selected="true"]:hover 换成 --brand-accent-hover 对齐。
+   :has() 不支持时整条规则失效，退回「hover 不变色」，不会画坏。 */
+.segmented:has(.seg[aria-selected="true"]:hover) .segThumb {
+  background: var(--brand-accent-hover);
+}
+
+.seg[aria-selected="true"]:focus-visible {
+  box-shadow: var(--shadow-focus), var(--shadow-control);
 }
 
 .seg[aria-selected="true"] em {
-  color: var(--text-secondary);
-}
-
-/* 触屏上分段控件仍要够大：30px 不达标，粗指针下整体抬到 44。 */
-@media (pointer: coarse) {
-  .seg {
-    min-height: 38px;
-    padding: 0 var(--space-3);
-  }
-
-  .segThumb {
-    height: 38px;
-  }
+  color: var(--text-on-accent);
 }
 
 /* ── 任务行 ───────────────────────────────────────────────────────────── */
 .tasks {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-3);
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
+/* 每一行是一张独立的纸：2px 墨线 + 6px 硬投影 + 12px 间距。
+   行不做 hover 抬起——整行不是一个可点的东西，会动的是行里的按钮。 */
 .task {
   position: relative;
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) auto auto;
+  grid-template-columns: 44px minmax(0, 1fr) auto auto;
   align-items: center;
   column-gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-4);
   background: var(--surface-raised);
-  border: 1px solid var(--line-subtle);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-sm);
-  transition:
-    transform var(--dur-fast) var(--ease-spring),
-    box-shadow var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    background var(--dur-slow) var(--ease-out);
+  box-shadow: var(--shadow-card);
 }
 
-.task:hover {
-  transform: translateY(-3px);
-  box-shadow: var(--shadow-md);
-  border-color: var(--line-default);
-}
-
-.task:focus-within {
-  border-color: var(--line-default);
-}
-
-.task[data-state="processing"] {
-  background: var(--wb-row-processing);
-}
-
-/* 入场 stagger。序号由 JSX 写进 --i；只在首屏播一次。 */
+/* 入场：整张纸从左上角 6px 处落下来，和硬投影的方向一致——
+   像牌子被摆到桌上。序号由 JSX 写进 --i；只在首屏播一次。 */
 .task[data-enter="true"] {
-  animation: rise-in var(--dur-slow) var(--ease-spring-soft) backwards;
+  animation: card-drop var(--dur-slow) var(--ease-out) backwards;
   animation-delay: calc(var(--i, 0) * var(--wb-stagger));
 }
 
-@keyframes rise-in {
+@keyframes card-drop {
   from {
     opacity: 0;
-    transform: translateY(14px) scale(0.985);
-  }
-
-  60% {
-    opacity: 1;
+    transform: translate(-6px, -6px);
   }
 
   to {
@@ -656,13 +637,13 @@
 
 /* 新任务落下（不是首屏入场，而是提交后插到列表头）。 */
 .task[data-fresh="true"] {
-  animation: task-drop var(--dur-slow) var(--ease-spring-soft);
+  animation: task-drop var(--dur-slow) var(--ease-out);
 }
 
 @keyframes task-drop {
   from {
     opacity: 0;
-    transform: translateY(-14px) scale(0.96);
+    transform: translate(-10px, -10px);
   }
 
   to {
@@ -671,219 +652,27 @@
   }
 }
 
-/* ── 失败行：整行被标记 ──────────────────────────────────────────────────
-   v3 的诊断：只让徽章承担警示是不够的，20px 高的徽章在一屏七条里面积占比
-   不到 1%。改成底色、边框、左缘竖条、按钮四处同时表态，每一处都压得很轻。 */
-.task[data-state="failed"] {
-  background: var(--state-failed-tint);
-  border-color: var(--state-failed-edge);
-  box-shadow: var(--shadow-sm), 0 3px 12px var(--state-failed-glow);
-}
-
-.task[data-state="failed"]:hover {
-  border-color: color-mix(in srgb, var(--state-failed) 44%, transparent);
-  box-shadow: var(--shadow-md), 0 4px 16px color-mix(in srgb, var(--state-failed) 13%, transparent);
-}
-
-.task[data-state="failed"]::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  z-index: 1;
-  top: 16px;
-  bottom: 16px;
-  width: 3px;
-  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
-  background: var(--state-failed);
-  transform-origin: 50% 50%;
-}
-
-.task[data-state="failed"][data-enter="true"]::before {
-  animation: fail-bar-in 480ms var(--ease-spring-soft) backwards;
-  animation-delay: calc(var(--i, 0) * var(--wb-stagger) + 140ms);
-}
-
-@keyframes fail-bar-in {
-  from {
-    transform: scaleY(0);
-    opacity: 0;
-  }
-
-  to {
-    transform: scaleY(1);
-    opacity: 1;
-  }
-}
-
-/* ── 行首：平台图标 + 状态环 + 状态角标（同心套叠）────────────────────── */
+/* ── 行首：平台图标方块 ────────────────────────────────────────────────
+   形状 = 平台，状态交给徽章（颜色 + 图形 + 文字三重冗余）。
+   上一版在这里叠了「底盘 + 状态环 + 平台图标 + 状态角标」四层同心圆：
+   状态在一行里被讲了两遍，而那圈进度环和下面的进度条是同一份数据。
+   粗野语言下它退回成一个描边方块，颜色配给因此全部留给徽章与进度条。 */
 .tile {
-  position: relative;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--state-pending-bg);
-  transition: background var(--dur-slow) var(--ease-out);
-}
-
-.tileRing {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.tileRing circle {
-  fill: none;
-  stroke-linecap: round;
-}
-
-.ringTrack,
-.ringBar,
-.ringDash {
-  transition:
-    stroke var(--dur-slow) var(--ease-out),
-    opacity var(--dur-slow) var(--ease-out);
-}
-
-.ringTrack {
-  stroke: var(--state-processing-track);
-  opacity: 0;
-}
-
-.ringBar {
-  stroke-dasharray: 100;
-  stroke-dashoffset: 100;
-  opacity: 0;
-}
-
-.ringDash {
-  stroke: var(--state-pending);
-  stroke-dasharray: 2.2 4.6;
-  opacity: 0;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
 }
 
 .tilePlat {
-  position: relative;
-  z-index: 1;
-  width: 18px;
-  height: 18px;
-  color: var(--text-secondary);
-  transition:
-    color var(--dur-slow) var(--ease-out),
-    transform var(--dur-fast) var(--ease-spring);
-}
-
-.task:hover .tilePlat {
-  transform: scale(1.08);
-}
-
-.tileFlag {
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  z-index: 2;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--brand-on-primary);
-  background: var(--state-pending);
-  box-shadow: 0 0 0 2px var(--surface-raised);
-  transition:
-    background var(--dur-slow) var(--ease-out),
-    box-shadow var(--dur-slow) var(--ease-out);
-}
-
-.tileFlag svg {
-  width: 9px;
-  height: 9px;
-  animation: flag-pop var(--dur-fast) var(--ease-bounce);
-}
-
-@keyframes flag-pop {
-  from {
-    transform: scale(0.2);
-    opacity: 0;
-  }
-
-  to {
-    transform: scale(1);
-    opacity: 1;
-  }
-}
-
-/* 状态 → 底盘 / 环 / 角标 的映射。 */
-.task[data-state="pending"] .tile {
-  background: var(--state-pending-bg);
-}
-
-.task[data-state="processing"] .tile {
-  background: var(--state-processing-bg);
-}
-
-.task[data-state="success"] .tile {
-  background: var(--state-success-bg);
-}
-
-.task[data-state="failed"] .tile {
-  background: var(--state-failed-bg);
-}
-
-.task[data-state="pending"] .ringDash {
-  opacity: 1;
-}
-
-.task[data-state="processing"] .ringTrack {
-  opacity: 1;
-}
-
-.task[data-state="processing"] .ringBar {
-  opacity: 1;
-  stroke: var(--state-processing);
-  stroke-dashoffset: calc((1 - var(--p, 0)) * 100);
-  /* 与进度条同一个数据源、同一个补间时长，三层一起连续推进。 */
-  transition:
-    stroke var(--dur-slow) var(--ease-out),
-    opacity var(--dur-slow) var(--ease-out),
-    stroke-dashoffset var(--wb-tween, var(--dur-tick)) linear;
-}
-
-.task[data-state="success"] .ringBar {
-  opacity: 1;
-  stroke: var(--state-success);
-  stroke-dashoffset: 0;
-}
-
-.task[data-state="failed"] .ringBar {
-  opacity: 1;
-  stroke: var(--state-failed);
-  stroke-dasharray: 64 8 19 9;
-  stroke-dashoffset: 0;
-  stroke-width: 3.2;
-}
-
-.task[data-state="pending"] .tileFlag {
-  background: var(--state-pending);
-}
-
-.task[data-state="processing"] .tileFlag {
-  background: var(--state-processing);
-  box-shadow: 0 0 0 2px var(--wb-row-processing);
-}
-
-.task[data-state="success"] .tileFlag {
-  background: var(--state-success);
-}
-
-.task[data-state="failed"] .tileFlag {
-  background: var(--state-failed);
-  /* 角标外描边跟着行底色走，否则会在染色行上露出一圈白。 */
-  box-shadow: 0 0 0 2px var(--state-failed-tint);
+  width: 22px;
+  height: 22px;
 }
 
 /* ── 行内容 ───────────────────────────────────────────────────────────── */
@@ -897,36 +686,49 @@
   display: block;
   font-size: var(--fs-subject);
   line-height: var(--lh-subject);
-  letter-spacing: var(--tr-subject);
-  font-weight: var(--fw-subject);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-title);
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: color var(--dur-instant) var(--ease-out);
 }
 
+/* 配给制下不给链接单独一支色相：hover 靠一条 2px 下划线，不靠变色。 */
 .taskTitleLink {
   color: inherit;
   text-decoration: none;
-  border-radius: var(--radius-chip);
 }
 
 .taskTitleLink:hover {
-  /* 品牌色当文字一律走 --text-brand：--brand-primary-hover 是填充色，
-     拿它写字在页面底上只有 4.18:1。 */
-  color: var(--text-brand);
+  text-decoration: underline;
+  text-decoration-thickness: var(--line-width);
+  text-underline-offset: 3px;
 }
 
-/* 触屏上标题本身也是主入口（点它进详情页），19px 的行高够不着 32px 的标准。
-   用上下内边距把命中区抬到 31px，再用等量负外边距抵消，视觉排版一点不动。 */
+.taskTitleLink:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+  border-radius: var(--radius-chip);
+}
+
+/* 标题本身也是主入口（点它进详情页），而 16px/1.45 只有 23px 高，够不着
+   命中区 24px 的下限。用上下内边距把它抬起来，再用等量负外边距抵消，
+   视觉排版一点不动；触屏下同一手法抬到 35px。 */
+.taskTitleLink {
+  padding-block: 2px;
+  margin-block: -2px;
+}
+
 @media (pointer: coarse) {
   .taskTitleLink {
-    padding-block: 6px;
-    margin-block: -6px;
+    padding-block: 11px;
+    margin-block: -11px;
   }
 }
 
+/* 元信息整行等宽（DOM 上挂 .mono）：时长、时间戳、位次都是会跳的数字，
+   等宽让它们变化时不把后面的文字推来推去。 */
 .taskMeta {
   display: flex;
   align-items: center;
@@ -934,152 +736,77 @@
   margin-top: var(--space-2);
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   flex-wrap: wrap;
 }
 
 .metaDot {
-  width: 2px;
-  height: 2px;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0.5;
+  color: var(--text-tertiary);
   flex: none;
 }
 
 .viaExtension {
-  color: var(--text-brand);
+  color: var(--text-primary);
 }
 
+/* 失败原因是这一行里唯一需要被读到的信息，用满墨加粗，而不是再上一层红。 */
 .failReason {
-  color: var(--state-failed-ink);
-  font-weight: var(--fw-medium);
+  color: var(--text-primary);
+  font-weight: var(--fw-bold);
 }
 
-/* ── 状态徽章：颜色 + 形状 + 文字，三重冗余 ─────────────────────────── */
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 20px;
-  padding: 0 8px;
-  border-radius: var(--radius-chip);
-  font-size: var(--fs-meta);
-  font-weight: var(--fw-strong);
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  background: var(--state-pending-bg);
-  color: var(--state-pending-ink);
-  transition:
-    background var(--dur-slow) var(--ease-out),
-    color var(--dur-slow) var(--ease-out);
-}
-
-.badge svg {
-  width: 10px;
-  height: 10px;
-}
-
-.task[data-state="pending"] .badge {
-  background: var(--state-pending-bg);
-  color: var(--state-pending-ink);
-}
-
-.task[data-state="processing"] .badge {
-  background: var(--state-processing-bg);
-  color: var(--state-processing-ink);
-}
-
-.task[data-state="success"] .badge {
-  background: var(--state-success-bg);
-  color: var(--state-success-ink);
-}
-
-/* 四个状态里唯一被反相的一个：浅底深字 → 实填充近白字。 */
-.task[data-state="failed"] .badge {
-  background: var(--state-failed-solid);
-  color: var(--state-failed-on);
-  box-shadow: 0 1px 2px rgba(122, 36, 28, 0.22);
-}
-
-.task[data-state="failed"][data-enter="true"] .badge {
-  animation: fail-badge-in 380ms var(--ease-bounce) backwards;
-  animation-delay: calc(var(--i, 0) * var(--wb-stagger) + 180ms);
-}
-
-@keyframes fail-badge-in {
-  from {
-    transform: scale(0.82);
-    opacity: 0;
-  }
-
-  to {
-    transform: none;
-    opacity: 1;
-  }
-}
+/* ── 状态徽章 ─────────────────────────────────────────────────────────
+   这里曾经有一份**本页专用**的徽章实现（22px 高、11px 图标、fw-bold），
+   而详情页顶栏用的是 components/StatusBadge（26px 高、13px 图标、fw-strong）。
+   同一个「任务状态」在两页上是两副长相，而且状态图形也不是同一套。
+   现已整个删掉，改由 TaskRow 直接用共享的 StatusBadge —— 与
+   「主按钮不再手抄一遍状态机」是同一条纪律。文案仍走本页的 STATUS_TEXT
+   （「转录中」而不是「处理中」），由 StatusBadge 的 label 传入。 */
 
 /* ── 进度 ─────────────────────────────────────────────────────────────── */
 .progress {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  margin-top: 10px;
-  overflow: hidden;
+  margin-top: var(--space-2);
 }
 
+/* 槽是深色的：紫填充对**任何**浅色槽都到不了 3:1（浅到纯白也只有 2.77），
+   所以「已完成／未完成」的边界由深槽承担，外面那圈 2px 墨线只管边界。 */
 .progressTrack {
   position: relative;
   flex: 1;
   min-width: 0;
-  height: 6px;
+  height: 12px;
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-pill);
   background: var(--state-processing-track);
   overflow: hidden;
 }
 
 /* 全页唯一的常驻动画：转录中的进度推进本身。
-   宽度、环弧、百分比三层同一个数据源；补间时长 --wb-tween 由 JS 写成
-   「与真实数据到达的节拍相等」（轮询 2000ms），于是每一格刚好接上下一格，
-   中间没有静止期 —— 它是连续在走的，不是每两秒跳一下。
-   v3 砍掉的四处装饰动画（环呼吸、进度条微光、stage 脉冲、pending 环自转）
-   这里一处都没有。 */
+   宽度与百分比同一个数据源；补间时长 --wb-tween 由 JS 写成「与真实数据到达
+   的节拍相等」（轮询 2000ms），于是每一格刚好接上下一格，中间没有静止期
+   —— 它是连续在走的，不是每两秒跳一下。 */
 .progressBar {
-  position: relative;
   height: 100%;
-  border-radius: var(--radius-pill);
-  /* 与状态环、百分比同一支颜色；对进度轨道实测 3.67:1。 */
   background: var(--state-processing);
-  box-shadow: inset 0 0 0 1px rgba(165, 100, 46, 0.12);
   width: calc(var(--p, 0) * 100%);
   transition: width var(--wb-tween, var(--dur-tick)) linear;
-}
-
-/* 静止的「推进头」：这段亮边自己不动，动的是它所在的位置。 */
-.progressBar::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 16px;
-  border-radius: inherit;
-  background: linear-gradient(90deg, rgba(255, 246, 236, 0), rgba(255, 246, 236, 0.6));
 }
 
 .progressText {
   flex: none;
   font-size: var(--fs-meta);
   color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .progressText b {
-  font-weight: var(--fw-strong);
-  color: var(--state-processing-ink);
+  font-weight: var(--fw-bold);
+  color: var(--text-primary);
 }
 
 /* ── 行内操作 ─────────────────────────────────────────────────────────── */
@@ -1089,116 +816,121 @@
   gap: var(--space-2);
 }
 
-/* 「查看文稿 / 查看进度 / 取消上传」这一类行内按钮。
-   原来 background 用 --surface-raised，和它所在的任务卡**完全同色**，
-   整个按钮只能靠一条 1.28:1 的发丝描边被认出来。改成 --surface-quiet
-   极淡填充：按钮先是一块面，描边退成第二层线索。
-   （在这套奶油底配色里任何浅描边都到不了 3:1，加重会让整页变成描线稿——
-   所以走面色，不走加重描边。暗色下 --line-default 本身就有 3.93:1。） */
-.ghostButton {
-  min-height: 34px;
+/* 「查看文稿 / 查看进度 / 取消上传 / 保存 / 取消」这一类行内按钮：
+   奶油面 + 2px 墨线 + 4px 硬投影，按下时压进纸里。
+   ⚠ 它**不是** components/Button 的 .ghost 变体（那一支静止时没有边也没有影，
+   用在密集工具条里）；这里每行只有一颗，需要它自己站得住。 */
+.rowButton {
+  min-height: 36px;
   padding: 0 var(--space-4);
-  border-radius: var(--radius-control-sm);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
   font-size: var(--fs-support);
   font-weight: var(--fw-medium);
-  color: var(--text-secondary);
-  border: 1px solid var(--line-default);
-  background: var(--surface-quiet);
   white-space: nowrap;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--space-1);
   text-decoration: none;
   transition:
-    background var(--dur-instant) var(--ease-out),
-    color var(--dur-instant) var(--ease-out),
-    border-color var(--dur-instant) var(--ease-out),
-    transform var(--dur-fast) var(--ease-spring);
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
-.ghostButton:hover:not(:disabled) {
-  background: var(--surface-quiet-hover);
-  color: var(--text-primary);
-  border-color: var(--line-strong);
-  transform: translateY(-1px);
+.rowButton:hover:not(:disabled) {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
 }
 
-.ghostButton:active:not(:disabled) {
-  transform: translateY(0) scale(0.955);
-  transition-duration: var(--dur-instant);
+.rowButton:active:not(:disabled) {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
 }
 
-.ghostButton:focus-visible {
+/* 焦点环画在硬投影之前（先写的在上层），黄环完整、投影仍露在右下。 */
+.rowButton:focus-visible {
   outline: none;
-  box-shadow: var(--shadow-focus);
+  box-shadow: var(--shadow-focus), var(--shadow-control);
 }
 
-.ghostButton:disabled {
+/* 禁用：灰实填充 + 发丝边 + **没有投影**。
+   「没有投影」是这套语言里最强的禁用信号——可用的按钮全都浮着。 */
+.rowButton:disabled {
   cursor: not-allowed;
   color: var(--text-disabled);
   background: var(--surface-disabled);
-  border-color: transparent;
+  border-color: var(--line-subtle);
+  box-shadow: none;
+  transform: none;
 }
 
-/* 失败行的主操作升权重：静态就是浅红实底 + 半粗字，hover 变实填充。
-   在四个状态的行里，它是唯一一个非中性的按钮。 */
+/* 失败行的主操作是这一屏唯一一颗珊瑚色按钮：整颗实填充 + 墨线 + 墨字。
+   描边不能用 --line-default（暗色下是奶油，压在珊瑚上只有 2.38:1）。 */
 .retryButton:not(:disabled) {
-  color: var(--state-failed-ink);
-  font-weight: var(--fw-strong);
-  /* 只铺 --state-failed-bg 是不够的：暗色下它（#43231c）和失败行的
-     --state-failed-tint（#3e251f）实测 1.00:1，按钮的面整块消失，只剩一圈边。
-     再叠一层和 ghost 按钮同源的静面——亮色压墨、暗色提光，两个方向都是
-     「离行底更远」，所以这一层不需要按主题分叉。 */
-  background-color: var(--state-failed-bg);
-  background-image: linear-gradient(var(--surface-quiet), var(--surface-quiet));
-  border-color: var(--state-failed-edge);
-  box-shadow: 0 1px 2px rgba(122, 36, 28, 0.1);
+  background: var(--brand-danger);
+  color: var(--brand-on-danger);
+  border-color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
 }
 
 .retryButton:not(:disabled):hover {
-  background-color: var(--state-failed-solid);
-  background-image: none;
-  color: var(--state-failed-on);
-  border-color: transparent;
-  box-shadow: 0 2px 8px rgba(122, 36, 28, 0.24);
+  background: var(--brand-danger-hover);
+}
+
+.retryButton:not(:disabled):active {
+  background: var(--brand-danger-active);
+}
+
+.retryButton:not(:disabled):focus-visible {
+  box-shadow: var(--shadow-focus-danger), var(--shadow-control);
 }
 
 .retryButton svg {
   width: 13px;
   height: 13px;
-  transition: transform var(--dur-base) var(--ease-spring);
 }
 
-.retryButton:not(:disabled):hover svg {
-  transform: rotate(-180deg);
-}
-
+/* ⋯ 菜单：一屏最多七行，每行再加一颗描边按钮会把版面切成马赛克，
+   所以它静止时没有边也没有影（= components/Button 的 ghost 规矩），
+   hover 才补上面与 2px 墨线。没有影子可收，因此也不做位移。
+   几何与配色与详情页标题旁的重命名铅笔**逐条一致**（32×32、8px 圆角、
+   满墨图标）：两页只有这一支「光图标、静止无框」的按钮，长相必须是同一副。
+   静止时只有图标可读，所以用 --text-primary 而不是三级色（原来是 36×36 +
+   10px 圆角 + 三级色，与详情页那一支对不上）。 */
 .iconButton {
-  width: 34px;
-  height: 34px;
-  border: 0;
+  width: 32px;
+  height: 32px;
+  border: var(--line-width) solid transparent;
   background: none;
   border-radius: var(--radius-control-sm);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-tertiary);
+  color: var(--text-primary);
   cursor: pointer;
   transition:
-    background var(--dur-instant) var(--ease-out),
-    color var(--dur-instant) var(--ease-out),
-    transform var(--dur-fast) var(--ease-spring);
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
 }
 
 .iconButton:hover {
   background: var(--surface-hover);
-  color: var(--text-primary);
+  border-color: var(--line-default);
 }
 
 .iconButton:active {
-  transform: scale(0.9);
+  background: var(--surface-quiet);
 }
 
 .iconButton:focus-visible {
@@ -1208,19 +940,29 @@
 
 .iconButton[aria-expanded="true"] {
   background: var(--surface-active);
+  border-color: var(--line-default);
   color: var(--text-primary);
 }
 
-/* 触屏：34px 不达标，粗指针下一律抬到 44。
+/* 触屏：细指针下的 32–38px 都不达标，粗指针下一律抬到 44。
    ⚠ 绝不用 hover 显形来收纳操作 —— 老代码把删除/重试藏在 :hover 里，
    触屏上永久点不到，那是功能缺失级的缺陷。 */
 @media (pointer: coarse) {
-  .ghostButton,
-  .iconButton {
+  .rowButton,
+  .iconButton,
+  .attach,
+  .seg,
+  .searchTrigger,
+  .avatarButton {
     min-height: 44px;
   }
 
   .iconButton {
+    width: 44px;
+    height: 44px;
+  }
+
+  .avatar {
     width: 44px;
     height: 44px;
   }
@@ -1236,14 +978,14 @@
 .renameInput {
   flex: 1;
   min-width: 0;
-  min-height: 34px;
+  min-height: 36px;
   padding: 0 var(--space-3);
-  border-radius: var(--radius-control-sm);
-  border: 1px solid var(--brand-primary);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
   background: var(--surface-raised);
   color: var(--text-primary);
   font-size: var(--fs-subject);
-  font-weight: var(--fw-subject);
+  font-weight: var(--fw-title);
   outline: none;
   box-shadow: var(--shadow-focus);
 }
@@ -1260,22 +1002,28 @@
 }
 
 /* ── 骨架屏 ───────────────────────────────────────────────────────────── */
+/* 骨架不描边、不投影（见 components/Skeleton.module.css 的说明），
+   但它占的位置必须和真实的行严丝合缝，否则数据到达时整列表会跳一下。 */
 .skeletonList {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-3);
 }
 
 .skeletonRow {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) 96px;
+  grid-template-columns: 44px minmax(0, 1fr) 96px;
   align-items: center;
   column-gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-4);
   background: var(--surface-raised);
-  border: 1px solid var(--line-subtle);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-card);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-card);
+}
+
+.skeletonTile {
+  border-radius: var(--radius-control);
 }
 
 .skeletonLines {
@@ -1285,12 +1033,14 @@
 }
 
 /* ── 错误态 ───────────────────────────────────────────────────────────── */
+/* 和失败的任务行同一条规矩：卡片本身仍是奶油纸，警示由文字与按钮承担。 */
 .errorPanel {
   margin-top: var(--space-4);
   padding: var(--space-6);
-  border-radius: var(--radius-panel);
-  background: var(--state-failed-tint);
-  border: 1px solid var(--state-failed-edge);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
   display: flex;
   align-items: flex-start;
   gap: var(--space-4);
@@ -1298,8 +1048,10 @@
 
 .errorPanel h3 {
   font-size: var(--fs-subject);
-  font-weight: var(--fw-subject);
-  color: var(--state-failed-ink);
+  line-height: var(--lh-subject);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-title);
+  color: var(--text-primary);
   margin-bottom: var(--space-1);
 }
 
@@ -1316,64 +1068,19 @@
 .empty {
   margin-top: var(--space-4);
   background: var(--surface-raised);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-sm);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
   padding: var(--space-10) var(--space-8) var(--space-9);
   text-align: center;
 }
 
+/* 插画不再漂浮、波形不再跳动：这套语言里页面本身是钉住的，
+   会动的只有用户正在按的那颗控件，以及真实在推进的进度。 */
 .emptyArt {
   display: flex;
   justify-content: center;
   margin-bottom: var(--space-6);
-}
-
-.emptyArt svg {
-  animation: art-float 5.5s var(--ease-standard) infinite;
-}
-
-@keyframes art-float {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-
-  50% {
-    transform: translateY(-7px);
-  }
-}
-
-.emptyWave path {
-  animation: wave-beat 1.9s var(--ease-standard) infinite;
-  transform-origin: center;
-}
-
-/* 延迟也做成左右镜像（0/.12/.24/.36/.24/.12/0）：波形在每一帧都是对称的，
-   于是不只是静止时居中，运动中视觉重心也不会左右漂。 */
-.emptyWave path:nth-child(2),
-.emptyWave path:nth-child(6) {
-  animation-delay: 0.12s;
-}
-
-.emptyWave path:nth-child(3),
-.emptyWave path:nth-child(5) {
-  animation-delay: 0.24s;
-}
-
-.emptyWave path:nth-child(4) {
-  animation-delay: 0.36s;
-}
-
-@keyframes wave-beat {
-  0%,
-  100% {
-    transform: scaleY(0.6);
-  }
-
-  50% {
-    transform: scaleY(1.25);
-  }
 }
 
 .empty h3 {
@@ -1399,60 +1106,39 @@
   text-align: left;
 }
 
-/* 空态里的三张小卡嵌在 --surface-raised 面板里。原来铺 --surface-canvas
-   ——那是**页底**色，是全页唯一一处分层往下走的地方；暗色下页底是 #0b0b0c、
-   面板是 #212226，小卡会读成挖在面板上的三个洞。改成和 ghost 按钮同一支
-   静面 token：亮色压墨、暗色提光，两个主题都往「浮在面板之上」的方向走。 */
+/* 空态里的三张小卡嵌在 --surface-raised 面板里：描边 + 4px 硬投影，
+   比面板矮一档（面板是 6px），于是层级靠影长而不是明度差表达。 */
 .emptyCard {
   padding: var(--space-4);
-  background: var(--surface-quiet);
-  border: 1px solid var(--line-subtle);
+  background: var(--surface-raised);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-card);
-  transition:
-    transform var(--dur-fast) var(--ease-spring),
-    box-shadow var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out);
-}
-
-.emptyCard:hover {
-  transform: translateY(-4px);
-  background: var(--surface-quiet-hover);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-control);
 }
 
 .emptyCardIcon {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-control-sm);
-  background: var(--brand-soft);
-  color: var(--brand-on-soft);
+  width: 36px;
+  height: 36px;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
   display: flex;
   align-items: center;
   justify-content: center;
   margin-bottom: var(--space-3);
-  transition:
-    transform var(--dur-fast) var(--ease-spring),
-    background var(--dur-fast) var(--ease-out);
-}
-
-.emptyCard:hover .emptyCardIcon {
-  transform: scale(1.1) rotate(-5deg);
-  background: var(--brand-soft-hover);
 }
 
 .emptyCard h4 {
   margin: 0 0 var(--space-1);
   font-size: var(--fs-body);
-  font-weight: var(--fw-strong);
+  font-weight: var(--fw-bold);
 }
 
 .emptyCard p {
   margin: 0;
   font-size: var(--fs-meta);
   line-height: 1.6;
-  /* 小卡改铺静面之后，三级文字在这块被提亮的面上只剩 4.31:1（暗色实测），
-     和顶栏 .kbd、输入框 placeholder 同一类情况：降一级用二级文字，
-     而不是把三级文字整档改亮——那会把全站的三级层级一起拉塌。 */
   color: var(--text-secondary);
 }
 
@@ -1463,15 +1149,13 @@
   gap: var(--space-3);
   min-height: 44px;
   padding: 0 var(--space-4);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-control);
   background: var(--surface-sunken);
-  border: 1px solid transparent;
-  box-shadow: var(--shadow-inset);
 }
 
 .searchBox:focus-within {
   background: var(--surface-raised);
-  border-color: var(--brand-primary);
   box-shadow: var(--shadow-focus);
 }
 
@@ -1499,34 +1183,32 @@
   gap: var(--space-3);
 }
 
+/* 一组命中是一张卡：外描边 2px，组内每一行之间是 1px 发丝线。 */
 .searchGroup {
-  border: 1px solid var(--line-subtle);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-control);
   overflow: hidden;
 }
 
-/* 分组标题条也是可点的链接。原来铺 --surface-canvas —— 同一处「把页底色
-   铺进浮层里」的毛病：暗色下浮层是 #313239、页底是 #0b0b0c，这条会变成
-   夹在弹层中间的黑带。改成和 ghost 按钮同一支静面。 */
 .searchGroupTitle {
   display: block;
   padding: var(--space-3) var(--space-4);
   font-size: var(--fs-support);
-  font-weight: var(--fw-strong);
+  font-weight: var(--fw-bold);
   color: var(--text-primary);
   text-decoration: none;
-  background: var(--surface-quiet);
+  background: var(--surface-sunken);
 }
 
 .searchGroupTitle:hover {
-  background: var(--surface-quiet-hover);
+  background: var(--surface-hover);
 }
 
 .searchHit {
   display: flex;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--line-subtle);
+  border-top: var(--line-width-thin) solid var(--line-subtle);
   font-size: var(--fs-support);
   color: var(--text-secondary);
   text-decoration: none;
@@ -1541,14 +1223,14 @@
 
 .searchHitTime {
   flex: none;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-brand);
+  color: var(--text-primary);
+  font-weight: var(--fw-medium);
 }
 
 .searchNote {
   margin-top: var(--space-4);
   font-size: var(--fs-support);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 /* ── 响应式 ───────────────────────────────────────────────────────────── */
@@ -1559,6 +1241,7 @@
 
   .composerRow {
     flex-direction: column;
+    align-items: stretch;
   }
 
   .primaryAction {
@@ -1569,18 +1252,16 @@
     grid-template-columns: 1fr;
   }
 
-  .searchTrigger {
-    width: auto;
-    flex: none;
-  }
-
   .searchTriggerText,
   .kbd {
     display: none;
   }
 
+  /* 收成一个方块。宽度直接给 44：这一档只在窄屏出现，而窄屏基本都是触屏，
+     min-height 由粗指针那一段抬到 44，宽度不跟上就还是够不着。 */
   .searchTrigger {
-    width: 40px;
+    width: 44px;
+    flex: none;
     justify-content: center;
     padding: 0;
   }
@@ -1588,7 +1269,7 @@
   /* 行改成两段式：图标 + 内容一行，操作另起一行并铺满。
      绝不隐藏操作 —— 触屏上看不见就等于没有。 */
   .task {
-    grid-template-columns: 40px minmax(0, 1fr);
+    grid-template-columns: 44px minmax(0, 1fr);
     row-gap: var(--space-3);
   }
 
@@ -1597,8 +1278,19 @@
     justify-content: flex-end;
   }
 
-  .ghostButton {
+  .rowButton {
     flex: 1;
+  }
+
+  /* 卡片脚：说明文字与容量药丸在同一行时，375px 下说明被药丸挤成一条
+     约 160px 宽的窄柱，实测断成 8 行。这一档让它们各占一行。 */
+  .composerFoot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .capacity {
+    align-self: flex-end;
   }
 }
 
@@ -1618,15 +1310,12 @@
 }
 
 /* ── 降低动效 ─────────────────────────────────────────────────────────── */
+/* 位移式按下由 global.css 按 [data-press="lift"] 统一取消；这里只处理
+   本模块特有的两处连续动画。进度条停掉补间之后仍然会按数据跳到新宽度，
+   信息一点不少，只是屏幕上没有东西在滑。 */
 @media (prefers-reduced-motion: reduce) {
-  .emptyArt svg,
-  .emptyWave path,
-  .tileFlag svg {
-    animation: none !important;
-  }
-
   .progressBar,
-  .task[data-state="processing"] .ringBar {
+  .uploadFill {
     transition: none !important;
   }
 }

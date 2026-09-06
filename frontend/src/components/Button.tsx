@@ -76,6 +76,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 
   const content = loading && loadingLabel !== undefined ? loadingLabel : children;
 
+  // data-press="lift" 声明「我有按压位移」。global.css 在 prefers-reduced-motion
+  // 下靠它把位移整个取消，只留颜色与投影变化——反馈还在，屏幕上不动。
   return (
     <button
       {...rest}
@@ -85,6 +87,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       aria-busy={loading || undefined}
       data-loading={loading ? "true" : undefined}
       data-variant={variant}
+      data-press="lift"
       className={cx(
         styles.button,
         styles[variant],

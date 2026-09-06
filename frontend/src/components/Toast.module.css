@@ -38,15 +38,40 @@
 
 .toast {
   pointer-events: auto;
+  position: relative;
+  /* 左侧色带靠 ::before 画在**边框以内**并被圆角裁掉。
+     刻意不用 border-left-color：那样色带会替换掉左边那条 2px 墨线，
+     卡片就变成「三面有边、一面是色」，四个角也接不上。 */
+  overflow: hidden;
   display: flex;
   align-items: flex-start;
   gap: var(--space-3);
   width: 100%;
-  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-popover);
+  padding: var(--space-3) var(--space-3) var(--space-3) calc(var(--space-3) + 6px);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
   background: var(--surface-overlay);
-  box-shadow: var(--shadow-overlay);
+  box-shadow: var(--shadow-card);
+}
+
+/* 结果类通知（成功 / 失败）多一条 6px 色带；提醒与说明类不给——
+   色是配给制，四种通知全都染色就等于没染。 */
+.success::before,
+.error::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+}
+
+.success::before {
+  background: var(--state-success);
+}
+
+.error::before {
+  background: var(--state-failed);
 }
 
 .icon {
@@ -60,24 +85,25 @@
   border-radius: var(--radius-pill);
 }
 
+/* 图标底盘与状态徽章同一套做法：平涂状态色 + 墨符号。 */
 .success .icon {
-  background: var(--state-success-bg);
-  color: var(--state-success);
+  background: var(--state-success);
+  color: var(--text-on-accent);
 }
 
 .error .icon {
-  background: var(--state-failed-bg);
-  color: var(--state-failed);
+  background: var(--state-failed);
+  color: var(--text-on-accent);
 }
 
 .warning .icon {
-  background: var(--state-pending-bg);
-  color: var(--state-pending);
+  background: var(--state-pending);
+  color: var(--text-on-accent);
 }
 
 .info .icon {
-  background: var(--brand-soft);
-  color: var(--brand-on-soft);
+  background: var(--brand-accent);
+  color: var(--brand-on-accent);
 }
 
 .body {
@@ -109,10 +135,10 @@
   width: 32px;
   height: 32px;
   padding: 0;
-  border: 0;
+  border: var(--line-width) solid transparent;
   border-radius: var(--radius-control-sm);
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-primary);
   cursor: pointer;
   transition:
     background-color var(--dur-fast) var(--ease-standard),
@@ -121,7 +147,7 @@
 
 .close:hover {
   background: var(--surface-hover);
-  color: var(--text-primary);
+  border-color: var(--line-default);
 }
 
 .close:focus-visible {

@@ -15,6 +15,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "../components/DropdownMenu";
+import { StatusBadge } from "../components/StatusBadge";
 import { Tooltip } from "../components/Tooltip";
 import { useAsyncAction } from "../hooks/useAsyncAction";
 import { useEnterSubmit } from "../hooks/useEnterSubmit";
@@ -91,7 +92,7 @@ export function TaskRow({
       data-testid="task-row"
       style={style}
     >
-      <StatusTile status={task.status} shape={platform.shape} platformName={platform.name} />
+      <StatusTile shape={platform.shape} platformName={platform.name} />
 
       <div className={styles.taskBody}>
         {mode === "renaming" ? (
@@ -121,7 +122,7 @@ export function TaskRow({
             >
               <div className={styles.progressBar} data-testid="progress-bar" />
             </div>
-            <div className={styles.progressText}>
+            <div className={cx(styles.progressText, "mono")}>
               <b>
                 <RollingNumber value={progress} durationMs={tweenMs} />%
               </b>
@@ -130,21 +131,13 @@ export function TaskRow({
           </div>
         ) : null}
 
-        <div className={styles.taskMeta}>
-          <span className={styles.badge}>
-            <svg
-              viewBox="0 0 12 12"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.9}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <use href={`#f-${task.status}`} />
-            </svg>
-            {STATUS_TEXT[task.status]}
-          </span>
+        {/* 元信息整行等宽：时长、时间戳、队列位次都是会跳的数字，
+            等宽让它们变化时不把后面的文字推来推去。 */}
+        <div className={cx(styles.taskMeta, "mono")}>
+          {/* 共享徽章。这一行原来是本页手抄的第二份实现（22px / 11px 图标 /
+              另一套状态图形），与详情页顶栏那一枚长得不一样；现在两页同源，
+              只有文案仍用本页的说法（「转录中」）。 */}
+          <StatusBadge status={task.status} label={STATUS_TEXT[task.status]} />
 
           <Meta>
             <span className={platform.viaExtension ? styles.viaExtension : undefined}>
@@ -250,7 +243,9 @@ export function TaskRow({
 function Meta({ children }: { children: React.ReactNode }) {
   return (
     <>
-      <span className={styles.metaDot} aria-hidden="true" />
+      <span className={styles.metaDot} aria-hidden="true">
+        ·
+      </span>
       <span>{children}</span>
     </>
   );
@@ -279,7 +274,7 @@ function PrimaryRowAction({
 }) {
   if (task.status !== "failed") {
     return (
-      <a className={styles.ghostButton} href={detailHref}>
+      <a className={styles.rowButton} data-press="lift" href={detailHref}>
         {task.status === "success" ? "查看文稿" : "查看详情"}
       </a>
     );
@@ -292,7 +287,8 @@ function PrimaryRowAction({
   const button = (
     <button
       type="button"
-      className={cx(styles.ghostButton, styles.retryButton)}
+      className={cx(styles.rowButton, styles.retryButton)}
+      data-press="lift"
       disabled={!usable || retryPending}
       aria-busy={retryPending || undefined}
       aria-label={usable ? "重试" : `现在不能重试：${reason}`}
@@ -379,7 +375,8 @@ function RenameForm({
         />
         <button
           type="button"
-          className={styles.ghostButton}
+          className={styles.rowButton}
+          data-press="lift"
           disabled={action.pending}
           onClick={() => void action.run()}
         >
@@ -387,7 +384,8 @@ function RenameForm({
         </button>
         <button
           type="button"
-          className={styles.ghostButton}
+          className={styles.rowButton}
+          data-press="lift"
           disabled={action.pending}
           onClick={onCancel}
         >

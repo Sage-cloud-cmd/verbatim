@@ -5,16 +5,23 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 3px var(--space-2) 3px 6px;
+  padding: 2px var(--space-2) 2px 6px;
+  /* 平涂状态色 + 2px 墨线 + 墨字。三个主题无关的事实：填充两个主题同值、
+     描边永远是墨（--text-on-accent），字也是墨——所以同一个状态在亮暗两套
+     皮肤下长得一模一样，用户不用重新学一遍颜色。
+     描边不能用 --line-default：暗色下它是奶油色，压在这些浅填充上
+     只有 1.19–2.38:1，那圈边等于没画。 */
+  border: var(--line-width) solid var(--text-on-accent);
   border-radius: var(--radius-pill);
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
-  font-weight: var(--fw-medium);
+  font-weight: var(--fw-strong);
+  color: var(--text-on-accent);
   white-space: nowrap;
 }
 
 .md {
-  padding: 5px var(--space-3) 5px var(--space-2);
+  padding: 4px var(--space-3) 4px var(--space-2);
   font-size: var(--fs-support);
   line-height: var(--lh-support);
 }
@@ -24,23 +31,19 @@
 }
 
 .pending {
-  background: var(--state-pending-bg);
-  color: var(--state-pending);
+  background: var(--state-pending);
 }
 
 .processing {
-  background: var(--state-processing-bg);
-  color: var(--state-processing);
+  background: var(--state-processing);
 }
 
 .success {
-  background: var(--state-success-bg);
-  color: var(--state-success);
+  background: var(--state-success);
 }
 
 .failed {
-  background: var(--state-failed-bg);
-  color: var(--state-failed);
+  background: var(--state-failed);
 }
 
 /* 「处理中」的弧线转起来，是四个状态里唯一带动效的，

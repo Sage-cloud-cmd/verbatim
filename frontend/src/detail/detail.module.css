@@ -16,10 +16,24 @@
  *   而且没有任何一处用 pointer:coarse 放大热区。
  *
  * 层级阶梯沿用 tokens.css 抬头的备案：顶栏 50 / 弹层 1000 / 菜单 1100 / Toast 2000。
+ *
+ * ── 材质（T3 起与工作台同一套：新粗野 / neo-brutalist）───────────────────
+ *   1. 2px 墨线（--line-width / --line-default）是卡片与控件的外边界，
+ *      UI 元素的 3:1 由它承担，不由填充色承担；卡片**内部**的分隔线才用
+ *      --line-width-thin + --line-subtle。本文件里不允许再出现字面量 1px 边框。
+ *   2. 硬投影零模糊：卡片 --shadow-card（6px）、控件 --shadow-control（4px）。
+ *      「浮着」= 点一下就发生事情，所以输入框、徽章、骨架都没有投影。
+ *   3. 位移式按下：hover 抬 (-1,-1) 且影子长到 6px，按下压 (3,3) 且影子收到 1px。
+ *      带这套反馈的元素必须在 DOM 上写 data-press="lift"——
+ *      global.css 在 prefers-reduced-motion 下靠它把位移整个取消。
+ *   4. 色是配给制：饱和填充只出现在导出（主操作）、选中的 tab、正在播放的
+ *      时间戳、状态徽章上。阅读区永远是奶油 + 墨。
+ *   5. 落在饱和填充上的字与描边一律 --text-on-accent：暗色下 --line-default
+ *      是奶油，压在黄底上只有 1.19:1，那圈边等于没画。
  * =========================================================================== */
 
 .page {
-  --detail-topbar-h: 62px;
+  --detail-topbar-h: 72px;
   --detail-left-pane: 43%;
   --detail-gutter: var(--space-4);
 
@@ -49,25 +63,37 @@
 }
 
 /* ── 顶栏：全页唯一的全局控制区 ──────────────────────────────────────── */
+/* 粗野语言里没有毛玻璃：顶栏是一张实色的纸（与工作台同一支 --surface-raised），
+   靠底下那条 2px 墨线和页底分开。原来这里有
+   `background: var(--surface-veil)` + `backdrop-filter: saturate(180%) blur(20px)`，
+   已随材质一起删掉——tokens.css 里 --surface-veil 那一支的注释也这么要求。 */
 .topbar {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: var(--surface-veil);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  backdrop-filter: saturate(180%) blur(20px);
-  border-bottom: 1px solid var(--line-default);
+  background: var(--surface-raised);
+  border-bottom: var(--line-width) solid var(--line-default);
 }
 
+/* 高度必须与工作台顶栏**逐像素相同**（72px 含底下那条 2px 墨线）。
+   两页共用同一个壳，顶栏高一档矮一档，来回切换时整页内容会跳一下。
+   算法与工作台一致：可用高度 = 72 − 2（墨线），内容盒 border-box。
+   实测：标题行 32 + 4 + 副标题行 26 = 62，加上下 4px 内边距正好 70。
+   副标题在窄窗口下换行时这一行会自己长高（min-height 不封顶），
+   那 4px 内边距就是为那种情况留的呼吸。
+   原来这里是 min-height:72 + 8px 上下内边距 → 实测 80px，比工作台高 8px。 */
 .topbarMain {
-  min-height: var(--detail-topbar-h);
-  padding: var(--space-2) var(--space-5);
+  min-height: calc(var(--detail-topbar-h) - var(--line-width));
+  padding: var(--space-1) var(--space-5);
   display: flex;
   align-items: center;
   gap: var(--space-3);
 }
 
-.back,
+/* 图标按钮：静止**没有边也没有影**的那一支（题目旁边的重命名铅笔走它）。
+   与 components/Button 的 ghost 同一条理由——一行里只有一颗小图标，
+   给它一圈墨线和硬投影会让标题旁边多出一个跟标题抢注意力的小方块。
+   代价是静止时只有图标可读，所以图标用满墨的 --text-primary 而不是次要色。 */
 .iconButton {
   display: inline-flex;
   align-items: center;
@@ -76,25 +102,23 @@
   min-width: 32px;
   min-height: 32px;
   padding: 0 var(--space-1);
-  border: 1px solid transparent;
+  border: var(--line-width) solid transparent;
   border-radius: var(--radius-control-sm);
   background: none;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   text-decoration: none;
   cursor: pointer;
   transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out);
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
 }
 
-.back:hover,
 .iconButton:hover:not(:disabled) {
   background: var(--surface-hover);
-  color: var(--text-primary);
+  border-color: var(--line-default);
 }
 
-.back:focus-visible,
 .iconButton:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
@@ -105,80 +129,175 @@
   cursor: not-allowed;
 }
 
+/* 顶栏上那一排「站得住」的控件：返回、专注、分享、导出。
+   奶油面 + 2px 墨线 + 4px 硬投影，按下时压进纸里——与工作台的 .rowButton
+   逐条一致（两页的同一类控件必须是同一副长相，否则用户要学两次）。
+   它们都在 DOM 上写 data-press="lift"：降低动效时 global.css 靠它取消位移。 */
+.back,
 .actionButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 36px;
+  min-height: 36px;
   padding: 0 var(--space-3);
-  border-color: var(--line-default);
-  background: var(--surface-quiet);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
   color: var(--text-primary);
+  box-shadow: var(--shadow-control);
   font-size: var(--fs-support);
   font-weight: var(--fw-medium);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
+/* 返回是纯图标，收成正方形。 */
+.back {
+  width: 36px;
+  padding: 0;
+  flex: none;
+}
+
+.back:hover,
 .actionButton:hover:not(:disabled) {
-  background: var(--surface-quiet-hover);
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
 }
 
+.back:active,
+.actionButton:active:not(:disabled) {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+/* 焦点环画在硬投影之前（先写的在上层），黄环完整、投影仍露在右下。 */
+.back:focus-visible,
+.actionButton:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+/* 专注模式开着 = 这颗按钮此刻是「选中」的，走与选中 tab 同一套：
+   品牌黄实填充 + 墨线 + 墨字。描边不能用 --line-default（暗色下是奶油，
+   压在黄底上只有 1.19:1）。 */
 .actionButton[aria-pressed="true"] {
-  border-color: var(--brand-primary);
-  background: var(--brand-soft);
-  color: var(--brand-on-soft);
+  border-color: var(--text-on-accent);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+}
+
+.actionButton[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--brand-accent-hover);
+}
+
+/* 按下时也留在黄色系里。少了这一条，通用的 :active 面色（奶油）会赢
+   （0,3,0 > 0,2,0），于是「专注开着」的那一颗一按就闪成灰白再弹回黄。 */
+.actionButton[aria-pressed="true"]:active:not(:disabled) {
+  background: var(--brand-accent-active);
+}
+
+.actionButton:disabled {
+  cursor: not-allowed;
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
+  color: var(--text-disabled);
+  box-shadow: none;
+  transform: none;
+}
+
+/* 导出是这一页唯一的主操作，走品牌黄实填充（与工作台的「开始转录」同一支）。 */
+.primaryAction,
+.primaryAction[aria-pressed="false"] {
+  border-color: var(--text-on-accent);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+}
+
+.primaryAction:hover:not(:disabled) {
+  background: var(--brand-accent-hover);
+}
+
+.primaryAction:active:not(:disabled) {
+  background: var(--brand-accent-active);
 }
 
 .actionLabel {
   white-space: nowrap;
 }
 
+/* 品牌标记：墨色实填充的小方块 + 墨线 + 4px 硬投影，与工作台顶栏同一副长相
+   （面色 --surface-action 亮色墨 / 暗色奶油，前景 --text-on-action）。 */
 .brandMark {
-  width: 26px;
-  height: 26px;
+  width: 36px;
+  height: 36px;
   flex: none;
-  border-radius: 8px;
-  background: linear-gradient(180deg, var(--brand-primary), var(--brand-primary-active));
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--brand-on-primary);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-action);
+  color: var(--text-on-action);
+  box-shadow: var(--shadow-control);
 }
 
 .titleZone {
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 2px;
+  gap: var(--space-1);
 }
 
 .titleRow {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   min-width: 0;
 }
 
+/* 标题是这一页的主角，走 --fs-title（20px）+ --fw-title（700）+ 收紧字距。
+   上一版用的是 --fs-subject（16px），和面板头的小标题同一档，
+   于是「这一页在讲哪条任务」和「这一块叫什么」看起来一样重。 */
 .title {
-  font-size: var(--fs-subject);
-  line-height: var(--lh-subject);
-  letter-spacing: var(--tr-subject);
-  font-weight: var(--fw-subject);
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-title);
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* 副标题整行走等宽（DOM 上同时挂着 global.css 的 .mono）：里面全是数字与
+   枚举——时长、句数、来源，等宽让它们在标题下排成一条稳定的基线。
+   色从三级抬到二级：它现在是页底奶油上的一行小字，二级色 10.44:1。 */
 .meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px var(--space-2);
+  gap: var(--space-1) var(--space-2);
   min-width: 0;
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 .metaDot {
-  color: var(--line-strong);
+  color: var(--text-tertiary);
 }
 
 .metaNote {
@@ -197,18 +316,13 @@
 .avatarButton {
   display: flex;
   align-items: center;
-  gap: 2px;
-  min-height: 32px;
-  padding: 2px 4px 2px 2px;
+  gap: var(--space-1);
+  min-height: 36px;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: none;
-  color: var(--text-secondary);
   cursor: pointer;
-}
-
-.avatarButton:hover {
-  background: var(--surface-hover);
 }
 
 .avatarButton:focus-visible {
@@ -216,16 +330,33 @@
   box-shadow: var(--shadow-focus);
 }
 
+/* 头像与工作台顶栏同款：凹陷面 + 2px 墨线的方块，不是彩色圆形。 */
 .avatar {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--radius-pill);
-  background: var(--brand-soft);
-  color: var(--brand-on-soft);
+  width: 36px;
+  height: 36px;
+  flex: none;
   display: grid;
   place-items: center;
-  font-size: var(--fs-meta);
-  font-weight: var(--fw-strong);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-bold);
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+
+.avatarButton:hover .avatar {
+  background: var(--surface-hover);
+}
+
+.chevron {
+  color: var(--text-tertiary);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.avatarButton[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
 }
 
 /* ── 行内重命名 ──────────────────────────────────────────────────────── */
@@ -242,14 +373,16 @@
   min-width: 0;
 }
 
+/* 输入框静止**没有投影**：这套语言里「浮着」= 点一下就发生事情，
+   而输入框要的是「可以往里写」。边仍然是 2px 墨线。 */
 .renameInput {
   flex: 1;
   min-width: 0;
-  min-height: 32px;
+  min-height: 36px;
   padding: 0 var(--space-3);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-control-sm);
-  background: var(--surface-raised);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
   color: var(--text-primary);
   font-size: var(--fs-body);
 }
@@ -265,27 +398,45 @@
 }
 
 .ghostButton {
-  min-height: 32px;
+  min-height: 36px;
   padding: 0 var(--space-3);
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-control-sm);
-  background: var(--surface-quiet);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
   color: var(--text-primary);
+  box-shadow: var(--shadow-control);
   font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
   cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
 .ghostButton:hover:not(:disabled) {
-  background: var(--surface-quiet-hover);
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.ghostButton:active:not(:disabled) {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
 }
 
 .ghostButton:focus-visible {
   outline: none;
-  box-shadow: var(--shadow-focus);
+  box-shadow: var(--shadow-focus), var(--shadow-control);
 }
 
 .ghostButton:disabled {
   color: var(--text-disabled);
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
+  box-shadow: none;
+  transform: none;
   cursor: not-allowed;
 }
 
@@ -301,27 +452,62 @@
   padding: 0 var(--space-4) var(--space-2);
 }
 
+/* 两枚描边药丸，选中那一枚是黄色实填充——与面板头里的 tab 同一副长相，
+   因为它们做的是同一件事（在两块内容之间二选一）。 */
 .paneSwitchButton {
   flex: 1;
-  min-height: 34px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control-sm);
-  background: var(--surface-quiet);
-  color: var(--text-secondary);
+  min-height: 36px;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-primary);
   font-size: var(--fs-support);
   font-weight: var(--fw-medium);
   cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+/* hover 与 tab 同一套：只换面色，不抬起（药丸这一族在两页上都不做 hover 位移）。
+   原来这两颗一条 :hover 规则都没有，指针停上去毫无反应。 */
+.paneSwitchButton:hover {
+  background: var(--surface-hover);
+}
+
+.paneSwitchButton:active {
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
 }
 
 .paneSwitchButton[aria-pressed="true"] {
-  border-color: var(--brand-primary);
-  background: var(--brand-soft);
-  color: var(--brand-on-soft);
+  border-color: var(--text-on-accent);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+  box-shadow: var(--shadow-control);
+}
+
+.paneSwitchButton[aria-pressed="true"]:hover {
+  background: var(--brand-accent-hover);
+}
+
+/* 与 .tab 同一处修正：[aria-pressed="true"] 的 4px 影盖掉了 :active 的 1px 影，
+   降低动效下选中的那一枚按下毫无反应。 */
+.paneSwitchButton[aria-pressed="true"]:active {
+  box-shadow: var(--shadow-control-pressed);
 }
 
 .paneSwitchButton:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
+}
+
+.paneSwitchButton[aria-pressed="true"]:focus-visible {
+  box-shadow: var(--shadow-focus), var(--shadow-control);
 }
 
 /* ── 工作区 ──────────────────────────────────────────────────────────── */
@@ -346,6 +532,10 @@
   pointer-events: none;
 }
 
+/* 栏本身是滚动容器，所以卡片的 6px 硬投影必须有地方落：
+   右边由 scrollbar-gutter 预留的 11px 顺带解决，下边得自己补 8px——
+   否则最后一张卡片的影子会被这一栏的 overflow 削掉一条（实测卡片底
+   884px、栏的可视底也是 884px，影子整条不见）。 */
 .pane {
   min-width: 0;
   min-height: 0;
@@ -354,6 +544,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  padding-bottom: var(--space-2);
   transition: opacity var(--dur-fast) var(--ease-out);
 }
 
@@ -430,14 +621,16 @@
 }
 
 /* ── 面板 ────────────────────────────────────────────────────────────── */
+/* 每一块内容是一张独立的纸：2px 墨线 + 6px 硬投影。
+   卡片不做 hover 抬起——这套语言里会动的只有控件，页面本身是钉住的。 */
 .panel {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-panel);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
   background: var(--surface-raised);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -453,13 +646,16 @@
    的邀请，而那正是这次要修掉的东西。
    注意 container-type 不是免费的：它会给这棵子树开启尺寸容器化。 */
 
+/* 面板头与正文之间是**卡片内部**的分界，但它分的是「控件」与「内容」两种
+   东西，不是同类内容之间的一道缝，所以走 2px 墨线而不是发丝线——
+   目标稿里这条线和卡片外框一样重。 */
 .panelHead {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 46px;
+  min-height: 56px;
   padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--line-subtle);
+  border-bottom: var(--line-width) solid var(--line-default);
   background: var(--surface-raised);
 }
 
@@ -469,9 +665,11 @@
 }
 
 .panelTitle {
-  font-size: var(--fs-support);
-  font-weight: var(--fw-strong);
-  color: var(--text-secondary);
+  font-size: var(--fs-subject);
+  line-height: var(--lh-subject);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-bold);
+  color: var(--text-primary);
   white-space: nowrap;
 }
 
@@ -484,50 +682,79 @@
   flex: 1;
   min-height: 0;
   overflow: hidden auto;
-  padding: var(--space-4);
+  padding: var(--space-5);
 }
 
 /* ── 面板内 tab 组 ───────────────────────────────────────────────────── */
+/* 一排描边药丸，没有底下那层凹陷的分段槽——槽是柔和语言里用来表达
+   「这几枚是一组」的，粗野语言里这件事由 2px 墨线自己说清楚。 */
 .tabs {
   display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-control);
-  background: var(--surface-sunken);
+  gap: var(--space-2);
 }
 
 .tab {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: 28px;
+  /* 32：与工作台的筛选药丸 .seg、以及同一行里的工具按钮同高。
+     原来是 30，于是同一种药丸在两页上差 2px，面板头里也比旁边的工具矮一档。 */
+  min-height: 32px;
   padding: 0 var(--space-3);
-  border: 0;
-  border-radius: var(--radius-control-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--fs-meta);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-support);
   font-weight: var(--fw-medium);
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
 .tab:hover {
-  color: var(--text-primary);
+  background: var(--surface-hover);
 }
 
+.tab:active {
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+/* 选中那一枚：品牌黄实填充 + 4px 硬投影，于是整排里只有它浮起来。
+   描边与文字改用 --text-on-accent（墨）——暗色下 --line-default 是奶油，
+   压在黄底上只有 1.19:1，那圈边等于没画。 */
 .tab[aria-selected="true"] {
-  background: var(--surface-raised);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-hairline);
+  border-color: var(--text-on-accent);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+  box-shadow: var(--shadow-control);
+}
+
+.tab[aria-selected="true"]:hover {
+  background: var(--brand-accent-hover);
+}
+
+/* 选中那一枚按下去也要有反馈。[aria-selected="true"] 的 box-shadow（0,2,0）
+   写在 .tab:active（同为 0,2,0）之后，把压下的 1px 影整个盖掉了——
+   带动效时它只是「滑走 3px 但影子没收」，降低动效下则是**按下毫无反应**。 */
+.tab[aria-selected="true"]:active {
+  box-shadow: var(--shadow-control-pressed);
 }
 
 .tab:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
+}
+
+.tab[aria-selected="true"]:focus-visible {
+  box-shadow: var(--shadow-focus), var(--shadow-control);
 }
 
 /* ⚠ 这里曾经有一条 `@container (max-width: 420px)`：极窄左栏下把 tab 的
@@ -542,24 +769,33 @@
   gap: var(--space-2);
   min-height: 24px;
   padding: 0 var(--space-2);
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-chip);
-  background: var(--surface-quiet);
-  color: var(--text-secondary);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-primary);
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
+  font-weight: var(--fw-bold);
   text-align: left;
   cursor: pointer;
   transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
 .timestamp:hover {
-  background: var(--surface-quiet-hover);
-  border-color: var(--line-strong);
-  color: var(--text-primary);
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control);
+}
+
+.timestamp:active {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
 }
 
 .timestamp:focus-visible {
@@ -567,23 +803,37 @@
   box-shadow: var(--shadow-focus);
 }
 
-.timestamp[data-active="true"] {
-  border-color: var(--brand-primary);
-  background: var(--brand-soft);
-  color: var(--brand-on-soft);
+/* 正在播放的那一刻：品牌黄实填充。这是阅读区里**唯一**允许出现的饱和色，
+   全篇同时最多有一个（播放位置只有一个），所以配给制守得住。
+   描边与文字用 --text-on-accent，理由同 tab。
+
+   第二条选择器是**同一副长相的第二个入口**，不是第二套长相：
+   转录里段落起始时间戳的 active 不写在它自己身上——播放跟随高亮由
+   useHighlight 直接写 DOM（React 全程不参与，见 transcript/useHighlight.ts），
+   它认识的是段落节点 `[data-para]`，不认识段落里那颗按钮的哈希类名。
+   所以这里从段落的状态往下选一格，而不是让转录模块再抄一份黄色填充。 */
+.timestamp[data-active="true"],
+[data-para][data-active="true"] .timestamp {
+  border-color: var(--text-on-accent);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
 }
 
-/* 行内密度只改内边距与最小高度的表现方式，颜色/边框/字号一律不变——
-   密度是排版需要，「这里可以点」不能因为放在哪里就换一种说法。 */
+.timestamp[data-active="true"]:hover,
+[data-para][data-active="true"] .timestamp:hover {
+  background: var(--brand-accent-hover);
+}
+
 .timestampCompact {
   gap: var(--space-1);
   padding: 0 6px;
   vertical-align: baseline;
 }
 
+/* 等宽栈由 global.css 的 .mono 工具类给（DOM 上同时挂着两个类），
+   这里只管字距——跳动的秒数不该把后面的文字推来推去。 */
 .timestampCode {
   font-variant-numeric: tabular-nums;
-  font-weight: var(--fw-medium);
   letter-spacing: 0.01em;
 }
 
@@ -594,60 +844,12 @@
   white-space: nowrap;
 }
 
-/* ── 播放器区域（T2 接手） ───────────────────────────────────────────── */
-.playerPanel {
-  flex: none;
-}
-
-.playerStage {
-  aspect-ratio: 16 / 9;
-  max-height: 42vh;
-  background: var(--surface-sunken);
-  display: grid;
-  place-items: center;
-}
-
-.playerPending {
-  display: grid;
-  justify-items: center;
-  gap: var(--space-2);
-  max-width: 46ch;
-  padding: var(--space-5);
-  text-align: center;
-  color: var(--text-tertiary);
-}
-
-.playerPendingTitle {
-  font-size: var(--fs-support);
-  font-weight: var(--fw-medium);
-  color: var(--text-secondary);
-}
-
-.playerPendingDetail {
-  font-size: var(--fs-meta);
-  line-height: var(--lh-meta);
-  color: var(--text-tertiary);
-}
-
-.playerDeepLink {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--line-subtle);
-  font-size: var(--fs-meta);
-  color: var(--text-tertiary);
-}
-
-.playerDeepLinkLabel {
-  font-weight: var(--fw-medium);
-  color: var(--text-secondary);
-}
-
-.playerDeepLinkHint {
-  min-width: 0;
-}
+/* ── 播放器区域 ───────────────────────────────────────────────────────
+   T1 在这里放过一套占位样式（.playerPanel / .playerStage / .playerPending* /
+   .playerDeepLink*）。T2 把播放器整块搬进 player/player.module.css 之后，
+   这七个类在 frontend/src 里**一处都没有再被引用**（`styles.player*` 零命中），
+   于是它们变成了一份「改了不生效」的假样式——T3 一并删掉。
+   画面、接缝、深链那一行现在只有 player.module.css 一个出处。 */
 
 /* ── 「即将上线」占位 ────────────────────────────────────────────────── */
 .comingSoon {
@@ -659,22 +861,37 @@
 .comingSoonHead {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 
+/* 标题下那一道短墨杠：目标稿里笔记正文与标题之间就是这么断开的，
+   不用发丝分隔线（那是柔和语言的做法）。 */
+.comingSoonRule {
+  width: 56px;
+  height: 3px;
+  background: var(--line-default);
+}
+
+/* 描边药丸 + 黄色实填充：它说的是「这块内容还没到」，是一句状态，
+   与状态徽章同一套做法（平涂 + 2px 墨线 + 墨字）。 */
 .comingSoonTag {
-  padding: 2px var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+  border: var(--line-width) solid var(--text-on-accent);
   border-radius: var(--radius-pill);
-  background: var(--brand-soft);
-  color: var(--brand-on-soft);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
   font-size: var(--fs-meta);
-  font-weight: var(--fw-strong);
+  font-weight: var(--fw-bold);
 }
 
 .comingSoonTitle {
-  font-size: var(--fs-body);
-  font-weight: var(--fw-strong);
+  font-size: var(--fs-subject);
+  line-height: var(--lh-subject);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-bold);
   color: var(--text-primary);
 }
 
@@ -688,23 +905,37 @@
   justify-self: start;
   display: inline-flex;
   align-items: center;
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-control-sm);
-  background: var(--surface-quiet);
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
   color: var(--text-primary);
+  box-shadow: var(--shadow-control);
   font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
   text-decoration: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
 .comingSoonLink:hover {
-  background: var(--surface-quiet-hover);
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.comingSoonLink:active {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
 }
 
 .comingSoonLink:focus-visible {
   outline: none;
-  box-shadow: var(--shadow-focus);
+  box-shadow: var(--shadow-focus), var(--shadow-control);
 }
 
 .comingSoonPreview {
@@ -737,10 +968,10 @@
   gap: var(--space-3);
   max-width: 46ch;
   padding: var(--space-7);
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-panel);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
   background: var(--surface-raised);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-card);
   text-align: center;
   justify-items: center;
 }
@@ -768,6 +999,7 @@
 @media (pointer: coarse) {
   .iconButton,
   .back,
+  .actionButton,
   .ghostButton,
   .avatarButton,
   .paneSwitchButton,
@@ -776,8 +1008,20 @@
     min-width: 44px;
   }
 
+  .back {
+    width: 44px;
+  }
+
+  .avatar {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* 本文件抬头承诺的是「粗指针下 ≥44×44」，这里一直写的是 40——
+     375×812 实测 62×40，是这一页粗指针下唯一没到 44 的一类控件。 */
   .tab {
-    min-height: 40px;
+    min-height: 44px;
+    padding: 0 var(--space-4);
   }
 
   /* 本文件抬头承诺的是「粗指针下 ≥44×44」，之前这里写的是 36——T1 期间时间戳

@@ -2,7 +2,8 @@
  * 空态。
  *
  * 不写「暂无数据」：空态承担教学职责——三种提交方式各自适用于什么，
- * 以及真实的容量与平台约束。插画里的声波是这一屏唯一的动效。
+ * 以及真实的容量与平台约束。插画是静止的：粗野语言里页面本身不动，
+ * 会动的只有正在被按下的控件和真实在推进的进度。
  *
  * 波形按 v3 修正过居中：7 根左右镜像对称（8/16/26/34/26/16/8），x = 36..96，
  * 含 3px 圆头描边后包围盒 34.5~97.5，中心 66；容器 rect 16~116，中心也是 66。
@@ -16,23 +17,19 @@ export function EmptyState() {
     <section className={styles.empty}>
       <div className={styles.emptyArt}>
         <svg width="132" height="96" viewBox="0 0 132 96" fill="none" aria-hidden="true">
+          {/* 一块描边的牌子 + 一段墨色波形。粗野语言里插画也只有线与平涂，
+              没有渐变、没有半透明染色，也不漂浮。 */}
           <rect
             x="16"
             y="14"
             width="100"
             height="68"
-            rx="16"
-            fill="var(--surface-raised)"
-            stroke="var(--line-subtle)"
+            rx="14"
+            fill="var(--surface-sunken)"
+            stroke="var(--line-default)"
+            strokeWidth="2"
           />
-          <rect x="16" y="14" width="100" height="68" rx="16" fill="var(--brand-soft)" opacity="0.5" />
-          <g
-            className={styles.emptyWave}
-            stroke="var(--brand-primary)"
-            strokeWidth="3"
-            strokeLinecap="round"
-            opacity="0.55"
-          >
+          <g stroke="var(--text-primary)" strokeWidth="3" strokeLinecap="round">
             <path d="M36 44v8" />
             <path d="M46 40v16" />
             <path d="M56 35v26" />
@@ -41,15 +38,6 @@ export function EmptyState() {
             <path d="M86 40v16" />
             <path d="M96 44v8" />
           </g>
-          <rect
-            x="16"
-            y="14"
-            width="100"
-            height="68"
-            rx="16"
-            fill="none"
-            stroke="var(--line-subtle)"
-          />
         </svg>
       </div>
       <h3>还没有转录任务</h3>

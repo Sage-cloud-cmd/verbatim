@@ -9,11 +9,10 @@
   position: absolute;
   left: var(--space-2);
   right: var(--space-2);
-  bottom: 4px;
-  height: 2px;
-  border-radius: var(--radius-pill);
+  bottom: 5px;
+  height: 3px;
   background: currentColor;
-  opacity: 0.35;
+  opacity: 0.55;
   transform-origin: left center;
   animation: drain linear forwards;
   animation-duration: var(--confirm-timeout, 4000ms);

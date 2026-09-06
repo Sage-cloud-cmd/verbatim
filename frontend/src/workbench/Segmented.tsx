@@ -34,16 +34,18 @@ export function Segmented<T extends string>({
   const firstPaint = useRef(true);
 
   // 指示块位置只能量出来（每个选项宽度随文案和计数变化）。
+  // 药丸之间有间距、容器没有内边距，所以指示块直接对齐选项的 offsetLeft
+  // ——它要和那一枚药丸的 2px 描边严丝合缝地重合。
   useLayoutEffect(() => {
     const active = buttons.current.get(value);
     if (!active) return;
-    setThumb({ left: active.offsetLeft - 3, width: active.offsetWidth });
+    setThumb({ left: active.offsetLeft, width: active.offsetWidth });
   }, [value, options]);
 
   useEffect(() => {
     const onResize = () => {
       const active = buttons.current.get(value);
-      if (active) setThumb({ left: active.offsetLeft - 3, width: active.offsetWidth });
+      if (active) setThumb({ left: active.offsetLeft, width: active.offsetWidth });
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
@@ -79,6 +81,8 @@ export function Segmented<T extends string>({
           type="button"
           role="tab"
           className={styles.seg}
+          /* 按下时整枚药丸压进纸里；降低动效下 global.css 靠 data-press 取消位移。 */
+          data-press="lift"
           aria-selected={option.value === value}
           tabIndex={option.value === value ? 0 : -1}
           ref={(node) => {
@@ -110,7 +114,7 @@ export function Segmented<T extends string>({
             }
           }}
         >
-          {option.label} <em>{option.count}</em>
+          {option.label} <em className="mono">{option.count}</em>
         </button>
       ))}
     </div>

@@ -1,16 +1,15 @@
 /**
- * 图标精灵：平台形状（i-*）与状态角标形状（f-*）。
+ * 图标精灵：平台形状（i-*）。
  *
- * 每行都要用到这两组图形，逐行内联会让 DOM 体积随任务数线性膨胀；
+ * 每行都要用到这组图形，逐行内联会让 DOM 体积随任务数线性膨胀；
  * 这里在页面根部渲染一次 <symbol>，行里只写 <use href="#i-bili"/>。
- * 造型与 v3 效果图逐条一致（形状 = 平台 / 状态，颜色另由 CSS 给）。
  *
  * 描边、线宽、颜色一律**不写在 symbol 里**，由引用它的 <svg> 用可继承属性给下来
  * （fill / stroke / stroke-width 都是可继承属性，跨 <use> 边界同样生效）。
- * 只有需要实心填充的那几个形状必须自己覆盖，写成 currentColor 而不是写死颜色，
- * 这样同一个形状在白色角标里和在徽章里都能用。
+ *
+ * 状态角标（f-*）曾经也在这里。它们只服务于本页那份手抄的徽章，而徽章现在
+ * 统一走 components/StatusBadge（图形由组件自带），所以整组删掉。
  */
-const SOLID = { fill: "currentColor", stroke: "none" } as const;
 
 export function Sprite() {
   return (
@@ -44,23 +43,6 @@ export function Sprite() {
           <path d="M14.6 11.4h2" />
           <path d="M7.4 14.6h2" />
           <path d="M12.4 14.6h4.2" />
-        </symbol>
-
-        {/* 状态角标：⋯ 排队 / ▸ 转录中 / ✓ 已完成 / ! 失败。不靠颜色也能分辨。 */}
-        <symbol id="f-pending" viewBox="0 0 12 12">
-          <circle {...SOLID} cx="2.9" cy="6" r=".95" />
-          <circle {...SOLID} cx="6" cy="6" r=".95" />
-          <circle {...SOLID} cx="9.1" cy="6" r=".95" />
-        </symbol>
-        <symbol id="f-processing" viewBox="0 0 12 12">
-          <path {...SOLID} d="M4.2 3.1l4.6 2.9-4.6 2.9z" />
-        </symbol>
-        <symbol id="f-success" viewBox="0 0 12 12">
-          <path d="M3.1 6.2l2.2 2.3 3.7-4.4" />
-        </symbol>
-        <symbol id="f-failed" viewBox="0 0 12 12">
-          <path d="M6 2.9v4.2" />
-          <circle {...SOLID} cx="6" cy="9.3" r="1" />
         </symbol>
       </defs>
     </svg>

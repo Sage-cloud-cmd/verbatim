@@ -3,12 +3,16 @@
   z-index: 1100;
   max-width: 260px;
   padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-chip);
-  background: var(--text-primary);
-  color: var(--surface-raised);
+  /* 墨色实块（暗色下翻成奶油实块）。描边与填充同色，所以它读起来是
+     一整块实心的东西，而不是一个「带边框的浅色气泡」。
+     刻意不给投影：气泡本来就漂在最上层，再加硬投影会和下面的控件打架。 */
+  border: var(--line-width) solid var(--surface-action);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-action);
+  color: var(--text-on-action);
   font-size: var(--fs-meta);
   line-height: var(--lh-meta);
-  box-shadow: var(--shadow-md);
+  font-weight: var(--fw-medium);
   transform-origin: var(--radix-tooltip-content-transform-origin);
   animation: tipIn var(--dur-fast) var(--ease-out);
 }
@@ -18,7 +22,7 @@
 }
 
 .arrow {
-  fill: var(--text-primary);
+  fill: var(--surface-action);
 }
 
 @keyframes tipIn {

@@ -60,12 +60,13 @@ export const Timestamp = forwardRef<HTMLButtonElement, TimestampProps>(function 
       type="button"
       className={cx(styles.timestamp, density === "compact" && styles.timestampCompact, className)}
       data-active={active ? "true" : undefined}
+      data-press="lift"
       {...(tabIndex === undefined ? {} : { tabIndex })}
       // 播放器没就绪时依然可点——会退回原站定位。所以这里说的是「去哪」而不是「能不能」。
       aria-label={canSeek ? `跳到 ${code}` : `在原站打开并定位到 ${code}`}
       onClick={() => seek(seconds, index)}
     >
-      <span className={styles.timestampCode}>{code}</span>
+      <span className={cx(styles.timestampCode, "mono")}>{code}</span>
       {children ? <span className={styles.timestampText}>{children}</span> : null}
     </button>
   );

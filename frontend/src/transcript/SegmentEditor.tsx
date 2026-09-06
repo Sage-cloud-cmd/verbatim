@@ -20,6 +20,7 @@ import { ConfirmAction } from "../components/ConfirmAction";
 import { useAsyncAction } from "../hooks/useAsyncAction";
 import { useEnterSubmit } from "../hooks/useEnterSubmit";
 import { formatTimecode } from "../detail/format";
+import { cx } from "../lib/cx";
 import styles from "./transcript.module.css";
 
 /** 服务端上限（core.py 的 text 字段约束）。 */
@@ -93,7 +94,7 @@ export function SegmentEditor({ index, start, initialText, onSave, onClose }: Se
         <span className={styles.editorLabel}>
           编辑第 {index + 1} 句 · {code}
         </span>
-        <span className={styles.editorCount} aria-hidden="true">
+        <span className={cx(styles.editorCount, "mono")} aria-hidden="true">
           {text.length} / {MAX_LENGTH}
         </span>
       </div>

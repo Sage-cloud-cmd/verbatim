@@ -87,6 +87,9 @@ export function PanelTabs({
           type="button"
           role="tab"
           className={styles.tab}
+          /* 选中那一枚是黄色实填充 + 4px 硬投影，按下时压进纸里。
+             data-press 让 global.css 在降低动效下把位移整个取消。 */
+          data-press="lift"
           aria-selected={value === option.value}
           onClick={() => onChange(option.value)}
         >
@@ -115,9 +118,12 @@ export function ComingSoon({ title, detail, legacyHref, lines = 4 }: ComingSoonP
         <span className={styles.comingSoonTag}>即将上线</span>
         <p className={styles.comingSoonTitle}>{title}</p>
       </div>
+      {/* 目标稿里笔记标题与正文之间是一道短墨杠，不是分隔线——
+          它属于排版而不是分区，所以画在标题这一侧。 */}
+      <div className={styles.comingSoonRule} aria-hidden="true" />
       <p className={styles.comingSoonDetail}>{detail}</p>
       {legacyHref ? (
-        <a className={styles.comingSoonLink} href={legacyHref}>
+        <a className={styles.comingSoonLink} href={legacyHref} data-press="lift">
           先到旧版详情页使用
         </a>
       ) : null}

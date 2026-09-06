@@ -2,13 +2,14 @@
 
 钉的都是「改错了不会报错、只会悄悄跑偏」的那一类：
 
-  1. 亮色状态色是 v3 效果图的定案值，且只在 tokens.css 里出现一次
+  1. 亮色状态色是新粗野定案值，且只在 tokens.css 里出现一次；平涂填充两个主题同值
   2. tokens.css 的两处暗色块必须逐行一致，且**一个不漏**地覆盖亮色的每一支
      颜色 token —— 漏掉的那一支会静默回退到亮色值（失败行的白底粉字就是这么来的）
   3. /next 系列页面用自己的站点图标，**不动** static/favicon.svg —— 那一张
      还在给老页面用，换掉会直接影响线上
-  4. 主按钮的面色只经由 --surface-action 这一支 token 分主题，组件里没有主题分支，
-     而且全站只有一处实现
+  4. 主按钮的面色只来自 --brand-accent / --brand-on-accent 这一对主题无关的 token，
+     组件里没有主题分支，而且全站只有一处实现
+  6. 硬投影：tokens.css 里的每一支 --shadow-* 模糊半径都必须是 0
   5. 完成通知的偏好键与旧工作台**同一个**，否则两边各存各的、互相看不见
 """
 from __future__ import annotations
@@ -21,29 +22,33 @@ TOKENS = ROOT / "frontend" / "src" / "design" / "tokens.css"
 BUILD_DIR = ROOT / "static" / "app"
 NEXT_FAVICON = "brand-turn.svg"
 
-# v3 效果图定案的亮色状态色。改这张表等于改视觉定案，必须是有意的。
+# 新粗野（neo-brutalist）定案的亮色状态色。改这张表等于改视觉定案，必须是有意的。
 #
-# 唯一一次有意的改动：--state-processing 从 v3 的 #c0793c 深了一档到 #a5642e。
-# 理由是实测——那一档琥珀做进度弧时对环轨道只有 2.42:1、做进度条对轨道 2.62:1，
-# 都低于图形元素 3:1 的门槛，而轨道再淡下去就看不见了，只能让弧本身深一档。
-# 深化后分别是 3.37:1 / 3.67:1，色相不变、四个状态的语义关系不变
-#（processing 仍是四个里唯一的暖琥珀，仍比 failed 退后、比 pending 靠前）。
-V3_LIGHT_STATE_COLORS = {
-    "--state-pending": "#7c858b",
-    "--state-pending-ink": "#575f65",
-    "--state-pending-bg": "#f1f3f4",
-    "--state-processing": "#a5642e",
-    "--state-processing-ink": "#8a5416",
-    "--state-processing-bg": "#f7ede0",
-    "--state-success": "#4c7a5b",
-    "--state-success-ink": "#3c6449",
-    "--state-success-bg": "#e7efe9",
-    "--state-failed": "#b23a31",
-    "--state-failed-ink": "#8a2b22",
-    "--state-failed-bg": "#fadfd9",
-    "--state-failed-solid": "#a8352c",
-    "--state-failed-on": "#fff6f3",
-    "--state-failed-tint": "#fef6f3",
+# 这一版把状态色从「深色描边色 + 极浅底」整体换成「平涂饱和填充 + 2px 墨线 +
+# 墨字」。两个方向的差别不是调色，而是**谁承担 3:1**：
+#   旧：徽章没有描边，可读性全压在填充色本身对页底的对比上，所以四支颜色
+#       都得压得很深（#4c7a5b / #b23a31 这种）。
+#   新：徽章一律有一圈 2px 墨线（对奶油页底 16.85:1），填充只负责语义，
+#       于是可以用饱和度高、明度也高的平涂色（薄荷 / 珊瑚 / 紫 / 灰）。
+#       这几支填充对页底只有 1.39–2.56:1 —— **这是有意的**，不是回归。
+# 无后缀 / -solid / -on 三支两个主题同值（同一个状态在亮暗下长得一样）；
+# -ink / -bg 才分主题，它们是「落在页面底色上」的角色。
+BRUTALIST_LIGHT_STATE_COLORS = {
+    "--state-pending": "#d9d2c5",
+    "--state-pending-ink": "#5c574e",
+    "--state-pending-bg": "#ece7dc",
+    "--state-processing": "#a78bfa",
+    "--state-processing-ink": "#5b3fb8",
+    "--state-processing-bg": "#ece4ff",
+    "--state-success": "#5fd3c0",
+    "--state-success-ink": "#1f6b5d",
+    "--state-success-bg": "#dbf3ee",
+    "--state-failed": "#ff6b6b",
+    "--state-failed-ink": "#9b2c22",
+    "--state-failed-bg": "#ffe2df",
+    "--state-failed-solid": "#ff6b6b",
+    "--state-failed-on": "#151515",
+    "--state-failed-tint": "#fff2f0",
 }
 
 
@@ -68,10 +73,28 @@ def _declarations(block: str) -> dict[str, str]:
     }
 
 
-def test_light_state_colors_match_the_confirmed_v3_values() -> None:
+def test_light_state_colors_match_the_confirmed_values() -> None:
     declarations = _declarations(_light_block(TOKENS.read_text(encoding="utf-8")))
-    for name, expected in V3_LIGHT_STATE_COLORS.items():
+    for name, expected in BRUTALIST_LIGHT_STATE_COLORS.items():
         assert declarations.get(name, "").lower() == expected, name
+
+
+def test_state_fills_do_not_change_between_themes() -> None:
+    """平涂填充（无后缀 / -solid / -on）两个主题必须同值。
+
+    这是新语言里状态色的核心约束：徽章的边界由墨线承担，填充只负责语义，
+    所以没有任何理由让同一个状态在暗色下换一支颜色——换了就等于要求用户
+    把四种颜色学两遍。会分主题的是 -ink / -bg / -track / -tint / -edge，
+    它们落在页面底色上，必须跟着底色翻面。
+    """
+    source = TOKENS.read_text(encoding="utf-8")
+    invariant = ("--state-pending", "--state-processing", "--state-success",
+                 "--state-failed", "--state-failed-solid", "--state-failed-on")
+    light = _declarations(_light_block(source))
+    for block in _dark_blocks(source):
+        dark = _declarations(block)
+        for name in invariant:
+            assert dark[name] == light[name], (name, light[name], dark[name])
 
 
 def test_failed_state_carries_the_extra_tokens_the_whole_row_needs() -> None:
@@ -96,7 +119,7 @@ def test_state_colors_are_declared_only_in_tokens_css() -> None:
     """
     for module in (ROOT / "frontend" / "src").rglob("*.module.css"):
         text = re.sub(r"/\*.*?\*/", "", module.read_text(encoding="utf-8"), flags=re.S)
-        for value in V3_LIGHT_STATE_COLORS.values():
+        for value in BRUTALIST_LIGHT_STATE_COLORS.values():
             assert value not in text.lower(), f"{module.name} 写死了状态色 {value}"
 
 
@@ -211,25 +234,52 @@ def _rule_body(css: str, selector: str) -> str:
 
 
 def test_primary_button_face_comes_from_tokens_not_a_theme_branch() -> None:
-    """主按钮两个主题两种面，但组件里不准出现 [data-theme] 分支。
+    """主按钮 = 品牌黄实填充 + 墨字，组件里不准出现 [data-theme] 分支。
 
-    亮色是墨色面（14.93:1）；暗色是品牌琥珀实填充（7.52:1）。之所以不能沿用
-    「--text-primary 底 / --text-inverse 字」的自动互换：暗色下 --text-primary
-    是近白，互换出来是一块对页底 17.72:1 的实块，在深炭底上像一盏灯。
+    上一版这条规则钉的是「面色经由 --surface-action 这一支 token 分主题」——
+    因为那时主按钮亮色是墨面、暗色是琥珀面，组件里必须有一个不写分支的办法。
+    新粗野语言把这件事从根上解决了：--brand-accent 与 --brand-on-accent
+    **两个主题同值**，所以根本没有主题差异需要藏。规则因此比上一版更紧：
+    不只是「不准写分支」，而是「面色 token 本身就不许分主题」
+    （由下面的 test_the_accent_face_is_theme_invariant 钉住）。
+
+    仍然禁止直接引用 --text-primary / --brand-primary：前者在暗色下是近白，
+    做出来是一块发光的实块；后者是品牌标记那一支（亮墨 / 暗奶油），
+    拿它当主按钮面会让两个主题各得到一块和正文同色的方块。
     """
     css = BUTTON_CSS.read_text(encoding="utf-8")
     body = _rule_body(css, ".primary")
-    assert "background: var(--surface-action)" in body, body
-    assert "color: var(--text-on-action)" in body, body
-    # 直接引用 --text-primary 会让暗色退回近白实块；直接引用 --brand-primary
-    # 会让亮色退回 3.40:1 的琥珀底。两者都必须经由 --surface-action。
+    assert "background: var(--brand-accent)" in body, body
+    assert "color: var(--brand-on-accent)" in body, body
     assert "--text-primary" not in body, "主按钮又直接吃 --text-primary 了"
-    assert "--brand-primary" not in body, "主按钮又直接吃 --brand-primary 了"
+    assert "--brand-primary:" not in body and "var(--brand-primary)" not in body, (
+        "主按钮又直接吃 --brand-primary 了"
+    )
     assert "data-theme" not in _rules(css), "按钮组件里不准写主题分支"
 
 
-def test_the_action_surface_is_ink_in_light_and_amber_in_dark() -> None:
-    """--surface-action 是主按钮那处主题差异的唯一落点，两个方向都要钉住。"""
+def test_the_accent_face_is_theme_invariant() -> None:
+    """品牌黄与它的前景色在三个块里必须是同一个值。
+
+    只要有人给暗色单独调一支「更柔和的黄」，主按钮就重新有了主题差异，
+    组件里迟早会长出 [data-theme] 分支——上一版就是这么来的。
+    """
+    source = TOKENS.read_text(encoding="utf-8")
+    light = _declarations(_light_block(source))
+    for name in ("--brand-accent", "--brand-accent-hover", "--brand-accent-active",
+                 "--brand-on-accent"):
+        assert light[name], name
+        for block in _dark_blocks(source):
+            assert _declarations(block)[name] == light[name], name
+
+
+def test_the_action_surface_is_ink_in_light_and_cream_in_dark() -> None:
+    """--surface-action 是「墨色实填充面」：Tooltip、ink chip 用它，主按钮不用。
+
+    两个方向都要钉住——它是全站唯一一处「面与字整体翻面」的材质，
+    亮色墨面配奶油字（16.85:1），暗色奶油面配墨字（15.68:1）。
+    写反了不会报错，只会得到一个在暗色下发白刺眼的气泡。
+    """
     source = TOKENS.read_text(encoding="utf-8")
     light = _declarations(_light_block(source))
     assert light["--surface-action"] == "var(--text-primary)"
@@ -243,8 +293,12 @@ def test_the_action_surface_is_ink_in_light_and_amber_in_dark() -> None:
 def test_quiet_surface_exists_so_ghost_buttons_are_not_invisible() -> None:
     """ghost 按钮原来和卡片同色，只靠一条 1.28:1 的发丝描边被认出来。
 
-    改法是给它们一支极淡填充。必须是**半透明**的：同一支 token 要铺在卡片、
-    浮层和「转录中」那一行的暖色底上，固定色值在其中任何一处都会撞成同色。
+    新粗野语言里 ghost 静止时确实没有边也没有影（一屏十几颗按钮全上墨线会
+    把版面切成马赛克），换来的补偿是三件：文字用满墨的 --text-primary、
+    hover 立刻补 --surface-hover 面 + 2px 墨线、按下再压一层 --surface-quiet。
+    --surface-quiet 因此仍然必须存在，而且必须是**半透明**的：同一支 token 要
+    铺在卡片、浮层和「转录中」那一行的暖色底上，固定色值在其中任何一处都会
+    撞成同色。
     """
     source = TOKENS.read_text(encoding="utf-8")
     for block in (_light_block(source), *_dark_blocks(source)):
@@ -283,6 +337,55 @@ def test_the_workbench_does_not_keep_a_second_primary_button_state_machine() -> 
     # 禁用态、hover 底色这些也不准在这里重来一遍。
     assert ".primaryAction:disabled" not in css
     assert ".primaryAction:hover:not(:disabled) {" not in css
+
+
+# ── 硬投影：全站零模糊 ────────────────────────────────────────────────────
+def test_every_shadow_token_is_a_hard_shadow() -> None:
+    """新粗野语言里投影是「偏移出去的实色方块」，不是柔光。
+
+    模糊半径一旦不是 0，那一支 token 就退回上一版的柔光材质，而且是**静默**
+    退回——页面照样渲染，只是那颗按钮看起来来自另一套设计系统。
+    只检查真正写出几何的那些（`var(--shadow-x)` 这种别名跳过，值在被指向的
+    那一支上已经检查过）。
+    """
+    source = TOKENS.read_text(encoding="utf-8")
+    checked = 0
+    for block in (_light_block(source), *_dark_blocks(source)):
+        for name, value in _declarations(block).items():
+            if not name.startswith("--shadow-"):
+                continue
+            for layer in re.split(r",(?![^(]*\))", value):
+                parts = layer.replace("inset", "").split()
+                lengths = [p for p in parts if re.fullmatch(r"-?\d+(?:\.\d+)?(?:px)?", p)]
+                if len(lengths) < 3:
+                    continue  # 别名、或只有 x/y 的两段式（本文件里不存在）
+                assert lengths[2] in ("0", "0px"), f"{name} 的模糊半径是 {lengths[2]}"
+                checked += 1
+    assert checked >= 20, f"只检到 {checked} 层投影，正则大概是失配了"
+
+
+def test_the_ink_outline_width_is_a_token() -> None:
+    """2px 那条线是这套语言的骨架，宽度必须只有一处可改。
+
+    页面 CSS 里散落的 `border: 2px solid` 改起来要全站搜一遍，
+    而且没人拦得住有人写成 1px —— 那一处会立刻从别的控件里掉出来。
+    """
+    declarations = _declarations(_light_block(TOKENS.read_text(encoding="utf-8")))
+    assert declarations["--line-width"] == "2px"
+    assert declarations["--line-width-thin"] == "1px"
+
+
+def test_shared_components_draw_their_outline_from_the_width_token() -> None:
+    """共享组件是页面照抄的样板，这里写死了下游一定会跟着写死。"""
+    components = ROOT / "frontend" / "src" / "components"
+    for module in sorted(components.glob("*.module.css")):
+        text = _rules(module.read_text(encoding="utf-8"))
+        for border in re.findall(r"border(?:-(?!radius)\w+)?:\s*([^;]+);", text):
+            if border.strip() in ("none", "0"):
+                continue
+            assert "px" not in border or "var(--line-width" in border, (
+                f"{module.name} 写死了描边宽度：{border.strip()}"
+            )
 
 
 # ── 完成通知：偏好键必须与旧工作台一致 ────────────────────────────────────

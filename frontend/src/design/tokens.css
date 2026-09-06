@@ -8,6 +8,20 @@
  * 组件内部的参数化变量（如 Dialog 的 --dialog-width）只允许定义在各自的
  * CSS Module 里，不得提升到这里，也不参与全局 token 命名空间。
  *
+ * ┌── 视觉语言：新粗野（neo-brutalist）─────────────────────────────────┐
+ * │ 1. 2px 墨线描边（--line-width / --line-default）是**所有**控件与卡片 │
+ * │    的边界。UI 元素的 3:1 由这条线承担，不由填充色承担——奶油底上的  │
+ * │    黄/紫/薄荷/珊瑚填充对底色只有 1.2–2.6:1，靠它们自己都不成立。    │
+ * │ 2. 硬投影，零模糊：6/4/1px 偏移、0 blur、颜色 = --shadow-ink。      │
+ * │ 3. 色是配给制：只有主操作、选中分段、状态徽章、进度条允许上饱和色； │
+ * │    正文与阅读区永远是奶油 + 墨。                                    │
+ * │ 4. 落在饱和填充上的文字与描边一律用 --text-on-accent（墨色，两个主题 │
+ * │    同值）。暗色下的 --line-default 是奶油，压在黄底上只有 1.19:1，   │
+ * │    所以带色填充的控件不准用它描边。                                 │
+ * │ 5. 字体只用系统栈，不引入任何 Web 字体（自建站点在国内，刻意为之）。 │
+ * │    等宽栈是 global.css 的 .mono 工具类，不进 token（没有 font 类别）。│
+ * └────────────────────────────────────────────────────────────────────┘
+ *
  * 主题实现（三态：亮 / 暗 / 跟随系统）：
  *   1. `:root` 定义**完整**亮色 token —— 任何颜色都不允许只存在于媒体查询
  *      或 [data-theme] 块里，否则「手动选亮色 + 系统是暗色」这类组合会取不到值。
@@ -25,119 +39,143 @@
 :root {
   color-scheme: light;
 
-  /* ── surface：表面与材质 ───────────────────────────────────────────── */
-  --surface-canvas: #f5f1ea; /* 页面底：浅暖米 */
-  --surface-canvas-alt: #efe9e0; /* 次级底：分区、侧栏 */
-  --surface-raised: #fffcf8; /* 卡片 */
-  --surface-raised-hover: #fffefb;
-  --surface-sunken: #ece5db; /* 凹陷：输入框、进度槽 */
-  --surface-overlay: #fffcf8; /* 弹层：Dialog / 菜单 / Toast */
-  --surface-scrim: rgba(45, 35, 24, 0.32); /* 遮罩 */
-  --surface-veil: rgba(250, 247, 242, 0.72); /* 顶栏毛玻璃底（唯一允许使用毛玻璃的位置） */
-  --surface-hover: rgba(74, 56, 38, 0.05); /* 中性 hover 覆盖层 */
-  --surface-active: rgba(74, 56, 38, 0.1);
-  --surface-selected: rgba(168, 90, 46, 0.09);
-  --surface-disabled: #eae4da;
-  /* 静面：铺在卡片之上、需要被认出是「可点的面」但不能抢主次的极淡填充
-     （ghost 按钮、空态小卡）。故意用半透明墨/光而不是固定色值——同一支
-     token 要同时铺在卡片、浮层和转录中那一行的暖色底上，固定色值在任何
-     一处都会跟底色撞成同色。 */
-  --surface-quiet: rgba(74, 56, 38, 0.1);
-  --surface-quiet-hover: rgba(74, 56, 38, 0.17);
-  /* 主操作按钮的面。亮色是墨色面（14.93:1）；暗色在下面两个块里换成品牌
-     琥珀实填充，原因写在 brand 段。所以它是**独立 token**而不是直接引用
-     --text-primary：后者在暗色下会自动变成近白，做出来是一块发光的实块。 */
+  /* ── surface：奶油纸面。层级靠**描边与硬投影**表达，不靠明度渐变 ──── */
+  --surface-canvas: #fbf5ec; /* 页面底：暖奶油 */
+  --surface-canvas-alt: #f3ecdf; /* 次级底：分区、侧栏（比页底后退一档） */
+  --surface-raised: #fffdf8; /* 卡片：比页底更亮，再加 2px 墨线 + 硬投影 */
+  --surface-raised-hover: var(--surface-hover);
+  --surface-sunken: #f3ecdf; /* 凹陷：输入框、进度槽 */
+  --surface-overlay: #fffdf8; /* 弹层：Dialog / 菜单 / Toast */
+  --surface-scrim: rgba(21, 21, 21, 0.55); /* 遮罩 */
+  /* 顶栏底。粗野语言里没有毛玻璃，这一支从半透明改成**实色**页底色；
+     仍在用 backdrop-filter 的页面样式应一并删掉那两行。 */
+  --surface-veil: #fbf5ec;
+  --surface-hover: #f6efe4; /* 中性 hover 面（不透明，粗野语言不叠半透明层） */
+  --surface-active: #efe7da;
+  --surface-selected: rgba(255, 216, 77, 0.35); /* 选中：淡黄染色，铺在任何底上都成立 */
+  --surface-disabled: #d9d2c5; /* 亮色下与 --state-pending 同一档灰 */
+  /* 静面：铺在卡片之上、需要被认出是「可点的面」但不能抢主次的极淡填充。
+     故意用半透明而不是固定色值——同一支 token 要同时铺在卡片、浮层和
+     转录中那一行的暖色底上，固定色值在任何一处都会跟底色撞成同色。
+     亮色下 0.09 铺在页底合成 #eee6da、铺在卡片合成 #f2eee5。 */
+  --surface-quiet: rgba(107, 82, 41, 0.09);
+  --surface-quiet-hover: rgba(107, 82, 41, 0.16);
+  /* 墨色实填充面（Tooltip、ink chip）。亮色是墨、暗色是奶油，前景走
+     --text-on-action。它**不是**主操作按钮的面——主按钮在粗野语言里是
+     黄色实填充（--brand-accent），见 brand 段。 */
   --surface-action: var(--text-primary);
   --surface-action-hover: color-mix(in srgb, var(--text-primary) 88%, var(--text-inverse));
   --surface-action-active: color-mix(in srgb, var(--text-primary) 80%, var(--text-inverse));
 
-  /* ── text：文字 ────────────────────────────────────────────────────── */
-  --text-primary: #2c241b;
-  --text-secondary: #6c5f51;
-  /* 实测修正：#948676 在卡片上只有 3.46:1、在页面底 3.15:1，低于正文 4.5 门槛。
-     只压明度不动色相（仍是同一支暖灰），改后卡片 5.13:1 / 页面底 4.66:1。
-     ⚠ 凹陷面（--surface-sunken）上仍到不了 4.5——那几处（placeholder、
-     快捷键标签、分段计数）改用 --text-secondary，而不是把这一档继续压黑，
-     否则三级文字层级会塌成两级。 */
-  --text-tertiary: #776a5c;
-  /* 禁用态在 WCAG 1.4.3 里属于豁免项，但 #b3a698 在 --surface-disabled 上只有
-     1.88:1，形状都读不出来。压到 3.22:1：仍明显弱于正文，但看得见。 */
-  --text-disabled: #8d7b67;
-  --text-inverse: #fffcf8;
-  --text-brand: #8f4a24;
-  --text-danger: #a3352b;
-  --text-on-action: var(--text-inverse); /* 主按钮前景，与 --surface-action 成对 */
+  /* ── text：全部实测过 ≥4.5:1（见文件末尾的实测表）────────────────── */
+  --text-primary: #151515; /* 页底 16.85 / 卡片 17.96 / 凹陷 15.54 */
+  --text-secondary: #3d3a35; /* 页底 10.44 / 卡片 11.14 / 凹陷 9.64 */
+  --text-tertiary: #6b665e; /* 页底 5.25 / 卡片 5.60 / 凹陷 4.85 */
+  --text-disabled: #5c574e; /* 在 --surface-disabled 上 4.77 */
+  --text-inverse: #fbf5ec;
+  /* 链接。配给制下不给链接单独一支色相，靠墨色 + 下划线区分。 */
+  --text-brand: var(--text-primary);
+  --text-danger: #9b2c22; /* 页底 6.98 / 卡片 7.44 */
+  --text-on-action: var(--text-inverse); /* 墨面前景，与 --surface-action 成对 */
+  /* 落在饱和填充（黄 / 紫 / 薄荷 / 珊瑚 / 灰）上的文字与描边。两个主题同值：
+     那些填充本身两个主题也同值。实测 13.20 / 6.71 / 10.06 / 6.58 / 12.15。 */
+  --text-on-accent: var(--brand-on-accent);
 
-  /* ── line：描边与分隔 ──────────────────────────────────────────────── */
-  --line-subtle: rgba(74, 56, 38, 0.08);
-  --line-default: rgba(74, 56, 38, 0.14);
-  --line-strong: rgba(74, 56, 38, 0.26);
-  --line-focus: #a85a2e;
-  --line-danger: #c0453a;
+  /* ── line：描边。粗野语言里线宽也是 token ─────────────────────────── */
+  --line-width: 2px; /* 控件与卡片的外描边 */
+  --line-width-thin: 1px; /* 卡片内部的分隔线 */
+  --line-subtle: rgba(21, 21, 21, 0.18); /* 内部发丝线 */
+  --line-default: #151515; /* 那条 2px 墨线 */
+  --line-strong: #151515; /* 与 default 同值：墨线已经到顶，hover 不靠加深线色 */
+  --line-focus: #151515;
+  --line-danger: #d93a2b; /* 页底 4.22 / 卡片 4.50，过 1.4.11 的 3:1 */
 
-  /* ── brand：品牌主色（v3 效果图的 --brand，温润琥珀陶土）───────────
-     ⚠ 这是**图形**用色（进度条、容量点、焦点环、图标底盘），不是文字底色。
-     主操作按钮的面走 --surface-action：亮色是墨色面（14.93:1），因为亮色的
-     琥珀底配近白字实测只有 3.40:1；暗色才换成琥珀实填充（7.52:1）。
-     实现只在 Button 的 .primary 一处，工作台不再单独写一套。
-     需要「品牌色当文字」时一律用 --text-brand
-     （页面底 5.88:1 / 卡片 6.47:1）；--brand-primary-hover 只作填充色，
-     拿它当文字在页面底上只有 4.18:1。 */
-  --brand-primary: #c0793c;
-  --brand-primary-hover: #a5642e; /* v3 --brand-strong */
-  --brand-primary-active: #8d5426;
-  --brand-on-primary: #fffcf8;
-  --brand-soft: #f7e7da; /* 浅色底：选中项、轻量强调 */
-  --brand-soft-hover: #f2ddcb;
-  --brand-on-soft: #83431f;
+  /* ── brand：配给制下唯一的主色是这支黄 ────────────────────────────
+     --brand-accent 是主操作、选中分段、焦点环的填充，**两个主题同值**，
+     所以主按钮在组件里没有任何主题分支。配 --brand-on-accent 墨字 13.20:1。
+     --brand-primary 是品牌标记那一支：亮色墨、暗色奶油，同时被
+     --surface-action 借去做墨色实填充面。 */
+  --brand-accent: #ffd84d;
+  --brand-accent-hover: #ffe066;
+  --brand-accent-active: #f2c93a;
+  --brand-on-accent: #151515;
+  --brand-primary: #151515;
+  --brand-primary-hover: #2c2c2c;
+  --brand-primary-active: #000000;
+  --brand-on-primary: #fbf5ec;
+  --brand-soft: #fff0b8; /* 淡黄底：轻量强调 */
+  --brand-soft-hover: #ffe98f;
+  --brand-on-soft: #151515; /* 16.01:1 */
 
-  /* ── 危险色（破坏性操作）──────────────────────────────────────────── */
-  --brand-danger: #b23a2e;
-  --brand-danger-hover: #9c3126;
-  --brand-danger-active: #85291f;
-  --brand-on-danger: #fffcf8;
-  --brand-danger-soft: #fae3df;
-  --brand-on-danger-soft: #8d2b21;
+  /* ── 危险色（破坏性操作）：珊瑚实填充 + 墨字，与徽章同一套做法 ────── */
+  --brand-danger: #ff6b6b;
+  --brand-danger-hover: #ff8585;
+  --brand-danger-active: #f25555;
+  --brand-on-danger: #151515; /* 6.58:1 */
+  --brand-danger-soft: #ffe2df;
+  --brand-on-danger-soft: #9b2c22; /* 在 soft 上 6.19:1 */
 
   /* ╔═════════════════════════════════════════════════════════════════════╗
-     ║  状态色（亮色）—— v3 效果图定案值，已落地                            ║
+     ║  状态色（亮色）—— 新粗野定案值                                       ║
      ║                                                                     ║
      ║  ⚠ 这一段是唯一允许出现任务状态色的地方。组件（StatusBadge 等）      ║
      ║    只准引用 --state-* token，禁止在 CSS Module 里写死状态色值。      ║
      ║                                                                     ║
      ║  对应后端四个枚举：pending / processing / success / failed          ║
-     ║  命名：无后缀 = 图形色（环 / 进度条 / 角标底 / 行左缘竖条，≥3:1）    ║
-     ║        -ink   = 文字色（徽章文字与状态文案，≥4.5:1）                 ║
-     ║        -bg    = 浅底色（徽章底 / tile 底盘）                         ║
+     ║  命名：无后缀 = **平涂填充**（徽章底、进度条、行左缘竖条）。         ║
+     ║                 它对奶油底只有 1.4–2.6:1，是有意的：徽章的边界由     ║
+     ║                 2px 墨线（16.85:1）承担，填充只负责语义。            ║
+     ║        -ink   = 文字色（状态文案落在奶油底上时用，≥4.5:1）           ║
+     ║        -bg    = 浅底色（tile 底盘 / 极轻染色，不是徽章底）           ║
      ║                                                                     ║
-     ║  failed 是四个状态里唯一被反相的一个：徽章走 -solid 实填充 + -on     ║
-     ║  近白字（6.14:1），整行另有 -tint 染色、-edge 边框、-glow 投影。      ║
-     ║  因此 --state-failed-bg 不再用于徽章，只用于 tile 底盘与重试按钮静底。║
+     ║  两个主题的**填充**同值（-ink / -bg 才分主题）：粗野语言里色块是     ║
+     ║  平涂的语义标记，暗色下换一套会让同一个状态看起来像两个状态。        ║
      ╚═════════════════════════════════════════════════════════════════════╝ */
-  --state-pending: #7c858b;
-  --state-pending-ink: #575f65;
-  --state-pending-bg: #f1f3f4;
-  /* 实测修正：#c0793c 的进度弧对环轨道只有 2.42:1、进度条对轨道 2.62:1，
-     角标白符号在圆上 3.40:1 也只是擦线。深一档（就是 --brand-primary-hover
-     那一档琥珀，不是新色）后分别是 3.37 / 3.67 / 4.60。 */
-  --state-processing: #a5642e;
-  --state-processing-ink: #8a5416;
-  --state-processing-bg: #f7ede0;
-  --state-processing-track: rgba(165, 100, 46, 0.16); /* 与弧同色系、更淡：弧/轨道差值靠两边一起让 */
-  --state-success: #4c7a5b;
-  --state-success-ink: #3c6449;
-  --state-success-bg: #e7efe9;
-  --state-failed: #b23a31;
-  --state-failed-ink: #8a2b22;
-  --state-failed-bg: #fadfd9; /* tile 底盘 / 重试按钮静态底（不再用于徽章） */
-  --state-failed-solid: #a8352c; /* 徽章实填充底 */
-  --state-failed-on: #fff6f3; /* 实填充上的文字（对 solid 6.14:1） */
-  --state-failed-tint: #fef6f3; /* 失败任务行的整行染色 */
-  /* 实测修正：0.28 的红边合成后对卡外页面底只有 1.45:1，失败行的边界等于没有。
-     0.75 后 3.35:1。这是四个状态里唯一需要「一眼跳出来」的，加重方向与语义一致。 */
-  --state-failed-edge: rgba(178, 58, 49, 0.75); /* 失败行边框 */
-  --state-failed-glow: rgba(178, 58, 49, 0.1); /* 失败行的极淡投影 */
+  --state-pending: #d9d2c5;
+  --state-pending-ink: #5c574e; /* 页底 6.62 */
+  --state-pending-bg: #ece7dc;
+  --state-processing: #a78bfa;
+  --state-processing-ink: #5b3fb8; /* 页底 6.80 */
+  --state-processing-bg: #ece4ff;
+  /* 进度槽。紫色填充对**任何**浅色槽都到不了 3:1（浅到纯白也只有 2.77），
+     所以槽走深色：#a78bfa 对 #4a463f 是 3.35:1，进度的「已完成／未完成」
+     边界因此成立，而不是靠外面那条墨线兜底。 */
+  --state-processing-track: #4a463f;
+  --state-success: #5fd3c0;
+  --state-success-ink: #1f6b5d; /* 页底 5.84 */
+  --state-success-bg: #dbf3ee;
+  --state-failed: #ff6b6b;
+  --state-failed-ink: #9b2c22; /* 页底 6.98 */
+  --state-failed-bg: #ffe2df;
+  --state-failed-solid: #ff6b6b; /* 徽章平涂底，与无后缀同值 */
+  --state-failed-on: #151515; /* 平涂底上的字，6.58:1 */
+  --state-failed-tint: #fff2f0; /* 失败任务行的整行染色 */
+  --state-failed-edge: rgba(217, 58, 43, 0.9); /* 失败行边框，合成后对页底 3.74:1 */
+  --state-failed-glow: rgba(255, 107, 107, 1); /* 失败行的硬投影颜色（不带模糊） */
   /* ══════════════ 状态色区块结束 ══════════════════════════════════════ */
+
+  /* ── shadow：硬投影，全站零模糊 ───────────────────────────────────── */
+  --shadow-ink: #151515; /* 投影颜色，跟着主题翻面 */
+  --shadow-card: 6px 6px 0 var(--shadow-ink);
+  --shadow-control: 4px 4px 0 var(--shadow-ink);
+  --shadow-control-hover: 6px 6px 0 var(--shadow-ink);
+  --shadow-control-pressed: 1px 1px 0 var(--shadow-ink);
+  /* 下面五支是旧的柔光名字，全部改指硬投影：页面样式还在引用它们，
+     留着名字比一次性改光所有页面安全，而值已经没有任何 blur。 */
+  --shadow-hairline: 0 0 0 var(--line-width-thin) var(--line-subtle);
+  --shadow-sm: var(--shadow-control);
+  --shadow-md: var(--shadow-control-hover);
+  --shadow-lg: var(--shadow-card);
+  --shadow-overlay: var(--shadow-card);
+  --shadow-inset: inset 0 0 0 var(--line-width-thin) var(--line-subtle);
+  --shadow-action: var(--shadow-control);
+  --shadow-action-hover: var(--shadow-control-hover);
+  /* 焦点环：3px 品牌黄 + 2px 墨（或暗色下的奶油）外圈。
+     黄环对奶油页底只有 1.28:1，单独用等于没有；外圈那一道
+     16.85:1 才是真正被看见的部分。反过来暗色下黄环对页底 13.32:1，
+     外圈是冗余的——两个方向各有一层成立，所以两个主题共用同一条定义。 */
+  --shadow-focus: 0 0 0 3px var(--brand-accent), 0 0 0 5px var(--line-focus);
+  --shadow-focus-danger: 0 0 0 3px var(--state-failed), 0 0 0 5px var(--line-danger);
 
   /* ── space：4px 阶梯 ──────────────────────────────────────────────── */
   --space-1: 4px;
@@ -151,60 +189,31 @@
   --space-9: 56px;
   --space-10: 72px;
 
-  /* ── radius：大圆角，卡片 14–18 / 控件 10–12 ──────────────────────── */
-  --radius-panel: 18px;
-  --radius-card: 16px;
+  /* ── radius：粗野语言的圆角是「厚实的圆」——卡片 14 / 控件 10 / 小件 8 ── */
+  --radius-panel: 14px;
+  --radius-card: 14px;
   --radius-popover: 14px;
-  --radius-control: 12px;
-  --radius-control-sm: 10px;
+  --radius-control: 10px;
+  --radius-control-sm: 8px;
   --radius-chip: 8px;
   --radius-pill: 999px;
-
-  /* ── shadow：暖色三层叠加，绝不用中性灰（灰投影在暖底上会显脏）────── */
-  --shadow-hairline: 0 0 0 1px rgba(74, 56, 38, 0.06);
-  --shadow-sm:
-    0 0 0 1px rgba(74, 56, 38, 0.04), 0 1px 2px rgba(74, 56, 38, 0.05),
-    0 2px 6px -1px rgba(74, 56, 38, 0.05);
-  --shadow-md:
-    0 0 0 1px rgba(74, 56, 38, 0.04), 0 2px 5px -1px rgba(74, 56, 38, 0.06),
-    0 10px 22px -6px rgba(74, 56, 38, 0.1);
-  --shadow-lg:
-    0 0 0 1px rgba(74, 56, 38, 0.05), 0 4px 10px -2px rgba(74, 56, 38, 0.07),
-    0 22px 44px -12px rgba(74, 56, 38, 0.14);
-  --shadow-overlay:
-    0 0 0 1px rgba(74, 56, 38, 0.06), 0 8px 20px -6px rgba(74, 56, 38, 0.1),
-    0 32px 64px -20px rgba(74, 56, 38, 0.2);
-  --shadow-inset: inset 0 1px 2px rgba(74, 56, 38, 0.06);
-  /* 主按钮的抬起感。亮色用暖墨影；暗色换纯黑（暖影在深炭底上会叠出浑浊中间调）。 */
-  --shadow-action:
-    0 1px 2px rgba(74, 56, 38, 0.2), 0 6px 16px rgba(74, 56, 38, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  --shadow-action-hover:
-    0 2px 4px rgba(74, 56, 38, 0.2), 0 12px 26px rgba(74, 56, 38, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  /* 实测修正：原来的 3px 琥珀柔光合成后对卡片只有 1.35:1，键盘用户根本看不见
-     焦点落在哪。改成「2px 本体色内圈 + 2px 实色外圈」：内圈把外圈和深色控件
-     隔开，于是在卡片(4.93:1)、页面底(4.48:1)、凹陷面(4.03:1)和墨色主按钮上
-     都成立，不必为某一种底色单独让步。 */
-  --shadow-focus: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--line-focus);
-  --shadow-focus-danger: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--line-danger);
 
   /* ── fs / lh / tr / fw：6 级字阶（已定案，不得新增级别）───────────── */
   /* 正文下限 13px，次要信息下限 12px，禁止出现 9–11px。 */
   --fs-display: 28px;
   --lh-display: 1.25;
   --tr-display: -0.02em;
-  --fw-display: 600;
+  --fw-display: var(--fw-black);
 
   --fs-title: 20px;
   --lh-title: 1.35;
-  --tr-title: -0.01em;
-  --fw-title: 600;
+  --tr-title: var(--tr-tight);
+  --fw-title: var(--fw-bold);
 
   --fs-subject: 16px;
   --lh-subject: 1.45;
   --tr-subject: -0.005em;
-  --fw-subject: 600;
+  --fw-subject: var(--fw-bold);
 
   --fs-body: 14px;
   --lh-body: 1.5;
@@ -221,26 +230,30 @@
   --tr-meta: 0;
   --fw-meta: 450;
 
-  /* 与字阶正交的字重档位 */
+  /* 标题统一收紧字距。 */
+  --tr-tight: -0.01em;
+
+  /* 与字阶正交的字重档位。粗野语言的标题要够重，所以多了 bold / black 两档。 */
   --fw-regular: 450;
   --fw-medium: 500;
   --fw-strong: 600;
+  --fw-bold: 700;
+  --fw-black: 800;
 
-  /* ── dur / ease：动效基元（数值已按 v3 效果图落地）──────────────────
-     v3 的命名 → 本文件的命名：tap→instant / hover→fast / move→base /
-     enter→slow / tick→tick。名字沿用底座，数值一律取 v3。
+  /* ── dur / ease：动效基元 ──────────────────────────────────────────
      stagger（45ms）不在封闭的 token 类别里，写在各自的 CSS Module。 */
-  --dur-instant: 150ms; /* v3 --dur-tap：按下反馈 */
-  --dur-fast: 220ms; /* v3 --dur-hover：hover / 小范围位移 */
-  --dur-base: 300ms; /* v3 --dur-move：弹层进出场、FLIP 重排 */
-  --dur-slow: 400ms; /* v3 --dur-enter：入场 */
-  --dur-tick: 600ms; /* v3 新增：转录进度推进的节拍，必须与轮询/推进的 JS 节拍严格相等 */
-  --ease-standard: cubic-bezier(0.62, 0, 0.38, 1); /* v3 --ease-inout */
-  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1); /* 快出慢停，最常用 */
+  --dur-press: 80ms; /* 按下位移：必须比 hover 快，慢了就不像「压下去」 */
+  --dur-instant: 150ms; /* 按下反馈（颜色） */
+  --dur-fast: 220ms; /* hover / 小范围位移 */
+  --dur-base: 300ms; /* 弹层进出场、FLIP 重排 */
+  --dur-slow: 400ms; /* 入场 */
+  --dur-tick: 600ms; /* 转录进度推进的节拍，必须与轮询/推进的 JS 节拍严格相等 */
+  --ease-standard: cubic-bezier(0.62, 0, 0.38, 1);
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1); /* 快出慢停，按下/回弹都用它 */
   --ease-in: cubic-bezier(0.55, 0, 0.85, 0.35);
-  --ease-spring: cubic-bezier(0.34, 1.42, 0.64, 1); /* 轻微过冲，按下回弹用 */
-  --ease-spring-soft: cubic-bezier(0.32, 1.16, 0.52, 1); /* 大面积位移，过冲更小 */
-  --ease-bounce: cubic-bezier(0.18, 1.62, 0.42, 1); /* 徽章/角标弹入 */
+  --ease-spring: cubic-bezier(0.34, 1.42, 0.64, 1);
+  --ease-spring-soft: cubic-bezier(0.32, 1.16, 0.52, 1);
+  --ease-bounce: cubic-bezier(0.18, 1.62, 0.42, 1);
 }
 
 /* ═══ 暗色 ①：跟随系统。手动选了亮色（data-theme="light"）时让位 ═══════
@@ -249,117 +262,114 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    /* ── surface：中性深炭。卡片（#212226）比页底（#0b0b0c）明显抬起，
-       凹陷面（sunken）比卡片**更亮**——暗色里「比卡片更黑」读作破洞而不是凹槽。 */
-    --surface-canvas: #0b0b0c;
-    --surface-canvas-alt: #050506;
-    --surface-raised: #212226;
-    --surface-raised-hover: #26272b;
-    --surface-sunken: #2a2b30;
-    --surface-overlay: #313239;
-    --surface-scrim: rgba(0, 0, 0, 0.7);
-    --surface-veil: rgba(11, 11, 12, 0.8);
-    --surface-hover: rgba(255, 255, 255, 0.07);
-    --surface-active: rgba(255, 255, 255, 0.12);
-    --surface-selected: rgba(224, 145, 63, 0.16);
-    --surface-disabled: #1a1b1e;
+    /* ── surface：中性深炭。卡片（#1f1f1f）比页底（#141414）抬起，
+       但抬起感主要来自 2px 奶油描边 + 硬投影，不靠明度差。 */
+    --surface-canvas: #141414;
+    --surface-canvas-alt: #101010;
+    --surface-raised: #1f1f1f;
+    --surface-raised-hover: var(--surface-hover);
+    --surface-sunken: #181818;
+    --surface-overlay: #1f1f1f;
+    --surface-scrim: rgba(0, 0, 0, 0.72);
+    --surface-veil: #141414;
+    --surface-hover: #262626;
+    --surface-active: #2f2f2f;
+    --surface-selected: rgba(255, 216, 77, 0.18);
+    /* 禁用面不跟 --state-pending 走：那支灰在暗色下仍是浅灰（配给制要求
+       填充两主题同值），拿来做禁用底会得到一块比可用控件还亮的方块。 */
+    --surface-disabled: #2b2b2b;
 
     /* 静面：与亮色同一支 token，方向相反（亮色压墨、暗色提光）。 */
-    --surface-quiet: rgba(255, 255, 255, 0.09);
-    --surface-quiet-hover: rgba(255, 255, 255, 0.16);
+    --surface-quiet: rgba(243, 237, 227, 0.09);
+    --surface-quiet-hover: rgba(243, 237, 227, 0.16);
 
-    /* 主按钮换品牌琥珀实填充。暗色下 --text-primary 是 #f2f3f5，直接拿来当
-       按钮面会得到一块对页底 17.72:1 的近白实块，在深炭底上像一盏灯；
-       琥珀面对页底 7.77:1，配 --brand-on-primary 墨字仍有 7.52:1。 */
+    /* 墨色实填充面在暗色下翻成奶油实填充，前景是墨（15.68:1）。 */
     --surface-action: var(--brand-primary);
     --surface-action-hover: var(--brand-primary-hover);
     --surface-action-active: var(--brand-primary-active);
 
-    /* ── text ── */
-    --text-primary: #f2f3f5;
-    --text-secondary: #b5bac2;
-    --text-tertiary: #959ba4;
-    --text-disabled: #5a606a;
-    --text-inverse: #0b0b0c;
-    --text-brand: #efa96a;
-    --text-danger: #ff9e8d;
+    /* ── text：在 #1f1f1f 卡片上实测 ── */
+    --text-primary: #f3ede3; /* 卡片 14.15 / 页底 15.82 */
+    --text-secondary: #d8d2c8; /* 卡片 10.97 / 页底 12.26 */
+    --text-tertiary: #a9a399; /* 卡片 6.58 / 页底 7.36 */
+    --text-disabled: #9a9a9a; /* 在 --surface-disabled 上 5.03 */
+    --text-inverse: #151515;
+    --text-brand: var(--text-primary);
+    --text-danger: #ff9d92; /* 卡片 8.23 */
     --text-on-action: var(--brand-on-primary);
+    --text-on-accent: var(--brand-on-accent);
 
-    /* ── line：暗色下线要比亮色重得多，否则在深底上直接消失。
-       --line-default 合成后对卡片 3.93:1，ghost 按钮的边界靠它成立。 */
-    --line-subtle: rgba(255, 255, 255, 0.16);
-    --line-default: rgba(255, 255, 255, 0.36);
-    --line-strong: rgba(255, 255, 255, 0.52);
-    --line-focus: #e8a25f;
-    --line-danger: #f07a66;
+    /* ── line：暗色下线是奶油。注意它对黄/紫/薄荷/珊瑚填充只有
+       1.19–2.38:1，所以**带色填充的控件必须用 --text-on-accent 描边**。 */
+    --line-width: 2px;
+    --line-width-thin: 1px;
+    --line-subtle: rgba(243, 237, 227, 0.18);
+    --line-default: #f3ede3;
+    --line-strong: #f3ede3;
+    --line-focus: #f3ede3;
+    --line-danger: #ff8579; /* 卡片 6.97 */
 
-    /* ── brand ── */
-    --brand-primary: #e0913f;
-    --brand-primary-hover: #eea457;
-    --brand-primary-active: #f5b36f;
-    --brand-on-primary: #150f07;
-    --brand-soft: #33271a;
-    --brand-soft-hover: #3e3021;
-    --brand-on-soft: #f1bc86;
+    /* ── brand：黄色两个主题同值，所以主按钮组件里没有主题分支 ── */
+    --brand-accent: #ffd84d;
+    --brand-accent-hover: #ffe066;
+    --brand-accent-active: #f2c93a;
+    --brand-on-accent: #151515;
+    --brand-primary: #f3ede3;
+    --brand-primary-hover: #fffdf8;
+    --brand-primary-active: #ded8ce;
+    --brand-on-primary: #151515;
+    --brand-soft: #3a3110;
+    --brand-soft-hover: #4a3f16;
+    --brand-on-soft: #f3ede3; /* 11.09:1 */
 
-    /* ── 危险色 ── */
-    --brand-danger: #d64c3c;
-    --brand-danger-hover: #e2604f;
-    --brand-danger-active: #ec7565;
-    --brand-on-danger: #190805;
-    --brand-danger-soft: #391b16;
-    --brand-on-danger-soft: #ff9e8d;
+    /* ── 危险色：填充与亮色同值，只有 soft 底与文字翻面 ── */
+    --brand-danger: #ff6b6b;
+    --brand-danger-hover: #ff8585;
+    --brand-danger-active: #f25555;
+    --brand-on-danger: #151515;
+    --brand-danger-soft: #3a1f1c;
+    --brand-on-danger-soft: #ff9d92; /* 在 soft 上 7.53 */
 
-    /* ╔═══ 状态色（暗色 · 方向 A）══════════════════════════════════════╗
-       ║  与亮色**一一对应，零缺项**。此前缺了 10 个（三个 -ink、-solid、  ║
-       ║  -on、-tint、-edge、-glow、-processing-track），缺失项会静默回退  ║
-       ║  到亮色值——失败行因此在暗色下整行变成白底粉字。                  ║
+    /* ╔═══ 状态色（暗色）══════════════════════════════════════════════╗
+       ║  与亮色**一一对应，零缺项**。缺失项会静默回退到亮色值。         ║
+       ║  填充（无后缀 / -solid / -on）两个主题同值；只有 -ink、-bg、    ║
+       ║  -track、-tint、-edge 这些「落在页面底色上」的角色翻面。        ║
        ╚═════════════════════════════════════════════════════════════════╝ */
-    --state-pending: #7b8189;
-    --state-pending-ink: #9aa1aa;
-    --state-pending-bg: #2c2e33;
-    --state-processing: #e79c54;
-    --state-processing-ink: #f4b87d;
-    --state-processing-bg: #3a2a14;
-    --state-processing-track: rgba(231, 156, 84, 0.26);
-    --state-success: #54a976;
-    --state-success-ink: #8cd0a3;
-    --state-success-bg: #172c1f;
-    --state-failed: #f27260;
-    --state-failed-ink: #ffa595;
-    --state-failed-bg: #43231c;
-    --state-failed-solid: #c33d2e;
-    --state-failed-on: #fff3f0;
-    --state-failed-tint: #3e251f;
-    --state-failed-edge: rgba(242, 114, 96, 0.68);
-    --state-failed-glow: rgba(242, 114, 96, 0.2);
+    --state-pending: #d9d2c5;
+    --state-pending-ink: #c9c3b7; /* 卡片 9.40 */
+    --state-pending-bg: #2a2926;
+    --state-processing: #a78bfa;
+    --state-processing-ink: #c4b1ff; /* 卡片 8.70 */
+    --state-processing-bg: #241d3a;
+    --state-processing-track: #4a4a4a; /* 紫填充对它 3.19:1 */
+    --state-success: #5fd3c0;
+    --state-success-ink: #7fe3d1; /* 卡片 10.84 */
+    --state-success-bg: #12302b;
+    --state-failed: #ff6b6b;
+    --state-failed-ink: #ff9d92; /* 卡片 8.23 */
+    --state-failed-bg: #3a1f1c;
+    --state-failed-solid: #ff6b6b;
+    --state-failed-on: #151515;
+    --state-failed-tint: #2a1a18;
+    --state-failed-edge: rgba(255, 133, 121, 0.9); /* 合成后对页底 6.53 */
+    --state-failed-glow: rgba(255, 107, 107, 1);
 
-    /* ── shadow：落影一律纯黑（暖影在深炭底上会叠出浑浊中间调），
-       描边环用 rgba(255,255,255,·)。--shadow-inset 不再靠「更黑」表达凹陷。 */
-    --shadow-hairline: 0 0 0 1px rgba(255, 255, 255, 0.1);
-    --shadow-sm:
-      0 0 0 1px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.55),
-      0 2px 6px -1px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.045);
-    --shadow-md:
-      0 0 0 1px rgba(255, 255, 255, 0.11), 0 2px 6px -1px rgba(0, 0, 0, 0.6),
-      0 12px 26px -6px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-    --shadow-lg:
-      0 0 0 1px rgba(255, 255, 255, 0.13), 0 4px 10px -2px rgba(0, 0, 0, 0.62),
-      0 24px 48px -12px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.07);
-    --shadow-overlay:
-      0 0 0 1px rgba(255, 255, 255, 0.15), 0 8px 20px -6px rgba(0, 0, 0, 0.66),
-      0 34px 68px -20px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.07);
-    --shadow-inset: inset 0 1px 0 rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
-    --shadow-action:
-      0 1px 2px rgba(0, 0, 0, 0.5), 0 6px 16px rgba(0, 0, 0, 0.45),
-      inset 0 1px 0 rgba(255, 255, 255, 0.14);
-    --shadow-action-hover:
-      0 2px 4px rgba(0, 0, 0, 0.55), 0 12px 26px rgba(0, 0, 0, 0.5),
-      inset 0 1px 0 rgba(255, 255, 255, 0.16);
-
-    /* 焦点环与亮色同构：2px 本体色内圈把外圈和控件隔开，外面 2px 实色。 */
-    --shadow-focus: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--line-focus);
-    --shadow-focus-danger: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--line-danger);
+    /* ── shadow：投影颜色翻成奶油，几何完全一致（零模糊）。 */
+    --shadow-ink: #f3ede3;
+    --shadow-card: 6px 6px 0 var(--shadow-ink);
+    --shadow-control: 4px 4px 0 var(--shadow-ink);
+    --shadow-control-hover: 6px 6px 0 var(--shadow-ink);
+    --shadow-control-pressed: 1px 1px 0 var(--shadow-ink);
+    --shadow-hairline: 0 0 0 var(--line-width-thin) var(--line-subtle);
+    --shadow-sm: var(--shadow-control);
+    --shadow-md: var(--shadow-control-hover);
+    --shadow-lg: var(--shadow-card);
+    --shadow-overlay: var(--shadow-card);
+    --shadow-inset: inset 0 0 0 var(--line-width-thin) var(--line-subtle);
+    --shadow-action: var(--shadow-control);
+    --shadow-action-hover: var(--shadow-control-hover);
+    --shadow-focus: 0 0 0 3px var(--brand-accent), 0 0 0 5px var(--line-focus);
+    --shadow-focus-danger: 0 0 0 3px var(--state-failed), 0 0 0 5px var(--line-danger);
   }
 }
 
@@ -368,115 +378,112 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* ── surface：中性深炭。卡片（#212226）比页底（#0b0b0c）明显抬起，
-     凹陷面（sunken）比卡片**更亮**——暗色里「比卡片更黑」读作破洞而不是凹槽。 */
-  --surface-canvas: #0b0b0c;
-  --surface-canvas-alt: #050506;
-  --surface-raised: #212226;
-  --surface-raised-hover: #26272b;
-  --surface-sunken: #2a2b30;
-  --surface-overlay: #313239;
-  --surface-scrim: rgba(0, 0, 0, 0.7);
-  --surface-veil: rgba(11, 11, 12, 0.8);
-  --surface-hover: rgba(255, 255, 255, 0.07);
-  --surface-active: rgba(255, 255, 255, 0.12);
-  --surface-selected: rgba(224, 145, 63, 0.16);
-  --surface-disabled: #1a1b1e;
+  /* ── surface：中性深炭。卡片（#1f1f1f）比页底（#141414）抬起，
+     但抬起感主要来自 2px 奶油描边 + 硬投影，不靠明度差。 */
+  --surface-canvas: #141414;
+  --surface-canvas-alt: #101010;
+  --surface-raised: #1f1f1f;
+  --surface-raised-hover: var(--surface-hover);
+  --surface-sunken: #181818;
+  --surface-overlay: #1f1f1f;
+  --surface-scrim: rgba(0, 0, 0, 0.72);
+  --surface-veil: #141414;
+  --surface-hover: #262626;
+  --surface-active: #2f2f2f;
+  --surface-selected: rgba(255, 216, 77, 0.18);
+  /* 禁用面不跟 --state-pending 走：那支灰在暗色下仍是浅灰（配给制要求
+     填充两主题同值），拿来做禁用底会得到一块比可用控件还亮的方块。 */
+  --surface-disabled: #2b2b2b;
 
   /* 静面：与亮色同一支 token，方向相反（亮色压墨、暗色提光）。 */
-  --surface-quiet: rgba(255, 255, 255, 0.09);
-  --surface-quiet-hover: rgba(255, 255, 255, 0.16);
+  --surface-quiet: rgba(243, 237, 227, 0.09);
+  --surface-quiet-hover: rgba(243, 237, 227, 0.16);
 
-  /* 主按钮换品牌琥珀实填充。暗色下 --text-primary 是 #f2f3f5，直接拿来当
-     按钮面会得到一块对页底 17.72:1 的近白实块，在深炭底上像一盏灯；
-     琥珀面对页底 7.77:1，配 --brand-on-primary 墨字仍有 7.52:1。 */
+  /* 墨色实填充面在暗色下翻成奶油实填充，前景是墨（15.68:1）。 */
   --surface-action: var(--brand-primary);
   --surface-action-hover: var(--brand-primary-hover);
   --surface-action-active: var(--brand-primary-active);
 
-  /* ── text ── */
-  --text-primary: #f2f3f5;
-  --text-secondary: #b5bac2;
-  --text-tertiary: #959ba4;
-  --text-disabled: #5a606a;
-  --text-inverse: #0b0b0c;
-  --text-brand: #efa96a;
-  --text-danger: #ff9e8d;
+  /* ── text：在 #1f1f1f 卡片上实测 ── */
+  --text-primary: #f3ede3; /* 卡片 14.15 / 页底 15.82 */
+  --text-secondary: #d8d2c8; /* 卡片 10.97 / 页底 12.26 */
+  --text-tertiary: #a9a399; /* 卡片 6.58 / 页底 7.36 */
+  --text-disabled: #9a9a9a; /* 在 --surface-disabled 上 5.03 */
+  --text-inverse: #151515;
+  --text-brand: var(--text-primary);
+  --text-danger: #ff9d92; /* 卡片 8.23 */
   --text-on-action: var(--brand-on-primary);
+  --text-on-accent: var(--brand-on-accent);
 
-  /* ── line：暗色下线要比亮色重得多，否则在深底上直接消失。
-     --line-default 合成后对卡片 3.93:1，ghost 按钮的边界靠它成立。 */
-  --line-subtle: rgba(255, 255, 255, 0.16);
-  --line-default: rgba(255, 255, 255, 0.36);
-  --line-strong: rgba(255, 255, 255, 0.52);
-  --line-focus: #e8a25f;
-  --line-danger: #f07a66;
+  /* ── line：暗色下线是奶油。注意它对黄/紫/薄荷/珊瑚填充只有
+     1.19–2.38:1，所以**带色填充的控件必须用 --text-on-accent 描边**。 */
+  --line-width: 2px;
+  --line-width-thin: 1px;
+  --line-subtle: rgba(243, 237, 227, 0.18);
+  --line-default: #f3ede3;
+  --line-strong: #f3ede3;
+  --line-focus: #f3ede3;
+  --line-danger: #ff8579; /* 卡片 6.97 */
 
-  /* ── brand ── */
-  --brand-primary: #e0913f;
-  --brand-primary-hover: #eea457;
-  --brand-primary-active: #f5b36f;
-  --brand-on-primary: #150f07;
-  --brand-soft: #33271a;
-  --brand-soft-hover: #3e3021;
-  --brand-on-soft: #f1bc86;
+  /* ── brand：黄色两个主题同值，所以主按钮组件里没有主题分支 ── */
+  --brand-accent: #ffd84d;
+  --brand-accent-hover: #ffe066;
+  --brand-accent-active: #f2c93a;
+  --brand-on-accent: #151515;
+  --brand-primary: #f3ede3;
+  --brand-primary-hover: #fffdf8;
+  --brand-primary-active: #ded8ce;
+  --brand-on-primary: #151515;
+  --brand-soft: #3a3110;
+  --brand-soft-hover: #4a3f16;
+  --brand-on-soft: #f3ede3; /* 11.09:1 */
 
-  /* ── 危险色 ── */
-  --brand-danger: #d64c3c;
-  --brand-danger-hover: #e2604f;
-  --brand-danger-active: #ec7565;
-  --brand-on-danger: #190805;
-  --brand-danger-soft: #391b16;
-  --brand-on-danger-soft: #ff9e8d;
+  /* ── 危险色：填充与亮色同值，只有 soft 底与文字翻面 ── */
+  --brand-danger: #ff6b6b;
+  --brand-danger-hover: #ff8585;
+  --brand-danger-active: #f25555;
+  --brand-on-danger: #151515;
+  --brand-danger-soft: #3a1f1c;
+  --brand-on-danger-soft: #ff9d92; /* 在 soft 上 7.53 */
 
-  /* ╔═══ 状态色（暗色 · 方向 A）══════════════════════════════════════╗
-     ║  与亮色**一一对应，零缺项**。此前缺了 10 个（三个 -ink、-solid、  ║
-     ║  -on、-tint、-edge、-glow、-processing-track），缺失项会静默回退  ║
-     ║  到亮色值——失败行因此在暗色下整行变成白底粉字。                  ║
+  /* ╔═══ 状态色（暗色）══════════════════════════════════════════════╗
+     ║  与亮色**一一对应，零缺项**。缺失项会静默回退到亮色值。         ║
+     ║  填充（无后缀 / -solid / -on）两个主题同值；只有 -ink、-bg、    ║
+     ║  -track、-tint、-edge 这些「落在页面底色上」的角色翻面。        ║
      ╚═════════════════════════════════════════════════════════════════╝ */
-  --state-pending: #7b8189;
-  --state-pending-ink: #9aa1aa;
-  --state-pending-bg: #2c2e33;
-  --state-processing: #e79c54;
-  --state-processing-ink: #f4b87d;
-  --state-processing-bg: #3a2a14;
-  --state-processing-track: rgba(231, 156, 84, 0.26);
-  --state-success: #54a976;
-  --state-success-ink: #8cd0a3;
-  --state-success-bg: #172c1f;
-  --state-failed: #f27260;
-  --state-failed-ink: #ffa595;
-  --state-failed-bg: #43231c;
-  --state-failed-solid: #c33d2e;
-  --state-failed-on: #fff3f0;
-  --state-failed-tint: #3e251f;
-  --state-failed-edge: rgba(242, 114, 96, 0.68);
-  --state-failed-glow: rgba(242, 114, 96, 0.2);
+  --state-pending: #d9d2c5;
+  --state-pending-ink: #c9c3b7; /* 卡片 9.40 */
+  --state-pending-bg: #2a2926;
+  --state-processing: #a78bfa;
+  --state-processing-ink: #c4b1ff; /* 卡片 8.70 */
+  --state-processing-bg: #241d3a;
+  --state-processing-track: #4a4a4a; /* 紫填充对它 3.19:1 */
+  --state-success: #5fd3c0;
+  --state-success-ink: #7fe3d1; /* 卡片 10.84 */
+  --state-success-bg: #12302b;
+  --state-failed: #ff6b6b;
+  --state-failed-ink: #ff9d92; /* 卡片 8.23 */
+  --state-failed-bg: #3a1f1c;
+  --state-failed-solid: #ff6b6b;
+  --state-failed-on: #151515;
+  --state-failed-tint: #2a1a18;
+  --state-failed-edge: rgba(255, 133, 121, 0.9); /* 合成后对页底 6.53 */
+  --state-failed-glow: rgba(255, 107, 107, 1);
 
-  /* ── shadow：落影一律纯黑（暖影在深炭底上会叠出浑浊中间调），
-     描边环用 rgba(255,255,255,·)。--shadow-inset 不再靠「更黑」表达凹陷。 */
-  --shadow-hairline: 0 0 0 1px rgba(255, 255, 255, 0.1);
-  --shadow-sm:
-    0 0 0 1px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.55),
-    0 2px 6px -1px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  --shadow-md:
-    0 0 0 1px rgba(255, 255, 255, 0.11), 0 2px 6px -1px rgba(0, 0, 0, 0.6),
-    0 12px 26px -6px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --shadow-lg:
-    0 0 0 1px rgba(255, 255, 255, 0.13), 0 4px 10px -2px rgba(0, 0, 0, 0.62),
-    0 24px 48px -12px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  --shadow-overlay:
-    0 0 0 1px rgba(255, 255, 255, 0.15), 0 8px 20px -6px rgba(0, 0, 0, 0.66),
-    0 34px 68px -20px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  --shadow-inset: inset 0 1px 0 rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
-  --shadow-action:
-    0 1px 2px rgba(0, 0, 0, 0.5), 0 6px 16px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --shadow-action-hover:
-    0 2px 4px rgba(0, 0, 0, 0.55), 0 12px 26px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
-
-  /* 焦点环与亮色同构：2px 本体色内圈把外圈和控件隔开，外面 2px 实色。 */
-  --shadow-focus: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--line-focus);
-  --shadow-focus-danger: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--line-danger);
+  /* ── shadow：投影颜色翻成奶油，几何完全一致（零模糊）。 */
+  --shadow-ink: #f3ede3;
+  --shadow-card: 6px 6px 0 var(--shadow-ink);
+  --shadow-control: 4px 4px 0 var(--shadow-ink);
+  --shadow-control-hover: 6px 6px 0 var(--shadow-ink);
+  --shadow-control-pressed: 1px 1px 0 var(--shadow-ink);
+  --shadow-hairline: 0 0 0 var(--line-width-thin) var(--line-subtle);
+  --shadow-sm: var(--shadow-control);
+  --shadow-md: var(--shadow-control-hover);
+  --shadow-lg: var(--shadow-card);
+  --shadow-overlay: var(--shadow-card);
+  --shadow-inset: inset 0 0 0 var(--line-width-thin) var(--line-subtle);
+  --shadow-action: var(--shadow-control);
+  --shadow-action-hover: var(--shadow-control-hover);
+  --shadow-focus: 0 0 0 3px var(--brand-accent), 0 0 0 5px var(--line-focus);
+  --shadow-focus-danger: 0 0 0 3px var(--state-failed), 0 0 0 5px var(--line-danger);
 }

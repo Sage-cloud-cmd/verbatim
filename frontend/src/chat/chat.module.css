@@ -8,6 +8,12 @@
  *
  * 间距只走 4px 阶梯（--space-*）。所有可点控件命中区 ≥32px（Button sm），
  * 粗指针下 ≥44px；没有任何一个控件靠 :hover 才显形。
+ *
+ * ── 材质（T3 起与全站同一套：新粗野）─────────────────────────────────────
+ *   2px 墨线是控件与气泡的边界；硬投影零模糊，且**只给能点的东西**——
+ *   问答气泡、只读提示、内联错误都是「读的」，一律没有投影。
+ *   配给制：这一块里唯一的饱和填充是用户自己那句提问的气泡（品牌黄），
+ *   它同时是「谁在说」的第二重线索（另一重是靠右对齐）。
  * =========================================================================== */
 
 /* 面板整体：三段式（线程条 / 可滚动的对话 / 输入区）。
@@ -53,29 +59,38 @@
   gap: var(--space-2);
   flex: 1;
   min-width: 0;
-  min-height: 32px;
+  min-height: 36px;
   padding: 0 var(--space-2) 0 var(--space-3);
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-control-sm);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
   background: var(--surface-raised);
   color: var(--text-primary);
+  box-shadow: var(--shadow-control);
   font-size: var(--fs-support);
   font-weight: var(--fw-medium);
   text-align: left;
   cursor: pointer;
   transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out);
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
 .threadTrigger:hover {
-  background: var(--surface-raised-hover);
-  border-color: var(--line-strong);
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.threadTrigger:active {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
 }
 
 .threadTrigger:focus-visible {
   outline: none;
-  box-shadow: var(--shadow-focus);
+  box-shadow: var(--shadow-focus), var(--shadow-control);
 }
 
 .threadTriggerText {
@@ -97,28 +112,74 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
+}
+
+/* 「新对话」与它右边的 ⋯ 是同一行上的两颗同级按钮，长相必须一致：
+   2px 墨线、静止无投影、hover 才抬起。它在 DOM 上是 Button 的 ghost 变体
+   （那一支静止连边都没有），所以这里把边补回来；选择器写成两级，
+   稳压 Button.module.css 的 .ghost，不依赖两个模块在产物里的先后顺序。 */
+.threadActions .threadAction {
+  min-height: 36px;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.threadActions .threadAction:hover:not(:disabled) {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control);
+}
+
+.threadActions .threadAction:active:not(:disabled) {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.threadActions .threadAction:disabled {
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
+  color: var(--text-disabled);
+  box-shadow: none;
+  transform: none;
 }
 
 .threadMore {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-control-sm);
-  background: transparent;
-  color: var(--text-secondary);
+  width: 36px;
+  height: 36px;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
   cursor: pointer;
   transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
+/* 与转录面板头的工具按钮同款：静止**没有硬投影**，hover 才抬起。 */
 .threadMore:hover:not(:disabled) {
   background: var(--surface-hover);
-  color: var(--text-primary);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control);
+}
+
+.threadMore:active:not(:disabled) {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
 }
 
 .threadMore:focus-visible {
@@ -127,7 +188,10 @@
 }
 
 .threadMore:disabled {
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
   color: var(--text-disabled);
+  box-shadow: none;
   cursor: not-allowed;
 }
 
@@ -180,10 +244,11 @@
 .question {
   max-width: min(92%, 44ch);
   padding: var(--space-2) var(--space-3);
+  border: var(--line-width) solid var(--text-on-accent);
   border-radius: var(--radius-card);
   border-end-end-radius: var(--radius-chip);
-  background: var(--brand-soft);
-  color: var(--brand-on-soft);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
   font-size: var(--fs-body);
   line-height: var(--lh-body);
   white-space: pre-wrap;
@@ -210,20 +275,23 @@
 
 /* 退化成转录检索时必须一眼能看出来——它不是 AI 回答，不能长得一模一样。 */
 .answerModeFallback {
+  display: inline-flex;
+  align-items: center;
   padding: 0 var(--space-2);
+  border: var(--line-width) solid var(--text-on-accent);
   border-radius: var(--radius-pill);
-  background: var(--state-processing-bg);
-  color: var(--state-processing-ink);
-  font-weight: var(--fw-medium);
+  background: var(--state-processing);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
 }
 
 .answer {
   min-width: 0;
   padding: var(--space-3);
-  border: 1px solid var(--line-subtle);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-card);
   border-start-start-radius: var(--radius-chip);
-  background: var(--surface-quiet);
+  background: var(--surface-raised);
   color: var(--text-primary);
   font-size: var(--fs-body);
   line-height: var(--lh-body);
@@ -268,12 +336,13 @@
 .answerQuote {
   margin: var(--space-2) 0;
   padding-inline-start: var(--space-3);
-  border-inline-start: 2px solid var(--line-default);
+  border-inline-start: var(--line-width) solid var(--line-default);
   color: var(--text-secondary);
 }
 
 .inlineCode {
   padding: 0 4px;
+  border: var(--line-width-thin) solid var(--line-subtle);
   border-radius: var(--radius-chip);
   background: var(--surface-sunken);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -342,25 +411,35 @@
 .starter {
   min-height: 32px;
   padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-control-sm);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
   background: var(--surface-raised);
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-size: var(--fs-support);
   line-height: var(--lh-support);
+  font-weight: var(--fw-medium);
   text-align: start;
   cursor: pointer;
   transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
+/* 一屏里可能同时站着五六颗建议，所以静止**没有硬投影**——
+   与转录面板头那一排同一条理由。hover 才抬起。 */
 .followup:hover:not(:disabled),
 .starter:hover:not(:disabled) {
-  background: var(--surface-raised-hover);
-  border-color: var(--line-strong);
-  color: var(--text-primary);
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control);
+}
+
+.followup:active:not(:disabled),
+.starter:active:not(:disabled) {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
 }
 
 .followup:focus-visible,
@@ -371,7 +450,11 @@
 
 .followup:disabled,
 .starter:disabled {
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
   color: var(--text-disabled);
+  box-shadow: none;
+  transform: none;
   cursor: not-allowed;
 }
 
@@ -422,7 +505,7 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line-danger);
+  border: var(--line-width) solid var(--line-danger);
   border-radius: var(--radius-control);
   background: var(--brand-danger-soft);
   color: var(--brand-on-danger-soft);
@@ -438,7 +521,7 @@
   align-items: flex-start;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--line-default);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-card);
   background: var(--surface-sunken);
 }
@@ -474,14 +557,16 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3) var(--space-2);
-  border: 1px solid var(--line-default);
+  border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-card);
-  background: var(--surface-raised);
-  transition: border-color var(--dur-fast) var(--ease-out);
+  background: var(--surface-sunken);
+  transition: background-color var(--dur-fast) var(--ease-standard);
 }
 
+/* 输入框静止**没有投影**，聚焦时也不长影子——补的是黄色焦点环。 */
 .composerBox:focus-within {
-  border-color: var(--line-focus);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-focus);
 }
 
 .composerBoxDisabled {
@@ -547,6 +632,8 @@
   .threadMore {
     width: 44px;
     height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .composerInput {
