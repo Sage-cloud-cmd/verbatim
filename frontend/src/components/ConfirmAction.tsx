@@ -51,6 +51,19 @@ export interface ConfirmActionProps {
    * 一条不减，所以它不是「少一道确认」，只是把已经发生的那一次点击算进来。
    */
   autoArm?: boolean | undefined;
+  /**
+   * 待确认态刚建立的这段时间里忽略确认点击（毫秒，0 = 不设防）。
+   *
+   * 为什么需要：行内二次确认的「两次点击」在**同一个手势**里也能凑齐——
+   * 一次快速双击（两下相隔 60–150ms）第一下布防、第二下就确认了，
+   * 于是这道确认在双击面前等于不存在。站长后台的删除账号会连同该账号的
+   * 全部任务、媒体与导出文件一起清掉且不可撤销，不能靠「用户不会双击」兜底。
+   *
+   * 默认 0：其余页面的行为一行不变。破坏性操作显式传一个大于常见双击间隔的值。
+   * 被挡下的那一次点击**不撤防**——按钮仍然停在「确认」，用户再点一次就成，
+   * 不会变成「点了没反应还退回去了」。
+   */
+  armDwellMs?: number | undefined;
   /** 撤防时回调。调用方用它把「删除中」这类行状态收回去。 */
   onDisarm?: (() => void) | undefined;
 }
@@ -67,11 +80,14 @@ export function ConfirmAction({
   loadingLabel,
   actionOptions,
   autoArm = false,
+  armDwellMs = 0,
   onDisarm,
 }: ConfirmActionProps) {
   const [armed, setArmed] = useState(autoArm);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  // 布防的时刻。用 ref 而不是 state：同一帧内连发的第二次点击读不到新 state。
+  const armedAt = useRef(autoArm ? Date.now() : 0);
 
   // 从菜单选进来时焦点还在触发按钮上（Radix 会还原），必须主动接过来，
   // 否则键盘用户按 Enter 会再次打开菜单而不是确认。
@@ -134,9 +150,12 @@ export function ConfirmAction({
         {...(loadingLabel === undefined ? {} : { loadingLabel })}
         onClick={() => {
           if (!armed) {
+            armedAt.current = Date.now();
             setArmed(true);
             return;
           }
+          // 双击的第二下落在这里。停在待确认态，不执行、也不撤防。
+          if (armDwellMs > 0 && Date.now() - armedAt.current < armDwellMs) return;
           void action.run();
         }}
         onBlur={() => {

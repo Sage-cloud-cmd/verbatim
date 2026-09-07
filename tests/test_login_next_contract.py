@@ -321,9 +321,12 @@ def test_the_entry_mounts_the_real_page_not_a_notice() -> None:
     entry = _code(ENTRY)
     assert "LoginPage" in entry
     assert "ShellNotice" not in entry, "登录页已经实现，不该再挂占位外壳"
-    # 但 ShellNotice 本身必须留着：/next/admin 还在用它。
-    assert (ROOT / "frontend" / "src" / "shell" / "ShellNotice.tsx").is_file()
-    assert "ShellNotice" in _code(ROOT / "frontend" / "src" / "pages" / "admin.tsx")
+    # /next/admin 也已经实现，占位外壳整个删掉了：全仓不许再出现它。
+    # （留着一个没人引的组件，下一次「先挂个壳」就会从它开始。）
+    assert not (ROOT / "frontend" / "src" / "shell").exists(), "占位外壳目录应该已经删除"
+    admin_entry = _code(ROOT / "frontend" / "src" / "pages" / "admin.tsx")
+    assert "ShellNotice" not in admin_entry
+    assert "AdminPage" in admin_entry
 
 
 def test_login_url_points_at_the_new_login_page() -> None:

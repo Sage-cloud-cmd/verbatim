@@ -20,7 +20,8 @@ export class ApiError extends Error {
 }
 
 export interface RequestOptions {
-  method?: "GET" | "POST" | "PATCH" | "DELETE" | undefined;
+  /** PUT 只有一处用途：站长后台的共享 AI 配置（PUT /api/admin/shared-ai）。 */
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | undefined;
   body?: unknown;
   /** 401 时不跳转登录页，只抛错。轮询、探测类请求必须开。 */
   silent401?: boolean | undefined;

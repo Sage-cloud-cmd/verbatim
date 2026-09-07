@@ -12,6 +12,14 @@
   box-shadow: var(--shadow-card);
   /* Radix 把触发元素的方位写在 data-side 上，缩放原点跟着走才不会「从别处飞来」。 */
   transform-origin: var(--radix-dropdown-menu-content-transform-origin);
+  /* 短屏兜底。菜单比「触发器上下任何一侧的剩余空间」都高时，Radix 只能挑一
+     边放，多出来的部分**直接落在视口外**且滚不到——实测 320×568 + 触屏
+     （菜单项 44px、六项共 324px）下，后台行尾 ⋯ 菜单的顶端在 y=-67，
+     「保存期限 / 7 天」两行永远点不到。available-height 是 Radix 算好的
+     那一侧真实可用高度，配 overflow-y 让菜单自己滚，而不是溢出视口。
+     只写 y：横向永远靠 min-width 与折行解决，全站没有横滑容器。 */
+  max-height: var(--radix-dropdown-menu-content-available-height);
+  overflow-y: auto;
   animation: menuIn var(--dur-fast) var(--ease-out);
 }
 

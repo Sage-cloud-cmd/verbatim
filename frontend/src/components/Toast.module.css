@@ -154,3 +154,14 @@
   outline: none;
   box-shadow: var(--shadow-focus);
 }
+
+/* 触屏：抬到 44px，和 Button / DropdownMenu 的同名分支一致。
+   缺了这一条时，一屏上别的控件都被 pointer:coarse 抬到了 44，
+   只有这颗关闭键停在 32×32 —— 它偏偏浮在页面右下角、离拇指最近，
+   而且盖在内容上，点不中的代价是 toast 一直挡着下面的东西。 */
+@media (pointer: coarse) {
+  .close {
+    width: 44px;
+    height: 44px;
+  }
+}
