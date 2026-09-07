@@ -28,9 +28,36 @@ export function readThemePreference(): ThemePreference {
   }
 }
 
+/**
+ * 切换期间挂在 `<html>` 上的标记。global.css 靠它把**所有**过渡整块关掉。
+ *
+ * 为什么必须有：全站到处是 `transition: background-color …, transform …` 这类
+ * 只列了一部分属性的过渡（.backLink / .iconButton / .avatar / .filter 都是）。
+ * 手动切主题时 `color` 没在列表里就**瞬间**翻面，而 `background-color` 还在
+ * 220ms 的过渡里往对面爬 —— 中间那几十毫秒里前景已经是新主题的墨、背景还是
+ * 旧主题的奶油，实测切换后 +2ms 的一帧对比度掉到 1.0（字与底同色，字消失了）。
+ *
+ * 修法刻意选**全局**而不是去补每一处 transition 列表：补列表要求以后每一条新
+ * 写的 transition 都记得带上 color，那是一条靠自觉维持的规则，迟早会漏。
+ * 主题切换是一次**离散**的换装，本来就不该有过渡；把过渡关掉，两个主题之间
+ * 就没有任何中间态可言，对比度也就不可能在中途塌下去。
+ */
+export const THEME_SWITCHING_ATTR = "data-theme-switching";
+
+function suppressTransitions(): void {
+  const root = document.documentElement;
+  root.setAttribute(THEME_SWITCHING_ATTR, "");
+  // 两帧：第一帧让新颜色带着「禁止过渡」被算进样式并画出来，
+  // 第二帧之后再放开，此时已经没有任何属性处在「旧值 → 新值」的路上。
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => root.removeAttribute(THEME_SWITCHING_ATTR));
+  });
+}
+
 /** 把偏好落到 DOM。"system" 必须移除属性，让媒体查询重新接管。 */
 export function applyThemePreference(preference: ThemePreference): void {
   const root = document.documentElement;
+  suppressTransitions();
   if (preference === "system") {
     root.removeAttribute("data-theme");
   } else {

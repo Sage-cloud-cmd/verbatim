@@ -4,8 +4,9 @@
  * 老工作台有三套外壳（顶栏 / 侧栏 / 移动顶栏）并存，同一个功能最多 5 个入口，
  * 而侧栏在桌面端从来不显示。这里只有一套，每个功能一个入口。
  *
- * 头像菜单里的 AI 设置 / 数据与空间 / 浏览器扩展 / 站长后台 属于后续批次，
- * **入口保留但不假装已经实现**：点击会说明它还在旧版工作台，并给一个跳转。
+ * 菜单里那五个低频功能（录音 / 粘贴字幕 / AI 设置 / 数据与空间 / 浏览器扩展）
+ * 现在各自是一个新版弹窗，由页面层持有开关状态（见 WorkbenchPage）。
+ * 顶栏只负责「点了哪一项」，不知道弹窗长什么样，也不再往旧版页面跳。
  */
 import { useEffect, type RefObject } from "react";
 
@@ -41,14 +42,14 @@ import {
 } from "../design/icons";
 import styles from "./workbench.module.css";
 
-/** 尚未在 /next 实现、暂时回旧版工作台的功能。入口留着，去向说清楚。 */
-const LEGACY_TARGET = "/";
-
 const THEME_LABEL: Record<ThemePreference, string> = {
   system: "跟随系统",
   light: "浅色",
   dark: "深色",
 };
+
+/** 菜单里那五个弹窗的标识。开关由页面层持有。 */
+export type WorkbenchDialog = "record" | "paste" | "ai" | "storage" | "extension";
 
 export interface TopBarProps {
   user: CurrentUser | undefined;
@@ -56,11 +57,19 @@ export interface TopBarProps {
       不是新建任务这一屏的操作，放进新建区会和「开始转录」抢主视觉。 */
   notice: CompletionNotice;
   onOpenSearch: () => void;
+  /** 打开某个设置弹窗。 */
+  onOpenDialog: (dialog: WorkbenchDialog) => void;
   /** 搜索弹层关闭后要把焦点还回来的那个按钮。⌘K 唤起时 Radix 没有触发元素可还原。 */
   searchTriggerRef?: RefObject<HTMLButtonElement | null> | undefined;
 }
 
-export function TopBar({ user, notice, onOpenSearch, searchTriggerRef }: TopBarProps) {
+export function TopBar({
+  user,
+  notice,
+  onOpenSearch,
+  onOpenDialog,
+  searchTriggerRef,
+}: TopBarProps) {
   const toast = useToast();
   const { preference, setPreference } = useTheme();
 
@@ -83,11 +92,6 @@ export function TopBar({ user, notice, onOpenSearch, searchTriggerRef }: TopBarP
     },
     { silent: true },
   );
-
-  const notYet = (name: string) => {
-    toast.info(`${name}还在旧版工作台`, "已为你打开旧版页面，功能完全可用");
-    window.setTimeout(() => window.location.assign(LEGACY_TARGET), 600);
-  };
 
   const onToggleNotice = () => {
     void notice.toggle().then((next) => {
@@ -182,28 +186,28 @@ export function TopBar({ user, notice, onOpenSearch, searchTriggerRef }: TopBarP
         ) : null}
 
         <DropdownMenuSeparator />
-        {/* 后续批次才在 /next 实现的导入方式。入口留着，点了明确说明去向，
-            不做半成品，也不假装它们不存在。 */}
+        {/* 低频但必要的两条导入方式。主输入框只收链接与文件，这两条各自
+            需要一屏说明与状态，放进菜单再用弹窗承载。 */}
         <DropdownMenuLabel>其他导入方式</DropdownMenuLabel>
-        <DropdownMenuItem onSelect={() => notYet("录音转录")}>
+        <DropdownMenuItem onSelect={() => onOpenDialog("record")}>
           <MicIcon size={16} />
           录音转录
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => notYet("粘贴字幕导入")}>
+        <DropdownMenuItem onSelect={() => onOpenDialog("paste")}>
           <CaptionIcon size={16} />
           粘贴字幕导入
         </DropdownMenuItem>
 
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => notYet("AI 设置")}>
+        <DropdownMenuItem onSelect={() => onOpenDialog("ai")}>
           <SparkIcon size={16} />
           AI 设置
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => notYet("数据与空间")}>
+        <DropdownMenuItem onSelect={() => onOpenDialog("storage")}>
           <DatabaseIcon size={16} />
           数据与空间
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => notYet("浏览器扩展")}>
+        <DropdownMenuItem onSelect={() => onOpenDialog("extension")}>
           <PuzzleIcon size={16} />
           浏览器扩展
         </DropdownMenuItem>

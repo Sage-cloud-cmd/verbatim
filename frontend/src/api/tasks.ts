@@ -1,5 +1,8 @@
 /** 任务相关的后端契约。字段名与 `GET /api/tasks?view=list` 的返回一一对应。 */
-import { api, ApiError } from "./client";
+// 带 .ts 后缀（tsconfig 开了 allowImportingTsExtensions）：dialogs/recordState.ts
+// 从这里取 MAX_MEDIA_SECONDS，而那个模块要能被 `node --test` 直接跑起来，
+// Node 的 ESM 解析不替你补后缀。
+import { api, ApiError } from "./client.ts";
 
 export type TaskStatus = "pending" | "processing" | "success" | "failed";
 
@@ -87,6 +90,57 @@ export interface UrlTaskResult extends Partial<TaskSummary> {
 
 export function submitUrl(url: string, language = "auto"): Promise<UrlTaskResult> {
   return api<UrlTaskResult>("/api/tasks/url", { method: "POST", body: { url, language } });
+}
+
+/* ── 粘贴字幕导入 ─────────────────────────────────────────────────────── */
+
+/** 与 `api/schemas.py` 的 `TranscriptImportInput` 逐字段对应。 */
+export interface TranscriptSegmentInput {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface TranscriptImportInput {
+  /** 原视频链接。留空时后端把来源记成「(导入的字幕)」。 */
+  url?: string | undefined;
+  title?: string | undefined;
+  /** 带时间戳的纯文本。后端只认 `0:00 文字` / `[00:00]` / `1:02:03` 这几种写法。 */
+  text?: string | undefined;
+  /** 结构化字幕。**给了它就不会再看 text**（后端 `if payload.segments:` 优先）。 */
+  segments?: TranscriptSegmentInput[] | undefined;
+}
+
+export interface TranscriptImportResult {
+  id: string;
+  title: string;
+  /** 实际入库的句数。 */
+  segments: number;
+  stage?: string;
+  status?: string;
+  /** 200 + true = 这个链接已经导入过，后端返回的是原任务。 */
+  duplicate?: boolean;
+  message?: string;
+}
+
+/**
+ * 导入字幕。
+ *
+ * 两条容易踩的边界：
+ *   1. schema 是 `extra="forbid"`，多送一个字段就是 422 —— 所以这里**只**在
+ *      有值时把 url / title / text / segments 放进去，绝不整个 spread 表单状态。
+ *   2. 重复导入走的是 **200 + duplicate:true**，不是错误。处理方式与
+ *      `submitUrl` 的 duplicate 分支保持一致：提示 + 给一条通往原任务的路。
+ */
+export function importTranscript(input: TranscriptImportInput): Promise<TranscriptImportResult> {
+  const body: Record<string, unknown> = { language: "auto" };
+  const url = input.url?.trim();
+  const title = input.title?.trim();
+  if (url) body["url"] = url;
+  if (title) body["title"] = title;
+  if (input.segments && input.segments.length > 0) body["segments"] = input.segments;
+  else if (input.text) body["text"] = input.text;
+  return api<TranscriptImportResult>("/api/tasks/transcript-import", { method: "POST", body });
 }
 
 export function retryTask(taskId: string): Promise<TaskSummary> {

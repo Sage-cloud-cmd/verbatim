@@ -75,6 +75,22 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+/* ── 切主题的那一瞬间：把所有过渡整块关掉 ───────────────────────────────
+   全站的 transition 列表都只列一部分属性（`background-color, transform` 这类），
+   于是手动切主题时 `color` 瞬间翻面、`background-color` 还在 220ms 的过渡里
+   往对面爬。实测切换后 +2ms 的一帧里前景与背景**同色**，对比度 1.0——
+   字在屏幕上消失了两百毫秒。
+
+   刻意做成一条全局规则而不是去补每一处 transition 列表：补列表要求以后每条
+   新写的过渡都记得带上 color，那是靠自觉维持的规则，迟早会漏一处。
+   主题切换本来就是一次离散换装，没有中间态可言。
+   标记由 design/theme.ts 的 applyThemePreference 打上，两帧后自动摘掉。 */
+[data-theme-switching] *,
+[data-theme-switching] *::before,
+[data-theme-switching] *::after {
+  transition: none !important;
+}
+
 /* Dialog 打开期间锁滚动。
    老代码有两个锁滚动类名在 CSS 里根本没有对应规则（写了 class 但没生效）；
    这里的规则由 Radix 的 body 样式配合，仅作兜底。 */

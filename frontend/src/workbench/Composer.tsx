@@ -13,20 +13,13 @@ import { useRef, useState, type DragEvent } from "react";
 
 import { Button } from "../components/Button";
 import { useToast } from "../components/Toast";
-import { useAsyncAction, describeError } from "../hooks/useAsyncAction";
+import { useAsyncAction } from "../hooks/useAsyncAction";
 import { useEnterSubmit } from "../hooks/useEnterSubmit";
 import { cx } from "../lib/cx";
-import {
-  MAX_UPLOAD_BYTES,
-  submitUrl,
-  uploadFile,
-  UploadCancelled,
-  type TaskSummary,
-  type UploadHandle,
-} from "../api/tasks";
+import { submitUrl } from "../api/tasks";
 import type { CapacitySnapshot } from "./useTasks";
 import { intakeBlockReason } from "./capacity";
-import { formatBytes } from "./format";
+import { useUpload } from "./useUpload";
 import { ArrowRightIcon, BlockIcon, LinkIcon, UploadIcon } from "../design/icons";
 import { detect } from "./platform";
 import styles from "./workbench.module.css";
@@ -39,15 +32,14 @@ export interface ComposerProps {
 export function Composer({ capacity, onCreated }: ComposerProps) {
   const [value, setValue] = useState("");
   const [dragging, setDragging] = useState(false);
-  const [upload, setUpload] = useState<{ name: string; ratio: number } | null>(null);
-  const uploadRef = useRef<UploadHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const toast = useToast();
 
   const detected = detect(value);
-  const busy = upload !== null;
-
   const capacityReason = intakeBlockReason(capacity);
+
+  // 上传这条路（容量预检 / 进度 / 取消 / 反馈）与录音弹窗共用同一个 hook。
+  const { upload, busy, startUpload, cancel } = useUpload({ capacityReason, onCreated });
 
   const submit = useAsyncAction(
     async () => {
@@ -64,45 +56,11 @@ export function Composer({ capacity, onCreated }: ComposerProps) {
     },
   );
 
-  const startUpload = (file: File) => {
-    if (busy) return;
-    if (file.size > MAX_UPLOAD_BYTES) {
-      toast.error(
-        "文件超过大小上限",
-        `单文件不能超过 4 GiB，这个文件是 ${formatBytes(file.size)}`,
-      );
-      return;
-    }
-    if (capacityReason) {
-      toast.error("暂时不能提交", capacityReason);
-      return;
-    }
-    setUpload({ name: file.name, ratio: 0 });
-    const handle = uploadFile(file, (ratio) =>
-      setUpload((current) => (current ? { ...current, ratio } : current)),
-    );
-    uploadRef.current = handle;
-    handle.promise
-      .then((task: TaskSummary) => {
-        toast.success("已开始转录", task.title);
-        onCreated(task.id);
-      })
-      .catch((error: unknown) => {
-        // 取消是用户自己的决定，不是失败，不该弹红条。
-        if (error instanceof UploadCancelled) toast.info("已取消上传");
-        else toast.error("上传失败", describeError(error));
-      })
-      .finally(() => {
-        uploadRef.current = null;
-        setUpload(null);
-      });
-  };
-
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDragging(false);
     const file = event.dataTransfer.files.item(0);
-    if (file) startUpload(file);
+    if (file) void startUpload(file);
   };
 
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -177,7 +135,7 @@ export function Composer({ capacity, onCreated }: ComposerProps) {
               const file = event.target.files?.[0];
               // 清空 value，否则连续选同一个文件不会再触发 change。
               event.target.value = "";
-              if (file) startUpload(file);
+              if (file) void startUpload(file);
             }}
           />
         </div>
@@ -221,7 +179,7 @@ export function Composer({ capacity, onCreated }: ComposerProps) {
             type="button"
             className={styles.rowButton}
             data-press="lift"
-            onClick={() => uploadRef.current?.cancel()}
+            onClick={cancel}
           >
             取消上传
           </button>

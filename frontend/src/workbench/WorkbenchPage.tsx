@@ -10,13 +10,19 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "../components/Toast";
 import { deleteTask, isActive, renameTask, retryTask, type TaskSummary } from "../api/tasks";
 import { fetchMe, type CurrentUser } from "../api/session";
+import { AiSettingsDialog } from "../dialogs/AiSettingsDialog";
+import { ExtensionDialog } from "../dialogs/ExtensionDialog";
+import { PasteSubtitlesDialog } from "../dialogs/PasteSubtitlesDialog";
+import { RecordDialog } from "../dialogs/RecordDialog";
+import { StorageDialog } from "../dialogs/StorageDialog";
 import { intakeBlockReason } from "./capacity";
 import { Composer } from "./Composer";
 import { SearchDialog } from "./SearchDialog";
 import { Sprite } from "./Sprite";
 import { TaskList, type TaskFilter } from "./TaskList";
-import { TopBar } from "./TopBar";
+import { TopBar, type WorkbenchDialog } from "./TopBar";
 import { useCompletionNotice, useNotifyOnFinish } from "./useCompletionNotice";
+import { useExtensionBridge } from "./useExtensionBridge";
 import {
   invalidateWorkbench,
   POLL_INTERVAL_MS,
@@ -31,12 +37,18 @@ export function WorkbenchPage() {
   const toast = useToast();
   const [filter, setFilter] = useState<TaskFilter>("all");
   const [searchOpen, setSearchOpen] = useState(false);
+  /** 头像菜单里那五个弹窗。同一时刻只开一个：它们各自都是一屏完整的设置。 */
+  const [dialog, setDialog] = useState<WorkbenchDialog | null>(null);
   const [freshId, setFreshId] = useState<string | null>(null);
   const [user, setUser] = useState<CurrentUser | undefined>(undefined);
   const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   // 顺序有讲究：先知道通知开着没有，任务列表才知道要不要在后台继续轮询——
   // 「完成时通知我」只在用户离开页面时推送，而默认的轮询恰好在那时停表。
+  // 扩展的 postMessage 通道必须在**页面**上一直听着：扩展在 document_idle
+  // 就发 VT_EXTENSION_PRESENT，那时「浏览器扩展」弹窗还没有被打开过。
+  const extension = useExtensionBridge();
+
   const notice = useCompletionNotice();
   const notifying = notice.state === "on";
   const tasksQuery = useTaskList(notifying);
@@ -66,6 +78,11 @@ export function WorkbenchPage() {
   }, []);
 
   const refresh = useCallback(() => invalidateWorkbench(client), [client]);
+
+  // 弹窗只会被关掉，不会互相切换（切换走 setDialog）。
+  const closeDialog = useCallback((open: boolean) => {
+    if (!open) setDialog(null);
+  }, []);
 
   const onCreated = useCallback(
     (taskId: string) => {
@@ -110,6 +127,7 @@ export function WorkbenchPage() {
         user={user}
         notice={notice}
         onOpenSearch={() => setSearchOpen(true)}
+        onOpenDialog={setDialog}
         searchTriggerRef={searchTriggerRef}
       />
       <main className={styles.main}>
@@ -143,6 +161,27 @@ export function WorkbenchPage() {
           // 手动还给顶栏那个搜索按钮，键盘用户接着 Tab 才不会从头开始。
           if (!next) requestAnimationFrame(() => searchTriggerRef.current?.focus());
         }}
+      />
+
+      {/* 五个设置弹窗。全部受控：状态在这里，顶栏只发「打开哪一个」。 */}
+      <AiSettingsDialog open={dialog === "ai"} onOpenChange={closeDialog} user={user} />
+      <StorageDialog open={dialog === "storage"} onOpenChange={closeDialog} />
+      <ExtensionDialog
+        open={dialog === "extension"}
+        onOpenChange={closeDialog}
+        bridge={extension}
+      />
+      <RecordDialog
+        open={dialog === "record"}
+        onOpenChange={closeDialog}
+        capacityReason={intakeBlockReason(capacityQuery.data)}
+        onCreated={onCreated}
+      />
+      <PasteSubtitlesDialog
+        open={dialog === "paste"}
+        onOpenChange={closeDialog}
+        onCreated={onCreated}
+        onOpenExtension={() => setDialog("extension")}
       />
     </div>
   );
