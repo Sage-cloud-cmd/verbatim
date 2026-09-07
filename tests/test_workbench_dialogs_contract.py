@@ -42,7 +42,12 @@ API_TOKEN = FRONTEND / "api" / "importToken.ts"
 API_TASKS = FRONTEND / "api" / "tasks.ts"
 THEME = FRONTEND / "design" / "theme.ts"
 GLOBAL_CSS = FRONTEND / "design" / "global.css"
+TOKENS_CSS = FRONTEND / "design" / "tokens.css"
 BUILD_DIR = ROOT / "static" / "app"
+# 共享外壳：不属于 dialogs/ 目录，五个低频弹窗、SearchDialog 与详情页里的
+# 弹窗全部经它渲染，所以这里单独开一份路径，不与 DIALOG_CSS（dialogs.module.css，
+# 五个弹窗各自的内容样式）混在一起。
+DIALOG_COMPONENT_CSS = FRONTEND / "components" / "Dialog.module.css"
 
 SERVER_CORE = ROOT / "videotranscriber" / "api" / "routes" / "core.py"
 SERVER_INTAKE = ROOT / "videotranscriber" / "api" / "routes" / "intake.py"
@@ -932,7 +937,110 @@ def test_every_theme_write_goes_through_the_shared_helper() -> None:
             del match
 
 
-# ── 11. 产物与老页面 ────────────────────────────────────────────────────
+# ── 11. 共享外壳：命中区与焦点还原 ──────────────────────────────────────
+#
+# 这两条都是「所有弹窗共用一份外壳，改坏一处等于同时改坏五个弹窗 +
+# SearchDialog + 详情页弹窗」的那种回归，与前面各弹窗自己的契约分开放。
+
+
+def test_the_shared_close_button_gets_a_44px_hit_area_on_touch_without_growing_visually() -> None:
+    """`.close` 在 Dialog.module.css 里只定义一份，五个低频弹窗、
+    workbench/SearchDialog 与详情页里的弹窗全部共用。真实浏览器验证抓到的：
+    375 触屏下它是唯一没达到 44×44 命中区的可点元素。
+
+    这里不能像 Toast 的 `.close` 那样直接把 width/height 改成 44——那颗
+    关闭键周围没有贴邻内容，这颗的左边紧挨着标题、下边紧挨着正文，
+    真把盒子撑大会在桌面同款尺寸的弹窗里往标题挤。必须用 ::before 在
+    视觉盒外面单独撑一个命中盒，视觉尺寸不变。
+    """
+    css = re.sub(r"/\*.*?\*/", "", DIALOG_COMPONENT_CSS.read_text(encoding="utf-8"), flags=re.S)
+    close_block = re.search(r"(?<!:)\.close\s*\{([^}]*)\}", css)
+    assert close_block, "找不到 .close 的规则体"
+    body = close_block.group(1)
+    width = re.search(r"width:\s*(\d+)px", body)
+    height = re.search(r"height:\s*(\d+)px", body)
+    assert width and height, ".close 没有写死的 width/height，视觉尺寸从何而来？"
+    visual = int(width.group(1))
+    assert visual == int(height.group(1)) == 32, "视觉尺寸变了——这颗关闭键的桌面样式也在这个块里"
+    assert "position: relative;" in body, ".close 必须是 ::before 的定位上下文，否则命中盒会撑到别处"
+
+    assert "@media (pointer: coarse)" in css
+    coarse = css[css.index("@media (pointer: coarse)") :]
+    assert ".close::before" in coarse, "触屏分支里没有用 ::before 扩大 .close 的命中盒"
+    assert re.search(r"(?<!:)\.close\s*\{[^}]*width:\s*44px", coarse) is None, (
+        "触屏分支不该真的把 .close 本体改成 44px——那是视觉尺寸变化，不是命中区"
+    )
+    before_block = re.search(r"\.close::before\s*\{([^}]*)\}", coarse)
+    assert before_block, "找不到 .close::before 的规则体"
+    inset = re.search(r"inset:\s*(-?\d+)px", before_block.group(1))
+    assert inset, ".close::before 没有用 inset 撑开命中盒"
+    outward = -int(inset.group(1))
+    assert outward > 0, "inset 必须是负值才会把命中盒向外撑"
+
+    # 陷阱：inset 不是相对视觉盒（border-box）算的，是相对 .close 的 padding
+    # 边算的。.close 有 border: var(--line-width) solid transparent +
+    # 全局 box-sizing: border-box，所以 padding-box 只有
+    # visual - 2*border 而不是 32px。之前这里按
+    # `visual + 2*outward >= 44` 算，inset: -6px 时得到「看着够」的
+    # 32+6+6=44，但真实浏览器命中盒是 28+6+6=40——差了整整 4px，
+    # 触屏用户点不中。这里从 tokens.css 读回 --line-width 的实际值，
+    # 按 padding-box 钉死数值，而不是重复同一个会算错的公式。
+    assert "border: var(--line-width) solid transparent;" in body, (
+        ".close 的 border 不再是 var(--line-width)——下面按 padding-box 算命中盒的前提变了，"
+        "要重新核对这条断言，不能直接删掉"
+    )
+    line_width = re.search(r"--line-width:\s*(\d+)px", TOKENS_CSS.read_text(encoding="utf-8"))
+    assert line_width, "tokens.css 里找不到 --line-width，算不出 .close 的 padding-box"
+    border_width = int(line_width.group(1))
+    padding_box = visual - 2 * border_width
+    hit_box = padding_box + 2 * outward
+    assert hit_box >= 44, (
+        f"命中盒只有 {hit_box}px，够不到 44×44"
+        f"（padding-box {padding_box}px = 视觉 {visual}px - 2*border {border_width}px，"
+        f"两侧各外扩 {outward}px）"
+    )
+    assert outward == 8, (
+        f".close::before 的 inset 应该是 -8px（padding-box 28 + 8 + 8 = 44），"
+        f"读到的是 -{outward}px——如果又被改回 -6px，会退回踩过的坑（28+6+6=40，够不到 44）"
+    )
+
+
+def test_closing_a_dialog_opened_from_the_avatar_menu_returns_focus_to_its_trigger() -> None:
+    """五个低频弹窗都是从顶栏头像菜单的 menuitem 打开的，但那颗 menuitem
+    在菜单收起时已经卸载——Radix 在一个不存在的节点上没法还原焦点，
+    Esc 关掉弹窗后 document.activeElement 会掉回 <body>。
+
+    WorkbenchPage 已经为 SearchDialog（⌘K 唤起、同样没有触发元素可还原）
+    写过同一个解法：`requestAnimationFrame` 里把焦点交还给触发按钮。
+    这里把它推广到 closeDialog，还给的是头像菜单自己的触发器——
+    五个弹窗共用同一个菜单入口，所以只需要一个 ref，不需要分别记录
+    「哪个 menuitem 开的哪个弹窗」。
+    """
+    page = _code(WORKBENCH_PAGE)
+    assert "const avatarTriggerRef = useRef<HTMLButtonElement | null>(null);" in page, (
+        "页面层没有为头像触发按钮建 ref"
+    )
+
+    close = page[page.index("const closeDialog = useCallback((open: boolean) => {") :]
+    close = close[: close.index("}, []);")]
+    assert "if (open) return;" in close, "closeDialog 没有先把「正在打开」的那次回调短路掉"
+    assert "setDialog(null);" in close
+    assert "requestAnimationFrame(() => avatarTriggerRef.current?.focus());" in close, (
+        "关闭弹窗之后没有把焦点交还给头像触发按钮"
+    )
+
+    assert "avatarTriggerRef={avatarTriggerRef}" in page, "TopBar 没有接到这个 ref"
+
+    topbar = _code(TOPBAR)
+    assert "avatarTriggerRef?: RefObject<HTMLButtonElement | null> | undefined;" in topbar, (
+        "TopBar 没有声明这个 prop"
+    )
+    trigger_block = topbar[topbar.index("trigger={") :]
+    trigger_block = trigger_block[: trigger_block.index("</button>")]
+    assert "ref={avatarTriggerRef}" in trigger_block, "头像菜单的触发按钮没有挂上这个 ref"
+
+
+# ── 12. 产物与老页面 ────────────────────────────────────────────────────
 
 
 def test_the_workbench_build_output_is_committed() -> None:

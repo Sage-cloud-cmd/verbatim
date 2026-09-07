@@ -42,6 +42,9 @@ export function WorkbenchPage() {
   const [freshId, setFreshId] = useState<string | null>(null);
   const [user, setUser] = useState<CurrentUser | undefined>(undefined);
   const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
+  /** 头像菜单的触发按钮。五个低频弹窗都是由这个菜单里的 menuitem 打开的，
+      但菜单关闭时 menuitem 已经卸载，Radix 在那个节点上无处还原焦点。 */
+  const avatarTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   // 顺序有讲究：先知道通知开着没有，任务列表才知道要不要在后台继续轮询——
   // 「完成时通知我」只在用户离开页面时推送，而默认的轮询恰好在那时停表。
@@ -81,7 +84,12 @@ export function WorkbenchPage() {
 
   // 弹窗只会被关掉，不会互相切换（切换走 setDialog）。
   const closeDialog = useCallback((open: boolean) => {
-    if (!open) setDialog(null);
+    if (open) return;
+    setDialog(null);
+    // 打开它的 menuitem 已经随菜单一起卸载了，Radix 在那个节点上无处还原
+    // 焦点，Esc 关闭后 document.activeElement 会掉回 <body>。手动还给顶栏
+    // 那颗头像触发按钮——与下面 SearchDialog 的 searchTriggerRef 同一个做法。
+    requestAnimationFrame(() => avatarTriggerRef.current?.focus());
   }, []);
 
   const onCreated = useCallback(
@@ -129,6 +137,7 @@ export function WorkbenchPage() {
         onOpenSearch={() => setSearchOpen(true)}
         onOpenDialog={setDialog}
         searchTriggerRef={searchTriggerRef}
+        avatarTriggerRef={avatarTriggerRef}
       />
       <main className={styles.main}>
         <div className={styles.wrap}>

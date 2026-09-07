@@ -61,6 +61,10 @@ export interface TopBarProps {
   onOpenDialog: (dialog: WorkbenchDialog) => void;
   /** 搜索弹层关闭后要把焦点还回来的那个按钮。⌘K 唤起时 Radix 没有触发元素可还原。 */
   searchTriggerRef?: RefObject<HTMLButtonElement | null> | undefined;
+  /** 头像菜单里那五个弹窗关闭后要把焦点还回来的那颗头像触发按钮。
+      弹窗由 menuitem 打开，但菜单关闭时 menuitem 已经卸载，Radix 在那个
+      节点上无处还原焦点——统一还给菜单本身的触发器。 */
+  avatarTriggerRef?: RefObject<HTMLButtonElement | null> | undefined;
 }
 
 export function TopBar({
@@ -69,6 +73,7 @@ export function TopBar({
   onOpenSearch,
   onOpenDialog,
   searchTriggerRef,
+  avatarTriggerRef,
 }: TopBarProps) {
   const toast = useToast();
   const { preference, setPreference } = useTheme();
@@ -139,7 +144,12 @@ export function TopBar({
       <DropdownMenu
         align="end"
         trigger={
-          <button type="button" className={styles.avatarButton} aria-label="账号与设置">
+          <button
+            type="button"
+            ref={avatarTriggerRef}
+            className={styles.avatarButton}
+            aria-label="账号与设置"
+          >
             <span className={styles.avatar} aria-hidden="true">
               {initial}
             </span>

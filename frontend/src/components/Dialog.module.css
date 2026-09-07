@@ -82,6 +82,7 @@
 }
 
 .close {
+  position: relative; /* 触屏下 ::before 的定位上下文，见下方 coarse 分支。 */
   flex: none;
   display: flex;
   align-items: center;
@@ -109,6 +110,30 @@
 .close:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
+}
+
+/* 粗指针（触屏）：命中区抬到 44×44，视觉尺寸仍是 32×32——这是全站唯一一颗
+   「四周都有别的内容贴着」的关闭键（标题在左、内容在下、遮罩边缘在右上），
+   真的把宽高改成 44 会在桌面同款的 sm/md/lg 弹窗里都往标题挤 12px。
+   用 ::before 在视觉盒外扩单独撑起命中区，看不见、不参与布局，与
+   player.module.css 的 .seam::before、Toast 的 .close（那里直接改
+   width/height，因为它周围没有贴邻内容）是同一件事的两种写法，按各自
+   约束选的做法不同。
+
+   inset 是踩过坑的：.close 有 border: 2px solid transparent
+   （--line-width）且全局 box-sizing: border-box，绝对定位子元素的 inset
+   相对的是 padding 边，不是视觉盒（border-box）的边——padding-box 只有
+   32 - 2*2 = 28px。写成 inset: -6px 时算出来是「看着像」32+6+6=44，
+   实际命中盒是 28+6+6=40，浏览器验证时被抓到。要用 inset 撑到 44，
+   必须按 padding-box 算：28 + 8 + 8 = 44，也就是 inset: -8px（等价于
+   calc(-6px - var(--line-width))，这里 --line-width 恒为 2px，直接
+   写死更直白）。 */
+@media (pointer: coarse) {
+  .close::before {
+    content: "";
+    position: absolute;
+    inset: -8px;
+  }
 }
 
 .bodyArea {
