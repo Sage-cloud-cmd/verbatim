@@ -82,6 +82,36 @@ function renderBlock(block: Block, key: string): ReactNode {
           {renderLines(block.lines, key)}
         </blockquote>
       );
+    case "table":
+      // 表格主要出现在 AI 笔记里（会议纪要的行动项、学习笔记的对比表），
+      // 回答里少见但不是没有。宽表在自己的容器里横向滚动，
+      // 绝不把整条对话撑出横向滚动条。
+      return (
+        <div key={key} className={styles.answerTableWrap}>
+          <table className={styles.answerTable}>
+            <thead>
+              <tr>
+                {block.head.map((cell, index) => (
+                  <th key={`${key}h${index}`} scope="col">
+                    {renderInline(cell, `${key}h${index}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.map((row, rowIndex) => (
+                <tr key={`${key}r${rowIndex}`}>
+                  {row.map((cell, index) => (
+                    <td key={`${key}r${rowIndex}c${index}`}>
+                      {renderInline(cell, `${key}r${rowIndex}c${index}`)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
     case "para":
       return (
         <p key={key} className={styles.answerParagraph}>

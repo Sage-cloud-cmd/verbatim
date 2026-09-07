@@ -4,8 +4,8 @@
  * T1 交付：版面与分栏、契约层、偏好分区、任务加载与 3 秒轮询、骨架屏、
  * 顶栏的任务级操作（导出四格式 + 存入 Obsidian + 重命名 + 分享）。
  * T2 交付：五种来源的播放适配、播放器折叠、快捷键、深链 `#t=` 自动跳转
- *          （见 ../player/）。转录正文与搜索（T3）、AI 笔记（T4）、
- *          AI 问答（T5）仍留占位。
+ *          （见 ../player/）。T3 转录正文与搜索、T4 AI 笔记（见 ../notes/）、
+ *          T5 AI 问答（见 ../chat/）已接入；右栏只剩思维导图是占位。
  *
  * 思维导图按产品决策**延后**：入口保留，点了说明它仍在旧版详情页并跳过去。
  * 理由是它靠正则解析 AI 笔记的 Markdown 构树，笔记形态定稿前重建必然返工。
@@ -20,12 +20,13 @@ import { fetchMe, type CurrentUser } from "../api/session";
 import { cx } from "../lib/cx";
 import { ChatIcon, MindmapIcon, NoteIcon } from "../design/icons";
 import { AskPanel } from "../chat/AskPanel";
+import { NotesPanel } from "../notes/NotesPanel";
 import { collapsedNow, reduceCollapse, type CollapseAction } from "../player/collapse";
 import { readHeight, writeHeight } from "../player/seam";
 import { TaskPlayer } from "../player/TaskPlayer";
 import { TranscriptPanel, type TranscriptView } from "../transcript/TranscriptPanel";
 import { DetailTopBar } from "./DetailTopBar";
-import { AsideSkeleton, ComingSoon, Panel, PanelBody, PanelHead, PanelTabs } from "./Panels";
+import { AsideSkeleton, Panel, PanelBody, PanelHead, PanelTabs } from "./Panels";
 import { originLink, PlaybackProvider, readHashTime } from "./playback";
 import { PARTITIONED_KEYS } from "./preferences";
 import { patchTask, useDetailTask, useHealth, useRefreshOnVisible } from "./useDetailTask";
@@ -242,11 +243,9 @@ export function DetailPage() {
                 {query.isPending || !task ? (
                   <AsideSkeleton />
                 ) : rightTab === "notes" ? (
-                  <ComingSoon
-                    title="AI 笔记与章节"
-                    detail="包含总结模板、长视频的后台生成与进度、失败重试、笔记编辑，以及笔记里 [mm:ss] 时间戳的一键跳转。"
-                    legacyHref={task ? `/tasks/${task.id}` : null}
-                  />
+                  // T4：AI 笔记。生成（同步 / 后台任务 + 进度）、失败重试、
+                  // 编辑与两把乐观锁、本地提纲的如实说明，全部在这一块里。
+                  <NotesPanel task={task} user={user} />
                 ) : (
                   // T5：AI 问答与对话线程。整块自带三段式版面（线程条 / 对话 / 输入框），
                   // 高度取满 panelBody，于是只有中间的对话区滚动。

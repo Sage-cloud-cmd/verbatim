@@ -657,3 +657,47 @@
     max-width: 100%;
   }
 }
+
+/* ── 回答里的表格 ────────────────────────────────────────────────────────
+ * 表格主要住在 AI 笔记那一侧（notes/notes.module.css 有它自己那份，密度更松），
+ * 但解析层是共用的，回答里出现表格时也必须是一张真表而不是一堆竖线。
+ * 外框 2px 墨线、内部发丝线：与全站「卡片外边界 2px、卡片内部分隔 1px」一致。
+ * 宽表在自己的容器里横向滚动——对话区本身永远不许出现横向滚动条。 */
+.answerTableWrap {
+  margin: var(--space-2) 0;
+  max-width: 100%;
+  overflow-x: auto;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-chip);
+}
+
+.answerTable {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: var(--fs-support);
+}
+
+.answerTable th,
+.answerTable td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: var(--line-width-thin) solid var(--line-subtle);
+  border-inline-end: var(--line-width-thin) solid var(--line-subtle);
+  text-align: start;
+  vertical-align: top;
+}
+
+.answerTable th {
+  background: var(--surface-sunken);
+  font-weight: var(--fw-bold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.answerTable tr:last-child td {
+  border-bottom: none;
+}
+
+.answerTable th:last-child,
+.answerTable td:last-child {
+  border-inline-end: none;
+}

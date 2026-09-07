@@ -125,3 +125,104 @@ test("空回答不产出任何块（调用方据此显示占位文案）", () =>
   assert.deepEqual(parseBlocks(""), []);
   assert.deepEqual(parseBlocks("\n\n   \n"), []);
 });
+
+/* ── 表格（T4 加进来的）─────────────────────────────────────────────────
+ *
+ * 三份总结模板里有两份**直接点名要表格**（会议纪要的「行动项(事项/负责人/时间点)」、
+ * 学习笔记的「概念/方法对比表」），通用模板也写着「能用表格就不用段落」。
+ * 不认它的后果不是少一个样式，而是一屏 `| 事项 | 负责人 |` 的竖线糊在正文里。
+ */
+
+function cells(row: readonly InlineToken[][]): string[] {
+  return row.map((cell) => plain(cell));
+}
+
+test("表格：表头 + |---| 分隔行 + 数据行", () => {
+  const blocks = parseBlocks(
+    ["| 事项 | 负责人 | 时间点 |", "| --- | --- | --- |", "| 补索引 | 老王 | 本周五 |"].join("\n"),
+  );
+  assert.equal(blocks.length, 1);
+  const table = blocks[0];
+  assert.ok(table?.kind === "table");
+  assert.deepEqual(cells(table.head), ["事项", "负责人", "时间点"]);
+  assert.equal(table.rows.length, 1);
+  assert.deepEqual(cells(table.rows[0] ?? []), ["补索引", "老王", "本周五"]);
+});
+
+test("单元格里的时间戳照样是可跳转的 token", () => {
+  const blocks = parseBlocks(
+    ["| 结论 | 证据 |", "|---|---|", "| 索引失效 | [01:20] |"].join("\n"),
+  );
+  const table = blocks[0];
+  assert.ok(table?.kind === "table");
+  assert.deepEqual(times(table.rows[0]?.[1] ?? []), [{ start: 80, end: null }]);
+});
+
+test("单元格里的粗体与行内代码也照常生效", () => {
+  const blocks = parseBlocks(["| 名称 | 写法 |", "|---|---|", "| **主键** | `PRIMARY KEY` |"].join("\n"));
+  const table = blocks[0];
+  assert.ok(table?.kind === "table");
+  const [name, syntax] = table.rows[0] ?? [];
+  assert.ok(name?.some((token) => token.kind === "strong"), "粗体没被识别");
+  assert.ok(syntax?.some((token) => token.kind === "code"), "行内代码没被识别");
+});
+
+test("对齐语法 :---: 与缺省的首尾竖线都认", () => {
+  const blocks = parseBlocks(["名称 | 说明", ":--- | ---:", "A | 甲"].join("\n"));
+  const table = blocks[0];
+  assert.ok(table?.kind === "table", "没有首尾竖线的表格也要认出来");
+  assert.deepEqual(cells(table.head), ["名称", "说明"]);
+});
+
+test("行的格子数与表头不一致时补齐成矩形，渲染层不必再判长度", () => {
+  const blocks = parseBlocks(
+    ["| A | B | C |", "|---|---|---|", "| 1 | 2 |", "| 1 | 2 | 3 | 4 |"].join("\n"),
+  );
+  const table = blocks[0];
+  assert.ok(table?.kind === "table");
+  assert.deepEqual(cells(table.rows[0] ?? []), ["1", "2", ""], "缺的格子补空");
+  assert.deepEqual(cells(table.rows[1] ?? []), ["1", "2", "3"], "多的格子丢弃");
+});
+
+test("转义的 \\| 是竖线本身，不切分单元格", () => {
+  const blocks = parseBlocks(["| 记法 | 含义 |", "|---|---|", String.raw`| a \| b | 或 |`].join("\n"));
+  const table = blocks[0];
+  assert.ok(table?.kind === "table");
+  assert.deepEqual(cells(table.rows[0] ?? []), ["a | b", "或"]);
+});
+
+test("只有一行竖线的散文不会被误判成表格", () => {
+  const blocks = parseBlocks("耗时从 8s | 降到 40ms，靠的是索引。");
+  assert.deepEqual(
+    blocks.map((block) => block.kind),
+    ["para"],
+    "没有分隔行就不是表格",
+  );
+});
+
+test("表格前后的段落各自成块，表头不会被上一段吃掉", () => {
+  const blocks = parseBlocks(
+    ["先看行动项：", "| 事项 | 负责人 |", "| --- | --- |", "| 补索引 | 老王 |", "剩下的下次再说。"].join(
+      "\n",
+    ),
+  );
+  assert.deepEqual(
+    blocks.map((block) => block.kind),
+    ["para", "table", "para"],
+  );
+});
+
+test("表格后面紧跟标题时表格到此为止", () => {
+  const blocks = parseBlocks(["| A |", "|---|", "| 1 |", "## 下一节", "正文"].join("\n"));
+  assert.deepEqual(
+    blocks.map((block) => block.kind),
+    ["table", "heading", "para"],
+  );
+});
+
+test("只有表头和分隔行、没有数据行时仍是一张表（不是两段散文）", () => {
+  const blocks = parseBlocks(["| 事项 | 负责人 |", "| --- | --- |"].join("\n"));
+  const table = blocks[0];
+  assert.ok(table?.kind === "table");
+  assert.equal(table.rows.length, 0);
+});

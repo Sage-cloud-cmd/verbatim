@@ -1,0 +1,425 @@
+/* ===========================================================================
+ * AI 笔记（T4）· 视觉实现
+ *
+ * 目标稿右栏的顺序就是这里的顺序：
+ *   粗体笔记标题 → 等宽元信息行 → 56×3 的短墨杠 → 正文（行内时间戳是胶囊）
+ *   → 2px 墨线 → 一排描边操作按钮。
+ * 短墨杠属于**排版**不属于分区，所以它贴在标题这一侧、宽度固定 56px；
+ * 正文与操作之间那条才是分区线，走整宽 2px 墨线。
+ *
+ * 纪律（与 detail / transcript / chat 三个模块逐条相同，有契约测试守着）：
+ *   1. 字号只从 6 级字阶取（--fs-display/title/subject/body/support/meta），
+ *      一个字面量 px 字号都不许有；
+ *   2. 可点控件命中区 ≥24×24，粗指针（触屏）下 ≥44×44；
+ *   3. 没有任何东西靠 :hover 才显形（触屏上那等于永远点不到）；
+ *   4. 2px 墨线（--line-width）是卡片与控件的外边界，卡片**内部**的分隔
+ *      才用 --line-width-thin + --line-subtle；
+ *   5. 饱和填充是配给制。这一块唯一的常驻饱和色是进度条的填充
+ *      （--state-processing，它必须与「正在处理」在全站是同一个颜色），
+ *      加上空状态里那一颗主操作按钮。正文区永远是奶油 + 墨。
+ * =========================================================================== */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-3);
+  /* 62ch 是中文长段落的舒适阅读宽度上限；右栏拖宽时不让正文跟着无限变长。 */
+  max-width: 68ch;
+}
+
+/* ── 标题区 ──────────────────────────────────────────────────────────── */
+/* 目标稿这一行是整屏最重的字：它是「这份笔记讲什么」，不是面板名。
+   面板名由 PanelHead 的 h2 承担，这里是 h3，读屏大纲不跳级。 */
+.noteTitle {
+  margin: 0;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-black);
+  color: var(--text-primary);
+}
+
+.noteMeta {
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-tertiary);
+}
+
+/* 标题下那一道短墨杠。detail.module.css 的 .comingSoonRule 是同一件东西，
+   两处必须同尺寸（56×3）——它们在同一栏里上下脚替换出现，长度一变就能看出来。 */
+.rule {
+  width: 56px;
+  height: 3px;
+  flex: none;
+  background: var(--line-default);
+}
+
+/* 正文与操作区之间的分区线：整宽 2px 墨线，与目标稿一致。 */
+.divider {
+  height: var(--line-width);
+  margin-top: var(--space-2);
+  background: var(--line-default);
+}
+
+/* ── 说明与提示 ──────────────────────────────────────────────────────── */
+.lead {
+  margin: 0;
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+/* 一句「这次大概率拿不到 AI」的事先说明。它不拦路，所以不做成卡片，
+   只是一行次要文字加一条左侧墨线。 */
+.hintLine {
+  margin: 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: var(--line-width) solid var(--line-default);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-secondary);
+}
+
+/* 通告条：服务端说的原话（失败原因）。2px 墨线 + 凹陷面，没有投影——
+   它是「读的」不是「点的」，浮起来会让人想去点它。 */
+.noticeBand {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-chip);
+  background: var(--surface-sunken);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-primary);
+}
+
+/* 本地提纲的通告条：同一副材质，但要带一颗「用 AI 重新生成」，所以是两栏。 */
+.fallbackBand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-chip);
+  background: var(--surface-sunken);
+}
+
+.fallbackText {
+  flex: 1;
+  min-width: 12ch;
+  margin: 0;
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-primary);
+}
+
+/* ── 进度卡 ──────────────────────────────────────────────────────────── */
+.progressCard {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-chip);
+  background: var(--surface-raised);
+}
+
+.progressStage {
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  font-weight: var(--fw-medium);
+  color: var(--text-primary);
+}
+
+/* 槽用深色 track token，填充用「正在处理」那支紫——与工作台的任务进度
+   同一个颜色，用户在两页看到的「正在跑」是同一件事。
+   槽本身有 2px 墨线，所以 3:1 由墨线承担，不指望紫色去对底色。 */
+.progressTrack {
+  display: block;
+  position: relative;
+  height: 10px;
+  overflow: hidden;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--state-processing-track);
+}
+
+.progressFill {
+  display: block;
+  height: 100%;
+  background: var(--state-processing);
+  transition: width var(--dur-base) var(--ease-standard);
+}
+
+/* 同步生成没有百分比可报（服务端一次返回），所以是一段来回走的短条，
+   它说的是「还在跑」而不是「跑到哪了」——不要假装知道进度。 */
+.progressPulse {
+  width: 38%;
+  animation: notes-pulse 1.4s var(--ease-standard) infinite;
+}
+
+@keyframes notes-pulse {
+  0% {
+    transform: translateX(-105%);
+  }
+  100% {
+    transform: translateX(275%);
+  }
+}
+
+.progressMeta {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-tertiary);
+}
+
+/* ── 操作行 ──────────────────────────────────────────────────────────── */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* 任务没成功时那颗按不动的「生成笔记」。禁用面 + 细线，不留投影：
+   浮起来 = 点一下就发生事情，而它不会。 */
+.disabledAction {
+  align-self: start;
+}
+
+.disabledAction:disabled {
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
+  color: var(--text-disabled);
+  box-shadow: none;
+}
+
+/* 菜单项右边那句一行说明。--fs-meta 是全站次要信息的下限，不再往下走。 */
+.menuHint {
+  margin-inline-start: var(--space-2);
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+
+/* ── 正文 ────────────────────────────────────────────────────────────── */
+.body {
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--text-primary);
+  /* 长 URL、长单词不许把右栏撑出横向滚动。 */
+  overflow-wrap: anywhere;
+}
+
+.bodyParagraph {
+  margin: 0 0 var(--space-3);
+}
+
+.bodyParagraph:last-child {
+  margin-bottom: 0;
+}
+
+.bodyHeading {
+  margin: var(--space-5) 0 var(--space-2);
+  font-size: var(--fs-subject);
+  line-height: var(--lh-subject);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-bold);
+  color: var(--text-primary);
+}
+
+.bodyHeading:first-child {
+  margin-top: 0;
+}
+
+.bodyList {
+  margin: 0 0 var(--space-3);
+  padding-inline-start: var(--space-5);
+}
+
+.bodyList li + li {
+  margin-top: var(--space-1);
+}
+
+.bodyQuote {
+  margin: 0 0 var(--space-3);
+  padding-inline-start: var(--space-3);
+  border-inline-start: var(--line-width) solid var(--line-default);
+  color: var(--text-secondary);
+}
+
+.inlineCode {
+  padding: 0 4px;
+  border: var(--line-width-thin) solid var(--line-subtle);
+  border-radius: var(--radius-chip);
+  background: var(--surface-sunken);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--fs-support);
+}
+
+/* 表格：三份模板里有两份直接点名要它（会议纪要的行动项、学习笔记的对比表）。
+   外框 2px 墨线、内部发丝线 —— 与全站「外边界 2px、内部分隔 1px」一致。
+   宽表在自己的盒子里横向滚动；可聚焦（tabindex=0）是为了键盘用户也能滚它。 */
+.tableWrap {
+  margin: 0 0 var(--space-3);
+  max-width: 100%;
+  overflow-x: auto;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-chip);
+}
+
+.tableWrap:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-support);
+}
+
+.table th,
+.table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--line-width-thin) solid var(--line-subtle);
+  border-inline-end: var(--line-width-thin) solid var(--line-subtle);
+  text-align: start;
+  vertical-align: top;
+}
+
+.table th {
+  background: var(--surface-sunken);
+  font-weight: var(--fw-bold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.table tr:last-child td {
+  border-bottom: none;
+}
+
+.table th:last-child,
+.table td:last-child {
+  border-inline-end: none;
+}
+
+/* ── 编辑器 ──────────────────────────────────────────────────────────── */
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.editorLabel {
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+  color: var(--text-secondary);
+}
+
+/* 编辑的是将来会导出的那份 Markdown，所以字号与正文同档（--fs-body），
+   不是等宽字体：中文笔记用等宽栈会难看且行宽变化剧烈。
+   高度由 JS 跟着内容长，长到 56vh 为止，之后它自己滚动。 */
+.editorArea {
+  width: 100%;
+  min-height: 220px;
+  max-height: 56vh;
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  resize: none;
+  overflow-y: auto;
+}
+
+.editorArea:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.editorHint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-tertiary);
+}
+
+.editorActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.editorWarn {
+  font-size: var(--fs-meta);
+  color: var(--text-danger);
+}
+
+/* 保存撞 409 之后那一行：一条能动手的出路，不重复 toast 已经说过的原因。 */
+.conflictLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+/* 行内链接式按钮：它是一句话里的一个词，不该长成一颗按钮。
+   命中区靠 min-height 补到 24px（下划线仍然贴着文字）。 */
+.inlineLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: var(--fw-bold);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.inlineLink:focus-visible {
+  outline: none;
+  border-radius: var(--radius-chip);
+  box-shadow: var(--shadow-focus);
+}
+
+/* ── 触屏：命中区抬到 44 ─────────────────────────────────────────────── */
+@media (pointer: coarse) {
+  .inlineLink {
+    min-height: 44px;
+  }
+
+  /* 触屏下右栏是整屏宽，正文段落间距也放松一档（手指滚动时更好定位）。 */
+  .bodyParagraph {
+    margin-bottom: var(--space-4);
+  }
+}
+
+/* ── 降低动效 ────────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  /* 同步生成那段来回走的条：不能直接停掉（它是「还在跑」的唯一线索），
+     放慢到不再抢注意力即可。 */
+  .progressPulse {
+    animation-duration: 3.2s;
+  }
+
+  .progressFill {
+    transition: none;
+  }
+}

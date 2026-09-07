@@ -7,10 +7,12 @@
  *
  * 支持的子集按「模型真的会用什么」来定，不追求完备：
  *   标题 `#`–`######` / 无序列表 `-` `*` `+` / 有序列表 `1.` `1)` /
- *   引用 `>` / 段落，行内支持 `**粗体**`、`` `代码` `` 和时间戳。
- *   ⚠ 表格未支持：老实现的表格出现在 **AI 笔记**（T4）里，回答几乎不用。
- *      T4 接手笔记时如果需要，在这里补一个 `table` block 即可，
- *      行内 token 那一层可以原样复用。
+ *   引用 `>` / 表格 / 段落，行内支持 `**粗体**`、`` `代码` `` 和时间戳。
+ *   表格是 T4（AI 笔记）加进来的：三份总结模板的 system prompt 里
+ *   **两份直接点名要表格**（会议纪要的「行动项(事项/负责人/时间点)」、
+ *   学习笔记的「概念/方法对比表」），通用模板也写着「能用表格就不用段落」。
+ *   不认它的后果不是少一个样式，而是一屏 `| 事项 | 负责人 |` 的竖线糊在正文里。
+ *   行内 token 那一层原样复用：单元格里的 `[mm:ss]` 照样可点。
  *
  * 时间戳是这个模块存在的第二个理由：回答里的 `[mm:ss]` 与 `[HH:MM:SS - HH:MM:SS]`
  * 必须变成能跳转的按钮，而且必须走 T1 定下的 `<Timestamp>` + `seek()` 那一条路。
@@ -91,12 +93,90 @@ export type Block =
   | { kind: "heading"; level: number; tokens: InlineToken[] }
   | { kind: "list"; ordered: boolean; items: InlineToken[][] }
   | { kind: "quote"; lines: InlineToken[][] }
+  /**
+   * 表格。`head` 是表头那一行的单元格，`rows` 是数据行。
+   * 每个单元格都是一串行内 token，所以时间戳、粗体、行内代码在格子里照常生效。
+   * 单元格数按表头对齐：多出来的丢弃、缺的补空，渲染时不必再判长度。
+   */
+  | { kind: "table"; head: InlineToken[][]; rows: InlineToken[][][] }
   | { kind: "para"; lines: InlineToken[][] };
 
 const HEADING = /^(#{1,6})\s+(.*)$/;
 const BULLET = /^\s{0,3}[-*+]\s+(.*)$/;
 const ORDERED = /^\s{0,3}\d{1,3}[.)]\s+(.*)$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
+
+/* ── 表格 ──────────────────────────────────────────────────────────────
+ *
+ * 判据是**表头 + 分隔行**两行一起看，不是「这行有竖线」。只看一行会把
+ * 「耗时从 8s | 降到 40ms」这种正文误判成表格；而分隔行（`|---|---|`）
+ * 是 GFM 表格里唯一不可能出现在散文里的东西，用它当锚点最稳。
+ */
+
+/** 切单元格：`\|` 是转义的竖线，不算分隔符。 */
+function splitCells(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  const cells: string[] = [];
+  let current = "";
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const char = trimmed[index];
+    if (char === "\\" && trimmed[index + 1] === "|") {
+      current += "|";
+      index += 1;
+      continue;
+    }
+    if (char === "|") {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+const TABLE_DIVIDER_CELL = /^:?-{1,}:?$/;
+
+function isTableRow(line: string | undefined): boolean {
+  return typeof line === "string" && line.includes("|") && Boolean(line.trim());
+}
+
+function isTableDivider(line: string | undefined): boolean {
+  if (!isTableRow(line)) return false;
+  const cells = splitCells(line as string);
+  return cells.length > 0 && cells.every((cell) => TABLE_DIVIDER_CELL.test(cell));
+}
+
+/**
+ * 从 `index` 处尝试读一张表。不是表就返回 null（调用方继续按段落处理）。
+ * 表格必须是「表头行 + 分隔行」开头，之后所有含竖线的行都算数据行。
+ */
+function readTable(
+  lines: readonly string[],
+  index: number,
+): { block: Block; next: number } | null {
+  const header = lines[index];
+  if (!isTableRow(header) || isTableDivider(header)) return null;
+  if (!isTableDivider(lines[index + 1])) return null;
+
+  const head = splitCells(header as string);
+  const width = head.length;
+  const rows: InlineToken[][][] = [];
+  let cursor = index + 2;
+  while (cursor < lines.length && isTableRow(lines[cursor]) && !isTableDivider(lines[cursor])) {
+    const cells = splitCells(lines[cursor] as string);
+    // 对齐到表头宽度：多的丢、少的补空。渲染层因此永远拿到一个矩形。
+    rows.push(
+      Array.from({ length: width }, (_unused, column) => tokenizeInline(cells[column] ?? "")),
+    );
+    cursor += 1;
+  }
+  return {
+    block: { kind: "table", head: head.map((cell) => tokenizeInline(cell)), rows },
+    next: cursor,
+  };
+}
 
 /**
  * 把整段回答切成块。
@@ -143,6 +223,13 @@ export function parseBlocks(markdown: string): Block[] {
       continue;
     }
 
+    const table = readTable(lines, index);
+    if (table) {
+      blocks.push(table.block);
+      index = table.next;
+      continue;
+    }
+
     const quote = QUOTE.exec(line);
     if (quote) {
       const collected: InlineToken[][] = [];
@@ -162,6 +249,8 @@ export function parseBlocks(markdown: string): Block[] {
       if (!current.trim()) break;
       if (HEADING.test(current) || BULLET.test(current) || ORDERED.test(current)) break;
       if (QUOTE.test(current)) break;
+      // 段落里突然开始一张表：必须在这里断开，否则表头会被吃进上一段。
+      if (paragraph.length && readTable(lines, index)) break;
       paragraph.push(tokenizeInline(current));
       index += 1;
     }
