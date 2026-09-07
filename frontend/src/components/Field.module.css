@@ -90,6 +90,20 @@
   box-shadow: var(--shadow-focus-danger);
 }
 
+/* 控件 + 尾随控件同处一行。stretch 让尾随按钮与输入框等高：两者一旦不等高，
+   那圈 2px 墨线就会在同一行里出现两个不同的高度，看起来像没对齐。 */
+.controlRow {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.controlRow > .control {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .textarea {
   min-height: 96px;
   resize: vertical;

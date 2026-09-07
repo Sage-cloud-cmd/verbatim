@@ -32,20 +32,28 @@ export interface RequestOptions {
   headers?: Record<string, string> | undefined;
 }
 
-/** 登录页地址，带上当前路径以便登录后回来。 */
+/**
+ * 登录页地址，带上当前路径以便登录后回来。
+ *
+ * 指向 `/next/login` 而不是老页面 `/login`：调这条路径的全是 /next 下的页面，
+ * 401 之后把人扔回老登录页，登录成功再按 `?next=` 跳回新页面，中间会闪一次
+ * 完全不同的视觉语言。（服务端中间件里那条匿名重定向仍然指向 `/login`——
+ * 那是后端的事，本次不动后端。）
+ */
 export function loginUrl(): string {
   const next = encodeURIComponent(window.location.pathname + window.location.search);
-  return `/login?next=${next}`;
+  return `/next/login?next=${next}`;
 }
 
 function gotoLogin(): void {
   window.location.assign(loginUrl());
 }
 
-async function readDetail(response: Response): Promise<string> {
+async function readDetail(response: Response, fallback?: string): Promise<string> {
+  const generic = fallback ?? `请求失败（${response.status}）`;
   try {
     const text = await response.text();
-    if (!text) return `请求失败（${response.status}）`;
+    if (!text) return generic;
     try {
       const parsed: unknown = JSON.parse(text);
       if (parsed && typeof parsed === "object" && "detail" in parsed) {
@@ -57,7 +65,7 @@ async function readDetail(response: Response): Promise<string> {
     }
     return text.slice(0, 300);
   } catch {
-    return `请求失败（${response.status}）`;
+    return generic;
   }
 }
 
@@ -74,8 +82,12 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
 
   const response = await fetch(path, init);
   if (response.status === 401) {
+    // 401 的 detail 也要读出来。登录页就是靠它显示「邮箱或密码不正确，或账号
+    // 尚未获准使用」——固定写死「需要登录」会把后端唯一一句可操作的提示丢掉。
+    // 没有 body 时才回落到「需要登录」（轮询类请求走的正是这一支）。
+    const detail = await readDetail(response, "需要登录");
     if (!silent401) gotoLogin();
-    throw new ApiError(401, "需要登录");
+    throw new ApiError(401, detail);
   }
   if (!response.ok) {
     throw new ApiError(response.status, await readDetail(response));

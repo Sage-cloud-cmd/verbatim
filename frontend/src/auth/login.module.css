@@ -1,0 +1,254 @@
+/* ===========================================================================
+ * /next/login
+ *
+ * 这一页只有一个动作，所以只有一张卡：奶油页底上居中，2px 墨线 + 6px 硬投影，
+ * 最宽 440px。刻意**不**做老登录页那种「左边一屏营销文案 + 右边表单」的两栏：
+ * 到得了这一页的人已经决定要进来了，左边那半屏在每一次登录时都要被重新滑过去。
+ *
+ * 尺寸上的一个决定：这一页的输入框与按钮**一律 44px 高**，比全站默认的 40px
+ * 高一档。理由是密码框右侧那颗显示/隐藏按钮必须 44px（它是这一页唯一的
+ * 图标按钮，也是最容易点偏的一个），而同一行里两个控件不等高会让那圈 2px
+ * 墨线看起来没对齐。既然要抬，就整页一起抬——不是只抬带按钮的那两行。
+ * =========================================================================== */
+
+.page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6) var(--space-4);
+  background: var(--surface-canvas);
+}
+
+.card {
+  width: 100%;
+  max-width: 440px;
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-7);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+/* ── 品牌 ─────────────────────────────────────────────────────────────── */
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* 36×36 墨面方块，与工作台 / 详情页顶栏的品牌牌面逐条一致。 */
+.brandMark {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-action);
+  color: var(--text-on-action);
+  box-shadow: var(--shadow-control);
+}
+
+.brandName {
+  font-size: var(--fs-subject);
+  line-height: var(--lh-subject);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-bold);
+}
+
+.title {
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-title);
+  color: var(--text-primary);
+  margin-top: var(--space-2);
+}
+
+.tip {
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+  margin-top: calc(-1 * var(--space-2));
+}
+
+/* ── 模式切换：两枚描边药丸 ───────────────────────────────────────────── */
+
+.tabs {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.tab {
+  flex: 1 1 0;
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-strong);
+  cursor: pointer;
+  box-shadow: var(--shadow-control);
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.tab:hover {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.tab:active {
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.tab:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+/* 选中态：品牌黄实填充。描边与文字走 --text-on-accent（墨，两个主题同值）——
+   暗色下 --line-default 是奶油，压在黄底上只有 1.19:1，那圈边等于没画。 */
+.tabActive,
+.tabActive:hover {
+  background: var(--brand-accent);
+  border-color: var(--text-on-accent);
+  color: var(--text-on-accent);
+}
+
+.tabActive:hover {
+  background: var(--brand-accent-hover);
+}
+
+/* ── 表单 ─────────────────────────────────────────────────────────────── */
+
+.form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* 见文件顶部：整页控件抬到 44px，让密码行两个控件等高。 */
+.form input {
+  min-height: 44px;
+}
+
+/* 显示/隐藏口令。44×44 的方块，与输入框等高、在它右边而不是压在它上面。 */
+.reveal {
+  flex: none;
+  width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.reveal:hover {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.reveal:active {
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.reveal:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+/* 邀请码是给人抄的，等宽 + tabular-nums（.mono 由 global.css 提供）。 */
+.inviteField input {
+  letter-spacing: 0.04em;
+}
+
+/* 预览行占的是 hint 的位置，所以它的字号/行高沿用 Field 的 .hint；
+   这里只在「服务端说无效」时换成危险色。 */
+.previewLine {
+  color: inherit;
+}
+
+.previewBad {
+  color: var(--text-danger);
+}
+
+/* ── 内联反馈 ─────────────────────────────────────────────────────────── */
+
+/* 这一页唯一的反馈通道。不发 toast：toast 会盖在按钮上，而这一页的下一步
+   动作就是那颗按钮。两种语气都是 2px 描边 + 淡底，与卡片同一套做法。 */
+.message {
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+}
+
+.message[data-kind="error"] {
+  background: var(--brand-danger-soft);
+  border-color: var(--line-danger);
+  color: var(--brand-on-danger-soft);
+}
+
+.message[data-kind="success"] {
+  background: var(--state-success-bg);
+  border-color: var(--state-success-ink);
+  color: var(--state-success-ink);
+}
+
+/* 退出登录只在改密模式出现，是这一页的次要出口，用 ghost 的安静长相。 */
+.signOut {
+  justify-self: center;
+}
+
+/* ── 窄屏 ─────────────────────────────────────────────────────────────── */
+
+@media (max-width: 480px) {
+  .page {
+    /* 卡片满宽 + 左右各 16px 边距。 */
+    padding: var(--space-4);
+    place-items: start center;
+  }
+
+  .card {
+    padding: var(--space-5);
+  }
+}
+
+/* 触屏：所有可点的东西都到 44px。输入框在 Field.module.css 里已经有同样的
+   分支，这里补上本页自己的三类控件。 */
+@media (pointer: coarse) {
+  .tab,
+  .reveal {
+    min-height: 44px;
+  }
+
+  .reveal {
+    width: 44px;
+  }
+}
