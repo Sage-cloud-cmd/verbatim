@@ -1117,9 +1117,44 @@
 
      ⚠ 断行由这一条 flex-wrap 打开，具体怎么排在 transcript/transcript.module.css
      的同名断点里（.headTabs / .headSpacer / .headTools）。两处要一起改。
-     只给转录面板：右栏那个头是「标题 + tab」，本来就放得下。 */
+     右栏「AI 工作区」头是另一回事，见下面单独一条——它是「标题 + tab」，
+     曾经以为放得下，375px 实测并不放得下，见下条注释。 */
   .transcriptPanel .panelHead {
     flex-wrap: wrap;
+  }
+
+  /* AI 工作区面板头（PanelHead 通用组件：标题 + 撑开的空白 + PanelTabs）
+     也拆成两排：标题独占第一排，三颗 tab 整行占满第二排。
+
+     之前以为这个头是「标题 + tab」，两个东西比「三颗 tab + 五颗工具」轻，
+     单栏下放得下，所以没给它开 flex-wrap。375px 实测并不是：面板头内容区
+     只有 323px（347 减去左右各 12px 内边距），标题「AI 工作区」占 67px，
+     三颗 tab（粗指针下每颗 44px 高、左右 16px 内边距）整条要 302px——
+     67 + 8 间隙 + 8 最小空白 + 8 间隙 + 302 = 393px，比 323px 多出 70px。
+     结果是面板头整体横向溢出 58px，「思维导图」那颗 tab 被卡片右边框
+     从中间切断，点不到。
+
+     拆法与转录面板头同一个原则：不按容器断、只按视口断（理由见上一条，
+     不重复）。这里不需要再手动摆一遍 headTabs/headSpacer/headTools 那一套
+     ——PanelHead 只有三个直接子节点（标题、空白、PanelTabs 的 .tabs），
+     flex-wrap: wrap 本身就会把「标题 + 空白」放不下的下一个整体（.tabs，
+     302px）挤到下一行，不需要额外的 flex-basis 强制换行。 */
+  .asidePanel .panelHead {
+    flex-wrap: wrap;
+  }
+
+  /* 空白撑开是「同一排里把 tab 推到最右」用的。换行之后它和 tab 不再同排，
+     留着只会在第一排标题后面占一段看不见的空当——同样的理由，转录面板头
+     换行时也撤掉了它自己那份（headSpacer）。 */
+  .asidePanel .panelHead .panelHeadSpacer {
+    display: none;
+  }
+
+  /* 第二排整行给 tab：用掉可用的 323px 而不是从左边贴着标题的起点起停在
+     302px——三颗药丸横向分布更松，也和转录面板头「整行给 tab」的第二排
+     读起来是同一件事。 */
+  .asidePanel .panelHead .tabs {
+    flex: 1 0 100%;
   }
 }
 
@@ -1155,6 +1190,24 @@
 
   .panelBody {
     padding: var(--space-3);
+  }
+}
+
+/* ── ≤359px：AI 工作区 tab 图标让位 ────────────────────────────────────
+   上面 ≤820px 那条 wrap 规则把 AI 笔记 / 问 AI / 思维导图三颗 tab 从
+   「贴着标题挤在一排」搬到「独占第二排」，375px 实测第二排 0 溢出。
+   但第二排本身的可用宽度（视口 − 页面外边距 − 卡片边框 − 面板头内边距）
+   在 320px 上只剩 268px，三颗 tab 整行的最小宽度是 302px（44px 触屏
+   热区、左右各 16px 内边距，「思维导图」四个字最宽的一颗）——320px 实测
+   头仍然横向溢出 22px，比两排之前的 113px 好，但没有归零。
+
+   三颗图标本身是 aria-hidden 的纯装饰，文字已经说清楚是哪一类。去掉
+   它们省下 3×18px（14px 图标 + 与文字的 4px 间隙），320px 实测归零。
+   359 是留了几像素余量的整数分界（精确临界在 354px 左右），不影响
+   375 及以上——那些宽度上图标依旧在，一px 不用动。 */
+@media (max-width: 359px) {
+  .asidePanel .panelHead .tab svg {
+    display: none;
   }
 }
 
