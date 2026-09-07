@@ -47,7 +47,7 @@
   color: var(--text-tertiary);
 }
 
-/* 标题下那一道短墨杠。detail.module.css 的 .comingSoonRule 是同一件东西，
+/* 标题下那一道短墨杠。mindmap.module.css 的 .rule 是同一件东西，
    两处必须同尺寸（56×3）——它们在同一栏里上下脚替换出现，长度一变就能看出来。 */
 .rule {
   width: 56px;

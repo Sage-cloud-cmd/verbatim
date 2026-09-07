@@ -66,9 +66,17 @@ def test_the_notes_tab_renders_the_real_panel() -> None:
     page = _code(DETAIL_PAGE)
     assert "<NotesPanel" in page, "AI 笔记这一 tab 还挂着占位"
     assert 'from "../notes/NotesPanel"' in page
-    # 思维导图仍未重建：ComingSoon 组件必须留着（入口的去向说明靠它）。
+    # 右栏三个 tab 现在全是真面板，最后一个占位（思维导图）已随 T6 删掉。
+    # 这一条从「必须留着」翻面成「必须没有」：留一个没人引用的占位组件，
+    # 等于给下一个人一句「这里可以再画一块假内容」的邀请。
     panels = _code(ROOT / "frontend" / "src" / "detail" / "Panels.tsx")
-    assert "export function ComingSoon" in panels, "思维导图那一块还要用它"
+    assert "ComingSoon" not in panels, "占位组件还在，右栏已经没有它的用处了"
+    detail_css = (ROOT / "frontend" / "src" / "detail" / "detail.module.css").read_text(
+        encoding="utf-8"
+    )
+    # 注释里留了一段「这里曾经是什么」的说明，所以先剥掉注释再看选择器。
+    detail_css = re.sub(r"/\*.*?\*/", "", detail_css, flags=re.S)
+    assert ".comingSoon" not in detail_css, "占位组件的样式还留着，那是一份改了不生效的假样式"
 
 
 # ── 1. 反馈：只有 Toast + 内联 ─────────────────────────────────────────
@@ -281,19 +289,22 @@ def test_the_progress_bar_is_announced_to_screen_readers() -> None:
     assert 'htmlFor="note-editor"' in _code(EDITOR)
 
 
-def test_the_short_rule_matches_the_one_it_replaces() -> None:
-    """标题下那道短墨杠与 detail.module.css 的 .comingSoonRule 是同一件东西。
+def test_the_short_rule_matches_the_one_in_the_sibling_panel() -> None:
+    """标题下那道短墨杠与 mindmap.module.css 的 .rule 是同一件东西。
 
-    两者在同一栏里上下脚替换出现（占位 → 真面板），尺寸一变就能看出来。
+    两块内容在右栏同一个位置上下脚替换出现（切 tab），尺寸一变就能看出来。
+    （这一条原先比的是 detail.module.css 的 .comingSoonRule；那套占位样式
+    已随思维导图接入删掉，比较对象换成同样在右栏里出现的导图面板。）
     """
     css = _css()
     rule = "".join(body for selector, body in _rules(css) if selector.strip() == ".rule")
     assert "width: 56px" in rule and "height: 3px" in rule
-    detail_css = (ROOT / "frontend" / "src" / "detail" / "detail.module.css").read_text(
+    sibling = (ROOT / "frontend" / "src" / "mindmap" / "mindmap.module.css").read_text(
         encoding="utf-8"
     )
-    legacy = re.search(r"\.comingSoonRule\s*\{([^}]*)\}", detail_css)
-    assert legacy and "56px" in legacy.group(1) and "3px" in legacy.group(1)
+    sibling = re.sub(r"/\*.*?\*/", "", sibling, flags=re.S)
+    other = "".join(body for selector, body in _rules(sibling) if selector.strip() == ".rule")
+    assert "width: 56px" in other and "height: 3px" in other
 
 
 # ── 6. 与服务端逐字对齐 ─────────────────────────────────────────────────

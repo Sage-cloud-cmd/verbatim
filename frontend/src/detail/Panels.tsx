@@ -1,9 +1,10 @@
 /**
- * 面板骨架与「尚未上线」占位。
+ * 面板骨架。
  *
- * T1 只搭版面，播放器（T2）、转录正文与搜索（T3）、AI 笔记（T4）、AI 问答（T5）
- * 都还没实现。这里的原则和新工作台一致：**入口保留、位置留准、但不假装已经做完**。
- * 每一块占位都说清三件事——它是什么、什么时候来、现在想用去哪。
+ * 这里曾经还有一个 `ComingSoon` 占位组件（「即将上线」黄色药丸 + 去旧版的链接）。
+ * 右栏三个 tab 现在全是真面板（AI 笔记 / 问答 / 思维导图），最后一个用它的地方
+ * 随思维导图接入一起去掉了——留着一个没人引用的占位组件，等于给下一个人一句
+ * 「这里可以再画一块假内容」的邀请。
  *
  * 面板头（`PanelHead`）是「内容级控制条」的唯一形态：它只承载作用于本面板内容的
  * 控件，并且贴在内容正上方。全局性的东西一律回顶栏，不在这里开第二条工具条。
@@ -97,41 +98,6 @@ export function PanelTabs({
           {option.label}
         </button>
       ))}
-    </div>
-  );
-}
-
-export interface ComingSoonProps {
-  title: string;
-  /** 这一块具体会带来什么。写清楚，别写「敬请期待」。 */
-  detail: string;
-  /** 现在就想用的话去哪。传 null 表示旧版也没有。 */
-  legacyHref?: string | null | undefined;
-  /** 骨架预览的行数，用来把版面比例先占准。 */
-  lines?: number;
-}
-
-export function ComingSoon({ title, detail, legacyHref, lines = 4 }: ComingSoonProps) {
-  return (
-    <div className={styles.comingSoon}>
-      <div className={styles.comingSoonHead}>
-        <span className={styles.comingSoonTag}>即将上线</span>
-        <p className={styles.comingSoonTitle}>{title}</p>
-      </div>
-      {/* 目标稿里笔记标题与正文之间是一道短墨杠，不是分隔线——
-          它属于排版而不是分区，所以画在标题这一侧。 */}
-      <div className={styles.comingSoonRule} aria-hidden="true" />
-      <p className={styles.comingSoonDetail}>{detail}</p>
-      {legacyHref ? (
-        <a className={styles.comingSoonLink} href={legacyHref} data-press="lift">
-          先到旧版详情页使用
-        </a>
-      ) : null}
-      {/* 骨架不是装饰：它把这块内容将来的密度先占出来，
-          免得 T3/T4 接进来时整页比例重新洗一次牌。 */}
-      <div className={styles.comingSoonPreview} aria-hidden="true">
-        <SkeletonText lines={lines} />
-      </div>
     </div>
   );
 }

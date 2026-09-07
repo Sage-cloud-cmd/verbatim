@@ -851,99 +851,11 @@
    于是它们变成了一份「改了不生效」的假样式——T3 一并删掉。
    画面、接缝、深链那一行现在只有 player.module.css 一个出处。 */
 
-/* ── 「即将上线」占位 ────────────────────────────────────────────────── */
-.comingSoon {
-  display: grid;
-  gap: var(--space-3);
-  max-width: 62ch;
-}
-
-.comingSoonHead {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-/* 标题下那一道短墨杠：目标稿里笔记正文与标题之间就是这么断开的，
-   不用发丝分隔线（那是柔和语言的做法）。 */
-.comingSoonRule {
-  width: 56px;
-  height: 3px;
-  background: var(--line-default);
-}
-
-/* 描边药丸 + 黄色实填充：它说的是「这块内容还没到」，是一句状态，
-   与状态徽章同一套做法（平涂 + 2px 墨线 + 墨字）。 */
-.comingSoonTag {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--space-1) var(--space-2);
-  border: var(--line-width) solid var(--text-on-accent);
-  border-radius: var(--radius-pill);
-  background: var(--brand-accent);
-  color: var(--text-on-accent);
-  font-size: var(--fs-meta);
-  font-weight: var(--fw-bold);
-}
-
-.comingSoonTitle {
-  font-size: var(--fs-subject);
-  line-height: var(--lh-subject);
-  letter-spacing: var(--tr-tight);
-  font-weight: var(--fw-bold);
-  color: var(--text-primary);
-}
-
-.comingSoonDetail {
-  font-size: var(--fs-support);
-  line-height: var(--lh-support);
-  color: var(--text-secondary);
-}
-
-.comingSoonLink {
-  justify-self: start;
-  display: inline-flex;
-  align-items: center;
-  min-height: 36px;
-  padding: 0 var(--space-4);
-  border: var(--line-width) solid var(--line-default);
-  border-radius: var(--radius-control);
-  background: var(--surface-raised);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-control);
-  font-size: var(--fs-support);
-  font-weight: var(--fw-medium);
-  text-decoration: none;
-  transition:
-    background-color var(--dur-fast) var(--ease-standard),
-    box-shadow var(--dur-press) var(--ease-out),
-    transform var(--dur-press) var(--ease-out);
-}
-
-.comingSoonLink:hover {
-  background: var(--surface-hover);
-  transform: translate(-1px, -1px);
-  box-shadow: var(--shadow-control-hover);
-}
-
-.comingSoonLink:active {
-  background: var(--surface-active);
-  transform: translate(3px, 3px);
-  box-shadow: var(--shadow-control-pressed);
-}
-
-.comingSoonLink:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus), var(--shadow-control);
-}
-
-.comingSoonPreview {
-  display: grid;
-  gap: var(--space-2);
-  padding-top: var(--space-2);
-  opacity: 0.55;
-}
+/* 这里曾经是「即将上线」占位（.comingSoon*，一整套：黄色药丸标签、56×3 短墨杠、
+   去旧版详情页的链接、半透明骨架预览）。右栏最后一个占位随思维导图接入删掉了，
+   那 8 条规则也就没有任何选择器再引用——留着就是一份「改了不生效」的假样式。
+   那道 56×3 的短墨杠仍然在用，出处改成各面板自己的 .rule
+   （notes.module.css / mindmap.module.css，两处同尺寸）。 */
 
 /* ── 骨架屏 ──────────────────────────────────────────────────────────── */
 .skeletonBody {
@@ -1002,8 +914,7 @@
   .actionButton,
   .ghostButton,
   .avatarButton,
-  .paneSwitchButton,
-  .comingSoonLink {
+  .paneSwitchButton {
     min-height: 44px;
     min-width: 44px;
   }

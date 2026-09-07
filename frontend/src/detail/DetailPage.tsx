@@ -5,10 +5,8 @@
  * 顶栏的任务级操作（导出四格式 + 存入 Obsidian + 重命名 + 分享）。
  * T2 交付：五种来源的播放适配、播放器折叠、快捷键、深链 `#t=` 自动跳转
  *          （见 ../player/）。T3 转录正文与搜索、T4 AI 笔记（见 ../notes/）、
- *          T5 AI 问答（见 ../chat/）已接入；右栏只剩思维导图是占位。
- *
- * 思维导图按产品决策**延后**：入口保留，点了说明它仍在旧版详情页并跳过去。
- * 理由是它靠正则解析 AI 笔记的 Markdown 构树，笔记形态定稿前重建必然返工。
+ *          T5 AI 问答（见 ../chat/）、T6 思维导图（见 ../mindmap/）已接入，
+ *          右栏三个 tab 全部是真面板，页面上不再有跳回旧详情页的分支。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -20,6 +18,7 @@ import { fetchMe, type CurrentUser } from "../api/session";
 import { cx } from "../lib/cx";
 import { ChatIcon, MindmapIcon, NoteIcon } from "../design/icons";
 import { AskPanel } from "../chat/AskPanel";
+import { MindmapPanel } from "../mindmap/MindmapPanel";
 import { NotesPanel } from "../notes/NotesPanel";
 import { collapsedNow, reduceCollapse, type CollapseAction } from "../player/collapse";
 import { readHeight, writeHeight } from "../player/seam";
@@ -31,7 +30,13 @@ import { originLink, PlaybackProvider, readHashTime } from "./playback";
 import { PARTITIONED_KEYS } from "./preferences";
 import { patchTask, useDetailTask, useHealth, useRefreshOnVisible } from "./useDetailTask";
 import { useDetailPreferences } from "./usePreferences";
-import { clampPaneSize, PANE_DEFAULT, Workspace, type MobilePane } from "./Workspace";
+import {
+  clampPaneSize,
+  PANE_DEFAULT,
+  SINGLE_COLUMN_MAX_WIDTH,
+  Workspace,
+  type MobilePane,
+} from "./Workspace";
 import styles from "./detail.module.css";
 
 /** `/next/tasks/<id>` 的最后一段。服务端已经做过归属校验，这里只负责取值。 */
@@ -107,6 +112,17 @@ export function DetailPage() {
   );
   /** 点时间戳跳转顺带露出画面：只在本次会话里展开，不改用户的长期习惯。 */
   const revealPlayer = useCallback(() => applyCollapse({ type: "seek-reveal" }), [applyCollapse]);
+  /**
+   * 从知识图跳时间：先恢复一个**能看见画面**的工作区，再让 seek 去跳。
+   *
+   * 旧详情页这一步叫 `revealVideoForTimestampJump`——知识图常常是全屏或
+   * 单栏右侧在读，直接 seek 只会让音频在看不见的地方响。单栏下还要把可见的
+   * 那一栏切回左侧（播放器住在那里）。
+   */
+  const revealForMindmap = useCallback(() => {
+    revealPlayer();
+    if (window.innerWidth <= SINGLE_COLUMN_MAX_WIDTH) setMobilePane("transcript");
+  }, [revealPlayer]);
   const paneSize = clampPaneSize(Number(prefs.values[PARTITIONED_KEYS.leftPaneSize]) || PANE_DEFAULT);
 
   /**
@@ -225,33 +241,31 @@ export function DetailPage() {
                   label="AI 工作区"
                   options={RIGHT_TABS}
                   value={rightTab}
-                  onChange={(next) => {
-                    if (next === "mindmap") {
-                      // 产品决策：思维导图延后重建（它靠正则解析笔记 Markdown 构树，
-                      // 笔记形态定稿前做等于返工）。入口保留，去向说清楚。
-                      toast.info("思维导图仍在旧版详情页", "已为你打开旧版页面，功能完全可用");
-                      window.setTimeout(() => {
-                        window.location.assign(`/tasks/${taskId}`);
-                      }, 700);
-                      return;
-                    }
-                    setRightTab(next);
-                  }}
+                  onChange={setRightTab}
                 />
               </PanelHead>
-              <PanelBody busy={query.isPending}>
-                {query.isPending || !task ? (
+              {query.isPending || !task ? (
+                <PanelBody busy>
                   <AsideSkeleton />
-                ) : rightTab === "notes" ? (
-                  // T4：AI 笔记。生成（同步 / 后台任务 + 进度）、失败重试、
-                  // 编辑与两把乐观锁、本地提纲的如实说明，全部在这一块里。
+                </PanelBody>
+              ) : rightTab === "notes" ? (
+                // T4：AI 笔记。生成（同步 / 后台任务 + 进度）、失败重试、
+                // 编辑与两把乐观锁、本地提纲的如实说明，全部在这一块里。
+                <PanelBody>
                   <NotesPanel task={task} user={user} />
-                ) : (
-                  // T5：AI 问答与对话线程。整块自带三段式版面（线程条 / 对话 / 输入框），
-                  // 高度取满 panelBody，于是只有中间的对话区滚动。
+                </PanelBody>
+              ) : rightTab === "ask" ? (
+                // T5：AI 问答与对话线程。整块自带三段式版面（线程条 / 对话 / 输入框），
+                // 高度取满 panelBody，于是只有中间的对话区滚动。
+                <PanelBody>
                   <AskPanel task={task} user={user} />
-                )}
-              </PanelBody>
+                </PanelBody>
+              ) : (
+                // T6：思维导图。它要占满整块并自己管滚动与手势（画布不能跟着
+                // panelBody 一起滚），所以**不套** PanelBody；空态/禁用态那两屏
+                // 由面板自己套回去。
+                <MindmapPanel task={task} onBeforeSeek={revealForMindmap} />
+              )}
             </Panel>
           }
         />
