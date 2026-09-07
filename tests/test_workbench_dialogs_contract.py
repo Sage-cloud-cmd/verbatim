@@ -695,6 +695,24 @@ def test_the_dialog_offers_the_extension_as_the_better_path() -> None:
     assert 'onOpenExtension={() => setDialog("extension")}' in page
 
 
+def test_every_import_field_can_submit_with_the_keyboard() -> None:
+    """真实浏览器验证抓到的：三栏都没有接 onSubmit，在链接栏按回车什么也不发生。
+
+    粘完字幕最自然的收尾动作就是按回车。Field 已经把 IME 组字保护和
+    「多行要 Cmd/Ctrl+Enter」都封在 useEnterSubmit 里了，不接 onSubmit
+    等于把这套现成的行为整个丢掉，而 AI 设置那三栏是接了的——同一套控件
+    在两个弹窗里表现不一致，比两个都不支持更糟。
+    """
+    dialog = _code(DIALOGS / "PasteSubtitlesDialog.tsx")
+    assert dialog.count("onSubmit={() => void submit.run()}") >= 3, (
+        "链接 / 标题 / 字幕三栏都要能回车提交"
+    )
+    # 多行栏必须还是 multiline：useEnterSubmit 靠它把裸 Enter 留给换行。
+    body = dialog[dialog.index('label="字幕文字记录"') :]
+    body = body[: body.index("/>")]
+    assert "multiline" in body and "onSubmit={() => void submit.run()}" in body
+
+
 # ── 8. 数据与空间 ───────────────────────────────────────────────────────
 
 

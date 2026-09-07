@@ -117,6 +117,10 @@ export function PasteSubtitlesDialog({
       }
     >
       <div className={styles.stack}>
+        {/* 三栏都接 onSubmit：单行栏按 Enter 直接提交，多行栏由 useEnterSubmit
+            改成「裸 Enter 换行、Cmd/Ctrl+Enter 提交」——粘完字幕最自然的收尾动作
+            是按回车，而不是把手移回鼠标去够右下角那颗按钮。输入法组字期间的
+            Enter 由 useEnterSubmit 挡掉，不会把半句话提交出去。 */}
         <Field
           label="原视频链接"
           type="url"
@@ -124,12 +128,14 @@ export function PasteSubtitlesDialog({
           onChange={setUrl}
           placeholder="https://www.youtube.com/watch?v=…"
           hint="填了就能防止同一个视频被导入两次；不填也可以导入。"
+          onSubmit={() => void submit.run()}
         />
         <Field
           label="标题"
           value={title}
           onChange={setTitle}
           placeholder="留空会用「导入的字幕」"
+          onSubmit={() => void submit.run()}
         />
         <Field
           label="字幕文字记录"
@@ -140,7 +146,8 @@ export function PasteSubtitlesDialog({
           value={text}
           onChange={setText}
           placeholder={PLACEHOLDER}
-          hint="也可以直接粘贴 SRT / VTT 文件的内容。"
+          hint="也可以直接粘贴 SRT / VTT 文件的内容。按 Cmd/Ctrl + Enter 直接导入。"
+          onSubmit={() => void submit.run()}
         />
 
         <p
