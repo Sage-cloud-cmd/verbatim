@@ -241,9 +241,10 @@ def test_frontend_shows_wait_time_without_overflowing_the_status_column():
     row = (FRONT_WORKBENCH / "TaskRow.tsx").read_text(encoding="utf-8")
     fmt = (FRONT_WORKBENCH / "format.ts").read_text(encoding="utf-8")
     assert "export function formatEta" in fmt
-    assert "排在第 {task.queue_position} 位" in row
+    assert "`排在第 ${task.queue_position} 位 · `" in row
     # 时长未知时不报数字:服务端说不准的时候前端不能自己编一个。
     assert "task.queue_duration_known && task.queue_eta_seconds" in row
+    assert '? formatEta(task.queue_eta_seconds) : "预计时间待估算"' in " ".join(row.split())
     # 不足一分钟不显示「0 分钟」。
     assert '"快好了"' in fmt
 

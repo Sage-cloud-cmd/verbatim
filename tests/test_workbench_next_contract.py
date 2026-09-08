@@ -895,8 +895,9 @@ def test_focus_lands_somewhere_useful_after_a_destructive_action() -> None:
     """
     page = _code(WORKBENCH_PAGE)
     focus = _block(page, "const focusAfterDelete = useCallback(")
-    assert "[data-row-menu]" in focus
-    assert "menus[at + 1] ?? menus[at - 1]" in focus, "没有「下一行→上一行」的退让"
+    assert "[data-task-id]" in focus
+    assert '[data-row-menu="${CSS.escape(targetId)}"]' in focus
+    assert "rows[at + 1] ?? rows[at - 1]" in focus, "没有「下一行→上一行」的退让"
     assert "composerRef.current?.focus()" in focus, "删空之后没有兜底落点"
 
     row = _code(TASK_ROW)
