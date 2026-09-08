@@ -1,7 +1,7 @@
 /**
  * 转录内搜索的**纯数据层**。
  *
- * 老实现（static/detail.js 的 markHits，审计 H4）是这样干的：拿 TreeWalker 走
+ * 老实现（static/detail.js 的 markHits，已删除；审计 H4）是这样干的：拿 TreeWalker 走
  * 一遍 DOM，把命中的文本节点 `replaceWith` 成 `<mark>` 片段；清除时再
  * `replaceWith(textNode)` + `normalize()` 还原。在 React 里这是**不能做**的——
  * 那些文本节点由 React 管理，被就地换掉之后 React 手里的 fiber 与真实 DOM

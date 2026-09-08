@@ -132,8 +132,9 @@ def test_build_assets_are_immutable_without_a_query_parameter() -> None:
     response = client.get(f"/static/app/assets/{asset.name}")
     assert response.status_code == 200
     assert response.headers.get("cache-control") == "public, max-age=31536000, immutable"
-    # 老资源不受影响:没带 `?v=` 就不该被钉成永久缓存。
-    assert client.get("/static/login.css").headers.get("cache-control") is None
+    # 老页面文件已经删掉,它们的地址必须是干脆的 404 —— 不是 200 一个空壳,
+    # 也不是被 SPA 路由吞掉重新渲染成一张页面。
+    assert client.get("/static/login.css").status_code == 404
 
 
 def test_login_is_the_only_anonymous_entry() -> None:
@@ -147,6 +148,30 @@ def test_login_is_the_only_anonymous_entry() -> None:
         response = anon.get(route, follow_redirects=False)
         assert response.status_code == 302, route
         assert response.headers["location"].startswith("/login?next="), route
+
+
+def test_the_anonymous_redirect_points_at_the_canonical_path_not_the_compat_prefix() -> None:
+    """`next=` 落点必须是正式地址,否则登录后还要再被 302 一次。
+
+    /next/* 只是兼容跳转。原样把它塞进 next=,用户登录后先落到 /next/tasks/<id>,
+    再被送去 /tasks/<id>：白白多一跳,而且中途那一下在地址栏里一闪而过。
+
+    注意这只改**落点**。/next/* 本身仍然要过完整鉴权(它没有进 _AUTH_EXEMPT),
+    上面那条用例守着这一点。
+    """
+    _reset()
+    anon = TestClient(app_module.app)
+    for route, location in (
+        ("/next", "/login?next=/"),
+        ("/next/tasks/abc", "/login?next=/tasks/abc"),
+        ("/next/admin", "/login?next=/admin"),
+        # 正式地址本来就不带前缀,一个字都不该被改动。
+        ("/", "/login?next=/"),
+        ("/tasks/abc", "/login?next=/tasks/abc"),
+    ):
+        response = anon.get(route, follow_redirects=False)
+        assert response.status_code == 302, route
+        assert response.headers["location"] == location, route
 
 
 def test_the_console_stays_admin_only_before_the_redirect() -> None:
@@ -223,10 +248,12 @@ def test_the_detail_page_no_longer_offers_the_legacy_one() -> None:
     assert not re.search(r"location\.assign\(\s*`/tasks/", topbar), "还留着通往「旧版」详情页的跳转"
 
 
-def test_the_primary_paths_serve_the_new_shell_while_legacy_files_stay_on_disk() -> None:
-    """接管的是路由,不是删文件:老 HTML/JS 还在磁盘上,这一批不动它们。
+def test_the_primary_paths_serve_the_new_shell_and_the_old_files_are_gone() -> None:
+    """老页面已经删掉:磁盘上没有,地址上也必须是干脆的 404。
 
-    (删除清单单独确认,所以「老文件一行不动」的那些文件级断言这一批仍应通过。)
+    404 这一条不是洁癖。`/static` 挂的是 StaticFiles,如果哪天有人把 SPA 的
+    catch-all 放到它前面,这些地址就会 200 一张新页面 —— 旧书签、旧扩展和搜索
+    引擎会以为老页面还活着,而它们请求到的 JS/CSS 其实早就不存在了。
     """
     _reset()
     _user("legacy-check@example.com")
@@ -234,6 +261,11 @@ def test_the_primary_paths_serve_the_new_shell_while_legacy_files_stay_on_disk()
     home = client.get("/", follow_redirects=False).text
     assert 'src="/static/app/assets/workbench-' in home, "/ 没有服务新工作台"
     assert 'src="/static/app.js' not in home, "/ 还在服务老工作台"
-    for name in ("index.html", "app.js", "detail.html", "detail.js",
-                 "login.html", "login.js", "admin.html", "admin.js"):
-        assert (app_module.STATIC_DIR / name).is_file(), f"老文件 {name} 被删了,这一批不该删"
+    for name in ("index.html", "app.js", "styles.css", "detail.html", "detail.js", "detail.css",
+                 "login.html", "login.js", "login.css", "admin.html", "admin.js", "admin.css",
+                 "foundation.css", "appearance.js", "ai-settings.js", "data-space.js",
+                 "prototype-b3.html", "workbench-home-dark-v2.html"):
+        assert not (app_module.STATIC_DIR / name).exists(), f"老文件 {name} 还在磁盘上"
+        assert client.get(f"/static/{name}").status_code == 404, f"/static/{name} 不是 404"
+    # 留下来的那一张必须还在:它是 /favicon.ico 的 307 落点。
+    assert client.get("/static/favicon.svg").status_code == 200

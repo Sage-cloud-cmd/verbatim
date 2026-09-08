@@ -2,7 +2,7 @@
  * 详情页的浏览器偏好存储。
  *
  * 新旧详情页在同一个域名下共享 localStorage，所以**键名与分区规则必须逐字沿用**
- * （老实现见 static/detail.js 的 preferenceKey / readPreference / writePreference）。
+ * （老实现见 static/detail.js（已删除）的 preferenceKey / readPreference / writePreference）。
  * 键不一样就会出现「在旧页面收起了播放器，新页面照样展开」——用户会认为开关坏了。
  *
  * 一共 8 个键，分两类：

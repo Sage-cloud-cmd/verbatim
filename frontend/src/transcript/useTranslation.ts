@@ -4,7 +4,7 @@
  * ── 这一批要修的第一号缺陷（审计 H1）────────────────────────────────────
  *
  * 老实现在 16 条一批的循环体里**每批都调一次 `renderSegments()`**
- * （static/detail.js:1775）：整棵 `#segments` 被 `replaceChildren`，
+ * （static/detail.js:1775，已删除）：整棵 `#segments` 被 `replaceChildren`，
  * 阅读分段的 O(n²) DP 重跑一遍，随后 `applyTranscriptFilter()` 又把搜索标记
  * 全量重打一次。1000 条转录 = 63 次全量重建。这就是用户翻译时觉得卡的直接原因，
  * 顺带还有两个副作用：用户展开的段落被反复折回去（H3），正在读的位置被冲掉。

@@ -4,7 +4,7 @@
  * 全页面唯一一处全局 keydown。它的难点不是绑定，是**什么时候不该响应**。
  *
  * 老实现的黑名单是 `['INPUT','TEXTAREA','SELECT','BUTTON'].includes(tag)`
- * （static/detail.js:1999），漏了 contenteditable（审计 E5）：在思维导图里
+ * （static/detail.js:1999，已删除），漏了 contenteditable（审计 E5）：在思维导图里
  * 就地编辑节点时敲一个空格，视频会开始播放，而空格没有打进去。同一类漏洞在
  * T3 的行内编辑、T4 的笔记编辑、T5 的提问框上都会复现——所以这里改成
  * **白名单式的判断**：只有当焦点确实落在「不吃键的地方」时才接管按键。

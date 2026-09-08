@@ -21,9 +21,18 @@ FRONT = ROOT / "frontend" / "src"
 PLAYER_SRC = FRONT / "player"
 DETAIL_SRC = FRONT / "detail"
 PLAYER_CSS = PLAYER_SRC / "player.module.css"
-LEGACY_JS = ROOT / "static" / "detail.js"
-LEGACY_HTML = ROOT / "static" / "detail.html"
 BUILD_DIR = ROOT / "static" / "app"
+
+# ── 老详情页留下的基准值 ────────────────────────────────────────────────
+# static/detail.js 与 detail.html 已随「旧页面下线」一批删除（见 git 历史），
+# 下面这几个值原先是从那两个文件里现读现比的。它们不是随手写的常量，是**产品
+# 行为的基准**：改动任何一个都会让新播放器与用户已经习惯的手感不同，而且
+# 不会有任何报错。所以固化在这里，并注明来源。
+LEGACY_NUDGE_SECONDS = 5  # detail.js 的 `player.currentTime-5` / `+5`
+LEGACY_HLS_VERSION = "hls.js@1.6.13"  # detail.html 里那一条 <script>
+LEGACY_HLS_SRI = "sha384-z+tuLqMWl1/cPv7O+39RO0EURSNvorimpcCaMgeNwU+qFBx+AlUIl7jaAwg0cYil"
+# detail.js 里小鹅通签名地址的四条校验：域名、DRM 路径、切片清单、有效期上限。
+LEGACY_XIAOE_URL_RULES = ("encrypt-k-vod.xet.tech", "/drm/", ".m3u8", "12000")
 
 
 def _files(root: Path) -> list[Path]:
@@ -90,15 +99,6 @@ def test_playback_position_is_a_subscription_not_react_state() -> None:
 # ── 2. 深链 #t=（审计 K1）───────────────────────────────────────────────
 
 
-def test_the_legacy_deep_link_defect_is_still_what_we_think_it_is() -> None:
-    """这条测试保护的是一个具体缺陷。老代码变了就该重新判断，而不是默默通过。"""
-    legacy = LEGACY_JS.read_text(encoding="utf-8")
-    seek_from_hash = legacy[legacy.index("function seekFromHash()") :][:600]
-    assert "if(!player.getAttribute('src'))return" in seek_from_hash.replace(" ", ""), (
-        "旧详情页的 K1 缺陷不在了，先确认新版这条测试还需不需要"
-    )
-
-
 def test_the_deep_link_fires_when_a_player_becomes_seekable() -> None:
     """判据必须是「有没有能跳的适配器」，而不是「有没有本地 media_path」。
 
@@ -124,12 +124,9 @@ def test_the_deep_link_fires_when_a_player_becomes_seekable() -> None:
 
 
 def test_shortcuts_never_steal_keys_from_an_editor() -> None:
-    """老实现的黑名单漏了 contenteditable：编辑导图节点时空格会触发播放。"""
-    legacy = LEGACY_JS.read_text(encoding="utf-8")
-    assert "['INPUT','TEXTAREA','SELECT','BUTTON'].includes(tag)" in legacy, (
-        "旧详情页的快捷键黑名单变了，先确认 E5 是否已被别的方式修掉"
-    )
-
+    """老实现的黑名单只有 INPUT/TEXTAREA/SELECT/BUTTON，漏了 contenteditable：
+    编辑导图节点时空格会触发播放。四个标签一个都不能少，再补上 contenteditable。
+    """
     code = _code(PLAYER_SRC / "shortcuts.ts")
     assert "isContentEditable" in code
     assert "contenteditable" in code
@@ -144,8 +141,8 @@ def test_shortcuts_never_steal_keys_from_an_editor() -> None:
 
 
 def test_shortcut_step_matches_the_legacy_five_seconds() -> None:
-    assert "NUDGE_SECONDS = 5" in _code(PLAYER_SRC / "shortcuts.ts")
-    assert "player.currentTime-5" in LEGACY_JS.read_text(encoding="utf-8").replace(" ", "")
+    """← / → 的步长沿用老详情页的 5 秒（基准见 LEGACY_NUDGE_SECONDS）。"""
+    assert f"NUDGE_SECONDS = {LEGACY_NUDGE_SECONDS}" in _code(PLAYER_SRC / "shortcuts.ts")
 
 
 # ── 4. 折叠 ─────────────────────────────────────────────────────────────
@@ -300,11 +297,9 @@ def test_the_stream_url_is_validated_before_anything_else_sees_it() -> None:
     code = _code(PLAYER_SRC / "sources.ts")
     body = code[code.index("export function trustedXiaoePlaybackUrl") :]
     body = body[: body.index("\n}\n")]
-    for rule in ('"https:"', "encrypt-k-vod.xet.tech", '"/drm/"', '".m3u8"', "12000"):
+    assert '"https:"' in body, "缺少 https 校验"
+    for rule in LEGACY_XIAOE_URL_RULES:
         assert rule in body, f"缺少校验：{rule}"
-    legacy = LEGACY_JS.read_text(encoding="utf-8")
-    for rule in ("encrypt-k-vod.xet.tech", "/drm/", ".m3u8", "12000"):
-        assert rule in legacy, f"旧实现的 {rule} 校验不在了，先确认它是不是换了写法"
 
     xiaoe = _code(PLAYER_SRC / "useXiaoePlayback.ts")
     assert "trustedXiaoePlaybackUrl(data.videoUrl)" in xiaoe
@@ -342,12 +337,14 @@ def test_the_player_pulls_in_no_new_third_party_hosts() -> None:
 
 
 def test_hls_js_is_the_same_file_the_legacy_page_already_loads() -> None:
-    legacy = LEGACY_HTML.read_text(encoding="utf-8")
-    integrity = re.search(r'integrity="(sha384-[^"]+)"', legacy)
-    assert integrity, "旧详情页的 hls.js SRI 不见了"
+    """版本与 SRI 都沿用老详情页那一条 <script>（基准见文件抬头的常量）。
+
+    换版本或丢掉 SRI 都不会报错：小鹅通任务照样能播，但 CDN 被投毒时页面
+    会毫无察觉地执行第三方代码。
+    """
     code = _code(PLAYER_SRC / "hls.ts")
-    assert "hls.js@1.6.13" in code and "hls.js@1.6.13" in legacy
-    assert integrity.group(1) in code, "SRI 指纹必须与老页面一致"
+    assert LEGACY_HLS_VERSION in code
+    assert LEGACY_HLS_SRI in code, "SRI 指纹必须与老页面一致"
     assert 'crossOrigin = "anonymous"' in code
 
 
@@ -457,6 +454,3 @@ def test_the_playback_key_prevents_polling_from_reloading_the_picture() -> None:
     assert "export function choosePlayback" in code and "key:" in code
     player = _code(PLAYER_SRC / "TaskPlayer.tsx")
     assert "key={choice.key}" in player, "形态指纹要当 React key，指纹不变就不重建"
-    assert "playerKey" in LEGACY_JS.read_text(encoding="utf-8"), (
-        "旧实现的 playerKey 不在了，先确认这条行为是不是换了地方"
-    )

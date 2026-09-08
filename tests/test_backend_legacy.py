@@ -406,9 +406,15 @@ class HTTPTests(unittest.TestCase):
                 html = response.read().decode()
                 self.assertEqual(response.status, 200)
                 self.assertIn("/static/app/assets/detail-", html)
-                detail_js = (Path(__file__).resolve().parents[1] / "static" / "detail.js").read_text(encoding="utf-8")
-                self.assertIn("result.mode==='local'", detail_js)
-                self.assertNotIn("result.provider", detail_js)
+                # AI 不可用时的降级必须**如实说明**（回答来自转录检索），而且
+                # 界面一个字都不许提是哪家 provider。旧详情页 static/detail.js
+                # 已删除，这两条改钉新详情页的问答面板。
+                ask = (
+                    Path(__file__).resolve().parents[1]
+                    / "frontend/src/chat/AskPanel.tsx"
+                ).read_text(encoding="utf-8")
+                self.assertIn('result.mode === "local"', ask)
+                self.assertNotIn("result.provider", ask)
 
             detail_before = request("GET", self.base + "/api/tasks/detail-fixture")[1]
             status, updated = request(

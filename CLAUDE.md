@@ -21,7 +21,7 @@
 - 用户说“方向对了，内容错了”时，必须冻结目标图的视觉系统，只替换错误的产品对象、文案和状态；不得把首页改成详情页、把营销页改成工作台，或用现有页面结构重新解释目标图。
 - 不得把一张图的“气质”与另一张图的结构混合后称为延续原方向。若视觉参考与当前功能结构冲突，先输出内容映射和冲突点，得到用户确认后再生成视觉稿。
 - 未经用户明确确认，不得把当前生产页面、真实详情页或任何历史候选稿称为视觉 North Star。
-- `design.md`、`static/brand-spec.md`、`static/videotranscriber-detail-redesign-plan.md`、`redesign_plan_checkpoint.md` 以及 `static/` 下的历史原型只可作为待审计材料；除非用户在当前任务中点名，否则不得作为现行视觉规则或生成依据。
+- `design.md`、`static/brand-spec.md`、`static/videotranscriber-detail-redesign-plan.md`、`redesign_plan_checkpoint.md` 只可作为待审计材料；除非用户在当前任务中点名，否则不得作为现行视觉规则或生成依据。
 
 ## 当前运行结构
 
@@ -30,6 +30,7 @@
 - Web 版本读取 `videotranscriber/web/application.py` 顶部的 `VERSION`；扩展版本读取 `extension/manifest.json`，不要在文档中写死快照值。
 - `TRANSCRIBE_WORKERS` 只允许 `1..3`，默认值以当前代码和启动脚本为准。
 - `QUEUE_LIMIT`、每用户活动任务限制、排队位次和 worker 领取顺序必须保持一致；修改队列逻辑时同时检查 Web 应用、`videotranscriber/infrastructure/storage.py`、转录 worker 和相关测试。
+- 前端源码在 `frontend/`，`static/app/` 是 Vite 构建产物且必须入库（服务器上没有 Node，不会在部署时构建）；正式路径是 `/`、`/tasks/{id}`、`/login`、`/admin`，`/next/*` 只是 302 兼容跳转。
 
 ## 目录与文件放置规则
 
@@ -40,7 +41,7 @@
 - `videotranscriber/repositories/` 按功能放数据访问边界；数据库连接、表结构、文件路径和运行环境实现放 `videotranscriber/infrastructure/`。
 - `videotranscriber/integrations/` 放 B 站、抖音、小鹅通和其他外部平台适配；后台执行进程和任务消费入口放 `videotranscriber/jobs/`。
 - `videotranscriber/web/` 只负责应用组装、中间件、生命周期和静态页面服务；新功能不要继续堆进 `web/application.py`，应先放入对应层，再由入口组装。
-- 浏览器页面资源放 `static/`，Chrome 扩展放 `extension/`，测试放 `tests/`，维护工具放 `scripts/`，部署资料放 `deploy/`；运行数据与生成物分别留在 `data/`、`artifacts/`、`dist/`、`archive/`，不要与源码混放。
+- 页面源码放 `frontend/`，构建产物放 `static/app/`，Chrome 扩展放 `extension/`，测试放 `tests/`，维护工具放 `scripts/`，部署资料放 `deploy/`；运行数据与生成物分别留在 `data/`、`artifacts/`、`dist/`、`archive/`，不要与源码混放。
 - 测试文件应按被测职责命名并放在 `tests/`；一个功能跨越多层时拆分实现，不要为了少建文件把路由、业务逻辑和数据访问写在同一个模块。
 - 移动或新增入口文件时，同步更新 import、启动脚本、部署配置、相关测试以及本节；最后确认 `AGENTS.md` 与 `CLAUDE.md` 内容一致。
 

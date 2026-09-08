@@ -5,12 +5,12 @@
   1. 亮色状态色是新粗野定案值，且只在 tokens.css 里出现一次；平涂填充两个主题同值
   2. tokens.css 的两处暗色块必须逐行一致，且**一个不漏**地覆盖亮色的每一支
      颜色 token —— 漏掉的那一支会静默回退到亮色值（失败行的白底粉字就是这么来的）
-  3. /next 系列页面用自己的站点图标，**不动** static/favicon.svg —— 那一张
-     还在给老页面用，换掉会直接影响线上
+  3. 新页面用自己的站点图标，**不动** static/favicon.svg —— 那一张仍是
+     /favicon.ico 的 307 落点
   4. 主按钮的面色只来自 --brand-accent / --brand-on-accent 这一对主题无关的 token，
      组件里没有主题分支，而且全站只有一处实现
   6. 硬投影：tokens.css 里的每一支 --shadow-* 模糊半径都必须是 0
-  5. 完成通知的偏好键与旧工作台**同一个**，否则两边各存各的、互相看不见
+  5. 完成通知的偏好键沿用旧工作台那一个，否则用户在旧版关过的通知会重新弹
 """
 from __future__ import annotations
 
@@ -21,6 +21,11 @@ ROOT = Path(__file__).resolve().parents[1]
 TOKENS = ROOT / "frontend" / "src" / "design" / "tokens.css"
 BUILD_DIR = ROOT / "static" / "app"
 NEXT_FAVICON = "brand-turn.svg"
+
+# 旧工作台 static/app.js 的 `NOTIFY_KEY`（那个文件已随「旧页面下线」一批删除，
+# 见 git 历史）。它是浏览器 localStorage 里的键名：用户在旧版把「完成时通知我」
+# 关掉之后存的就是这个名字，改名等于让那次操作静默失效、通知重新弹出来。
+LEGACY_NOTIFY_KEY = "vt-notify-done"
 
 # 新粗野（neo-brutalist）定案的亮色状态色。改这张表等于改视觉定案，必须是有意的。
 #
@@ -195,11 +200,9 @@ def test_the_two_dark_blocks_stay_line_identical() -> None:
 
 
 def test_next_pages_use_their_own_icon_and_leave_the_legacy_one_alone() -> None:
-    legacy = ROOT / "static" / "favicon.svg"
-    assert legacy.is_file()
-    # 老页面仍然引用它；/next 换图标不能顺手动这张。
-    for name in ("index.html", "login.html", "detail.html", "admin.html"):
-        assert '/static/favicon.svg' in (ROOT / "static" / name).read_text(encoding="utf-8")
+    # /static/favicon.svg 仍然是 /favicon.ico 的 307 落点（见
+    # tests/test_favicon_contract.py），换新页面的图标不能顺手动这张。
+    assert (ROOT / "static" / "favicon.svg").is_file()
 
     icon = BUILD_DIR / NEXT_FAVICON
     assert icon.is_file(), "缺少 /next 的站点图标产物，请先执行 npm run build"
@@ -394,15 +397,11 @@ def test_completion_notice_reuses_the_legacy_preference_key() -> None:
 
     键不一样就会出现「在旧版关掉通知、新版照样弹」——用户会认为开关坏了。
     """
-    legacy = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
-    legacy_key = re.search(r"NOTIFY_KEY\s*=\s*'([^']+)'", legacy)
-    assert legacy_key, "旧工作台的通知偏好键找不到了，先确认它是不是改名了"
-
     new = (ROOT / "frontend" / "src" / "workbench" / "useCompletionNotice.ts").read_text(
         encoding="utf-8"
     )
-    assert f'NOTIFY_KEY = "{legacy_key.group(1)}"' in new, (
-        f"新工作台必须沿用旧键 {legacy_key.group(1)}"
+    assert f'NOTIFY_KEY = "{LEGACY_NOTIFY_KEY}"' in new, (
+        f"新工作台必须沿用旧键 {LEGACY_NOTIFY_KEY}"
     )
 
 
@@ -417,3 +416,54 @@ def test_completion_notice_never_re_asks_after_the_browser_denied() -> None:
     denied_at = source.index('Notification.permission === "denied"')
     request_at = source.index("Notification.requestPermission()")
     assert denied_at < request_at, "denied 的短路分支必须排在申请之前"
+
+
+# ── 列表接口的隐私边界（从已删除的 test_home_ui_contract.py 移过来）──────
+def test_the_task_list_view_never_exposes_private_task_content() -> None:
+    """工作台列表只需要元数据。
+
+    这条规则原先由旧首页的契约测试（`tests/test_home_ui_contract.py`）守着，
+    旧页面删除后那份文件整体作废，规则本身没有作废：`/api/tasks?view=list`
+    是新工作台每 3 秒轮询一次的接口，多带一个字段就等于把转录、AI 笔记、
+    译文和思维导图按秒推送给列表页——它一个都用不上。
+    """
+    from fastapi.testclient import TestClient
+
+    from videotranscriber.web import application as app_module
+    from videotranscriber.services import authentication as auth
+    from videotranscriber.infrastructure import storage
+
+    # 登录限流按 IP 计数，整套测试共用同一个来源地址（见其他 fixture 的同款处理）。
+    app_module._rate_attempts.clear()
+    storage.init_db()
+    with storage.connect() as conn:
+        conn.execute("DELETE FROM sessions")
+        conn.execute("DELETE FROM tasks")
+        conn.execute("DELETE FROM users")
+    password = "list-view-contract-123"
+    user = storage.create_user(
+        "list-view-contract@example.com", auth.hash_password(password), role="user",
+        status="approved", must_change_password=False, bypass_gate=True,
+    )
+    storage.create_task({
+        "id": "list-view-task", "owner_id": user["id"], "title": "真实工作台任务",
+        "source_type": "bilibili", "source": "https://www.bilibili.com/video/BV1DAgS6SEga",
+        "status": "success", "summary_md": "不得进入列表的 AI 笔记",
+        "segments": [
+            {"start": index, "end": index + 1, "text": f"真实片段 {index}"}
+            for index in range(8)
+        ],
+        "translations": [{"text": "不得进入列表的翻译"}],
+        "mindmap": {"label": "不得进入列表的导图"},
+    })
+    with TestClient(app_module.app) as client:
+        assert client.post(
+            "/api/login",
+            json={"email": "list-view-contract@example.com", "password": password},
+        ).status_code == 200
+        response = client.get("/api/tasks?view=list")
+    assert response.status_code == 200
+    item = response.json()[0]
+    assert item["id"] == "list-view-task"
+    for private in ("segments", "source", "summary_md", "translations", "mindmap", "preview_url"):
+        assert private not in item, f"列表视图泄露了 {private}"

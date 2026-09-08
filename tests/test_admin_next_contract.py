@@ -2,7 +2,7 @@
 
 这一页有两条别的页面没有的边界，所以钉得比视觉更靠前：
 
-  1. **并发**。老 `static/admin.js` 的 `runUserAction` / `resetPassword` 完全没有
+  1. **并发**。老 `static/admin.js`（已删除）的 `runUserAction` / `resetPassword` 完全没有
      在飞行中的闸：连点「批准」发 N 个 PATCH，连点「重置密码」生成两个临时
      密码（先发的当场作废，而站长抄走的往往正是先发的那个），而「删除账号」
      的行内二次确认可以被**一次快速双击**凑齐。于是这里要求：
@@ -17,12 +17,11 @@
 
 其余是与登录页 / 工作台同一套的视觉与资产契约：字号只从 6 级字阶取、
 命中区 ≥24px 且有 pointer:coarse 的放大分支、没有靠 hover 才显形的东西、
-带色填充用 --text-on-accent 描边、老后台 static/admin.* 一行不动。
+带色填充用 --text-on-accent 描边。
 """
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -425,6 +424,19 @@ def test_the_audit_labels_cover_every_action_the_server_writes() -> None:
         assert f'"{action}"' in table, f"操作记录缺少 {action} 的中文"
 
 
+def test_audit_details_are_written_in_chinese_not_raw_status_codes() -> None:
+    """操作记录的 detail 由**服务端**写死，客户端只负责显示。
+
+    这条规则原先由旧后台的契约测试（`tests/test_admin_ui_contract.py`）守着，
+    旧页面删除后那份文件整体作废，规则本身没有作废：detail 一旦退回
+    `账号状态改为 approved` 这种原样拼接，站长在「操作记录」里读到的就是
+    英文状态码。
+    """
+    server = SERVER.read_text(encoding="utf-8")
+    assert '账号状态改为 {payload.status}' not in server
+    assert '"approved": "批准账号，可以正常使用"' in server
+
+
 def test_the_admin_shell_is_gated_for_non_admins() -> None:
     """/next/admin 本身必须挡住非管理员，否则会看到一个每条请求都 403 的空架子。"""
     app = APP.read_text(encoding="utf-8")
@@ -721,7 +733,7 @@ def test_the_section_pills_are_a_single_tab_stop() -> None:
     assert "setFocusTarget(`admin-tab-${target}`)" in page
 
 
-# ── 7. 入口、产物与老页面 ───────────────────────────────────────────────
+# ── 7. 入口与产物 ───────────────────────────────────────────────────────
 
 
 def test_the_entry_mounts_the_real_console_not_a_notice() -> None:
@@ -738,24 +750,3 @@ def test_admin_build_output_is_committed() -> None:
     assert entry, "admin.html 没有引用自己的入口 chunk"
     assert (BUILD_DIR / entry.group(1)).is_file(), "入口 chunk 没有入库，服务器上会 404"
 
-
-def test_the_legacy_console_is_untouched() -> None:
-    """新旧并存：/admin 必须还是老页面，它在重建期间仍然完整可用。"""
-    legacy = (ROOT / "static" / "admin.html").read_text(encoding="utf-8")
-    assert "/static/admin.js" in legacy
-    assert "/static/app/assets/" not in legacy
-    changed = subprocess.run(
-        ["git", "diff", "--stat", "HEAD", "--", "static/admin.js", "static/admin.html",
-         "static/admin.css"],
-        cwd=ROOT, capture_output=True, text=True, check=True,
-    ).stdout.strip()
-    assert changed == "", f"老后台被改了：\n{changed}"
-
-
-def test_the_shared_ai_dialog_of_the_old_workbench_is_untouched() -> None:
-    """共享 AI 搬进后台，但会员配置自己密钥的那个弹窗一行不动。"""
-    changed = subprocess.run(
-        ["git", "diff", "--stat", "HEAD", "--", "static/ai-settings.js"],
-        cwd=ROOT, capture_output=True, text=True, check=True,
-    ).stdout.strip()
-    assert changed == "", f"老的 AI 设置弹窗被改了：\n{changed}"

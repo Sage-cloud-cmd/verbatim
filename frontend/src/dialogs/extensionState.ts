@@ -74,7 +74,7 @@ export function reduceExtensionMessage(
 }
 
 /**
- * 备用书签（bookmarklet）源码。从 `static/app.js` 原样移植。
+ * 备用书签（bookmarklet）源码。从 `static/app.js`（已删除）原样移植。
  *
  * 它在**用户自己的 YouTube 登录态**下读字幕轨再发回本站——服务端全程不出网，
  * 这正是这条通路存在的原因（见 services/transcript_import.py 的抬头）。

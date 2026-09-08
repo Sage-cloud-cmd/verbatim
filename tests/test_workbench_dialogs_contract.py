@@ -5,8 +5,8 @@
 
   1. **API Key**。老弹窗每次打开都把已存的 key 填回 `<input>`（`$('#vtai-key').value = c.key`），
      一把长期有效的密钥于是常驻 DOM。新弹窗只写不回显，所以 api/ai.ts 不许出现任何
-     「读出明文 key」的导出，存储键必须仍是 `vt_ai_config:{id}`（老页面还在用同一份），
-     而老的全局键 `vt_ai_config` 一个字节都不许碰。
+     「读出明文 key」的导出，存储键必须仍是 `vt_ai_config:{id}`（用户浏览器里
+     存着的就是这个名字），而老的全局键 `vt_ai_config` 一个字节都不许碰。
   2. **导入令牌**。它等同密码。只允许经 postMessage 交给扩展，或出现在用户显式点开的
      揭示框里；不许进 toast、错误文案、console、URL 或任何浏览器存储。
   3. **麦克风**。老代码只在 `recorder.onstop` 里关轨，切走页面时指示灯一直亮着。
@@ -48,6 +48,16 @@ BUILD_DIR = ROOT / "static" / "app"
 # 弹窗全部经它渲染，所以这里单独开一份路径，不与 DIALOG_CSS（dialogs.module.css，
 # 五个弹窗各自的内容样式）混在一起。
 DIALOG_COMPONENT_CSS = FRONTEND / "components" / "Dialog.module.css"
+
+# ── 老弹窗留下的基准值 ──────────────────────────────────────────────────
+# static/ai-settings.js 已随「旧页面下线」一批删除（见 git 历史）。下面这两项
+# 原先是从那个文件里现读现比的，它们必须继续与用户浏览器里已经存着的数据、
+# 以及用户已经读过的报错文案对齐，所以固化在这里并注明来源。
+LEGACY_AI_KEY_PREFIX = "vt_ai_config:"  # ai-settings.js 的 PERSONAL_KEY_PREFIX
+LEGACY_AI_VALIDATION_MESSAGES = (
+    "Key 为空。如需删除已保存的配置请点「清除」",
+    "接口地址要以 http:// 或 https:// 开头",
+)
 
 SERVER_CORE = ROOT / "videotranscriber" / "api" / "routes" / "core.py"
 SERVER_INTAKE = ROOT / "videotranscriber" / "api" / "routes" / "intake.py"
@@ -248,6 +258,10 @@ def test_deleting_all_finished_data_is_also_a_two_step() -> None:
     assert _inside(match.start(), confirms), "删除全部已完成数据只需要点一次"
     # 「清理已过期」是可预期、可重来的（它只删已经过期的），保持一步。
     assert re.search(r'runCleanup\.run\("expired"\)', code)
+    # 删之前必须说清楚**留下什么**。这句话来自旧「数据与空间」弹窗
+    # （已删除的 static/data-space.js 与 tests/test_storage_ui_contract.py），
+    # 少了它，用户会以为连正在转的任务也一起没了。
+    assert "进行中的任务会保留" in code
 
 
 def test_every_destructive_confirm_carries_a_dwell_time() -> None:
@@ -294,17 +308,14 @@ def test_no_bare_fetch_in_the_dialogs() -> None:
 
 
 def test_the_personal_ai_storage_contract_is_byte_identical_to_the_old_page() -> None:
-    """键名与 JSON 形状必须与 static/ai-settings.js 完全一致。
+    """键名与 JSON 形状必须与老弹窗完全一致。
 
     不一致的后果是静默的：用户在旧页面填过的 key 在新页面「不存在」，
-    于是所有 AI 功能悄悄退回站长共享额度，而界面上什么都不会说。
+    于是所有 AI 功能悄悄退回站长共享额度，而界面上什么都不会说。基准值见
+    文件抬头的 LEGACY_AI_KEY_PREFIX（来源 static/ai-settings.js，已删除）。
     """
     ai = _code(API_AI)
-    assert 'const PERSONAL_KEY_PREFIX = "vt_ai_config:";' in ai
-    legacy = _code(ROOT / "static" / "ai-settings.js")
-    assert "const PERSONAL_KEY_PREFIX = 'vt_ai_config:';" in legacy, (
-        "老页面的存储键前缀变了，两边必须同时改"
-    )
+    assert f'const PERSONAL_KEY_PREFIX = "{LEGACY_AI_KEY_PREFIX}";' in ai
     # 三个字段名一个不能少、一个不能多。
     payload = ai[ai.index("const payload = {") :]
     payload = payload[: payload.index("};")]
@@ -361,7 +372,7 @@ def test_the_dialog_never_prefills_the_saved_key() -> None:
 def test_the_ai_dialog_cannot_be_dismissed_by_clicking_the_scrim() -> None:
     """在输入框里选中文字拖到框外松手，浏览器照样会派发 click 到遮罩上。
 
-    老弹窗为此专门放弃了「点遮罩关闭」（见 static/ai-settings.js 的交互约定），
+    老弹窗为此专门放弃了「点遮罩关闭」（static/ai-settings.js 的交互约定，已删除），
     这里必须保留同一个决定：一次正常的选字操作不该把整份还没保存的配置扔掉。
     """
     dialog = _code(DIALOGS / "AiSettingsDialog.tsx")
@@ -402,10 +413,8 @@ def test_the_cleaning_helpers_live_in_a_pure_module_and_match_the_old_page() -> 
     assert "/^bearer\\s+/i" in state, "没有剥 Bearer 前缀"
     assert "/\\/chat\\/completions$/i" in state, "没有剥误粘的 /chat/completions"
     assert '"/v1"' in state, "裸域名没有补 /v1"
-    # 校验文案沿用老弹窗，一字不改。
-    legacy = (ROOT / "static" / "ai-settings.js").read_text(encoding="utf-8")
-    for message in ("Key 为空。如需删除已保存的配置请点「清除」", "接口地址要以 http:// 或 https:// 开头"):
-        assert message in legacy, f"老弹窗里找不到这句：{message}"
+    # 校验文案沿用老弹窗，一字不改（基准见 LEGACY_AI_VALIDATION_MESSAGES）。
+    for message in LEGACY_AI_VALIDATION_MESSAGES:
         assert message in state, f"新弹窗改了校验文案：{message}"
 
 
@@ -539,6 +548,28 @@ def test_not_installed_does_not_burn_a_token() -> None:
     block = block[: block.index("return;")]
     assert "issueImportToken" not in block, "没检测到扩展也去签发了新令牌（旧配对会失效）"
     assert "NOT_INSTALLED_MESSAGE" in block
+
+
+def test_the_extension_reports_its_own_pairing_state() -> None:
+    """「扩展配好了没」只有扩展自己知道，服务端有没有令牌推不出这件事。
+
+    这条规则原先由旧首页的契约测试（`tests/test_home_ui_contract.py`）守着，
+    旧页面删除后那份文件整体作废，规则本身没有作废：扩展侧用
+    `VT_PAIR_STATUS` 向 background 问自己配没配好，background 只回一个布尔
+    （`paired`），令牌**绝不**流回页面主世界；页面这一侧据此渲染状态。
+    """
+    pair = (ROOT / "extension" / "pair.js").read_text(encoding="utf-8")
+    background = (ROOT / "extension" / "background.js").read_text(encoding="utf-8")
+    assert "VT_PAIR_STATUS" in pair and "VT_PAIR_STATUS" in background
+    assert "paired:" in background, "background 不再回报配对状态"
+    assert "importToken" not in pair, "令牌流回了页面主世界"
+
+    # 新工作台消费的正是扩展自报的那个布尔，而不是「服务端有没有令牌」。
+    state = _code(DIALOGS / "extensionState.ts")
+    present = state[state.index('if (type === "VT_EXTENSION_PRESENT")') :]
+    present = present[: present.index("if (type === \"VT_PAIR_RESULT\")")]
+    assert "paired?: unknown" in present, "没有读扩展自报的 paired"
+    assert "export function extensionState" in state
 
 
 # ── 6. 录音 ─────────────────────────────────────────────────────────────
@@ -1040,7 +1071,7 @@ def test_closing_a_dialog_opened_from_the_avatar_menu_returns_focus_to_its_trigg
     assert "ref={avatarTriggerRef}" in trigger_block, "头像菜单的触发按钮没有挂上这个 ref"
 
 
-# ── 12. 产物与老页面 ────────────────────────────────────────────────────
+# ── 12. 产物与外部边界 ──────────────────────────────────────────────────
 
 
 def test_the_workbench_build_output_is_committed() -> None:
@@ -1050,17 +1081,6 @@ def test_the_workbench_build_output_is_committed() -> None:
     assert entry, "workbench.html 没有引用自己的入口 chunk"
     assert (BUILD_DIR / entry.group(1)).is_file(), "入口 chunk 没有入库，服务器上会 404"
 
-
-def test_the_legacy_pages_are_untouched() -> None:
-    """新旧并存：旧工作台的这四个文件在重建期间仍然完整可用。"""
-    changed = subprocess.run(
-        [
-            "git", "diff", "--stat", "HEAD", "--",
-            "static/app.js", "static/index.html", "static/ai-settings.js", "static/data-space.js",
-        ],
-        cwd=ROOT, capture_output=True, text=True, check=True,
-    ).stdout.strip()
-    assert changed == "", f"老工作台被改了：\n{changed}"
 
 
 def test_the_extension_is_untouched() -> None:

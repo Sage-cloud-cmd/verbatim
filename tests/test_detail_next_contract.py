@@ -11,7 +11,7 @@
   5. 命中区不低于 24px，且有 pointer:coarse 的放大分支
   6. 时间跳转只有一个契约（seek）和一个外观（Timestamp）
   7. 契约层覆盖详情页真正会调用的每一个后端端点
-  8. 构建产物入库，且旧详情页 /tasks/<id> 一行不动
+  8. 构建产物入库
 """
 from __future__ import annotations
 
@@ -23,9 +23,21 @@ DETAIL_SRC = ROOT / "frontend" / "src" / "detail"
 API_DETAIL = ROOT / "frontend" / "src" / "api" / "detail.ts"
 PREFERENCES = DETAIL_SRC / "preferences.ts"
 DETAIL_CSS = DETAIL_SRC / "detail.module.css"
-LEGACY_JS = ROOT / "static" / "detail.js"
-LEGACY_HTML = ROOT / "static" / "detail.html"
 BUILD_DIR = ROOT / "static" / "app"
+
+# 旧详情页 static/detail.js / detail.html 的偏好键。那两个文件已随「旧页面下线」
+# 一批删除（见 git 历史），所以基准值固化在这里：它们仍然是**同一个域名下的
+# localStorage 键**，用户浏览器里存着的就是这些名字，改名等于让所有人的翻译
+# 语言、专注模式、分栏宽度和播放器折叠状态一次性丢失。
+LEGACY_PARTITIONED_KEYS = {
+    "LANG_KEY": "vt-translate-lang",
+    "FOCUS_KEY": "vt-detail-focus",
+    "PLAYER_COLLAPSED_KEY": "vt-player-collapsed",
+    "PANE_SIZE_KEY": "vt-detail-left-pane",
+}
+# 设备级偏好：老详情页 HTML 内联脚本读 vt-appearance / vt-theme，
+# detail.js 的 XIAOE_SILENT_KEY 读 vt-xiaoe-silent-refresh。
+LEGACY_GLOBAL_KEYS = ("vt-xiaoe-silent-refresh", "vt-appearance", "vt-theme")
 
 
 def _sources() -> list[Path]:
@@ -47,31 +59,16 @@ def _code(path: Path) -> str:
 
 
 def test_partitioned_preference_keys_match_the_legacy_detail_page() -> None:
-    """键不一样就会出现「旧页面收起了播放器，新页面照样展开」。"""
-    legacy = LEGACY_JS.read_text(encoding="utf-8")
-    expected = {}
-    for name in ("LANG_KEY", "FOCUS_KEY", "PLAYER_COLLAPSED_KEY", "PANE_SIZE_KEY"):
-        match = re.search(rf"{name}\s*=\s*'([^']+)'", legacy)
-        assert match, f"旧详情页的 {name} 找不到了，先确认它是不是改名了"
-        expected[name] = match.group(1)
-
+    """键不一样，老用户浏览器里存着的偏好就等于全部作废。"""
     source = PREFERENCES.read_text(encoding="utf-8")
-    for name, key in expected.items():
+    for name, key in LEGACY_PARTITIONED_KEYS.items():
         assert f'"{key}"' in source, f"新详情页必须沿用旧键 {key}（{name}）"
 
 
 def test_global_preference_keys_match_the_legacy_pages() -> None:
     """这三个键在老实现里就是全局的（设备级偏好），不要「顺手统一」成分区键。"""
-    legacy_js = LEGACY_JS.read_text(encoding="utf-8")
-    xiaoe = re.search(r"XIAOE_SILENT_KEY\s*=\s*'([^']+)'", legacy_js)
-    assert xiaoe, "旧详情页的小鹅通静默恢复键找不到了"
-
-    legacy_html = LEGACY_HTML.read_text(encoding="utf-8")
-    for key in ("vt-appearance", "vt-theme"):
-        assert key in legacy_html, f"旧详情页不再引用 {key}，先确认它是不是改名了"
-
     source = PREFERENCES.read_text(encoding="utf-8")
-    for key in (xiaoe.group(1), "vt-appearance", "vt-theme"):
+    for key in LEGACY_GLOBAL_KEYS:
         assert f'"{key}"' in source, f"新详情页必须沿用全局键 {key}"
 
     theme = (ROOT / "frontend" / "src" / "design" / "theme.ts").read_text(encoding="utf-8")
@@ -89,8 +86,8 @@ def test_the_player_height_key_is_new_and_still_partitioned() -> None:
     source = PREFERENCES.read_text(encoding="utf-8")
     block = source[source.index("export const PARTITIONED_KEYS") : source.index("export const GLOBAL_KEYS")]
     assert '"vt-player-height"' in block, "新键必须落在分区键那一组里"
-    assert "vt-player-height" not in LEGACY_JS.read_text(encoding="utf-8"), (
-        "旧详情页出现了同名键，那就得先确认两边语义是否一致，不能各写各的"
+    assert "vt-player-height" not in {*LEGACY_PARTITIONED_KEYS.values(), *LEGACY_GLOBAL_KEYS}, (
+        "旧详情页有同名键的话，得先确认两边语义是否一致，不能各写各的"
     )
     # 默认值三处必须一致：偏好表、纯算术模块、CSS 的兜底。
     assert '[PARTITIONED_KEYS.playerHeight]: "42"' in source
@@ -123,9 +120,6 @@ def test_legacy_cleanup_only_removes_the_partitioned_keys() -> None:
     assert "removeItem" in body
     for forbidden in ("vt-theme", "vt-appearance", "vt-xiaoe-silent-refresh", "GLOBAL_KEYS"):
         assert forbidden not in body, f"legacy 清理不得触碰全局键 {forbidden}"
-
-    # 旧实现同样有这一步，语义必须还在。
-    assert "discardLegacyPreferences" in LEGACY_JS.read_text(encoding="utf-8")
 
 
 def test_writes_wait_until_the_account_is_known() -> None:
@@ -381,9 +375,3 @@ def test_the_top_bar_does_not_say_the_status_twice() -> None:
     fmt = (DETAIL_SRC / "format.ts").read_text(encoding="utf-8")
     assert '"转录完成"' in fmt and "转录失败：" in fmt
 
-
-def test_the_legacy_detail_page_is_untouched() -> None:
-    """新旧并存：/tasks/<id> 必须还是老 HTML，重建期间它是唯一完整可用的详情页。"""
-    html = LEGACY_HTML.read_text(encoding="utf-8")
-    assert "/static/detail.js" in html
-    assert "/static/app/assets/" not in html

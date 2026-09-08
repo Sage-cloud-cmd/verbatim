@@ -177,6 +177,25 @@ def _task_id_from_path(path: str) -> str | None:
     return None
 
 
+def _canonical_next(path: str) -> str:
+    """匿名重定向里 `next=` 的落点：把 /next 前缀映射成它对应的正式地址。
+
+    /next/* 已经退成 302 兼容跳转（旧邮件、旧书签还指着它）。原样把
+    `/next/tasks/<id>` 塞进 `next=`，用户登录后会先落到 /next/tasks/<id>，
+    再被 302 送去 /tasks/<id> —— 白白多一跳，而且中途那一次跳转在地址栏里
+    一闪而过，看起来像是页面自己弹了一下。
+
+    这里只改**重定向的落点**。/next/* 本身不进 _AUTH_EXEMPT：它必须继续
+    走完整的鉴权与归属校验（见 _task_id_from_path 与 /next/admin 那道站长门），
+    否则 /next/ 就成了一个绕过校验的前缀。
+    """
+    if path == "/next":
+        return "/"
+    if path.startswith("/next/"):
+        return path[len("/next") :]
+    return path
+
+
 def _public_user(user: dict) -> dict:
     return {key: user.get(key) for key in ("id", "email", "role", "status", "must_change_password", "retention_days", "created_at", "approved_at")}
 
@@ -192,7 +211,9 @@ async def auth_middleware(request: Request, call_next):
     if not user:
         if path.startswith("/api/"):
             return JSONResponse({"detail": "需要登录"}, status_code=401)
-        return RedirectResponse(f"/login?next={urllib.parse.quote(path)}", status_code=302)
+        return RedirectResponse(
+            f"/login?next={urllib.parse.quote(_canonical_next(path))}", status_code=302
+        )
     request.state.user = user
     if user["status"] != "approved":
         return JSONResponse({"detail": "账号尚未获准使用"}, status_code=403)

@@ -27,8 +27,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "frontend" / "src" / "transcript"
 CSS = SRC / "transcript.module.css"
 GROUPING = SRC / "grouping.ts"
-LEGACY_JS = ROOT / "static" / "detail.js"
-LEGACY_CSS = ROOT / "static" / "detail.css"
 
 
 def _files() -> list[Path]:
@@ -158,12 +156,9 @@ def test_ai_paragraph_breaks_win_over_the_local_heuristic() -> None:
 # ── 2. 键盘与触屏可达（审计 E1/E2/E3）─────────────────────────────────
 
 def test_sentences_are_focusable_and_keyboard_operable() -> None:
-    """老实现的 `.sent` 是没有 tabindex 的 <span>，键盘用户聚焦不到任何一句话。"""
-    legacy = LEGACY_JS.read_text(encoding="utf-8")
-    assert "'sent'" in legacy and "tabindex" not in legacy.lower().split("'sent'")[1][:200], (
-        "旧实现的句子确实没有 tabindex，这条前提没变"
-    )
-
+    """老实现的 `.sent` 是没有 tabindex 的 <span>（static/detail.js，已删除），
+    键盘用户聚焦不到任何一句话。新版必须把每一句变成可聚焦、可操作的元素。
+    """
     paragraph = _code(SRC / "Paragraph.tsx")
     assert 'role="button"' in paragraph
     assert "tabIndex={index === cursorIndex ? 0 : -1}" in paragraph
@@ -175,9 +170,9 @@ def test_sentences_are_focusable_and_keyboard_operable() -> None:
 
 
 def test_editing_has_a_visible_entry_for_every_input_method() -> None:
-    """老实现进入编辑的唯一入口是 ondblclick：键盘进不去，触屏没有双击语义。"""
-    assert "ondblclick" in LEGACY_JS.read_text(encoding="utf-8")
-
+    """老实现进入编辑的唯一入口是 ondblclick（static/detail.js，已删除）：
+    键盘进不去，触屏也没有双击语义。三种输入方式都要有看得见的入口。
+    """
     paragraph = _code(SRC / "Paragraph.tsx")
     assert "onDoubleClick" in paragraph, "鼠标的老习惯保留"
     assert "编辑这句" in paragraph, "触屏与键盘要有一个看得见的入口"
@@ -231,9 +226,8 @@ def test_nothing_in_the_transcript_depends_on_hover_to_become_visible() -> None:
     原来那句同时还有一个弱点——它取的是「第一个 @media (pointer: coarse) 之后
     的全部文本」，文件末尾任何一处 opacity:1 都能让它通过。
     """
-    legacy = LEGACY_CSS.read_text(encoding="utf-8")
-    assert ".segment-tools{grid-column:2;display:flex;gap:6px;margin-top:5px;opacity:0}" in legacy
-
+    # 老实现是 `.segment-tools{...;opacity:0}` + 一条 :hover 把它调回 1
+    #（static/detail.css，已删除）——触屏与键盘因此永远看不到这排按钮。
     for selector, body in _css_rules():
         assert not re.search(r"opacity:\s*0\s*;", body), selector.strip()
 
@@ -266,9 +260,8 @@ def test_the_playback_highlight_never_touches_react_state() -> None:
     assert "subscribePosition" in highlight, "必须消费 T2 预留的位置订阅"
     assert "setAttribute" in highlight, "高亮写在 DOM 属性上，React 不参与"
 
-    # 老实现每次 timeupdate 做两次全量查询；新版只在下标变化时查一次。
-    legacy = LEGACY_JS.read_text(encoding="utf-8")
-    assert "$$('#segments .sent')" in legacy and "$$('#segments .para')" in legacy
+    # 老实现（static/detail.js，已删除）每次 timeupdate 都对 `#segments .sent`
+    # 和 `#segments .para` 各做一次全量查询；新版只在下标变化时查一次。
 
 
 def test_the_commit_counter_is_present_so_the_claim_stays_checkable() -> None:
@@ -328,8 +321,9 @@ def test_every_cascaded_field_is_written_back() -> None:
 # ── 7. 反馈与异步纪律 ───────────────────────────────────────────────────
 
 def test_no_native_dialogs_and_no_bare_anchor_downloads() -> None:
-    """老实现放弃编辑用 window.confirm（detail.js:724）。"""
-    assert "window.confirm('片段有未保存的修改" in LEGACY_JS.read_text(encoding="utf-8")
+    """老实现放弃编辑用的是 `window.confirm('片段有未保存的修改…')`
+    （static/detail.js，已删除）。新版一律走内联二次确认。
+    """
     for path in _files():
         code = _code(path)
         for forbidden in ("window.confirm", "window.prompt", "window.alert"):
@@ -414,9 +408,3 @@ def test_touch_pointers_get_their_own_branch() -> None:
     assert "@media (pointer: coarse)" in css
     assert "@media (prefers-reduced-motion: reduce)" in css
 
-
-def test_the_legacy_detail_page_is_untouched() -> None:
-    """新旧并存：重建期间 /tasks/<id> 必须还是那份完整可用的老页面。"""
-    html = (ROOT / "static" / "detail.html").read_text(encoding="utf-8")
-    assert "/static/detail.js" in html
-    assert "/static/app/assets/" not in html

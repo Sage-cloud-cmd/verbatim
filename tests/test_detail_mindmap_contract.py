@@ -36,7 +36,6 @@ DETAIL_CSS = ROOT / "frontend" / "src" / "detail" / "detail.module.css"
 API_DETAIL = ROOT / "frontend" / "src" / "api" / "detail.ts"
 SCHEMAS = ROOT / "videotranscriber" / "api" / "schemas.py"
 CORE_ROUTES = ROOT / "videotranscriber" / "api" / "routes" / "core.py"
-LEGACY_JS = ROOT / "static" / "detail.js"
 
 #: 纯模块：不许出现 React、不许碰 DOM。node --test 要能直接加载它们。
 PURE = (TREE, LAYOUT, STATE)
@@ -87,8 +86,6 @@ def test_the_legacy_detail_page_jump_is_gone() -> None:
     page = _code(DETAIL_PAGE)
     assert not re.search(r"location\.assign\(\s*`/tasks/", page), "还在往旧详情页跳"
     assert "思维导图仍在旧版详情页" not in page
-    # 旧详情页本身一行不动（它仍然是 /tasks/<id> 的实现）。
-    assert "buildMindmapData" in LEGACY_JS.read_text(encoding="utf-8")
 
 
 def test_the_coming_soon_placeholder_and_its_styles_are_deleted() -> None:
@@ -128,10 +125,9 @@ def test_the_node_id_scheme_matches_the_server_side_overlay_keys() -> None:
     assert "id: `b${bi}`" in tree, "分支 id 不是 b{n} 了"
     assert "id: `p${pi}`" in tree, "要点 id 不是 p{n} 了"
     assert "id: `t${index}`" in tree, "章节降级树的 id 也必须是 t{n}"
-    # 旧实现用的是同一套（这是「保持兼容」的对照物，不是复制粘贴的来源）。
-    legacy = LEGACY_JS.read_text(encoding="utf-8")
-    for token in ("id:`t${ti++}`", "id:`b${bi++}`", "id:`p${pi++}`"):
-        assert token in legacy, f"旧实现的 {token} 找不到了，先确认 id 方案是不是变过"
+    # 旧实现（static/detail.js 的 buildMindmapData，已删除）用的是同一套
+    # `t{n}` / `b{n}` / `p{n}`：节点 id 会被写进库，两边不一致就等于把用户
+    # 已经拖过位置、改过文字的节点全部认成新节点。
 
     # 服务端只接受 [A-Za-z0-9_-]{1,64}，上面这套 id 全部落在里面。
     routes = CORE_ROUTES.read_text(encoding="utf-8")
@@ -144,10 +140,8 @@ def test_local_fallback_skips_the_notes_and_uses_chapters() -> None:
     """
     tree = _code(TREE)
     assert 'task.summary_mode === "local_fallback" ? null : notesTree(task)' in tree
-    # 旧实现同一条规则（test_detail_ui_contract.py 钉着它那一侧）。
-    assert "task.summary_mode==='local_fallback'?null:notesTree(task)" in LEGACY_JS.read_text(
-        encoding="utf-8"
-    )
+    # 旧实现（static/detail.js，已删除）写的是同一条规则；它那一侧原先由
+    # tests/test_detail_ui_contract.py 钉着，那份文件已随旧页面一并删除。
 
 
 def test_the_chapter_fallback_is_capped_at_ten() -> None:
@@ -308,9 +302,6 @@ def test_the_canvas_disables_native_touch_gestures() -> None:
     css = _css()
     canvas = "".join(body for selector, body in _rules(css) if selector.strip() == ".canvas")
     assert "touch-action: none" in canvas
-    assert "touch-action" not in LEGACY_JS.read_text(encoding="utf-8"), (
-        "旧实现现在也有 touch-action 了？那本条对照要重看"
-    )
 
 
 def test_pinch_to_zoom_exists_and_shares_the_focal_zoom_maths() -> None:
@@ -324,10 +315,13 @@ def test_pinch_to_zoom_exists_and_shares_the_focal_zoom_maths() -> None:
 
 
 def test_dragging_a_card_needs_a_real_movement() -> None:
-    """不到阈值就还是一次普通单击，不动节点、不写库（旧实现同值 4px）。"""
+    """不到阈值就还是一次普通单击，不动节点、不写库。
+
+    4px 是老实现的值（static/detail.js 的 `MM_DRAG_THRESHOLD=4`，已删除）：
+    调大了轻拖不动，调小了每次点击都会顺手挪一下节点并写库。
+    """
     panel = _code(PANEL)
     assert "DRAG_THRESHOLD = 4" in panel
-    assert "MM_DRAG_THRESHOLD=4" in LEGACY_JS.read_text(encoding="utf-8")
 
 
 # ── 5. 时间跳转：一个契约、一个外观 ─────────────────────────────────────

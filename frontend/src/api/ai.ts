@@ -1,7 +1,7 @@
 /**
  * 用户自带 AI 配置（BYOK）的请求头通路。
  *
- * 老页面靠外部脚本 `static/ai-settings.js` 暴露的 `window.VTAI.headers()` 拿这三个头。
+ * 老页面靠外部脚本 `static/ai-settings.js`（已删除）暴露的 `window.VTAI.headers()` 拿这三个头。
  * 新版页面不加载那个脚本，所以这里把**同一份存储契约**复刻出来：
  *   - 存储键 `vt_ai_config:{userId}`，按登录账号隔离（切账号不会串用别人的 key）
  *   - 值是 `{key, base_url?, model?}` 的 JSON

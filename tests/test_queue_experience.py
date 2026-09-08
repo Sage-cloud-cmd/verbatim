@@ -231,34 +231,48 @@ def test_api_exposes_position_and_eta_to_the_browser():
 
 # ---- 前端契约 ----
 
+# 这三条原先钉的是旧工作台(static/app.js + styles.css,已删除)。
+# 规则是产品规则,不是那个文件的实现细节,所以改钉新工作台的源码。
+FRONT_WORKBENCH = ROOT / "frontend" / "src" / "workbench"
+
+
 def test_frontend_shows_wait_time_without_overflowing_the_status_column():
-    script = (ROOT / "static/app.js").read_text(encoding="utf-8")
-    assert "function etaText" in script and "function queueHint" in script
-    # 窄列用短文案,完整解释放 title。
-    assert "short: true" in script and "queueHint(task, status)" in script
-    # 时长未知时不报数字。
-    assert "queue_duration_known === false" in script
-    # ETA 每秒都在变,签名取到分钟,否则整张表每次轮询都会重画。
-    assert "Number(t.queue_eta_seconds) || 0) / 60" in script
+    """排队行要同时给出「第几位」和「还要等多久」,而且不能挤爆那一列。"""
+    row = (FRONT_WORKBENCH / "TaskRow.tsx").read_text(encoding="utf-8")
+    fmt = (FRONT_WORKBENCH / "format.ts").read_text(encoding="utf-8")
+    assert "export function formatEta" in fmt
+    assert "排在第 {task.queue_position} 位" in row
+    # 时长未知时不报数字:服务端说不准的时候前端不能自己编一个。
+    assert "task.queue_duration_known && task.queue_eta_seconds" in row
+    # 不足一分钟不显示「0 分钟」。
+    assert '"快好了"' in fmt
 
 
 def test_completion_notification_only_fires_in_the_background():
-    script = (ROOT / "static/app.js").read_text(encoding="utf-8")
-    assert "function notifyTaskDone" in script
-    # 页面在前台时不推送。
-    assert "!document.hidden" in script
-    # 只认「上一轮没好、这一轮好了」的跃迁,不补发历史任务。
-    assert "function detectCompletions" in script
-    assert "!== 'success' && task.status === 'success'" in script
-    # 不主动弹权限框:浮层里给按钮,用户点了才申请。
-    assert "Notification.permission === 'default'" in script
-    assert "requestNotifyPermission" in script
+    notice = (FRONT_WORKBENCH / "useCompletionNotice.ts").read_text(encoding="utf-8")
+    # 页面就在眼前时不推送。窗口没最小化但被别的应用挡住时 visibilityState
+    # 仍是 "visible",所以还要看 hasFocus。
+    assert 'document.visibilityState !== "visible" || !document.hasFocus()' in notice
+    # 只认「上一轮还在跑、这一轮落定了」的跃迁,不补发历史任务。
+    assert "export function useNotifyOnFinish" in notice
+    assert 'was === "pending" || was === "processing"' in notice
+    assert "if (!before || !live.current) return;" in notice
+    # 不主动弹权限框:全文件只有一处申请,且落在 toggle() 里(用户点了才走到)。
+    assert notice.count("Notification.requestPermission()") == 1
+    assert notice.index("const toggle = useCallback") < notice.index(
+        "Notification.requestPermission()"
+    ), "权限申请跑到了 toggle 之外,等于进页面就弹框"
     # 同一个任务只占一条通知。
-    assert "tag: `vt-task-${task.id}`" in script
+    assert "tag: `vt-task-${task.id}`" in notice
 
 
 def test_notification_is_user_revocable():
-    script = (ROOT / "static/app.js").read_text(encoding="utf-8")
-    css = (ROOT / "static/styles.css").read_text(encoding="utf-8")
-    assert "NOTIFY_KEY" in script and "notifyAllowedByUser" in script
-    assert ".pw-notify" in css
+    """开关状态存在用户自己的浏览器里,而且必须有一个看得见的开关。"""
+    notice = (FRONT_WORKBENCH / "useCompletionNotice.ts").read_text(encoding="utf-8")
+    assert 'NOTIFY_KEY = "vt-notify-done"' in notice
+    assert "localStorage.setItem(NOTIFY_KEY" in notice
+    # 界面上真的有那个开关(顶栏菜单里那一条),否则「可撤销」只是句空话。
+    topbar = (FRONT_WORKBENCH / "TopBar.tsx").read_text(encoding="utf-8")
+    assert "完成时通知我" in topbar
+    page = (FRONT_WORKBENCH / "WorkbenchPage.tsx").read_text(encoding="utf-8")
+    assert "useCompletionNotice()" in page

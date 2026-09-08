@@ -13,7 +13,7 @@ export interface LanguageOption {
   badge: string;
 }
 
-/** 与老实现的 LANGS（static/detail.js:25）逐条一致，顺序也一致。 */
+/** 与老实现的 LANGS（static/detail.js:25，已删除）逐条一致，顺序也一致。 */
 export const TRANSLATE_LANGS: readonly LanguageOption[] = [
   { code: "zh", label: "简体中文", badge: "中" },
   { code: "zh-Hant", label: "繁體中文", badge: "繁" },

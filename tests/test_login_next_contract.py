@@ -13,13 +13,12 @@
      没有原生弹窗
   5. 字号只从 6 级字阶取、命中区 ≥24px 且有 pointer:coarse 的放大分支、
      没有靠 hover 才显形的东西
-  6. 老登录页 static/login.* 一行不动 —— 新页面接管的是 `/login` 这条路由，
-     文件本身留在磁盘上（删除清单单独确认）
+  6. 新页面接管的是 `/login` 这条路由：匿名访问受保护页面时，服务端中间件
+     的重定向落点就是它
 """
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,8 +29,6 @@ LOGIN_CSS = AUTH_SRC / "login.module.css"
 API_AUTH = ROOT / "frontend" / "src" / "api" / "auth.ts"
 CLIENT = ROOT / "frontend" / "src" / "api" / "client.ts"
 ENTRY = ROOT / "frontend" / "src" / "pages" / "login.tsx"
-LEGACY_JS = ROOT / "static" / "login.js"
-LEGACY_HTML = ROOT / "static" / "login.html"
 BUILD_DIR = ROOT / "static" / "app"
 
 
@@ -344,7 +341,12 @@ def test_login_url_points_at_the_login_route_the_server_also_uses() -> None:
     assert "`/login?next=" in block
     assert "/next/login" not in block
     app = (ROOT / "videotranscriber" / "web" / "application.py").read_text(encoding="utf-8")
-    assert 'f"/login?next={urllib.parse.quote(path)}"' in app, "中间件那条匿名重定向变了"
+    assert 'f"/login?next={urllib.parse.quote(_canonical_next(path))}"' in app, (
+        "中间件那条匿名重定向变了"
+    )
+    # 落点先过 _canonical_next：/next/* 是兼容跳转，塞进 next= 会让用户
+    # 登录后多被 302 一次（见 tests/test_next_shell_routes.py）。
+    assert "def _canonical_next(path: str) -> str:" in app
 
 
 def test_contract_layer_covers_exactly_the_endpoints_the_page_uses() -> None:
@@ -390,17 +392,3 @@ def test_login_build_output_is_committed() -> None:
     assert entry, "login.html 没有引用自己的入口 chunk"
     assert (BUILD_DIR / entry.group(1)).is_file(), "入口 chunk 没有入库，服务器上会 404"
 
-
-def test_the_legacy_login_page_is_untouched() -> None:
-    """新旧并存：/login 必须还是老页面，它是重建期间唯一完整可用的登录页。
-
-    （服务端中间件的匿名重定向仍然指向 /login，所以它不只是「备份」。）
-    """
-    assert "/static/login.js" in LEGACY_HTML.read_text(encoding="utf-8")
-    assert "/static/app/assets/" not in LEGACY_HTML.read_text(encoding="utf-8")
-    changed = subprocess.run(
-        ["git", "diff", "--stat", "HEAD", "--", "static/login.js", "static/login.html",
-         "static/login.css"],
-        cwd=ROOT, capture_output=True, text=True, check=True,
-    ).stdout.strip()
-    assert changed == "", f"老登录页被改了：\n{changed}"

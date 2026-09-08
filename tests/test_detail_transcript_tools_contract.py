@@ -25,7 +25,6 @@ SEARCH_PURE = SRC / "search.ts"
 TRANSLATE_HOOK = SRC / "useTranslation.ts"
 TRANSLATE_PURE = SRC / "translate.ts"
 PANEL = SRC / "TranscriptPanel.tsx"
-LEGACY_JS = ROOT / "static" / "detail.js"
 
 
 def _code(path: Path) -> str:
@@ -48,7 +47,7 @@ def test_hits_are_rendered_by_react_not_by_walking_the_dom() -> None:
     那些文本节点由 React 管理；换掉之后 React 手里的 fiber 与真实 DOM 对不上，
     下一次重渲染（轮询、译文回填）就会出乱子。
     """
-    assert "createTreeWalker" in LEGACY_JS.read_text(encoding="utf-8"), "老实现的做法变了，本测试的前提要重看"
+    # 老实现（static/detail.js 的 markHits，已删除）用的就是 createTreeWalker。
     for path in _t3b_files():
         code = _code(path)
         assert "createTreeWalker" not in code, f"{path.name} 又去走 DOM 打标记了"
@@ -82,9 +81,8 @@ def test_search_hits_are_computed_from_text_not_from_painted_dom() -> None:
 
 def test_translation_writes_back_one_field_and_never_rebuilds_the_tree() -> None:
     """审计 H1：老实现在 16 条一批的循环里每批都 renderSegments() 一次。"""
-    legacy = LEGACY_JS.read_text(encoding="utf-8")
-    assert "renderSegments(state.task.segments" in legacy, "老实现的做法变了，本测试的前提要重看"
-
+    # 老实现（static/detail.js，已删除）每批都调一次 renderSegments()，
+    # 整棵转录树重建 N/16 次。新版每批只打一个增量补丁。
     code = _code(TRANSLATE_HOOK)
     # 每批只打一个补丁，且补丁里不许出现 segments / paragraphs。
     body = code[code.index("for (const step of"):]
@@ -442,8 +440,7 @@ def test_the_paragraph_mode_shows_its_state_inside_the_menu() -> None:
 
 
 def test_no_native_dialogs_anywhere_in_t3b() -> None:
-    """老实现的自定义翻译语言用的是 window.prompt（审计 C）。"""
-    assert "window.prompt(" in LEGACY_JS.read_text(encoding="utf-8"), "前提要重看"
+    """老实现的自定义翻译语言用的是 window.prompt（static/detail.js，已删除；审计 C）。"""
     for path in _t3b_files():
         code = _code(path)
         for banned in ("window.confirm(", "window.prompt(", "window.alert(", "alert("):

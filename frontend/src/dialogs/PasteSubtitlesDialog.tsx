@@ -1,7 +1,7 @@
 /**
  * 粘贴字幕导入。
  *
- * 与老页面（static/app.js 的 #paste-form）唯一的功能差异：**前端先认一遍
+ * 与老页面（static/app.js 的 #paste-form，已删除）唯一的功能差异：**前端先认一遍
  * SRT / VTT**。服务端的 `parse_transcript_text` 只接受「时间戳 + 文字」的纯文本，
  * 把一个 .srt 文件原样粘进去必然拿到「没找到时间戳…」——而屏幕上明明全是
  * 时间戳。识别出来之后走 `segments` 那条后端分支（normalize_segments），

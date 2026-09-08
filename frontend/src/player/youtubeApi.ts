@@ -1,7 +1,7 @@
 /**
  * YouTube 官方 IFrame API 的加载。
  *
- * 沿用老实现（static/detail.js 的 ytLoadApi）：同一个官方脚本地址、同一套
+ * 沿用老实现（static/detail.js 的 ytLoadApi，已删除）：同一个官方脚本地址、同一套
  * 「onYouTubeIframeAPIReady 回调 + onerror 降级 + 8 秒超时」。不换 CDN、
  * 不引第三方包装库——这段代码踩过的坑（脚本被墙时会一直挂着不 reject）
  * 已经体现在那个超时里。

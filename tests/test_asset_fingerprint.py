@@ -11,8 +11,8 @@ chunk 之间的 import 路径写死在 JS 里,服务端改不到,加了 `?v=` �
 chunk 下载两次(HTML 里的 preload 带参数、真正的 import 不带),既浪费带宽又让
 其中一份拿不到缓存头。
 
-按内容注入 `?v=` 的那套机制**没有删**:`/favicon.ico` 还在用它,老页面文件也还
-在磁盘上(删除清单单独确认)。所以这里两套都钉:
+按内容注入 `?v=` 的那套机制**没有删**:`/favicon.ico` 还在用它(老页面文件本身
+已经删掉)。所以这里两套都钉:
   1. Vite 产物页面:no-cache 的 HTML + 不带 `?v=` + assets/ 按路径拿 immutable;
   2. `?v=` 机制本身:指纹跟内容走(不跟时间戳)、带指纹的请求 immutable、
      不带指纹的请求不许被钉成永久缓存、资源缺失时退化成裸路径。
@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "static"
 PASSWORD = "fingerprint-123"
 TASK_ID = "fingerprint-fixture"
-# 由服务端渲染的页面。static/demo-*.html 等开发页直接走 StaticFiles,不在此列。
+# 由服务端渲染的页面。
 RENDERED_PAGES = ("/", "/login", "/admin", f"/tasks/{TASK_ID}")
 
 
@@ -69,14 +69,6 @@ def _admin_client() -> TestClient:
         json={"email": "fingerprint-owner@example.com", "password": PASSWORD},
     ).status_code == 200
     return client
-
-
-def test_source_html_carries_no_handwritten_version() -> None:
-    """老 HTML 还在磁盘上(这一批只接管路由,不删文件),手写版本号仍然不许出现。"""
-    for name in ("index.html", "detail.html", "login.html", "admin.html"):
-        text = (STATIC / name).read_text(encoding="utf-8")
-        handwritten = re.findall(r'(?:href|src)="/static/[^"]*\?v=[^"]*"', text)
-        assert not handwritten, f"{name} 里出现手写版本号:{handwritten}"
 
 
 def test_rendered_pages_are_vite_output_without_query_fingerprints() -> None:

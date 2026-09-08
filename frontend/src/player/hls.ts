@@ -2,7 +2,7 @@
  * hls.js 的按需加载。
  *
  * 只有小鹅通任务、且扩展真的送来了一条画面地址时才需要它。老详情页在
- * static/detail.html 里无条件挂了一个 `<script src=cdn.jsdelivr…hls.min.js>`，
+ * static/detail.html（已删除）里无条件挂了一个 `<script src=cdn.jsdelivr…hls.min.js>`，
  * 于是每一个本地上传、B 站、YouTube 任务的详情页也要为它多下 ~400 KB。
  *
  * 这里改成用到才加载，但**地址、版本与 SRI 指纹一字不改**——它是老页面已经在

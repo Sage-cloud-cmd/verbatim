@@ -114,7 +114,7 @@ def test_endpoint_rejects_subdir_escape(client, monkeypatch, tmp_path):
 # ── /api/health 的 obsidian_configured 开关 ────────────────────────────────
 #
 # 「存入 Obsidian」这一项出不出现，前后端都只看这个布尔（新详情页
-# frontend/src/detail/DetailPage.tsx，老详情页 static/detail.js）。
+# frontend/src/detail/DetailPage.tsx）。
 # 它曾经根本没被返回，于是入口永远隐藏。
 #
 # 它**不能**放进 storage.capabilities()：videotranscriber/api/routes/system.py

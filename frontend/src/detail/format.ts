@@ -3,7 +3,7 @@
 /**
  * 时间码。`mm:ss`，超过一小时才升到 `hh:mm:ss`。
  *
- * 与老实现 `static/detail.js` 的 formatTime 一致（分钟补零），这样导出文件、
+ * 与老实现 `static/detail.js`（已删除）的 formatTime 一致（分钟补零），这样导出文件、
  * 笔记里的 `[mm:ss]` 与界面上的时间戳三者字面量相同，用户对得上。
  */
 export function formatTimecode(seconds: number | null | undefined): string {

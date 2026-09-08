@@ -30,6 +30,10 @@ AUDIO_URL = (
 
 @pytest.fixture()
 def client():
+    # 登录限流按 IP 计数（8 次 / 300 秒），整套测试共用同一个来源地址。
+    # 不清就会被前面用例累积的登录次数挤成 429 —— 与本文件要测的东西无关，
+    # 而且会随着别的文件增删悄悄地时好时坏。仓库里另有十来个 fixture 同样这么做。
+    app_module._rate_attempts.clear()
     storage.init_db()
     with storage.connect() as conn:
         conn.execute("DELETE FROM sessions")

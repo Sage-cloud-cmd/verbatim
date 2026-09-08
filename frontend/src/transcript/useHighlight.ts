@@ -7,7 +7,7 @@
  *   T2 为此把位置做成了发布/订阅（playback.tsx 的 subscribePosition），
  *   明确交代「由订阅者自己决定改哪一个 DOM 节点」。这里就是那个订阅者。
  *
- * 老实现（static/detail.js 的 highlightSegment，审计 H5）每次 timeupdate 都做
+ * 老实现（static/detail.js 的 highlightSegment，已删除；审计 H5）每次 timeupdate 都做
  * 两次全量查询 —— `$$('#segments .sent')` + `$$('#segments .para')`，
  * 然后对每一个节点 `classList.toggle`。1000 条转录、约 8 次/秒，
  * 就是每秒一万六千次 classList 操作。

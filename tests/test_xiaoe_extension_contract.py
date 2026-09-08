@@ -6,6 +6,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTENSION = ROOT / "extension"
+FRONT = ROOT / "frontend" / "src"
+# 工作台里那句「扩展只取页面自己的独立音频轨」的边界说明。旧首页把它写在
+# static/index.html 里（已删除），新工作台放在扩展弹窗的常量里。
+EXTENSION_COPY = (FRONT / "dialogs" / "extensionState.ts").read_text(encoding="utf-8")
 
 
 def test_manifest_observes_xiaoe_detail_in_main_world_without_cookie_permissions():
@@ -55,19 +59,21 @@ def test_popup_and_workbench_expose_direct_xiaoe_audio_import():
     popup = (EXTENSION / "popup.js").read_text(encoding="utf-8")
     background = (EXTENSION / "background.js").read_text(encoding="utf-8")
     pair = (EXTENSION / "pair.js").read_text(encoding="utf-8")
-    home = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
     assert "VT_XIAOE_EXTRACT" in popup and "VT_XIAOE_RECORD" not in popup
-    assert "VT_XIAOE_RESULT" in pair and "createBrowserPlatformTask('xiaoe'" in home
-    assert "独立音频轨" in popup and "独立 MP3 地址" in home
+    assert "VT_XIAOE_RESULT" in pair
+    assert "独立音频轨" in popup
     assert "小鹅通旧任务也要重新读取一次当前页面的短期 HLS" in popup
     assert "VT_XIAOE_OPEN_TASK" in background and "async function openXiaoeTask" in background
+    assert "扩展不读取或上传 Cookie" in EXTENSION_COPY and "独立音频轨" in EXTENSION_COPY
     manifest = json.loads((EXTENSION / "manifest.json").read_text(encoding="utf-8"))
     local = next(item for item in manifest["content_scripts"] if "pair.js" in item.get("js", []))
     assert "xiaoe-workbench.js" in local["js"]
-    detail = (ROOT / "static" / "detail.html").read_text(encoding="utf-8")
-    detail_js = (ROOT / "static" / "detail.js").read_text(encoding="utf-8")
-    assert "hls.js@1.6.13" in detail and "integrity=" in detail
-    assert "mountXiaoePlayback" in detail_js and "vt-xiaoe-workbench-v1" in detail_js
+    # 详情页这一侧:同一份 hls.js(带 SRI)、同一个桥协议名。
+    hls = (FRONT / "player" / "hls.ts").read_text(encoding="utf-8")
+    assert "hls.js@1.6.13" in hls and "sha384-" in hls
+    assert 'XIAOE_BRIDGE_SOURCE = "vt-xiaoe-workbench-v1"' in (
+        FRONT / "player" / "sources.ts"
+    ).read_text(encoding="utf-8")
     assert "实时录制" not in (ROOT / "videotranscriber/web/application.py").read_text(encoding="utf-8")
 
 
@@ -75,8 +81,8 @@ def test_xiaoe_playback_refresh_is_user_triggered_and_never_reaches_the_backend(
     """画面续签只重开课程页取新签名,不调用工作台任何接口,也不做后台轮询。"""
     background = (EXTENSION / "background.js").read_text(encoding="utf-8")
     workbench = (EXTENSION / "xiaoe-workbench.js").read_text(encoding="utf-8")
-    detail_js = (ROOT / "static" / "detail.js").read_text(encoding="utf-8")
-    detail_html = (ROOT / "static" / "detail.html").read_text(encoding="utf-8")
+    playback = (FRONT / "player" / "useXiaoePlayback.ts").read_text(encoding="utf-8")
+    bar = (FRONT / "player" / "XiaoeBar.tsx").read_text(encoding="utf-8")
 
     assert "VT_XIAOE_REFRESH_PLAYBACK" in background
     assert "startXiaoePlaybackRefresh" in background and "completeXiaoePlaybackRefresh" in background
@@ -90,9 +96,13 @@ def test_xiaoe_playback_refresh_is_user_triggered_and_never_reaches_the_backend(
     assert "expiresAt" in workbench
 
     # 详情页给出可见入口与前台/静默选择,并且是用户点击触发。
-    assert 'id="xiaoe-playback-bar"' in detail_html and 'id="xiaoe-refresh"' in detail_html
-    assert 'id="xiaoe-silent-refresh"' in detail_html
-    assert "renderXiaoeBar" in detail_js and "requestXiaoeRefresh" in detail_js
-    assert "vt-xiaoe-silent-refresh" in detail_js
-    # 不得出现自动轮询续签:续签只能由点击发起。
-    assert "setInterval" not in detail_js.split("requestXiaoeRefresh")[1][:600]
+    assert "恢复视频画面" in bar and "静默恢复" in bar
+    assert "onClick={requestRefresh}" in bar
+    assert "VT_XIAOE_REFRESH_REQUEST" in playback
+    assert 'mode: silent ? "background" : "foreground"' in playback
+    assert "vt-xiaoe-silent-refresh" in (
+        FRONT / "detail" / "preferences.ts"
+    ).read_text(encoding="utf-8")
+    # 不得出现自动轮询续签:续签只能由点击发起,也不许绕过契约层调后端。
+    assert "setInterval" not in playback
+    assert "fetch(" not in playback and 'api("' not in playback

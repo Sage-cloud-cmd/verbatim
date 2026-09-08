@@ -1,7 +1,7 @@
 /**
  * 「数据与空间」的纯逻辑：把一份摘要翻译成这一屏要显示的每一句话。
  *
- * 单独抽出来的理由是**禁用态**。老 `static/data-space.js` 的 `setBusy` 把
+ * 单独抽出来的理由是**禁用态**。老 `static/data-space.js`（已删除）的 `setBusy` 把
  * 「正在请求」和「没有可清理的数据」两件事混在同一个 `disabled` 赋值里：
  *
  *     control.disabled = busy || (control === cleanupExpired && summary && !summary.expired_count)
