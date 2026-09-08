@@ -277,9 +277,15 @@ def main() -> None:
     print("=" * 60)
 
     # 思维导图（T6）验证专用的三条任务，见 seed_mindmap.py 的说明。
-    import seed_mindmap
-
-    seed_mindmap.main()
+    # 抢救这套环境时 seed_mindmap.py 没被一起带出来（原会话临时目录已清空）。
+    # 缺它只影响思维导图相关的验证，基础账号与任务种子在上面已经写完，
+    # 所以这里降级为提示，不让整个 seed 失败。要验证导图时按需重写这个模块。
+    try:
+        import seed_mindmap
+    except ModuleNotFoundError:
+        print("提示：缺少 seed_mindmap.py，已跳过思维导图专用任务的种子数据。")
+    else:
+        seed_mindmap.main()
 
 
 if __name__ == "__main__":
