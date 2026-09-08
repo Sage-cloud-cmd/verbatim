@@ -223,6 +223,8 @@ cd /tmp/vt-harness-d && CDP_PORT=9222 node probes/j2-j2_follow.mjs
 - **鼠标停在按钮上会读到 hover 的 1px 位移**。量位移前先把鼠标挪开（`clickAt` 到空白处）。
 - **CDP 的某些调用会把页面切成 `visibilityState: hidden`，导致 rAF 冻结**、动画和 `requestAnimationFrame` 计时全部失真。嫌疑集中在 `Emulation.*` / `Page.bringToFront` 那一带，逐个排查。量任何和时间有关的数值之前，先 `chrome.js("document.visibilityState")` 确认是 `"visible"`。
 
+- **共享 Chrome 跑久了会失去响应**（进程还在、`lsof` 还监听，但 HTTP 3 秒超时、WebSocket 10 秒超时、CPU 打满）。真因是附着模式 `close()` 只断开连接、不销毁自己建的浏览器上下文，于是每跑一个探针就留下一个还在轮询、还开着 `video` 的详情页；实测每轮泄漏 3 个页面，跑够久必卡。**已在 `cdp.mjs` 修掉**（`close()` 现在会 `Target.disposeBrowserContext`），突变验证过：修好后连跑 5 轮页面数不变，把回收去掉立刻变成 4→7→10→13→16→19。仍然卡的话先 `curl http://127.0.0.1:9222/json/list | grep -c '"id"'` 看页面数有没有在涨。
+
 ### 7.3 收工必做
 
 ```bash
@@ -255,6 +257,30 @@ kill 掉自己起的 8814 / 8812 / 9222。**8765 是用户自己的服务器，�
 **本轮不提交、不跑 `npx vite build`**（§4 第 4、5 步这次由 Claude 做）。改动留在工作区，结果写进 §9，Claude 复跑测试 + 看 `git diff` 后统一构建并提交。如果这一批做得久、怕丢，可以打一个 `WIP D 批：…` 的提交，但**不要**带构建产物。
 
 **用得上的探针**：`probes/j2-*.mjs`（`j2_hit` 命中率、`j2_follow` 跟随、`j2_clip*` 分栏与接缝、`j2_keys*` 快捷键、`j2_edit`/`j2_conflict` 编辑与 409、`j2_cold` 冷加载）。改端口和任务 id 就能复用。
+
+### 8.1b D 批第 2 轮【当前派发】
+
+第 1 轮（2026-09-08，报告见 §9）17 行里量完 4 行、改了 6 个文件，中途被共享 Chrome 卡死打断。**Chrome 卡死的真因已查明并修好**（§7.2 最后一条），不是 Chrome 的问题，重跑不会再遇到。
+
+Claude 复跑结果，与 Codex 自述完全一致：tsc 0 错、pytest 944 通过 1 跳过、前端 343、扩展 21。
+
+**收下、不用再动的四处**（已看过 diff）：`detail.module.css` 的 `display:flex` + `flex-wrap:nowrap`（`.titleZone` 原来是 grid，`flex-direction` 根本没生效，这是真 bug）；`PanelBody` 的可选 `label` 语义；`PanelTabs` 把整个 `MouseEvent` 交给调用方而不是自己判定；`TranscriptPanel` 在 `onView()` 之前存 `scrollTop` + 改用 `useLayoutEffect`。
+
+**要返工的四处**：
+
+1. **`tests/test_detail_browser_next_contract.py` 位置和形态都不对，请删掉重来。** 问题：40 行 JS 塞在 Python 字符串里，没有语法检查也没人敢改；默认 `skip`，于是被它替换掉的那条测试的覆盖直接归零；依赖 harness 种子里的 `member-active-2@example.test` 和任务 `j2-video`，仓库里并不存在；`currentTime === 205` 是浮点相等，迟早偶发红。
+   **正确的分工**（§4 第 1、3 步已经写了）：浏览器数值归 `scripts/ux-harness/probes/*.mjs`，那是它的家；仓库里的测试测**纯逻辑**——把「切视图时该恢复到哪个 scrollTop」抽成一个小模块，照 `transcript/follow.ts`、`transcript/hitTest.ts`、`player/rate.ts` 的样子写，用 `frontend/tests/*.test.ts` 的 `node --test` 覆盖。
+   你删掉原来那条 `test_each_transcript_view_remembers_where_you_were_reading` 的理由是对的（它只查源码字串，实际偏 14px 时照样绿），**删得对，别恢复**；缺的是一个测行为的替代品。
+
+2. **`swipe.ts` 的回绕超出了目标。** 现在 `transcript` 右滑会跳到 `aside`——右滑本该是「往回」，结果往前跳了一栏。「两端不回绕」原来是有意的决定，有测试守着。目标只要求「AI 面板左滑回转录」。改成不对称：**最后一栏的 `next` 回绕到第一栏，第一栏的 `previous` 仍然不动**，测试同步改回来。
+
+3. **`rootRef.current?.parentElement?.focus()` 太脆。** 靠 DOM 相邻关系拿焦点目标，将来在 `PanelBody` 和滚动根之间插一层，就会静默把焦点放到错的节点上，而且不会有任何测试变红。改成给 `PanelBody` 转发 ref，或者由 `TranscriptPanel` 自己持有那个可聚焦节点的 ref。
+
+4. **补回被删的注释。** `useLayoutEffect` 里 40ms 那次补校为什么存在（三个视图内容高度差六倍，滚动范围要等一帧才稳）——这行解释删掉了，定时器还留着，下一个人会以为是可以删的魔法数字。本仓库注释密度是有意的。
+
+**然后继续量剩下的 13 行**，重点是第 1 轮标「✗ 待复验」的四项（空格/→、正文↔逐句 scrollTop、375 正文占比、375 左滑），它们的改动已经落地但没在浏览器里复验过。
+
+**边界不变**：只动 `detail/**`、`transcript/**`、`player/**` 及其测试；不提交、不跑 `npx vite build`；改完把第 2 轮的结果**追加**到 §9，不要覆盖第 1 轮的记录。
 
 ### 8.2 W 批：工作台浏览器验证【D 批落地后】
 
@@ -290,3 +316,56 @@ kill 掉自己起的 8814 / 8812 / 9222。**8765 是用户自己的服务器，�
 ```
 
 **注意**：Claude 会**独立复跑**所有测试套件并亲自看 `git diff`，不以本节的自述为准。上一轮出现过「报告写改动 0、工作区里却有一批改不通过编译的代码」，所以照实写比写好看重要。
+
+### D 批 · 2026-09-08（中途阻塞，不能验收）
+
+**结论**：按 §3.1 实际的 **17 行**计，完整验证通过 4/17；其余未完成或仅覆盖部分条件。修改了 7 个源码／测试文件，加本交接共 8 个文件，全部未提交。**修正后的浏览器复验尚未完成，不能据此标记 D 批完成。**
+
+第 0 步最初成功：9222 返回 Chrome/152.0.7977.83；隔离服务 8814 返回健康 JSON（无 worker 的 `ok:false` 为预期）。之后 9222 从可用变为 HTTP 请求 3 秒超时、WebSocket 连接 10 秒超时；`lsof` 仍显示 PID 60227 监听，主进程 CPU 约 110%。这不是“未监听”，也没有证据认为是沙箱拦截。已请求用户在自己的终端重启外部 Chrome，等待恢复。
+
+| 项（照抄 §3.1 的行） | 原值 | 实测 | 目标 | 达标 | 证据 |
+|---|---|---|---|---|---|
+| 播放中拖滚动条 +1200px，1s 内是否被抢回 | 526ms 抢回 | 程序化滚动 5571→6771；+3s/+6.5s 均6771，面板头存在恢复按钮；真实拖条、按钮及 `.` 恢复待补 | 不抢回；面板头出现「回到正在播的这一句」；点它/按 `.` 恢复 | 未完成 | `/tmp/vt-d-0908-review/out/follow-valid.log` |
+| 活动句在阅读区的相对位置 | 贴底 | 尚未取得锚点比例与带内不滚的完整读数 | 上 1/3，走出中间 60% 才滚 | 未测 | — |
+| 点一句后可见段落 y 位移 | 44px | 点击第98句，段落 y=564.125→564.125，400ms 后差0px，鼠标已移开 | 0 | ✓ | `out/core.json` 的 click-drift；`out/core-desktop.png` |
+| 6×3px 网格点击命中率 | 41% | 尚未测；旧探针只统计原生元素命中，正式复测应把正文空白的 sentenceAtPoint 兜底纳入实际点击验证 | ≥90% | 未测 | — |
+| 高亮滞后中位 | 166ms | 361帧、约17ms间隔，5次边界均0ms；测量精度限于帧间隔 | <50ms | ✓ | `out/follow-valid.log`；`out/j2/j2-follow-rec.json` |
+| 点过「逐句」按钮后空格/→ | 失效 | 修改前：空格仍paused=true；→仍200s。已改焦点转移，修改后未复测 | 可用（→走5s） | ✗ 待复验 | `out/core.json`；`regression.mjs`；新增浏览器回归测试 |
+| `<video>` 有焦点时 → | 7.2s | 200→205s | 5s 或不可聚焦 | ✓ | `out/core.json` 的 video-right |
+| 正文→逐句→正文 scrollTop | 归0 | 修改前两次：2400→2414、2405→2419，偏14px。已调整保存时机，修改后未复测 | 恢复 | ✗ 待复验 | `out/geometry.json`；`regression.mjs` |
+| 播放到500s刷新后 currentTime | 0 | 刷新500s成功；续播提示在后续截图可见。一次性消失和<10s不续未补测 | ≈500且有一次性提示；<10s不续 | 未完成 | `out/core.json` 的 resume；`out/mobile-before.png` |
+| 编辑保存409 | 「请刷新」死胡同 | 尚未测 | 自动重拉+「用我的内容再试」，草稿不丢 | 未测 | — |
+| 分栏拖拽跟手误差/松手回弹 | 52px/200ms | 初次探针读到27.8～87.8px误差、0px回弹；存在驱动事件缺少初始mouseMoved的疑点，已修正临时探针但尚未重跑，不能据此归因产品 | <5px/0 | 待复测 | `out/geometry.json` 的 divider；`geometry.mjs` |
+| 接缝拖到53%时画面高度 | 292不变、偏好被改 | 一次拖至视口y=477，画面338px、aria-valuenow=43=aria-valuemax；尚需按父容器53%严格复测 | 上限夹住 | 未完成 | `out/geometry.json` 的 seam |
+| `]` 两次→playbackRate，刷新后仍在 | 无 | 1.5，刷新后仍1.5 | 1.5 | ✓ | `out/core.json` 的 rate/resume |
+| 375：切「AI 工作区」后tab的top | -887 | 已测一次top=273.1875≥0；从正文滚至1200再切的场景待补 | ≥0 | 未完成 | `out/geometry.json`；`out/mobile-ai-before.png` |
+| 375：正文可读区占比 | 21% | 375×812、带续播提示及恢复按钮的状态：85.8125px/812=10.57%；截图确认顶栏元信息竖排。已修正flex布局和nowrap，干净初始状态与滚动阅读状态均待复验 | ≥45% | ✗ 待复验 | `out/mobile-before.png`；`out/geometry.json` |
+| 375：在AI面板左滑280px | 不切 | 修改前仍aside；现已改为两栏循环切换，逻辑测试通过，真实触屏待复验 | 切到转录栏 | ✗ 待复验 | `out/geometry.json` 的 left-swipe；`out/mutations.log` |
+| 默认折叠段数/跟随进入折叠段 | 38/38 | 普通600句为0/38折叠；超长段fixture与跟随展开尚未验证 | 只有超长段折叠；跟随自动展开 | 未完成 | `out/core.json` 的 fold |
+
+以上相对证据路径均以 `/tmp/vt-d-0908-review/` 为根。数值来自修改前当前源码，不是从4078c68重新实现或恢复旧补丁。首次跟随探针因外部Chrome不接受launch的自动播放参数，出现NotAllowedError，**该轮已作废**；在临时探针里将测试视频静音后重测，`follow-valid.log` 对应有效播放和空控制台。core/geometry也均为 `console_errors=[]`。没有声明修正后全程无错误。
+
+**改了什么**：
+- `frontend/src/detail/Panels.tsx`：tab回调传入真实鼠标事件；可选给阅读容器可聚焦region语义，不改变其他PanelBody的焦点行为。
+- `frontend/src/transcript/TranscriptPanel.tsx`：在onView之前保存滚动位置；鼠标点击将焦点转入阅读区，键盘激活保留tab焦点；改用layout effect恢复。尚不能排除14px偏移还涉及滚动锚定，需要恢复浏览器后复测。
+- `frontend/src/detail/detail.module.css`：手机titleZone原为grid，flex-direction无效；明确display:flex，并禁用meta的flex换行。仅2条布局声明，未动颜色体系。
+- `frontend/src/detail/swipe.ts`：按本轮目标让AI工作区左滑回转录，两栏循环切换。
+- `frontend/tests/detail-swipe.test.ts`：更新端点行为断言。
+- `tests/test_detail_transcript_contract.py`：移除只查savedScroll/previousView源码字串的旧测试；它在实际偏14px时仍通过，不证明恢复正确。
+- `tests/test_detail_browser_next_contract.py`：改为真实浏览器验证鼠标tab后空格、5秒前进、滚动恢复和键盘tab焦点。未提供隔离环境时明确skip，限定127.0.0.1:8814/8815，防止误测8765。
+
+**新增/改动的测试**：
+- 横滑：先跑新目标，旧实现4通过/1失败；修正后5通过。分别突变为“AI左滑不切”和“转录右滑不切”，两次均exit=1；恢复后5通过。见 `out/mutations.log`、`out/swipe-tests.log`。
+- 浏览器：修改前 `/tmp/vt-d-0908-review/regression.mjs` 已实际检出空格失败、200≠205、2419≠2405；键盘tab焦点通过。新增pytest包装的浏览器测试**尚未运行成功，也未完成其突变检查**，不能算已验收。恢复后使用 `CDP_PORT=9222 UX_TEST_BASE=http://127.0.0.1:8815 /Users/adong/Documents/ToolsPackage/VideoTranscriber/.venv/bin/python -m pytest -q tests/test_detail_browser_next_contract.py`。
+
+**自查四件套**：
+- tsc：通过，0错误。
+- 前端node：343通过。
+- 扩展node：21通过。
+- pytest全量：944通过、1失败（旧previousView字串断言）；替换该测试后仅复跑受影响文件，31通过、1跳过。**未宣称最终全量已全绿；跳过项就是待恢复CDP的浏览器测试。**日志见 `out/pytest.log`、`out/pytest-targeted.log`、`out/frontend-tests.log`、`out/extension-tests.log`。
+
+**没做到的**：上表未完成项、修正后浏览器复验、浏览器测试突变、完整触屏44px检查以及锚点/命中率/409/超长段证据。9222无响应阻塞浏览器工作；需要用户重启原外部Chrome。未修改分栏或content-visibility，避免在证据不足时猜修。
+
+**环境**：本轮独立目录 `/tmp/vt-d-0908-review`；同步时排除`.env*`、真实data和.venv，未执行sync.sh中的构建。8814使用隔离数据；8815为临时Vite源码预览，API代理到8814。所有浏览器驱动命令均显式带 `CDP_PORT=9222`。未运行 `npx vite build`，未动static/app，未提交，未访问或停止8765；未启动8812或Chrome。临时目录保留复测脚本、隔离数据和证据，不作为完成产物。
+
+收尾端口复查：自己启动的8814与8815均已停止；8812无监听；外部9222仍由PID60227监听且未被本轮终止。8765未被访问或操作。`git diff --check`通过。

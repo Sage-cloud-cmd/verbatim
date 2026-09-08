@@ -57,6 +57,7 @@ export class Chrome {
     this._pending = new Map();
     this._consoleErrors = [];
     this._requests = [];
+    this._ownedContextId = null;
   }
 
   /**
@@ -153,6 +154,10 @@ export class Chrome {
         await browser._connectSocket((await res.json()).webSocketDebuggerUrl);
         // 隔离不同探针身份，避免共享 Chrome 中的登录状态互相污染。
         const { browserContextId } = await browser.send("Target.createBrowserContext");
+        // 记下来给 close() 回收。不回收的话，每跑一个探针就在共享 Chrome 里
+        // 留下一个还在轮询、还开着 video 的详情页；跑够久 Chrome 就会
+        // CPU 打满、调试端口失去响应（2026-09-08 的 D 批就是这么卡死的）。
+        chrome._ownedContextId = browserContextId;
         const { targetId } = await browser.send("Target.createTarget", {
           url: "about:blank", browserContextId,
         });
@@ -545,6 +550,28 @@ export class Chrome {
   }
 
   async close() {
+    // 附着模式：先把自己建的浏览器上下文销毁（连同它下面的页面一起），
+    // 再断开。销毁要走 browser 级连接，页面级的这条 ws 上发不了。
+    if (this._ownedContextId) {
+      const contextId = this._ownedContextId;
+      this._ownedContextId = null;
+      try {
+        const res = await fetch(`http://127.0.0.1:${this.port}/json/version`, {
+          signal: AbortSignal.timeout(5000),
+        });
+        if (res.ok) {
+          const browser = new Chrome({ port: this.port });
+          try {
+            await browser._connectSocket((await res.json()).webSocketDebuggerUrl);
+            await browser.send("Target.disposeBrowserContext", { browserContextId: contextId });
+          } finally {
+            browser.ws?.close();
+          }
+        }
+      } catch {
+        /* 外部 Chrome 已经不在或已无响应时不阻塞收尾 */
+      }
+    }
     try {
       this.ws?.close();
     } catch {
