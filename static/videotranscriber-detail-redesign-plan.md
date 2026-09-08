@@ -4,7 +4,7 @@
 
 把详情页从“视频播放器旁边堆了一个 AI 栏”的结构，重构为真正适合学习的双工作面：左侧负责查证原文，右侧负责理解、整理和继续追问。视频在左侧证据区内保持完整 16:9 并铺满可用宽度，但整个左侧工作面主动收窄，让 AI 学习区成为更宽、更稳定的阅读画布。
 
-本轮只确定方案，不修改 `videotranscriber-detail.html` 或 `videotranscriber-ui.css`。确认后再进入 Design 模式实施。
+本轮只确定方案，不修改 `videotranscriber-detail.html`（已删除） 或 `videotranscriber-ui.css`（已删除）。确认后再进入 Design 模式实施。
 
 ## 现状判断
 
@@ -74,8 +74,8 @@
 
 ### 资源匹配与实施顺序
 
-- **视觉母版**：`brand-spec.md` 与 `workbench-home-dark-v2.html` 负责颜色、字体和控件基线。
-- **结构依据**：`videotranscriber-detail.html`、`videotranscriber-ui.css` 与本计划负责学习流程和响应式关系。
+- **视觉母版**：`brand-spec.md` 与 `workbench-home-dark-v2.html`（已删除） 负责颜色、字体和控件基线。
+- **结构依据**：`videotranscriber-detail.html`（已删除）、`videotranscriber-ui.css`（已删除） 与本计划负责学习流程和响应式关系。
 - **完成度参考**：`PixPin_2026-08-27_07-52-44.png` 只负责层级、节奏、边缘语言和信息密度。
 - **本轮不需要**：不生成新图片、不安装新插件、不引入外部 UI 组件；真实视频画面由产品媒体数据提供。
 - **实施阶段**：先清理媒体架残余结构，再校准 44/56 工作面与排版，随后完善状态与键盘可达性，最后做一次必要的视觉验收。
@@ -205,16 +205,16 @@
 
 确认后只修改以下现有文件，不新建重复页面：
 
-- `videotranscriber-detail.html`
+- `videotranscriber-detail.html`（已删除）
   - 删除当前章节区域。
   - 保持 16:9 视频在左侧证据区内完整铺满，删除任何来源摘要与折叠控制残留。
   - 保持并完善现有标签、状态与引用交互。
-- `videotranscriber-ui.css`
+- `videotranscriber-ui.css`（已删除）
   - 清理旧的双列媒体架与来源摘要规则，建立单列全宽视频证据栏。
   - 校准详情页桌面比例、参考图式阅读层级、AI 文档宽度和单工作面响应式规则。
   - 保留其他页面共享样式，不做无关改动。
 
-实施前会为 `videotranscriber-detail.html` 创建 `videotranscriber-detail-v2.html` 备份，之后在原文件就地更新。
+实施前会为 `videotranscriber-detail.html`（已删除） 创建 `videotranscriber-detail-v2.html`（已删除） 备份，之后在原文件就地更新。
 
 ## 验收标准
 

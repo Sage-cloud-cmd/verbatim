@@ -1,7 +1,7 @@
 # VideoTranscriber 生产前端全量视觉落地执行检查点
 
 ## 1. 目标
-按照设计规范 (`design.md`) 和设计原型 (`workbench-home-dark-v2.html` / `videotranscriber-ui.css` / `videotranscriber-detail.html`)，全量重构 VideoTranscriber 生产前端页面与样式，并确保 576 个测试（含所有 UI 契约测试）100% 通过。
+按照设计规范 (`design.md`) 和设计原型 (`workbench-home-dark-v2.html`（已删除） / `videotranscriber-ui.css`（已删除） / `videotranscriber-detail.html`（已删除）)，全量重构 VideoTranscriber 生产前端页面与样式，并确保 576 个测试（含所有 UI 契约测试）100% 通过。
 
 ## 2. 核心架构与设计规范映射
 - **色彩与基础系统 (`static/foundation.css`)**：
@@ -10,7 +10,7 @@
   - 核心主色 (`--accent-primary: #f26549`, `--theme-accent: #4fa3b3`, 青色/琥珀/玫瑰/翡翠状态色)。
   - 保留契约变量与类名：`--task-cols`, `--left-pane-size:43%`, `@media(hover:none) and (pointer:coarse)...`, `@media(prefers-reduced-motion:reduce)...`。
 - **工作台首页 (`static/index.html` & `static/styles.css`)**：
-  - 按照 `workbench-home-dark-v2.html` 的结构和 AIHOT 沉浸式暗色工作台美学进行全量视觉升级。
+  - 按照 `workbench-home-dark-v2.html`（已删除） 的结构和 AIHOT 沉浸式暗色工作台美学进行全量视觉升级。
   - 紧凑侧栏 / 顶部工具栏 / 真实四通路 Intake 面板（上传、链接、粘贴字幕、录音）/ 实时队列与文件中心。
   - 满足所有契约类名与 ID：`site-header`, `home-hero-stage`, `home-detail-shot`, `home-capabilities`, `home-closing`, `#view-new`, `#import-card`, `choose-file`, `terminal-prompt`, `drop-copy`, `extension-dialog`, `pair-extension` 等。
 - **详情页 (`static/detail.html` & `static/detail.css`)**：

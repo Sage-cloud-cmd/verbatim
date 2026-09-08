@@ -1,7 +1,7 @@
 # VideoTranscriber 页面设计规范与 Agent 执行指南
 
 > **参考基准**：[AIHOT](https://aihot.virxact.com/)（AI 行业动态聚合与精选终端）  
-> **视觉母版**：`workbench-home-dark-v2.html`（冷中性深色、高密度桌面级专业工具终端）  
+> **视觉母版**：`workbench-home-dark-v2.html`（已删除）（冷中性深色、高密度桌面级专业工具终端）  
 > **文档定位**：VideoTranscriber 产品的唯一权威视觉与交互设计系统（Design System）。指导 UI 开发、前端重构、Agent 自主生成与多端界面统一。  
 > **最新基准版本**：2026-08-29 深度实测与工程级对齐
 
@@ -323,7 +323,7 @@ VideoTranscriber 是一款面向高阶知识工作者、研究员与内容创作
 
 在编写或重构 VideoTranscriber 的 HTML/CSS/JS 代码时，所有代码生成 Agent（Codex / Claude / Open Design）必须严格遵循以下映射：
 
-1. **CSS 文件引用**：所有页面共享统一的 `videotranscriber-ui.css`，不得在单页内写冲突的行内样式。
+1. **CSS 文件引用**：所有页面共享统一的 `videotranscriber-ui.css`（已删除），不得在单页内写冲突的行内样式。
 2. **类名命名规范**：
    - 布局类：`.app-shell`, `.app-sidebar`, `.app-main`, `.workspace-grid`, `.evidence-pane`, `.canvas-pane`
    - 组件类：`.btn`, `.btn-primary`, `.btn-secondary`, `.chip`, `.chip-cyan`, `.chip-amber`, `.chip-rose`, `.chip-emerald`, `.seg-control`, `.seg-item`

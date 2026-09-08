@@ -149,9 +149,6 @@
   --state-failed-bg: #ffe2df;
   --state-failed-solid: #ff6b6b; /* 徽章平涂底，与无后缀同值 */
   --state-failed-on: #151515; /* 平涂底上的字，6.58:1 */
-  --state-failed-tint: #fff2f0; /* 失败任务行的整行染色 */
-  --state-failed-edge: rgba(217, 58, 43, 0.9); /* 失败行边框，合成后对页底 3.74:1 */
-  --state-failed-glow: rgba(255, 107, 107, 1); /* 失败行的硬投影颜色（不带模糊） */
   /* ══════════════ 状态色区块结束 ══════════════════════════════════════ */
 
   /* ── shadow：硬投影，全站零模糊 ───────────────────────────────────── */
@@ -368,9 +365,6 @@
     --state-failed-bg: #3a1f1c;
     --state-failed-solid: #ff6b6b;
     --state-failed-on: #151515;
-    --state-failed-tint: #2a1a18;
-    --state-failed-edge: rgba(255, 133, 121, 0.9); /* 合成后对页底 6.53 */
-    --state-failed-glow: rgba(255, 107, 107, 1);
 
     /* ── shadow：投影颜色翻成奶油，几何完全一致（零模糊）。 */
     --shadow-ink: #f3ede3;
@@ -484,9 +478,6 @@
   --state-failed-bg: #3a1f1c;
   --state-failed-solid: #ff6b6b;
   --state-failed-on: #151515;
-  --state-failed-tint: #2a1a18;
-  --state-failed-edge: rgba(255, 133, 121, 0.9); /* 合成后对页底 6.53 */
-  --state-failed-glow: rgba(255, 107, 107, 1);
 
   /* ── shadow：投影颜色翻成奶油，几何完全一致（零模糊）。 */
   --shadow-ink: #f3ede3;

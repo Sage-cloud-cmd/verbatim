@@ -352,3 +352,32 @@ def test_media_is_never_gzipped() -> None:
     assert static_range.status_code == 206
     assert "content-encoding" not in static_range.headers, "206 被压了,字节区间会对不上"
     assert len(static_range.content) == 1024
+
+
+@pytest.mark.parametrize("page", ["workbench", "detail", "login", "admin"])
+def test_source_shells_disallow_search_indexing(page: str) -> None:
+    """检查源 HTML; 构建产物由正式构建同步。"""
+    from html.parser import HTMLParser
+
+    class HeadMetaParser(HTMLParser):
+        in_head = False
+
+        def __init__(self):
+            super().__init__()
+            self.robots = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "head":
+                self.in_head = True
+            if tag == "meta" and self.in_head:
+                attrs = dict(attrs)
+                if attrs.get("name", "").lower() == "robots":
+                    self.robots.append(attrs.get("content", ""))
+
+        def handle_endtag(self, tag):
+            if tag == "head":
+                self.in_head = False
+
+    parser = HeadMetaParser()
+    parser.feed((app_module.STATIC_DIR.parent / "frontend" / f"{page}.html").read_text("utf-8"))
+    assert parser.robots == ["noindex,nofollow"], f"{page} 缺少禁止索引和跟随链接的 robots 元标签"

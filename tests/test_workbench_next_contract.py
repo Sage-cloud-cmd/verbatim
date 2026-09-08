@@ -59,7 +59,6 @@ BRUTALIST_LIGHT_STATE_COLORS = {
     "--state-failed-bg": "#ffe2df",
     "--state-failed-solid": "#ff6b6b",
     "--state-failed-on": "#151515",
-    "--state-failed-tint": "#fff2f0",
 }
 
 
@@ -106,14 +105,6 @@ def test_state_fills_do_not_change_between_themes() -> None:
         dark = _declarations(block)
         for name in invariant:
             assert dark[name] == light[name], (name, light[name], dark[name])
-
-
-def test_failed_state_carries_the_extra_tokens_the_whole_row_needs() -> None:
-    """v3 让「整行」而不只是徽章承担警示，所以 failed 比别的状态多几个 token。"""
-    declarations = _declarations(_light_block(TOKENS.read_text(encoding="utf-8")))
-    for name in ("--state-failed-edge", "--state-failed-glow"):
-        assert name in declarations, name
-        assert declarations[name].startswith("rgba("), declarations[name]
 
 
 def test_progress_tick_duration_token_exists() -> None:
