@@ -98,8 +98,10 @@ SUMMARY_TEMPLATES = {"general", "meeting", "study"}
 AUTH_COOKIE = "vt_session"
 _AUTH_EXEMPT = {
     "/api/health", "/api/login", "/api/register", "/login", "/favicon.ico",
-    # /next 是 React 重构版页面的前缀。只有登录页匿名可达,其余 /next/* 一律走
-    # 下面的登录判定,和同名老路由保持完全一致的鉴权语义。
+    # /next/* 现在只是通往正式地址的 302 兼容跳转,但这条豁免必须留着:
+    # 中间件跑在路由之前,不豁免的话匿名访问 /next/login 会先被弹到
+    # /login?next=/next/login,登录后再跳一次,凭空多一跳。其余 /next/* 一律
+    # 走下面的登录判定,和同名正式路由保持完全一致的鉴权语义。
     "/next/login",
     "/api/tasks/url", "/api/tasks/lookup", "/api/tasks/status", "/api/tasks/transcript-import",
     "/api/tasks/douyin-audio-import", "/api/tasks/xiaoe-audio-import",
@@ -162,6 +164,8 @@ def _cookie_secure(request: Request) -> bool:
 def _task_id_from_path(path: str) -> str | None:
     parts = [part for part in path.split("/") if part]
     # /next/tasks/<id> 与 /tasks/<id> 指向同一个任务,归属校验不能因为多了一层前缀就漏掉。
+    # 即便 /next/tasks/<id> 已经只是一条 302,这里也不能删:中间件在重定向之前
+    # 执行,剥掉这段就等于给了一个绕过归属校验的 /next/ 前缀。
     if parts[:1] == ["next"]:
         parts = parts[1:]
     if len(parts) >= 2 and parts[0] == "tasks":
@@ -201,6 +205,8 @@ async def auth_middleware(request: Request, call_next):
         return JSONResponse({"detail": "需要管理员权限"}, status_code=403)
     # The console shell itself must be gated too.  Without this a非 admin could open /admin
     # and see an empty scaffold whose every request then fails with 403.
+    # /next/admin 同样列在这里:它虽然只是一条 302,但中间件先于路由执行,
+    # 少了它就等于开了一个绕过站长门的前缀。
     if path in {"/admin", "/next/admin"} and user["role"] != "admin":
         return RedirectResponse("/", status_code=302)
     task_id = _task_id_from_path(path)

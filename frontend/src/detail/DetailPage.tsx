@@ -1,5 +1,5 @@
 /**
- * 转录详情页（/next/tasks/:id）· T1 骨架。
+ * 转录详情页（/tasks/:id）· T1 骨架。
  *
  * T1 交付：版面与分栏、契约层、偏好分区、任务加载与 3 秒轮询、骨架屏、
  * 顶栏的任务级操作（导出四格式 + 存入 Obsidian + 重命名 + 分享）。
@@ -39,7 +39,7 @@ import {
 } from "./Workspace";
 import styles from "./detail.module.css";
 
-/** `/next/tasks/<id>` 的最后一段。服务端已经做过归属校验，这里只负责取值。 */
+/** `/tasks/<id>` 的最后一段。服务端已经做过归属校验，这里只负责取值。 */
 function taskIdFromLocation(): string {
   const parts = window.location.pathname.split("/").filter(Boolean);
   return decodeURIComponent(parts[parts.length - 1] ?? "");
@@ -286,7 +286,7 @@ function FatalCard({ message, onRetry }: { message: string; onRetry?: (() => voi
               重试
             </Button>
           ) : null}
-          <Button onClick={() => window.location.assign("/next")}>回到工作台</Button>
+          <Button onClick={() => window.location.assign("/")}>回到工作台</Button>
         </div>
       </div>
     </div>

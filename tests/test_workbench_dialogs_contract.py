@@ -158,7 +158,7 @@ def test_the_menu_no_longer_bounces_people_back_to_the_legacy_workbench() -> Non
     """`notYet` / `LEGACY_TARGET` 是这一批要删掉的东西。
 
     它们在的时候，点「AI 设置」得到的是一条 toast 加一次跳转 —— 用户被送回一套
-    完全不同的视觉语言里，而且回不来（旧页面没有通往 /next 的入口）。
+    完全不同的视觉语言里，而且回不来（旧页面没有通往新工作台的入口）。
     """
     code = _code(TOPBAR)
     assert "notYet" not in code, "顶栏还留着「提示一句然后跳回旧版」的占位实现"
@@ -173,8 +173,8 @@ def test_all_five_menu_items_open_a_dialog() -> None:
     assert 'export type WorkbenchDialog = "record" | "paste" | "ai" | "storage" | "extension"' in code
 
 
-def test_the_admin_console_entry_is_untouched() -> None:
-    """站长后台不在这一批里：它的入口仍然指向老后台。"""
+def test_the_admin_console_entry_points_at_the_console_route() -> None:
+    """`/admin` 现在就是新后台本身，入口地址因此一个字都不用改。"""
     code = _code(TOPBAR)
     assert 'window.location.assign("/admin")' in code
     assert 'user?.role === "admin"' in code
@@ -413,7 +413,7 @@ def test_the_admin_is_sent_to_the_console_instead_of_a_useless_form() -> None:
     """站长没有个人配置，给他一个填不出效果的表单是骗人。"""
     dialog = _code(DIALOGS / "AiSettingsDialog.tsx")
     assert 'user?.role === "admin"' in dialog
-    assert "/next/admin#shared-ai" in dialog
+    assert "/admin#shared-ai" in dialog
 
 
 def test_the_test_button_talks_to_the_endpoint_that_exists() -> None:
@@ -679,7 +679,7 @@ def test_the_duplicate_branch_is_a_success_not_an_error() -> None:
     dialog = _code(DIALOGS / "PasteSubtitlesDialog.tsx")
     assert "if (result.duplicate)" in dialog
     assert "toast.info(" in dialog, "重复导入不该走 error 通道"
-    assert "/next/tasks/${encodeURIComponent(result.id)}" in dialog, "没有给通往原任务的路"
+    assert "/tasks/${encodeURIComponent(result.id)}" in dialog, "没有给通往原任务的路"
 
 
 def test_the_segment_shape_matches_what_the_server_normalises() -> None:
@@ -1072,10 +1072,15 @@ def test_the_extension_is_untouched() -> None:
     assert changed == "", f"扩展被改了：\n{changed}"
 
 
-def test_no_backend_python_was_touched_for_this_batch() -> None:
-    """五个弹窗全部建立在现有接口上，一行后端都不该动。"""
+def test_the_dialogs_added_no_server_endpoint_of_their_own() -> None:
+    """五个弹窗全部建立在**已有**接口上，没有为自己加一条路由或一个 schema。
+
+    范围只圈 `videotranscriber/api`（路由与请求模型就长在这里），不再圈整个
+    `videotranscriber/`：页面路由归属于 `web/`，而那一层会随着新壳接管正式地址
+    正常变动——用整棵树当判据，等于让弹窗的契约去否决别的批次的正当改动。
+    """
     changed = subprocess.run(
-        ["git", "diff", "--stat", "HEAD", "--", "videotranscriber"],
+        ["git", "diff", "--stat", "HEAD", "--", "videotranscriber/api"],
         cwd=ROOT, capture_output=True, text=True, check=True,
     ).stdout.strip()
-    assert changed == "", f"后端被改了：\n{changed}"
+    assert changed == "", f"弹窗给自己加了服务端接口：\n{changed}"

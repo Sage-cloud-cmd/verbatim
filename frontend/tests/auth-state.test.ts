@@ -30,15 +30,17 @@ import {
 /* ── sanitizeNext ─────────────────────────────────────────────────────── */
 
 test("同源相对路径原样保留", () => {
-  assert.equal(sanitizeNext("/next"), "/next");
+  assert.equal(sanitizeNext("/tasks/abc"), "/tasks/abc");
+  assert.equal(sanitizeNext("/tasks/abc?tab=notes#t=12"), "/tasks/abc?tab=notes#t=12");
+  // 过渡期的 /next/* 仍然是一条合法的同源路径（服务端会 302 回正式地址）。
   assert.equal(sanitizeNext("/next/tasks/abc"), "/next/tasks/abc");
-  assert.equal(sanitizeNext("/next/tasks/abc?tab=notes#t=12"), "/next/tasks/abc?tab=notes#t=12");
-  // 单个 `/` 也是合法的同源路径（老工作台）。
+  // 单个 `/` 就是工作台本身。
   assert.equal(sanitizeNext("/"), "/");
 });
 
-test("空、缺省与非字符串一律回落到 /next", () => {
-  assert.equal(DEFAULT_NEXT, "/next");
+test("空、缺省与非字符串一律回落到 /", () => {
+  // 工作台在站点根路径，不是 /next——那条现在只是一条兼容跳转。
+  assert.equal(DEFAULT_NEXT, "/");
   assert.equal(sanitizeNext(null), DEFAULT_NEXT);
   assert.equal(sanitizeNext(undefined), DEFAULT_NEXT);
   assert.equal(sanitizeNext(""), DEFAULT_NEXT);

@@ -74,7 +74,7 @@ export function PasteSubtitlesDialog({
         invalidateWorkbench(client);
         if (result.duplicate) {
           toast.info(result.message ?? "这个视频已经导入过，已为你打开原任务", (
-            <a href={`/next/tasks/${encodeURIComponent(result.id)}`}>打开原任务</a>
+            <a href={`/tasks/${encodeURIComponent(result.id)}`}>打开原任务</a>
           ));
           onCreated(result.id);
           onOpenChange(false);

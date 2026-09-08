@@ -36,14 +36,12 @@ export interface RequestOptions {
 /**
  * 登录页地址，带上当前路径以便登录后回来。
  *
- * 指向 `/next/login` 而不是老页面 `/login`：调这条路径的全是 /next 下的页面，
- * 401 之后把人扔回老登录页，登录成功再按 `?next=` 跳回新页面，中间会闪一次
- * 完全不同的视觉语言。（服务端中间件里那条匿名重定向仍然指向 `/login`——
- * 那是后端的事，本次不动后端。）
+ * `/login` 现在就是这套新壳的登录页（服务端中间件里那条匿名重定向指向的也是
+ * 它），所以 401 之后前后端落到同一个地址，不会再闪一次别的视觉语言。
  */
 export function loginUrl(): string {
   const next = encodeURIComponent(window.location.pathname + window.location.search);
-  return `/next/login?next=${next}`;
+  return `/login?next=${next}`;
 }
 
 function gotoLogin(): void {

@@ -30,7 +30,7 @@ export function login(email: string, password: string): Promise<LoginResult> {
  * 注册。两种结局由**响应体**区分，不是状态码：
  *   带邀请码且邀请有效 → `{ok, detail, redirect, user}` + 会话 cookie（可直接进工作台）
  *   其余               → `{ok, detail:"注册申请已提交，请等待管理员审核"}`（没有 cookie）
- * 服务端给的 `redirect` 是老工作台 `/`，新壳自己决定去 `/next`，所以这里
+ * 服务端给的 `redirect` 是 `/`，页面自己决定去处，所以这里
  * 只把它当作「已经开通」的信号，不当作地址用。
  */
 export interface RegisterResult {

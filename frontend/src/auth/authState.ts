@@ -17,8 +17,8 @@
 
 export type AuthMode = "login" | "register" | "change";
 
-/** 登录后默认的去处。新壳的工作台在 /next，不是老页面的 /。 */
-export const DEFAULT_NEXT = "/next";
+/** 登录后默认的去处：工作台就在站点根路径。 */
+export const DEFAULT_NEXT = "/";
 
 /**
  * 把 `?next=` 消毒成一个**同源相对路径**。
@@ -57,7 +57,7 @@ export interface AuthQuery {
  * 从查询串解析出这一次要渲染成什么样。
  *
  * 优先级：带邀请码 > `?mode=` > 登录。邀请码优先是产品决策——邀请链接
- * 形如 `/next/login?invite=<码>`，点进来的人还没有账号，落在登录页
+ * 形如 `/login?invite=<码>`，点进来的人还没有账号，落在登录页
  * 只会让他先失败一次。
  */
 export function readAuthQuery(search: string): AuthQuery {

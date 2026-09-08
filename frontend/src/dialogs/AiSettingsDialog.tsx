@@ -226,7 +226,7 @@ export function AiSettingsDialog({ open, onOpenChange, user }: AiSettingsDialogP
         <div className={styles.adminNote}>
           你是站长，账号本身没有个人 AI 配置。这台服务器上的 AI 走的是
           <strong>全站共享配置</strong>：自动流水线和没有填写个人 Key 的会员都用它。
-          去 <a href="/next/admin#shared-ai">站长后台 · 共享 AI</a> 修改。
+          去 <a href="/admin#shared-ai">站长后台 · 共享 AI</a> 修改。
         </div>
       ) : (
         <div className={styles.stack}>

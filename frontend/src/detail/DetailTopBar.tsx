@@ -164,7 +164,7 @@ export function DetailTopBar({
   return (
     <header className={styles.topbar}>
       <div className={styles.topbarMain}>
-        <a className={styles.back} href="/next" data-press="lift" aria-label="返回工作台">
+        <a className={styles.back} href="/" data-press="lift" aria-label="返回工作台">
           <ArrowLeftIcon size={17} />
         </a>
         <span className={styles.brandMark} aria-hidden="true">
@@ -358,10 +358,6 @@ export function DetailTopBar({
               <DropdownMenuRadioItem value="light">浅色</DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="dark">深色</DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => window.location.assign(`/tasks/${task?.id ?? ""}`)}>
-              打开旧版详情页
-            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem danger disabled={signOut.pending} onSelect={() => void signOut.run()}>
               <LogoutIcon size={16} />

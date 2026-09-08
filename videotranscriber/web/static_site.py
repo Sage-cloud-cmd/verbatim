@@ -6,8 +6,9 @@ import hashlib
 import re
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import APIRouter, FastAPI, Response
+from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -84,9 +85,19 @@ class _FingerprintedStatic(StaticFiles):
         return response
 
 
+# ── 正式路径:React 重构版页面 ───────────────────────────────────────────
+# 四条正式地址现在服务 static/app/ 下的 Vite 产物。产物文件名自带 content hash,
+# 因此关掉 `?v=` 注入(理由见 render_page 的 fingerprint 参数),HTML 仍旧是
+# no-cache,带 hash 的 JS/CSS 由 _FingerprintedStatic 按路径判定为永久缓存。
+# 鉴权不在这里做:由 application.py 的中间件统一判定。
+#
+# 地址保持不变是硬约束:Chrome 扩展与已发布的 `detail_url` 字段都写死了
+# `/tasks/{id}`,所以是新页面搬到老地址,不是把用户迁到新地址。
+
+
 @router.get("/login")
 def login_page() -> HTMLResponse:
-    return render_page("login.html")
+    return render_page("app/login.html", fingerprint=False)
 
 
 @router.get("/favicon.ico", include_in_schema=False)
@@ -98,46 +109,52 @@ def legacy_favicon() -> RedirectResponse:
 @router.get("/admin")
 def admin_page() -> HTMLResponse:
     """Return the owner console shell; authorization remains in the app middleware."""
-    return render_page("admin.html")
+    return render_page("app/admin.html", fingerprint=False)
 
 
 @router.get("/tasks/{task_id}")
 def detail_page(task_id: str) -> HTMLResponse:
-    return render_page("detail.html")
+    return render_page("app/detail.html", fingerprint=False)
 
 
 @router.get("/")
 def index() -> HTMLResponse:
-    return render_page("index.html")
-
-
-# ── /next:React 重构版页面 ──────────────────────────────────────────────
-# 过渡期新旧并存:上面 4 条老路由一行不动,新壳统一挂在 /next 前缀下。
-# 产物由 Vite 生成在 static/app/,文件名自带 content hash,因此关掉 `?v=` 注入
-# (理由见 render_page 的 fingerprint 参数),HTML 仍旧是 no-cache,
-# 带 hash 的 JS/CSS 由 _FingerprintedStatic 按路径判定为永久缓存。
-# 鉴权不在这里做:和老页面一样,由 application.py 的中间件统一判定。
-
-
-@router.get("/next/login")
-def next_login_page() -> HTMLResponse:
-    return render_page("app/login.html", fingerprint=False)
-
-
-@router.get("/next/admin")
-def next_admin_page() -> HTMLResponse:
-    """新版站长控制台外壳;权限判定同样留在应用中间件里。"""
-    return render_page("app/admin.html", fingerprint=False)
-
-
-@router.get("/next/tasks/{task_id}")
-def next_detail_page(task_id: str) -> HTMLResponse:
-    return render_page("app/detail.html", fingerprint=False)
-
-
-@router.get("/next")
-def next_index() -> HTMLResponse:
     return render_page("app/workbench.html", fingerprint=False)
+
+
+# ── /next/*:过渡期兼容跳转 ─────────────────────────────────────────────
+# 重构期间新壳挂在 /next 前缀下,已经有人把 /next/admin、带邀请码的
+# /next/login?invite=<码> 收藏或发出去了。这四条只做 302 兼容跳转:
+#   * 302 而不是 301——301 会被浏览器永久缓存,想回滚就只能等用户清缓存;
+#   * query string 原样带过去——`?next=` / `?invite=` / `?mode=` 丢了,
+#     邀请链接就退化成一个普通登录页,登录后的回跳目标也没了。
+# 注意鉴权仍在跳转之前发生(中间件跑在路由之前),见 application.py 里
+# _AUTH_EXEMPT、_task_id_from_path 与 /next/admin 那道站长门。
+
+
+def _redirect_keeping_query(request: Request, target: str) -> RedirectResponse:
+    query = request.url.query
+    return RedirectResponse(f"{target}?{query}" if query else target, status_code=302)
+
+
+@router.get("/next/login", include_in_schema=False)
+def next_login_page(request: Request) -> RedirectResponse:
+    return _redirect_keeping_query(request, "/login")
+
+
+@router.get("/next/admin", include_in_schema=False)
+def next_admin_page(request: Request) -> RedirectResponse:
+    return _redirect_keeping_query(request, "/admin")
+
+
+@router.get("/next/tasks/{task_id}", include_in_schema=False)
+def next_detail_page(request: Request, task_id: str) -> RedirectResponse:
+    return _redirect_keeping_query(request, f"/tasks/{quote(task_id, safe='')}")
+
+
+@router.get("/next", include_in_schema=False)
+def next_index(request: Request) -> RedirectResponse:
+    return _redirect_keeping_query(request, "/")
 
 
 def mount_static(app: FastAPI) -> None:

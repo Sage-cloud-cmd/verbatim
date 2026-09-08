@@ -87,7 +87,7 @@ function notify(task: TaskSummary, status: "success" | "failed"): void {
     });
     note.addEventListener("click", () => {
       window.focus();
-      window.location.assign(`/next/tasks/${encodeURIComponent(task.id)}`);
+      window.location.assign(`/tasks/${encodeURIComponent(task.id)}`);
       note.close();
     });
   } catch {

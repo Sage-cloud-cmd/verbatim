@@ -133,7 +133,7 @@ def link_timestamps(markdown: str, item: dict[str, Any]) -> str:
     )
 
 
-# ---- 阅读分段 v3:类 Knuth–Plass 全局最优断段(与前端 detail.js groupSegments 逻辑镜像) ----
+# ---- 阅读分段 v3:类 Knuth–Plass 全局最优断段(与前端 frontend/src/transcript/grouping.ts 逻辑镜像) ----
 _PARA_TARGET_SECONDS = 45.0   # 理想段长(参考站实测均值≈54s,我们取稍紧的 45s)
 _PARA_TARGET_WEIGHT = 320.0   # 理想阅读量(中文字符=1,拉丁单词=2,防中英混排误切)
 _PARA_HARD_SECONDS = 95.0

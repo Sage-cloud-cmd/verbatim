@@ -190,12 +190,11 @@ export function inviteStateLabel(invite: Pick<InviteRecord, "state">): string {
 /**
  * 可以直接发出去的链接。
  *
- * 落在**新版**登录页 `/next/login`——老后台生成的是 `/login?invite=`，
- * 那会把被邀请的人扔进另一套视觉语言里；两页读的是同一个 `invite` 参数
- * （见 auth/authState.ts 的 readAuthQuery）。
+ * 落在登录页 `/login?invite=`——那里读的就是这个 `invite` 参数
+ * （见 auth/authState.ts 的 readAuthQuery），点进来直接是注册态。
  */
 export function inviteLink(origin: string, code: string): string {
-  return `${origin}/next/login?invite=${encodeURIComponent(code)}`;
+  return `${origin}/login?invite=${encodeURIComponent(code)}`;
 }
 
 /* ── 操作记录 ─────────────────────────────────────────────────────────── */

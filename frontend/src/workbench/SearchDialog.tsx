@@ -2,7 +2,7 @@
  * 全局搜索（⌘K）。
  *
  * 搜的是自己已完成任务的标题与字幕正文（`GET /api/search`），
- * 命中行深链到详情页的具体时间点（`/next/tasks/{id}#t=秒`）。
+ * 命中行深链到详情页的具体时间点（`/tasks/{id}#t=秒`）。
  *
  * 焦点陷阱、Esc 关闭、关闭后焦点还原全部交给底座的 Dialog（Radix），
  * 不再像老代码那样每个弹层各写一套（其中扩展弹窗干脆没有）。
@@ -94,7 +94,7 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
             <div className={styles.searchGroup} key={item.task_id}>
               <a
                 className={styles.searchGroupTitle}
-                href={`/next/tasks/${encodeURIComponent(item.task_id)}`}
+                href={`/tasks/${encodeURIComponent(item.task_id)}`}
               >
                 {item.title}
               </a>
@@ -102,7 +102,7 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
                 <a
                   key={`${item.task_id}-${index}`}
                   className={styles.searchHit}
-                  href={`/next/tasks/${encodeURIComponent(item.task_id)}#t=${Math.floor(hit.start)}`}
+                  href={`/tasks/${encodeURIComponent(item.task_id)}#t=${Math.floor(hit.start)}`}
                 >
                   <span className={styles.searchHitTime}>{formatDuration(hit.start) || "0:00"}</span>
                   <span>{hit.text}</span>

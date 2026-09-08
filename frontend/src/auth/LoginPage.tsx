@@ -1,5 +1,5 @@
 /**
- * /next/login —— 登录 / 注册申请 / 强制改密，三件事一张卡。
+ * /login —— 登录 / 注册申请 / 强制改密，三件事一张卡。
  *
  * 版面：奶油页底上居中的一张 2px 墨线 + 6px 硬投影的卡，最宽 440px。
  * 这一页没有顶栏、没有侧栏、没有可导航的第二处——它只有一个动作，
@@ -10,12 +10,10 @@
  *   2. 登录成功但 `must_change_password` 时**不跳转**，就地切到改密模式；
  *   3. 邀请码预览只是提示，永不阻塞提交——服务端才是裁决者。
  *
- * 三条与老登录页不同的地方（有意为之）：
- *   1. 默认去处是 `/next` 而不是 `/`：这是新壳的登录页，登录完落回老工作台
- *      会让人以为「新版没做完」；
- *   2. 提交走 useAsyncAction，连点 5 次只发 1 个请求（老页面靠 `submit.disabled`，
+ * 两条与老登录页不同的地方（有意为之）：
+ *   1. 提交走 useAsyncAction，连点 5 次只发 1 个请求（老页面靠 `submit.disabled`，
  *      同一帧内连发仍会漏过去）；
- *   3. 429 之后按钮会真的禁用 10 秒并倒数——老页面只把错误文字打出来，
+ *   2. 429 之后按钮会真的禁用 10 秒并倒数——老页面只把错误文字打出来，
  *      用户会继续点，把限流窗口一直续上。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -226,8 +224,8 @@ export function LoginPage() {
 
       if (mode === "register") {
         const result = await register(email.trim(), password, invite);
-        // 邀请码有效时服务端已经建好会话，`redirect` 是老工作台 `/`；
-        // 新壳自己决定去 `/next`，只把它当「已开通」的信号。
+        // 邀请码有效时服务端已经建好会话，`redirect` 是 `/`；
+        // 这里仍然自己决定去处，只把它当「已开通」的信号。
         if (result.redirect || result.user) {
           window.location.assign(DEFAULT_NEXT);
           return;
@@ -266,7 +264,7 @@ export function LoginPage() {
   const signOut = useAsyncAction(
     async () => {
       await endSession();
-      window.location.assign("/next/login");
+      window.location.assign("/login");
     },
     { silent: true, onError: (error) => setMessage({ kind: "error", text: describeError(error) }) },
   );

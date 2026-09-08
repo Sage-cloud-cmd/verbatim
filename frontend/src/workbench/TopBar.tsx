@@ -121,7 +121,7 @@ export function TopBar({
 
   return (
     <header className={styles.topbar}>
-      <a className={styles.brand} href="/next">
+      <a className={styles.brand} href="/">
         <span className={styles.brandMark}>
           <BrandMark size={22} />
         </span>

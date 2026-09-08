@@ -214,13 +214,13 @@ test("邀请码到期文案", () => {
 
 /* ── 邀请码 ───────────────────────────────────────────────────────────── */
 
-test("邀请链接落在新版登录页，并且转义邀请码", () => {
+test("邀请链接落在登录页，并且转义邀请码", () => {
   assert.equal(
     inviteLink("https://example.com", "a b/c"),
-    "https://example.com/next/login?invite=a%20b%2Fc",
+    "https://example.com/login?invite=a%20b%2Fc",
   );
-  // 老后台生成的是 `${origin}/login?invite=`，会把人扔进另一套视觉语言里。
-  assert.ok(inviteLink("https://example.com", "x").startsWith("https://example.com/next/login?"));
+  // 不能生成 `/next/login?invite=`：那条只是 302 兼容跳转，发出去的链接白多一跳。
+  assert.ok(inviteLink("https://example.com", "x").startsWith("https://example.com/login?"));
 });
 
 test("邀请码状态翻译，认不出来的原样透出", () => {

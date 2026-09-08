@@ -1,13 +1,12 @@
 /**
- * /next/admin —— 站长后台。
+ * /admin —— 站长后台。
  *
  * 版面：一条顶栏 + 一排分区药丸 + 一列最宽 1120px 的内容，与工作台同一条基线。
  * 老后台是「左侧栏 + 右内容」，而侧栏在窄屏要靠一个汉堡键推出来，
  * 于是同一组导航有两套实现、两套状态。这里只有一排药丸，窄屏自己折行。
  *
  * 分区用 hash 路由（#overview / #users / #access / #shared-ai / #audit），
- * 与老后台保持同一组地址：站长收藏的 `/admin#users` 换成 `/next/admin#users`
- * 仍然落在同一个分区。
+ * 与老后台保持同一组地址：站长收藏的 `/admin#users` 仍然落在同一个分区。
  *
  * ⚠ 这一页**只看得到账号元数据**。会员的任务标题、转录、笔记、问答从来不经过
  * `/api/admin/*`（见 tests/test_admin_privacy.py），所以这里也无从显示，
@@ -84,7 +83,7 @@ export function AdminPage() {
   const signOut = useAsyncAction(
     async () => {
       await logout();
-      window.location.assign("/next/login");
+      window.location.assign("/login");
     },
     { silent: true },
   );
@@ -108,7 +107,7 @@ export function AdminPage() {
             与宽屏时的位置关系一致；断点交给浏览器，不用再猜一个像素值。 */}
         <div className={styles.topbarActions}>
           {/* 真链接：中键新开、复制链接、读屏的 link 角色都靠它。 */}
-          <a className={styles.backLink} href="/next" data-press="lift">
+          <a className={styles.backLink} href="/" data-press="lift">
             <ArrowLeftIcon size={14} />
             返回工作台
           </a>

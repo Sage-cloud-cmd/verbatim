@@ -69,7 +69,7 @@ export function TaskRow({
 }: TaskRowProps) {
   const [mode, setMode] = useState<RowMode>("idle");
   const platform = platformOf(task);
-  const detailHref = `/next/tasks/${encodeURIComponent(task.id)}`;
+  const detailHref = `/tasks/${encodeURIComponent(task.id)}`;
   const progress = Math.max(0, Math.min(100, Math.round(task.progress ?? 0)));
 
   const retry = useAsyncAction(async () => onRetry(task), {

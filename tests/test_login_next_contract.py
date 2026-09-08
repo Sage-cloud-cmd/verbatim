@@ -1,4 +1,4 @@
-"""/next/login（React 重构版登录页）的契约测试。
+"""/login（React 重构版登录页）的契约测试。
 
 登录页与其它页面有一个区别：它**匿名可达**，而且它处理的是口令。所以这里钉的
 不只是「视觉语言别跑偏」，还有几条安全边界：
@@ -13,7 +13,8 @@
      没有原生弹窗
   5. 字号只从 6 级字阶取、命中区 ≥24px 且有 pointer:coarse 的放大分支、
      没有靠 hover 才显形的东西
-  6. 老登录页 static/login.* 一行不动 —— 重建期间它仍是唯一完整可用的登录页
+  6. 老登录页 static/login.* 一行不动 —— 新页面接管的是 `/login` 这条路由，
+     文件本身留在磁盘上（删除清单单独确认）
 """
 from __future__ import annotations
 
@@ -118,7 +119,9 @@ def test_the_sanitizer_rejects_every_shape_of_off_site_target() -> None:
         "\\u0000-\\u0020\\u007f",  # 控制字符会在导航前被剔掉
     ):
         assert guard in body, f"消毒少了一条：{guard}"
-    assert 'DEFAULT_NEXT = "/next"' in source, "默认去处必须是新壳的工作台"
+    # 新壳已经接管 `/`，默认去处跟着回到站点根路径；写成 `/next` 会把人送进
+    # 一条只做 302 的兼容跳转，白白多一跳。
+    assert 'DEFAULT_NEXT = "/"' in source, "默认去处必须是工作台所在的站点根路径"
 
 
 def test_navigation_only_ever_uses_the_sanitized_value() -> None:
@@ -127,7 +130,7 @@ def test_navigation_only_ever_uses_the_sanitized_value() -> None:
     targets = re.findall(r"location\.assign\(([^)]+)\)", page)
     assert targets, "登录成功之后一次跳转都没有？"
     for target in targets:
-        assert target in {"query.next", "DEFAULT_NEXT", '"/next/login"'}, target
+        assert target in {"query.next", "DEFAULT_NEXT", '"/login"'}, target
 
 
 # ── 3. 401 与限流 ───────────────────────────────────────────────────────
@@ -321,7 +324,7 @@ def test_the_entry_mounts_the_real_page_not_a_notice() -> None:
     entry = _code(ENTRY)
     assert "LoginPage" in entry
     assert "ShellNotice" not in entry, "登录页已经实现，不该再挂占位外壳"
-    # /next/admin 也已经实现，占位外壳整个删掉了：全仓不许再出现它。
+    # /admin 也已经实现，占位外壳整个删掉了：全仓不许再出现它。
     # （留着一个没人引的组件，下一次「先挂个壳」就会从它开始。）
     assert not (ROOT / "frontend" / "src" / "shell").exists(), "占位外壳目录应该已经删除"
     admin_entry = _code(ROOT / "frontend" / "src" / "pages" / "admin.tsx")
@@ -329,13 +332,19 @@ def test_the_entry_mounts_the_real_page_not_a_notice() -> None:
     assert "AdminPage" in admin_entry
 
 
-def test_login_url_points_at_the_new_login_page() -> None:
-    """/next 下的页面 401 之后必须落回 /next/login，而不是老登录页。"""
+def test_login_url_points_at_the_login_route_the_server_also_uses() -> None:
+    """401 之后前端跳的地址，必须和中间件那条匿名重定向是同一条。
+
+    两边一旦不同（一边 `/login`、一边 `/next/login`），用户会先落到其中一条，
+    再被另一条弹一次；而 `/next/login` 现在只是 302，那就是白白多一跳。
+    """
     client = _code(CLIENT)
     block = client[client.index("export function loginUrl") :]
     block = block[: block.index("\n}")]
-    assert "/next/login?next=" in block
-    assert "`/login?next=" not in block
+    assert "`/login?next=" in block
+    assert "/next/login" not in block
+    app = (ROOT / "videotranscriber" / "web" / "application.py").read_text(encoding="utf-8")
+    assert 'f"/login?next={urllib.parse.quote(path)}"' in app, "中间件那条匿名重定向变了"
 
 
 def test_contract_layer_covers_exactly_the_endpoints_the_page_uses() -> None:
@@ -357,10 +366,16 @@ def test_every_contract_endpoint_exists_on_the_server() -> None:
         assert f'"{path}"' in routes, f"服务端没有 {path}"
 
 
-def test_next_login_is_still_the_anonymous_entry() -> None:
-    """这一页要能匿名打开，否则「登录页要求先登录」。"""
+def test_the_login_page_is_still_the_anonymous_entry() -> None:
+    """这一页要能匿名打开，否则「登录页要求先登录」。
+
+    `/next/login` 那条豁免也必须留着：它现在只是一条 302 兼容跳转，但**鉴权中间件
+    跑在路由之前**——不豁免的话匿名访问 `/next/login` 会先被弹到
+    `/login?next=/next/login`，登录成功再跳一次，凭空多一跳。
+    """
     app = (ROOT / "videotranscriber" / "web" / "application.py").read_text(encoding="utf-8")
     exempt = app[app.index("_AUTH_EXEMPT = {") : app.index("_rate_lock")]
+    assert '"/login"' in exempt
     assert '"/next/login"' in exempt
     assert '"/next"' not in exempt.replace('"/next/login"', ""), "只有登录页匿名可达"
 

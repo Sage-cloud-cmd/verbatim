@@ -1,10 +1,19 @@
-"""/next 前缀下 React 重构版页面的路由与鉴权契约。
+"""正式路径上的 React 页面,与 /next/* 兼容跳转的路由与鉴权契约。
 
-过渡期新旧页面并存,新壳走的是另一套 URL。鉴权中间件原本按精确路径匹配
-("/admin"、"/tasks/<id>"),前缀一变就会整片失效:非管理员能打开新控制台、
-任何登录用户能打开别人的任务详情。这里把这三条语义钉死。
+新壳已经接管四条正式地址(/、/tasks/<id>、/login、/admin),/next/* 退成
+302 兼容跳转——过渡期发出去的邀请链接和收藏夹还指着它。这里钉三件事:
+
+  1. 四条正式地址返回的是 Vite 产物(no-cache 的 HTML + 带 content hash 的资源),
+     不再是手写老页面;
+  2. /next/* 只做 302,并且**原样带上 query string**——`?invite=` / `?next=` /
+     `?mode=` 掉一个,邀请链接就退化成普通登录页;
+  3. 鉴权发生在跳转**之前**。中间件跑在路由之前,所以 _AUTH_EXEMPT 的
+     "/next/login"、_task_id_from_path 的前缀剥离、以及 /next/admin 那道站长门
+     一条都不能删——删掉任何一条,/next/ 就成了一个绕过校验的前缀。
 """
 from __future__ import annotations
+
+import re
 
 # 数据目录隔离由项目根 conftest.py 统一强制(见该文件说明)。
 import pytest
@@ -55,12 +64,17 @@ def test_build_output_is_present_and_committed() -> None:
     assert list((BUILD_DIR / "assets").glob("*.js")), "缺少带 content hash 的 JS 产物"
 
 
-def test_next_pages_render_the_react_shell() -> None:
+def test_the_primary_paths_render_the_react_shell() -> None:
+    """四条正式地址现在就是新壳本身,不再是「跳一下再看到新壳」。"""
     _reset()
-    _user("next-owner@example.com", role="admin")
+    owner = _user("next-owner@example.com", role="admin")
+    storage.create_task({
+        "id": "primary-shell-task", "owner_id": owner["id"],
+        "title": "demo.mp4", "source_type": "upload", "status": "pending",
+    })
     client = _client_for("next-owner@example.com")
-    for route in ("/next", "/next/admin", "/next/login"):
-        response = client.get(route)
+    for route in ("/", "/admin", "/login", "/tasks/primary-shell-task"):
+        response = client.get(route, follow_redirects=False)
         assert response.status_code == 200, route
         assert '<div id="root"></div>' in response.text, route
         assert "/static/app/assets/" in response.text, route
@@ -68,6 +82,47 @@ def test_next_pages_render_the_react_shell() -> None:
         assert response.headers.get("cache-control") == "no-cache", route
         # 不能再注入 `?v=`:chunk 之间的 import 在 JS 里改不到,加了就变成同一份下载两次。
         assert "?v=" not in response.text, route
+
+
+def test_each_primary_path_loads_its_own_entry_chunk() -> None:
+    """四条地址必须各自挂到自己的入口 chunk 上,不能全指向同一份。"""
+    _reset()
+    owner = _user("entry-owner@example.com", role="admin")
+    storage.create_task({
+        "id": "entry-chunk-task", "owner_id": owner["id"],
+        "title": "demo.mp4", "source_type": "upload", "status": "pending",
+    })
+    client = _client_for("entry-owner@example.com")
+    for route, entry in (
+        ("/", "workbench-"), ("/admin", "admin-"),
+        ("/login", "login-"), ("/tasks/entry-chunk-task", "detail-"),
+    ):
+        html = client.get(route, follow_redirects=False).text
+        assert f'src="/static/app/assets/{entry}' in html, f"{route} 没有引用 {entry}* 入口"
+
+
+def test_next_paths_are_compatibility_redirects_that_keep_the_query() -> None:
+    """/next/* 只剩兼容跳转。query string 丢了,邀请链接就退化成普通登录页。"""
+    _reset()
+    owner = _user("compat-owner@example.com", role="admin")
+    storage.create_task({
+        "id": "compat-task", "owner_id": owner["id"],
+        "title": "demo.mp4", "source_type": "upload", "status": "pending",
+    })
+    client = _client_for("compat-owner@example.com")
+    for route, location in (
+        ("/next", "/"),
+        ("/next/admin", "/admin"),
+        ("/next/login", "/login"),
+        ("/next/tasks/compat-task", "/tasks/compat-task"),
+        ("/next?view=list", "/?view=list"),
+        ("/next/login?next=%2Ftasks%2Fabc&invite=XYZ", "/login?next=%2Ftasks%2Fabc&invite=XYZ"),
+        ("/next/tasks/compat-task?tab=notes", "/tasks/compat-task?tab=notes"),
+    ):
+        response = client.get(route, follow_redirects=False)
+        # 302 而不是 301:301 会被浏览器永久缓存,想回滚就只能等用户清缓存。
+        assert response.status_code == 302, route
+        assert response.headers["location"] == location, route
 
 
 def test_build_assets_are_immutable_without_a_query_parameter() -> None:
@@ -81,22 +136,32 @@ def test_build_assets_are_immutable_without_a_query_parameter() -> None:
     assert client.get("/static/login.css").headers.get("cache-control") is None
 
 
-def test_next_login_is_the_only_anonymous_entry() -> None:
+def test_login_is_the_only_anonymous_entry() -> None:
     _reset()
     anon = TestClient(app_module.app)
-    assert anon.get("/next/login").status_code == 200
-    for route in ("/next", "/next/admin", "/next/tasks/whatever"):
+    assert anon.get("/login", follow_redirects=False).status_code == 200
+    # /next/login 仍然免鉴权:中间件跑在路由之前,不豁免就会先被弹到
+    # /login?next=/next/login,登录后再跳一次,凭空多一跳。
+    assert anon.get("/next/login", follow_redirects=False).headers["location"] == "/login"
+    for route in ("/", "/admin", "/tasks/whatever", "/next", "/next/admin", "/next/tasks/whatever"):
         response = anon.get(route, follow_redirects=False)
         assert response.status_code == 302, route
         assert response.headers["location"].startswith("/login?next="), route
 
 
-def test_next_console_stays_admin_only() -> None:
+def test_the_console_stays_admin_only_before_the_redirect() -> None:
+    """两条地址都必须被中间件挡在**跳转之前**——落点是 /,不是 /admin。
+
+    只挡 /admin 的话,/next/admin 会先 302 到 /admin,再被挡一次;看起来结果一样,
+    但那等于承认 /next/ 前缀可以先绕过站长门,下一次改路由顺序就会漏出去。
+    """
     _reset()
     _user("plain-member@example.com")
     member = _client_for("plain-member@example.com")
-    assert member.get("/next/admin", follow_redirects=False).status_code == 302
-    assert member.get("/admin", follow_redirects=False).status_code == 302
+    for route in ("/admin", "/next/admin"):
+        response = member.get(route, follow_redirects=False)
+        assert response.status_code == 302, route
+        assert response.headers["location"] == "/", route
 
 
 def test_next_detail_keeps_task_ownership_check() -> None:
@@ -110,15 +175,65 @@ def test_next_detail_keeps_task_ownership_check() -> None:
     })
     assert app_module._task_id_from_path(f"/next/tasks/{task['id']}") == task["id"]
 
-    assert _client_for("task-owner@example.com").get(f"/next/tasks/{task['id']}").status_code == 200
+    owner_client = _client_for("task-owner@example.com")
+    assert owner_client.get(f"/tasks/{task['id']}", follow_redirects=False).status_code == 200
+    assert owner_client.get(
+        f"/next/tasks/{task['id']}", follow_redirects=False,
+    ).headers["location"] == f"/tasks/{task['id']}"
+
+    # 别人的任务必须在 302 兼容跳转**之前**就被拦下:落点是 /,不是 /tasks/<id>。
     outsider = _client_for("outsider@example.com")
-    assert outsider.get(f"/next/tasks/{task['id']}", follow_redirects=False).status_code == 302
+    for route in (f"/tasks/{task['id']}", f"/next/tasks/{task['id']}"):
+        response = outsider.get(route, follow_redirects=False)
+        assert response.status_code == 302, route
+        assert response.headers["location"] == "/", route
 
 
-def test_legacy_pages_are_untouched() -> None:
-    """新壳是并存,不是替换:老页面必须还是老 HTML。"""
+def test_the_frontend_never_links_to_the_compat_prefix() -> None:
+    """前端源码里一条运行时的 /next 路径都不许剩(注释不算)。
+
+    留一条就是白多一跳:用户点下去先落到 302,再被弹到正式地址。逐个文件挨着断言
+    很快就会漏掉新加的页面,所以这里整棵 frontend/src 一起扫。
+    """
+    root = app_module.STATIC_DIR.parent / "frontend" / "src"
+    offenders = []
+    for path in sorted(root.rglob("*")):
+        if path.suffix not in {".ts", ".tsx", ".css"}:
+            continue
+        text = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
+        text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
+        if "/next" in text:
+            offenders.append(str(path.relative_to(root)))
+    assert not offenders, f"这些文件还指着兼容跳转前缀:{offenders}"
+
+
+def test_the_shells_send_people_back_to_the_workbench_at_the_root() -> None:
+    """四处「回工作台」的落点都是 /。写成 /next 不会报错,只会安静地多跳一次。"""
+    src = app_module.STATIC_DIR.parent / "frontend" / "src"
+    assert '<a className={styles.brand} href="/">' in (src / "workbench" / "TopBar.tsx").read_text("utf-8")
+    assert 'className={styles.back} href="/"' in (src / "detail" / "DetailTopBar.tsx").read_text("utf-8")
+    assert 'className={styles.backLink} href="/"' in (src / "admin" / "AdminPage.tsx").read_text("utf-8")
+    assert 'window.location.assign("/")' in (src / "detail" / "DetailPage.tsx").read_text("utf-8")
+
+
+def test_the_detail_page_no_longer_offers_the_legacy_one() -> None:
+    """`/tasks/<id>` 现在就是这一页自己,那条「打开旧版详情页」会把人原地送回自己。"""
+    topbar = (app_module.STATIC_DIR.parent / "frontend" / "src" / "detail" / "DetailTopBar.tsx").read_text("utf-8")
+    assert "打开旧版详情页" not in topbar
+    assert not re.search(r"location\.assign\(\s*`/tasks/", topbar), "还留着通往「旧版」详情页的跳转"
+
+
+def test_the_primary_paths_serve_the_new_shell_while_legacy_files_stay_on_disk() -> None:
+    """接管的是路由,不是删文件:老 HTML/JS 还在磁盘上,这一批不动它们。
+
+    (删除清单单独确认,所以「老文件一行不动」的那些文件级断言这一批仍应通过。)
+    """
     _reset()
     _user("legacy-check@example.com")
     client = _client_for("legacy-check@example.com")
-    assert 'src="/static/app.js' in client.get("/").text
-    assert "/static/app/assets/" not in client.get("/").text
+    home = client.get("/", follow_redirects=False).text
+    assert 'src="/static/app/assets/workbench-' in home, "/ 没有服务新工作台"
+    assert 'src="/static/app.js' not in home, "/ 还在服务老工作台"
+    for name in ("index.html", "app.js", "detail.html", "detail.js",
+                 "login.html", "login.js", "admin.html", "admin.js"):
+        assert (app_module.STATIC_DIR / name).is_file(), f"老文件 {name} 被删了,这一批不该删"
