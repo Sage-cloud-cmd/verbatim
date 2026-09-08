@@ -161,17 +161,27 @@ curl -fsS http://127.0.0.1:9222/json/version | head -c 80   # Chrome 通不通
 curl -fsS http://127.0.0.1:8814/api/health   | head -c 80   # 隔离服务通不通（要先做完第 3 步）
 ```
 
-两条都能打印出内容才算通。如果报连接被拒/权限不足，**不是脚本的问题，是沙箱在挡本机连接**：停下来，告诉用户「需要在 Codex 里把这个项目的沙箱权限放开到允许访问本机网络」，不要试图绕过沙箱，也不要改 `cdp.mjs`。
+两条都能打印出内容才算通。**连不上有两种完全不同的原因，长得一模一样（都是 `curl: (7) Couldn't connect to server`），必须先分清再动作**：
+
+| 原因 | 怎么确认 | 怎么办 |
+|---|---|---|
+| A. 端口上根本没人监听（Chrome 没起 / 已经死了） | 请用户在**他自己的终端**里跑 `lsof -nP -i :9222 -sTCP:LISTEN`，没有输出就是这种 | 请用户按第 1 步重起 Chrome。**这是更常见的一种** |
+| B. 沙箱挡住了本机连接 | 上面那条 `lsof` 有输出（外面确实在监听），但沙箱里 `curl` 仍然连不上 | 停下来，告诉用户「需要在 Codex 里把这个项目的沙箱权限放开到允许访问本机网络」 |
+
+在没做完 A 的排查之前**不要**下「是沙箱挡的」这个结论。两种情况都不要试图绕过沙箱，也不要改 `cdp.mjs`。
 
 **第 1 步 · 在沙箱外起 Chrome。** 在你自己的终端窗口里跑（不要交给沙箱里的命令执行），跑完让它一直开着：
 
 ```bash
-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new \
+nohup "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new \
   --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 \
-  --user-data-dir=/tmp/vt-shared-chrome-9222 --no-first-run --disable-gpu &
+  --user-data-dir=/tmp/vt-shared-chrome-9222 --no-first-run --disable-gpu \
+  >/tmp/vt-chrome-9222.log 2>&1 & disown
 ```
 
-确认活着：`curl -fsS http://127.0.0.1:9222/json/version | head -c 120`，能打印出 `Browser: HeadlessChrome/...` 才算成功。
+确认活着：`curl -fsS http://127.0.0.1:9222/json/version | head -c 120`，能打印出 `"Browser": "Chrome/..."` 才算成功。
+
+**必须是用户自己终端里的一条常驻进程。** 由 agent 的「后台任务」起的 Chrome 会在那次工具调用结束时连同进程组一起被回收，于是沙箱里看到的现象和「沙箱挡住了」一模一样（2026-09-08 已经踩过一次）。要在 agent 里起，就得 `setsid`/双重 fork 脱离会话，起完再 `pgrep -f 'remote-debugging-port=9222'` 复查一次。用完收工：`pkill -f 'remote-debugging-port=9222'`。
 
 **第 2 步 · 铺一份 harness 副本并改掉写死的旧路径。** 路径有**两种形状**（`…/scratchpad/ux-audit/jN` 和 `…/scratchpad/harness-jN/…`），两条 `sed` 都要跑，顺序不能反。下面这段 Claude 实跑验证过，跑完 `grep -rn claude-501` 应当无残留：
 
