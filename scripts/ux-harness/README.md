@@ -51,6 +51,17 @@ await chrome.shot("/tmp/x.png");
 await chrome.close();
 ```
 
+沙箱无法启动 Chrome 时，在沙箱外启动专用实例，再在沙箱内设置 `CDP_PORT`：
+```bash
+# 沙箱外（保持运行；用完 Ctrl-C）
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --user-data-dir=/tmp/vt-harness-shared-chrome --no-first-run --disable-gpu
+# 沙箱内
+cd /tmp/vt-harness-d && CDP_PORT=9222 node smoke_check.mjs
+```
+也可直接 `Chrome.connect({ port: 9222 })`。设置 `CDP_PORT` 后原有 `launch()` 调用自动附着，
+每次在独立临时上下文中新开页面并设置视口，隔离登录状态；`name`、`userDataDir`、启动参数不生效。
+附着时 `close()` 只断开连接，临时上下文、页面和外部 Chrome 留给启动者清理；未设置变量时仍启动并清理自己的进程。
+
 方法一览：`viewport(w,h,mobile?,touch?)`、`goto(url, wait?)`、`js(expr)`、
 `click(selector)` / `clickAt(x,y)`、`type(selector, text)`、`key(name, modifiers?)`、
 `shot(path, {clip, fullPage}?)`、`emulate_media(features)`、`touch(on)`、

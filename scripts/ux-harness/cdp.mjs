@@ -12,7 +12,7 @@
 //   await chrome.shot("/tmp/x.png");
 //   await chrome.close();
 //
-// 每个 Chrome.launch() 起一个独立的 headless 实例（各自的
+// 默认每个 Chrome.launch() 起一个独立的 headless 实例（各自的
 // --remote-debugging-port 和 --user-data-dir），互不干扰，可以并发跑多个
 // "浏览器身份"（比如 owner 一个、会员一个）。
 //
@@ -81,6 +81,9 @@ export class Chrome {
     height = 900,
     extraArgs = [],
   } = {}) {
+    if (process.env.CDP_PORT) {
+      return Chrome.connect({ port: Number(process.env.CDP_PORT), width, height });
+    }
     const dir = userDataDir || new URL(`./chrome-${name}`, import.meta.url).pathname;
     mkdirSync(dir, { recursive: true });
     const args = [
@@ -94,43 +97,110 @@ export class Chrome {
       "--force-device-scale-factor=1",
       ...extraArgs,
     ];
-    const proc = spawn(chromeBin, args, { stdio: "ignore", detached: true });
-    proc.unref();
-
-    // 共享开发机上并发跑多个 agent 时,Chrome 冷启动可能远超 20s,给足 60s 余量。
-    await waitFor(
-      async () => {
-        const res = await fetch(`http://127.0.0.1:${port}/json/version`);
-        return res.ok;
-      },
-      { timeoutMs: 60000, label: `chrome 在端口 ${port} 就绪` },
-    );
-
+    const proc = spawn(chromeBin, args, { stdio: ["ignore", "pipe", "pipe"], detached: true });
     const chrome = new Chrome({ proc, port, userDataDir: dir });
-    await chrome._openPage();
-    return chrome;
+    // 保留启动输出；进程提前退出时立即报错，不把真实原因藏在就绪超时后面。
+    let output = "";
+    const capture = (chunk) => { output = (output + chunk.toString()).slice(-65536); };
+    proc.stdout.on("data", capture);
+    proc.stderr.on("data", capture);
+    let failure;
+    proc.once("error", (err) => { failure = err; });
+    proc.once("exit", (code, signal) => {
+      failure = new Error(`Chrome 提前退出：code=${code}, signal=${signal}`);
+    });
+    try {
+      const deadline = Date.now() + 60000;
+      let lastErr;
+      while (true) {
+        if (failure) throw failure;
+        if (Date.now() >= deadline) {
+          throw new Error(`等待超时：chrome 在端口 ${port} 就绪（${lastErr?.message || "无响应"}）`);
+        }
+        try {
+          const res = await fetch(`http://127.0.0.1:${port}/json/version`, {
+            signal: AbortSignal.timeout(1000),
+          });
+          if (res.ok) break;
+        } catch (err) { lastErr = err; }
+        await delay(100);
+      }
+      if (failure) throw failure;
+      await chrome._openPage();
+      proc.unref();
+      proc.stdout.unref();
+      proc.stderr.unref();
+      return chrome;
+    } catch (err) {
+      await chrome.close();
+      throw new Error(`${err.message}\nChrome stdout/stderr（最多末尾 64 KiB）：\n${output || "（无输出）"}`, { cause: err });
+    }
   }
 
-  async _openPage() {
+  /** 附着本机外部 Chrome；close() 只断开本会话，不终止外部进程或关闭其页面。 */
+  static async connect({ port, width = 1440, height = 900 } = {}) {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error("CDP port 必须是 1..65535 的整数");
+    }
+    const chrome = new Chrome({ port });
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json/version`, {
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) throw new Error(`CDP version：HTTP ${res.status}`);
+      const browser = new Chrome({ port });
+      try {
+        await browser._connectSocket((await res.json()).webSocketDebuggerUrl);
+        // 隔离不同探针身份，避免共享 Chrome 中的登录状态互相污染。
+        const { browserContextId } = await browser.send("Target.createBrowserContext");
+        const { targetId } = await browser.send("Target.createTarget", {
+          url: "about:blank", browserContextId,
+        });
+        const pages = await fetch(`http://127.0.0.1:${port}/json/list`, {
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!pages.ok) throw new Error(`CDP list：HTTP ${pages.status}`);
+        const tab = (await pages.json()).find((item) => item.id === targetId);
+        if (!tab) throw new Error("CDP 未找到新页面");
+        await chrome._openPage(tab);
+      } finally {
+        await browser.close();
+      }
+      await chrome.viewport(width, height);
+      return chrome;
+    } catch (err) {
+      await chrome.close();
+      throw new Error(`无法附着 Chrome 调试端口 ${port}：${err.message}`, { cause: err });
+    }
+  }
+
+  async _openPage(tab) {
     // 较新的 Chrome 只认 PUT（GET 会被拒绝并返回一行纯文本提示，不是 JSON）。
-    const res = await fetch(`http://127.0.0.1:${this.port}/json/new?about:blank`, { method: "PUT" });
-    const tab = await res.json();
+    if (!tab) {
+      const res = await fetch(`http://127.0.0.1:${this.port}/json/new?about:blank`, { method: "PUT", signal: AbortSignal.timeout(10000) });
+      if (!res.ok) throw new Error(`CDP 创建页面失败：HTTP ${res.status}`);
+      tab = await res.json();
+    }
     this.targetId = tab.id;
-    this.wsUrl = tab.webSocketDebuggerUrl;
+    await this._connectSocket(tab.webSocketDebuggerUrl);
+    await this.send("Page.enable");
+    await this.send("Runtime.enable");
+    // 保留请求 body，供探针核验 PATCH 等请求。
+    await this.send("Network.enable", { maxPostDataSize: 65536 });
+    await this.send("Log.enable");
+  }
+
+  async _connectSocket(url) {
+    this.wsUrl = url;
     this.ws = new WebSocket(this.wsUrl);
     await new Promise((resolve, reject) => {
-      this.ws.addEventListener("open", () => resolve(), { once: true });
-      this.ws.addEventListener("error", (ev) => reject(new Error("CDP websocket 连接失败")), {
+      const timer = setTimeout(() => reject(new Error("CDP websocket 连接超时")), 10000);
+      this.ws.addEventListener("open", () => { clearTimeout(timer); resolve(); }, { once: true });
+      this.ws.addEventListener("error", () => { clearTimeout(timer); reject(new Error("CDP websocket 连接失败")); }, {
         once: true,
       });
     });
     this.ws.addEventListener("message", (ev) => this._onMessage(ev));
-    await this.send("Page.enable");
-    await this.send("Runtime.enable");
-    // maxPostDataSize：不给这个参数 requestWillBeSent 里就没有 postData，
-    // 「这次 PATCH 的 body 里到底有什么」就验不了。
-    await this.send("Network.enable", { maxPostDataSize: 65536 });
-    await this.send("Log.enable");
   }
 
   _onMessage(ev) {
@@ -481,7 +551,11 @@ export class Chrome {
       /* ignore */
     }
     try {
-      if (this.proc && !this.proc.killed) this.proc.kill("SIGKILL");
+      if (this.proc && this.proc.exitCode === null && this.proc.signalCode === null) {
+        const exited = new Promise((resolve) => this.proc.once("exit", resolve));
+        this.proc.kill("SIGKILL");
+        await exited;
+      }
     } catch {
       /* ignore */
     }
