@@ -112,6 +112,7 @@ AI 链路验证方法：`scripts/ux-harness/mock_ai.py` 起在 8812；后端拒�
 
 ### 3.4 需要用户拍板的视觉取舍（做完后用前后截图问，别自作主张）
 
+- **手机单栏视频预览的高度**（D 批把 `max-height` 从 `34vh` 改成 `15dvh`，375×812 下画面约 215px → 135px，换来首屏正文 37.7% → 45.6%）。前后截图：`/tmp/vt-d-0908-review/out/r2/before/mobile/mobile-initial.png` 与 `final/mobile-initial.png`。改回去是 `player.module.css` 一行。已于 2026-09-09 交给用户看。
 - 详情页手机顶栏怎么压缩（D 批已按「标题+元信息合一行、单栏切换进顶栏、滚动收起」实现，需用户看图确认）。
 - 弹窗在手机上是否改成贴底抽屉（现在是 351px 居中小窗，粘贴字幕/数据与空间两个几乎满屏，「点外面关」只剩 20px）。
 - 默认左右分栏比例（D 批改为 50%）。
@@ -282,7 +283,9 @@ Claude 复跑结果，与 Codex 自述完全一致：tsc 0 错、pytest 944 通�
 
 **边界不变**：只动 `detail/**`、`transcript/**`、`player/**` 及其测试；不提交、不跑 `npx vite build`；改完把第 2 轮的结果**追加**到 §9，不要覆盖第 1 轮的记录。
 
-### 8.2 W 批：工作台浏览器验证【D 批落地后】
+### 8.2 W 批：工作台浏览器验证【当前派发】
+
+D 批已于 2026-09-09 以 `4613fd3` 落地（17/17 达标，Claude 复跑并统一构建提交），不再阻塞。
 
 **目标**：§3.2 表 16 项，做法同上。
 **可以改的文件**：`frontend/src/workbench/**`、`frontend/src/api/tasks.ts`，及其测试。
@@ -291,7 +294,7 @@ Claude 复跑结果，与 Codex 自述完全一致：tsc 0 错、pytest 944 通�
 
 ### 8.3 A 批：AI 工作区【阻塞中，别开】
 
-范围与清单见 §3.3。它要改 `detail/DetailPage.tsx`、`detail/DetailTopBar.tsx`，**和 D 批同一批文件**，必须等 D 批提交、确认不冲突之后 Claude 才会派发。先做会撞车。
+范围与清单见 §3.3。D 批已落地（`4613fd3`），文件冲突解除；但 A 批要动的 `detail/DetailPage.tsx` 与 W 批不重叠，所以排在 W 批之后派发，一次只跑一批以便逐批验收。
 
 另：思维导图那几项要先重写丢失的 `scripts/ux-harness/probes/seed_mindmap.py`（`seed.py` 现在缺它只会打印提示并跳过）。
 
