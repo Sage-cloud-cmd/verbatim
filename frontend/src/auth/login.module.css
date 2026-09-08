@@ -15,8 +15,13 @@
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
-  place-items: center;
-  padding: var(--space-6) var(--space-4);
+  /* 卡片贴着上方，不做垂直居中。
+     居中的卡片只要长高一点（长出一条报错行就是 56px）整张就会往上飘，
+     提交按钮照样从手指底下跑掉——只是方向反了。贴上之后卡片只往下长，
+     按钮在报错前后停在同一个 y。上边距用 clamp：矮屏按 --space-6 收住，
+     常见的笔记本屏上仍然落在视觉重心偏上一点的位置，不会顶到天花板。 */
+  place-items: start center;
+  padding: clamp(var(--space-6), 14vh, 168px) var(--space-4) var(--space-10);
   background: var(--surface-canvas);
 }
 
@@ -200,7 +205,11 @@
 /* ── 内联反馈 ─────────────────────────────────────────────────────────── */
 
 /* 这一页唯一的反馈通道。不发 toast：toast 会盖在按钮上，而这一页的下一步
-   动作就是那颗按钮。两种语气都是 2px 描边 + 淡底，与卡片同一套做法。 */
+   动作就是那颗按钮。两种语气都是 2px 描边 + 淡底，与卡片同一套做法。
+
+   位置在提交按钮**下面**（DOM 顺序也是）。它原来在按钮上方，一出现就把按钮
+   往下推 32px（1280 宽实测，文案换行更多），手指停在原处再点一次点到的是
+   这条错误行本身。挪到下面之后，按钮在报错前后停在同一个 y。 */
 .message {
   padding: var(--space-3);
   border: var(--line-width) solid var(--line-default);
@@ -213,6 +222,13 @@
   background: var(--brand-danger-soft);
   border-color: var(--line-danger);
   color: var(--brand-on-danger-soft);
+}
+
+/* 裁决后面那句引导（「账号可能仍在审核或已被停用」）。自己起一行，
+   与上面那句拉开半格：它说的是**下一步**，不是同一句话的后半截。 */
+.messageHint {
+  display: block;
+  margin-top: var(--space-2);
 }
 
 .message[data-kind="success"] {
@@ -230,9 +246,8 @@
 
 @media (max-width: 480px) {
   .page {
-    /* 卡片满宽 + 左右各 16px 边距。 */
+    /* 卡片满宽 + 左右各 16px 边距。窄屏本来就贴着上方（见上面 .page）。 */
     padding: var(--space-4);
-    place-items: start center;
   }
 
   .card {

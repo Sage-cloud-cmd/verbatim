@@ -20,8 +20,8 @@ import { useToast } from "../components/Toast";
 import { PuzzleIcon } from "../design/icons";
 import { describeError, useAsyncAction } from "../hooks/useAsyncAction";
 import { cx } from "../lib/cx";
-import { importTranscript } from "../api/tasks";
-import { invalidateWorkbench } from "../workbench/useTasks";
+import { DUPLICATE_TASK_ACTION, DUPLICATE_TASK_TITLE, importTranscript } from "../api/tasks";
+import { invalidateWorkbench, type CreatedKind } from "../workbench/useTasks";
 import { parseSubtitles, subtitleHint } from "./subtitles";
 import styles from "./dialogs.module.css";
 
@@ -30,7 +30,7 @@ const PLACEHOLDER = "0:00 大家好\n0:07 今天讲设计隔离…";
 export interface PasteSubtitlesDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreated: (taskId: string) => void;
+  onCreated: (taskId: string, kind?: CreatedKind) => void;
   /** 「用扩展直接导入」那条入口。 */
   onOpenExtension: () => void;
 }
@@ -73,10 +73,23 @@ export function PasteSubtitlesDialog({
       onSuccess: (result) => {
         invalidateWorkbench(client);
         if (result.duplicate) {
-          toast.info(result.message ?? "这个视频已经导入过，已为你打开原任务", (
-            <a href={`/tasks/${encodeURIComponent(result.id)}`}>打开原任务</a>
-          ));
-          onCreated(result.id);
+          /* 「已有任务」的说法与 Composer 那条**逐字一致**：同一件事在两个
+             入口原来一处说「已直接复用」、一处说「已为你打开原任务」，
+             用户要挨个试才知道是不是同一回事。出路也统一成 toast 上的
+             那一颗动作按钮，不再是描述里一个字号更小的裸链接——那条链接
+             在触屏上只有一行文字那么高，够不着 44px。 */
+          toast.show({
+            title: DUPLICATE_TASK_TITLE,
+            description: result.message ?? "这个链接已经导入过，没有重复建任务",
+            variant: "info",
+            action: {
+              label: DUPLICATE_TASK_ACTION,
+              onClick: () => {
+                window.location.assign(`/tasks/${encodeURIComponent(result.id)}`);
+              },
+            },
+          });
+          onCreated(result.id, "duplicate");
           onOpenChange(false);
           return;
         }

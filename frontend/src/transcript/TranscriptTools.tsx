@@ -82,11 +82,13 @@ import {
   SparkIcon,
   StopIcon,
 } from "../design/icons";
+import { PLAYBACK_RATES, rateLabel } from "../player/rate";
 import { hitCountLabel } from "./search";
 import {
   languageBadge,
   languageLabel,
   normalizeCustomLanguage,
+  sameLanguage,
   TRANSLATE_LANGS,
 } from "./translate";
 import { useTranslation } from "./useTranslation";
@@ -103,6 +105,9 @@ export interface TranscriptToolsProps {
   onLang: (code: string) => void;
   /** 用于取用户自己的 AI Key。见 api/ai.ts。 */
   user: CurrentUser | undefined;
+  /** 跟随播放滚动的长期开关（偏好键 vt-transcript-follow，按账号分区）。 */
+  followEnabled: boolean;
+  onFollowEnabled: (next: boolean) => void;
 }
 
 export function TranscriptTools({
@@ -112,6 +117,8 @@ export function TranscriptTools({
   lang,
   onLang,
   user,
+  followEnabled,
+  onFollowEnabled,
 }: TranscriptToolsProps) {
   const client = useQueryClient();
   const toast = useToast();
@@ -123,7 +130,7 @@ export function TranscriptTools({
   const translation = useTranslation({ task, lang, aiHeaders: headers });
   // 能力标志与播放器读同一处（seek 契约的 context），不在这里第二次判断平台：
   // B 站读不到当前时间所以没有 ←/→，抖音连播放暂停都不归我们管。
-  const { canControl, canNudge } = usePlayback();
+  const { canControl, canNudge, canRate, rate, setRate } = usePlayback();
 
   const usable = task.status === "success" && Boolean(task.segments?.length);
   const aiParagraphs = Boolean(task.paragraphs?.length);
@@ -182,6 +189,51 @@ export function TranscriptTools({
     : "在转录里搜索（⌘F）";
   const label = languageLabel(lang);
   const badge = languageBadge(lang);
+  /**
+   * 目标语言与转录本身是同一种（默认状态下的中文转录就是这样）。
+   * 此时「翻译」是一颗空操作按钮：实测点下去等 2.5 秒，换来一句
+   * 「转录本身就是简体中文，没有调用翻译模型」。所以这一格改成
+   * 「选择翻译语言」——它直接打开语言菜单，把用户送到真正该做的那一步。
+   */
+  const noop = sameLanguage(task.language, lang);
+
+  /**
+   * 语言菜单的内容。两个触发器共用同一份：常态下是「翻译」右边那颗 ▾，
+   * 空操作态下是「翻译」本身。两处各写一份就会出现「换语言的入口有两种内容」。
+   */
+  const languageMenu = (
+    <>
+      <DropdownMenuLabel>翻译成</DropdownMenuLabel>
+      <DropdownMenuRadioGroup value={lang} onValueChange={chooseLanguage}>
+        {TRANSLATE_LANGS.map((item) => (
+          <DropdownMenuRadioItem key={item.code} value={item.code} closeOnSelect>
+            {item.label}
+          </DropdownMenuRadioItem>
+        ))}
+        {/* 自定义语言也要出现在单选组里，否则选中态没有落点。 */}
+        {TRANSLATE_LANGS.every((item) => item.code !== lang) ? (
+          <DropdownMenuRadioItem value={lang} closeOnSelect>
+            {lang}
+          </DropdownMenuRadioItem>
+        ) : null}
+      </DropdownMenuRadioGroup>
+      {noop ? (
+        <DropdownMenuLabel>
+          这条转录本身就是{label}，选一种别的语言才会真的翻。
+        </DropdownMenuLabel>
+      ) : null}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        onSelect={() => {
+          setCustomValue("");
+          setCustomError(undefined);
+          setCustomOpen(true);
+        }}
+      >
+        自定义语言…
+      </DropdownMenuItem>
+    </>
+  );
   const stopLabel = `停止翻译，已完成 ${translation.progress?.done ?? 0} / ${
     translation.progress?.total ?? 0
   }`;
@@ -315,6 +367,28 @@ export function TranscriptTools({
                   </span>
                 </Button>
               </Tooltip>
+            ) : noop ? (
+              /* 空操作态：目标语言就是转录本身的语言。
+                 不发那一次注定什么也不做的请求，直接把语言菜单打开。 */
+              <DropdownMenu
+                align="start"
+                trigger={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className={cx(styles.splitMain, styles.tool)}
+                    icon={<GlobeIcon size={15} />}
+                    disabled={!usable}
+                    aria-label={`这条转录本身就是${label}。选择要翻译成的语言`}
+                  >
+                    <span className={styles.langBadge} aria-hidden="true">
+                      {badge}
+                    </span>
+                  </Button>
+                }
+              >
+                {languageMenu}
+              </DropdownMenu>
             ) : (
               /* 「翻译」两个字任何宽度都不出现：🌐 已经说了这是翻译，
                  而角标说的是「点下去会翻成什么」——那是状态，留下的必须是它。
@@ -348,32 +422,47 @@ export function TranscriptTools({
                 />
               }
             >
-              <DropdownMenuLabel>翻译成</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={lang} onValueChange={chooseLanguage}>
-                {TRANSLATE_LANGS.map((item) => (
-                  <DropdownMenuRadioItem key={item.code} value={item.code} closeOnSelect>
-                    {item.label}
-                  </DropdownMenuRadioItem>
-                ))}
-                {/* 自定义语言也要出现在单选组里，否则选中态没有落点。 */}
-                {TRANSLATE_LANGS.every((item) => item.code !== lang) ? (
-                  <DropdownMenuRadioItem value={lang} closeOnSelect>
-                    {lang}
-                  </DropdownMenuRadioItem>
-                ) : null}
-              </DropdownMenuRadioGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onSelect={() => {
-                  setCustomValue("");
-                  setCustomError(undefined);
-                  setCustomOpen(true);
-                }}
-              >
-                自定义语言…
-              </DropdownMenuItem>
+              {languageMenu}
             </DropdownMenu>
           </div>
+
+          {/* 倍速。
+              「听不清就慢一点」是边听边读里每分钟都可能用一次的动作，而原生
+              <video> 把它藏在控件条右端那颗齿轮里——iframe 播放器（B 站 /
+              YouTube / 抖音）那颗齿轮我们连碰都碰不到。所以它必须是页面自己
+              的控件，并且和其余工具排在同一簇里。
+              出不出现只看**平台给不给调**（canRate），与容器多宽无关——
+              与译文显隐是同一条规则。 */}
+          {canRate ? (
+            <DropdownMenu
+              align="end"
+              trigger={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className={cx(styles.splitMain, styles.tool)}
+                  aria-label={`播放倍速 ${rateLabel(rate)}。换一档（[ 慢一档，] 快一档）`}
+                >
+                  <span className={cx(styles.langBadge, "mono")} aria-hidden="true">
+                    {rateLabel(rate)}
+                  </span>
+                </Button>
+              }
+            >
+              <DropdownMenuLabel>播放倍速</DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={String(rate)}
+                onValueChange={(next) => setRate(Number(next))}
+              >
+                {PLAYBACK_RATES.map((item) => (
+                  <DropdownMenuRadioItem key={item} value={String(item)} closeOnSelect>
+                    {rateLabel(item)}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+              <DropdownMenuLabel>快捷键：[ 慢一档 · ] 快一档</DropdownMenuLabel>
+            </DropdownMenu>
+          ) : null}
 
           {/* 译文显隐。**常驻**在这一行上，不藏进菜单——这是审计 B4 的修复点。
               出不出现只看「有没有译文」，与容器多宽无关。 */}
@@ -414,6 +503,24 @@ export function TranscriptTools({
               />
             }
           >
+            <DropdownMenuLabel>阅读</DropdownMenuLabel>
+            {/* 跟随播放滚动的长期开关。
+                「让位」（用户一滚就停止跟随）是**本次会话**的临时状态，恢复
+                只要按面板头那颗「回到播放处」或 `.` 键；而这一项是长期表态：
+                有人就是只想自己读、永远不要页面自己动。两者分开，
+                所以让位不会把这个勾去掉，关掉这个勾也不会每次都要重按一次。 */}
+            <DropdownMenuCheckboxItem
+              checked={followEnabled}
+              onCheckedChange={(next) => onFollowEnabled(next)}
+            >
+              跟随播放滚动
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuLabel>
+              {followEnabled
+                ? "正文会跟着播放位置走；你一滚动就让位，按 . 回到播放处。"
+                : "正文不会自己滚动。"}
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
             <DropdownMenuLabel>分段方式</DropdownMenuLabel>
             <DropdownMenuCheckboxItem
               checked={aiParagraphs}
@@ -431,7 +538,7 @@ export function TranscriptTools({
             <DropdownMenuSeparator />
             <DropdownMenuLabel>键盘快捷键</DropdownMenuLabel>
             <div className={styles.keysBlock}>
-              <KeyboardKeys canControl={canControl} canNudge={canNudge} />
+              <KeyboardKeys canControl={canControl} canNudge={canNudge} canRate={canRate} />
             </div>
           </DropdownMenu>
         </>
@@ -492,7 +599,15 @@ export function TranscriptTools({
  * 现在跟着说明一起搬到这里。能力标志只有一处来源（usePlayback），
  * 换个宿主不等于换一套判断。
  */
-function KeyboardKeys({ canControl, canNudge }: { canControl: boolean; canNudge: boolean }) {
+function KeyboardKeys({
+  canControl,
+  canNudge,
+  canRate,
+}: {
+  canControl: boolean;
+  canNudge: boolean;
+  canRate: boolean;
+}) {
   const rows: Array<[ReactNode, string]> = [
     [
       <>
@@ -509,6 +624,7 @@ function KeyboardKeys({ canControl, canNudge }: { canControl: boolean; canNudge:
     [<kbd>Enter</kbd>, "跳到这一句"],
     [<kbd>F2</kbd>, "编辑这一句"],
   ];
+  rows.push([<kbd>.</kbd>, "回到正在播的这一句"]);
   if (canControl) rows.push([<kbd>空格</kbd>, "播放 / 暂停"]);
   if (canNudge) {
     rows.push([
@@ -516,6 +632,14 @@ function KeyboardKeys({ canControl, canNudge }: { canControl: boolean; canNudge:
         <kbd>←</kbd> / <kbd>→</kbd>
       </>,
       "快退 / 快进 5 秒",
+    ]);
+  }
+  if (canRate) {
+    rows.push([
+      <>
+        <kbd>[</kbd> / <kbd>]</kbd>
+      </>,
+      "慢一档 / 快一档",
     ]);
   }
   return (

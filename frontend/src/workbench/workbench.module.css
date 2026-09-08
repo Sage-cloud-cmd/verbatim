@@ -27,6 +27,7 @@
   --wb-stagger: 45ms;
 
   min-height: 100vh;
+  min-height: 100dvh; /* 见 global.css 的同名双写说明 */
   background: var(--surface-canvas);
 }
 
@@ -327,13 +328,28 @@
 }
 
 /* 「现在提交不了，因为……」——写成正文而不是 title：
-   触屏没有 hover、读屏也不念 title，只放在 title 里等于没有说明。 */
+   触屏没有 hover、读屏也不念 title，只放在 title 里等于没有说明。
+
+   它现在长在 .composerFoot 里，**替换**那行说明文字，而不是在说明上面再插
+   一行。原来是插一行：容量一满，这块 52px 的提示凭空出现，把下面整张任务
+   列表往下推 52px（实测 CLS 0.054）。而且提示和说明经常在讲同一件事
+   （「抖音要用扩展」上下各写一遍），读的人还得先分辨这是不是两条不同的信息。
+   两者共用 --wb-foot-min 这一个高度，于是切换的时候版面一个像素都不动。 */
+.blockNotice,
+.hint {
+  --wb-foot-min: 38px;
+  min-height: var(--wb-foot-min);
+}
+
 .blockNotice {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  margin: var(--space-3) 0 0;
-  padding: var(--space-2) var(--space-3);
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
   border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-control-sm);
   background: var(--state-failed-bg);
@@ -343,8 +359,56 @@
   font-weight: var(--fw-medium);
 }
 
+.blockNoticeText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .blockNotice svg {
   flex: none;
+}
+
+/* 提示里的出路。**必须是真按钮**：这条提示过去是纯文字，手机上读完之后
+   屏幕上没有一个可以点的东西——用户要么把输入框清空重来，要么去顶栏头像
+   菜单里翻「粘贴字幕」。26px 的高度是为了让整块提示仍然落在 38px 内，
+   不把版面撑开；触屏的 44px 由下面 (pointer: coarse) 那一段抬上去。 */
+.blockNoticeActions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.noticeButton {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+  color: var(--text-primary);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+
+.noticeButton:hover {
+  background: var(--surface-hover);
+}
+
+.noticeButton:active {
+  background: var(--surface-active);
+}
+
+.noticeButton:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
 }
 
 .composerFoot {
@@ -359,6 +423,8 @@
 .hint {
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: center;
   font-size: var(--fs-meta);
   color: var(--text-secondary);
   line-height: var(--lh-meta);
@@ -488,6 +554,17 @@
   gap: var(--space-2);
 }
 
+/* 200ms，不是 --dur-base（300ms）：切筛选是**高频**动作，而且它后面几乎总跟着
+   下一个动作（点行里的按钮、再换一次筛选）。300ms 在这节奏下读起来是「等它
+   滑完」。
+
+   为什么写字面量而不是 var(--dur-fast)：换一次筛选屏幕上有**两段**动画同时
+   跑——这枚指示块滑过去，下面的列表做 FLIP 重排。两段必须严格等长，否则一次
+   操作会被读成两次移动（先滑药丸、后滑列表）。而 FLIP 那一段在 JS 里
+   （useFlip.ts 的 DURATION_MS = 200），读不到 CSS 变量；--dur-fast 现在是
+   220ms，且它是全站共用的 token，为了这一处去改会波及其它页面。所以两边各写
+   一个 200 并互相点名，由 test_high_frequency_motion_is_at_most_the_fast_step
+   钉住「两个数必须相等且 ≤200」。 */
 .segThumb {
   position: absolute;
   top: 0;
@@ -497,8 +574,8 @@
   background: var(--brand-accent);
   pointer-events: none;
   transition:
-    transform var(--dur-base) var(--ease-standard),
-    width var(--dur-base) var(--ease-standard);
+    transform 200ms var(--ease-standard),
+    width 200ms var(--ease-standard);
 }
 
 /* 首帧不要让滑块从 0 滑过来。 */
@@ -605,6 +682,13 @@
    行不做 hover 抬起——整行不是一个可点的东西，会动的是行里的按钮。 */
 .task {
   position: relative;
+  /* 触屏上长按一行会选中标题并弹出系统的「拷贝 / 查找」菜单，而这一行上
+     真正该发生的事是打开详情或者点右侧那两颗按钮。桌面端因此失去「选中
+     标题复制」这一手——代价是有意付的：标题在详情页里可以正常选中复制，
+     而这里的每一次误选都会盖住整行操作。 */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) auto auto;
   align-items: center;
@@ -652,6 +736,25 @@
   }
 }
 
+/* 「就是这一条」：重复提交时被指出来的那一行。
+   它已经在列表里了，所以不能用上面那个「落下」——那会让人以为又建了一条。
+   闪两下焦点环（400ms × 2 = 800ms，与 JS 那边的标记窗口等长）之后回到常态，
+   位置和尺寸全程不变，不会推动版面。 */
+.task[data-highlight="true"] {
+  animation: task-spot var(--dur-slow) var(--ease-out) 2;
+}
+
+@keyframes task-spot {
+  0%,
+  55% {
+    box-shadow: var(--shadow-focus), var(--shadow-card);
+  }
+
+  100% {
+    box-shadow: var(--shadow-card);
+  }
+}
+
 /* ── 行首：平台图标方块 ────────────────────────────────────────────────
    形状 = 平台，状态交给徽章（颜色 + 图形 + 文字三重冗余）。
    上一版在这里叠了「底盘 + 状态环 + 平台图标 + 状态角标」四层同心圆：
@@ -681,6 +784,9 @@
 }
 
 .taskTitle {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   /* 必须是块级：<a> 默认是 inline，inline 元素上的 overflow/text-overflow 不生效，
      长标题会把 grid 列撑开——375px 下实测横向溢出 117px 就是这么来的。 */
   display: block;
@@ -953,7 +1059,8 @@
   .attach,
   .seg,
   .searchTrigger,
-  .avatarButton {
+  .avatarButton,
+  .noticeButton {
     min-height: 44px;
   }
 
@@ -1108,12 +1215,43 @@
 
 /* 空态里的三张小卡嵌在 --surface-raised 面板里：描边 + 4px 硬投影，
    比面板矮一档（面板是 6px），于是层级靠影长而不是明度差表达。 */
+/* 三张卡是 <button>：它们写的就是「这样做」，点下去就该发生那件事。
+   按钮的默认字体/对齐/内边距全部要显式抹掉，否则三张卡会变成居中的 13px
+   系统字——那是「看起来像另一套设计系统」最常见的来源。 */
 .emptyCard {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
   padding: var(--space-4);
   background: var(--surface-raised);
   border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-control);
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+button.emptyCard:hover {
+  background: var(--surface-hover);
+}
+
+button.emptyCard:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+/* 「这里可以点」写出来。它不是第二个可聚焦元素——整张卡才是命中区。 */
+.emptyCardAction {
+  display: inline-block;
+  margin-top: var(--space-3);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+  color: var(--text-primary);
 }
 
 .emptyCardIcon {
@@ -1142,6 +1280,43 @@
   color: var(--text-secondary);
 }
 
+/* ── 「转录服务没在跑」横幅 ────────────────────────────────────────────
+   「排队中」和「没有 worker 来领」在屏幕上原来长得一模一样，用户会反复刷新、
+   再提交一遍、以为自己链接贴错了。它不是错误（提交本身成功了），所以用
+   pending 那支中性底色，不用失败的珊瑚色——真正失败的是任务，不是这次提交。 */
+.serviceBanner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  /* 下方的间距由任务列表那块 .sectionHead 的 margin-top 提供（相邻块的
+     外边距会合并），这里只管和上面那张卡片之间的距离。 */
+  margin: var(--space-5) 0 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--state-pending-bg);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-control);
+  color: var(--text-primary);
+}
+
+.serviceBanner svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.serviceBanner b {
+  display: block;
+  font-size: var(--fs-support);
+  font-weight: var(--fw-bold);
+}
+
+.serviceBanner p {
+  margin: var(--space-1) 0 0;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-secondary);
+}
+
 /* ── 搜索弹层 ─────────────────────────────────────────────────────────── */
 .searchBox {
   display: flex;
@@ -1162,6 +1337,13 @@
 .searchBox input {
   flex: 1;
   min-width: 0;
+  /* 触控目标是 <input> 自己，不是包着它的那个盒子。
+     原来只有 .searchBox 有 min-height:44，输入框本身只有 26px 高（默认行高
+     撑出来的），44px 里上下各 9px 落在 wrapper 上——点在那两条带子上不会
+     聚焦，光标也不进去。弹层一打开就 autoFocus，所以桌面端察觉不到；
+     触屏上「点了一下没反应，再点一下才行」全是这 9px。 */
+  min-height: 44px;
+  padding: 0;
   border: 0;
   background: none;
   outline: none;
@@ -1291,6 +1473,46 @@
 
   .capacity {
     align-self: flex-end;
+  }
+}
+
+/* ── 手机：输入框独占一行 ──────────────────────────────────────────────
+   375px 上这一行原来是「图标 18 + 输入框 + 『选择文件』药丸 97」挤在 343px 的
+   字段里，输入框实测只剩 **132px** —— 粘一条 B 站链接进去只看得见四五个
+   字符，既读不出粘对没有，也没法把光标挪到出错的地方。
+
+   这一档让输入框独占一整行，「选择文件」和「开始转录」在下面平分一行
+   （拇指区，两颗都够得着）。
+
+   「选择文件」在 DOM 里是输入框字段的子元素——桌面端它就该是嵌在凹陷字段
+   里的那枚药丸。这里用绝对定位把它取出来放到第二行左半边，参照物是
+   .composerRow（它是 position: relative，.field 保持 static）。反过来把它
+   挪出 .field 的话，桌面端那枚嵌在字段里的药丸就没了，而那是这一屏现有的
+   视觉，不该被一次窄屏适配顺手改掉。 */
+@media (max-width: 480px) {
+  .composerRow {
+    position: relative;
+    gap: var(--space-3);
+  }
+
+  /* 药丸不在字段里了，右侧留白回到和左侧一样。 */
+  .field {
+    padding-right: var(--space-4);
+  }
+
+  .attach {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: calc(50% - var(--space-3) / 2);
+    min-height: 52px;
+    justify-content: center;
+    border-radius: var(--radius-control);
+  }
+
+  .primaryAction {
+    align-self: flex-end;
+    width: calc(50% - var(--space-3) / 2);
   }
 }
 

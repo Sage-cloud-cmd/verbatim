@@ -88,6 +88,18 @@ export interface UrlTaskResult extends Partial<TaskSummary> {
   message?: string;
 }
 
+/**
+ * 「这条已经有任务了」的统一说法。
+ *
+ * 之前三处各写各的：链接提交说「已直接复用」（后端 message 原文）、
+ * 粘贴字幕说「已为你打开原任务」，而两处的实际行为其实一模一样——
+ * 都不新建任务，都把原任务指给你。同一件事有三种说法，用户只能挨个试
+ * 才知道是不是同一回事。后端那句照旧可以更具体（它知道是 B 站还是导入），
+ * 所以这里只做兜底与动作按钮的文案基准。
+ */
+export const DUPLICATE_TASK_TITLE = "这个视频已有任务";
+export const DUPLICATE_TASK_ACTION = "打开原任务";
+
 export function submitUrl(url: string, language = "auto"): Promise<UrlTaskResult> {
   return api<UrlTaskResult>("/api/tasks/url", { method: "POST", body: { url, language } });
 }
@@ -149,6 +161,57 @@ export function retryTask(taskId: string): Promise<TaskSummary> {
 
 export function deleteTask(taskId: string): Promise<void> {
   return api<void>(`/api/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" });
+}
+
+/**
+ * 页面正在卸载时把一条还没发出去的删除送走。
+ *
+ * 「删除 → 5 秒内可撤销」把真正的 DELETE 推迟到撤销窗口结束（见
+ * workbench/deleteQueue.ts）。窗口没走完用户就关标签页 / 点了外链的话，
+ * 普通的 `fetch` 会随文档一起被浏览器取消：屏幕上那一行已经消失、
+ * 用户也确认过了，回来却还在——这比慢一点更难解释。
+ *
+ * `keepalive: true` 让请求脱离文档生命周期继续发出（规范给了 64 KiB 的
+ * 配额，一个空 body 的 DELETE 远在其下）。不用 `sendBeacon`：它只能发
+ * POST，而删除必须是 DELETE。返回值没人接得住（页面已经走了），所以
+ * 这里吞掉异常，不让它变成卸载期的 unhandled rejection。
+ */
+export function deleteTaskBeacon(taskId: string): void {
+  try {
+    void fetch(`/api/tasks/${encodeURIComponent(taskId)}`, {
+      method: "DELETE",
+      credentials: "same-origin",
+      keepalive: true,
+    }).catch(() => {
+      /* 页面正在卸载，没有人能看到这个错误 */
+    });
+  } catch {
+    /* 老浏览器不认 keepalive 时直接放弃，不影响卸载 */
+  }
+}
+
+/* ── 运行状态：转录服务到底在不在跑 ──────────────────────────────────────
+   工作台过去只看得见「排队中」，看不见「没有 worker 在跑，所以谁都不会
+   被领走」。`/api/health` 的 `gates` 就是服务端自己列出来的「缺哪几件」，
+   文案直接可读（见 api/routes/system.py）。
+
+   这里只取工作台用得上的两支（ok / gates），刻意不复用详情页那份
+   `HealthSnapshot`：那一份是为「存入 Obsidian 这一项出不出现」取的
+   capabilities，两边关心的字段没有交集，合成一个大接口只会让任何一边
+   加字段时都要动另一边。 */
+
+export interface HealthGates {
+  /** 依赖、存储、worker 三项全绿才是 true。 */
+  ok: boolean;
+  /** 每一条都是给人看的整句话，直接展示，不要在前端重写。 */
+  gates: string[];
+}
+
+export function fetchHealthGates(signal?: AbortSignal): Promise<HealthGates> {
+  return api<HealthGates>("/api/health", {
+    silent401: true,
+    ...(signal ? { signal } : {}),
+  });
 }
 
 export interface RenameResult {

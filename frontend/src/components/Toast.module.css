@@ -127,6 +127,49 @@
   overflow-wrap: anywhere;
 }
 
+/* 结果通知后面那一颗次级动作（「打开任务」「撤销」）。
+   刻意不复用 <Button>：Button 的最小尺寸是给版面里的操作定的，放进一张
+   380px 宽的卡片会把标题挤成两行；这里要的是一颗贴着文案的小按钮，
+   但描边、圆角、按下位移仍然照抄同一套语言，不另起一种材质。
+   位置在 .body 里、描述文字下面——不是右侧与关闭键并排：并排的话拇指
+   要在 8px 内区分「执行」和「关掉」，点错的代价还不对称。 */
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  margin-top: var(--space-2);
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-strong);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.action:hover {
+  background: var(--surface-hover);
+}
+
+.action:active {
+  transform: translate(1px, 1px);
+}
+
+.action:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
 .close {
   flex: none;
   display: flex;
@@ -163,5 +206,20 @@
   .close {
     width: 44px;
     height: 44px;
+  }
+
+  /* 动作按钮同样抬到 44：它是这张卡片上唯一「点错就白点了」的控件。 */
+  .action {
+    min-height: 44px;
+    padding: 0 var(--space-4);
+  }
+
+  /* 触屏上把整个 viewport 抬离拇指区。
+     实测（375×812，详情页）：右下角的 toast 正好压在 y 724–796 那一排
+     时间戳按钮上——手指要点的东西被一张「告诉你刚才点成功了」的卡片盖住，
+     而且卡片自己还带悬停暂停，越想点越不消失。88px ≈ 一条 44px 触控行
+     加一格间距，让开最底下那一排，桌面端（细指针）不受影响。 */
+  .viewport {
+    bottom: 88px;
   }
 }

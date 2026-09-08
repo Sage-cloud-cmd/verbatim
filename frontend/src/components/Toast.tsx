@@ -17,12 +17,34 @@ import styles from "./Toast.module.css";
 
 export type ToastVariant = "success" | "error" | "warning" | "info";
 
+/** toast 上唯一那一颗次级动作。 */
+export interface ToastAction {
+  /** 按钮文案。是动词短语（「打开任务」「撤销」），不是「确定」。 */
+  label: string;
+  /** 点了先跑这个，再关掉这条 toast。 */
+  onClick: () => void;
+}
+
 export interface ToastOptions {
   title: ReactNode;
   description?: ReactNode | undefined;
   variant?: ToastVariant | undefined;
   /** 毫秒。传 0 表示不自动消失（只能手动关闭）。 */
   duration?: number | undefined;
+  /**
+   * 结果通知后面挂的那一颗动作按钮，最多一颗。
+   *
+   *     toast.show({
+   *       title: "已提交转录",
+   *       variant: "success",
+   *       action: { label: "打开任务", onClick: () => { location.href = href; } },
+   *     });
+   *
+   * 点击后先执行 `onClick`，再自动关闭这条 toast（不需要自己调 dismiss）。
+   * 带 action 的 toast 默认停留 ACTION_DURATION 而不是 DEFAULT_DURATION：
+   * 「撤销」这类动作 4.2 秒读完再抬手就已经来不及了。需要别的时长照常传 duration。
+   */
+  action?: ToastAction | undefined;
 }
 
 interface ToastRecord extends ToastOptions {
@@ -44,6 +66,8 @@ export interface ToastApi {
 /** 同屏最多显示几条，其余排队等前面消失后再进场。 */
 const MAX_VISIBLE = 3;
 const DEFAULT_DURATION = 4200;
+/** 带 action 的通知要留出「读完 + 抬手点」的时间，4.2 秒不够。 */
+const ACTION_DURATION = 6500;
 
 const ToastContext = createContext<ToastApi | null>(null);
 
@@ -76,7 +100,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           ...options,
           id,
           variant: options.variant ?? "info",
-          duration: options.duration ?? DEFAULT_DURATION,
+          duration: options.duration ?? (options.action ? ACTION_DURATION : DEFAULT_DURATION),
         },
       ]);
       return id;
@@ -180,6 +204,20 @@ function ToastItem({
         <div className={styles.title}>{record.title}</div>
         {record.description !== undefined && record.description !== null ? (
           <div className={styles.description}>{record.description}</div>
+        ) : null}
+        {record.action ? (
+          /* 动作跟着通知一起消失，所以点完必须立刻把这条关掉——
+             留着它只会让人怀疑「刚才那下到底点没点上」。 */
+          <button
+            type="button"
+            className={styles.action}
+            onClick={() => {
+              record.action?.onClick();
+              onDismiss(record.id);
+            }}
+          >
+            {record.action.label}
+          </button>
         ) : null}
       </div>
       <button

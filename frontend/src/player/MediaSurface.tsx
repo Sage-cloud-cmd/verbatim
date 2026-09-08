@@ -127,6 +127,11 @@ export function MediaSurface({
           });
           return true;
         },
+        // 续播：只把播放头放回去，**不**起播。见 playback.tsx 的 restore 说明。
+        restore: (seconds) => {
+          video.currentTime = Math.max(0, seconds);
+          return true;
+        },
         toggle: () => {
           if (video.paused) void video.play().catch(() => {});
           else video.pause();
@@ -137,16 +142,41 @@ export function MediaSurface({
           video.currentTime = Math.max(0, Math.min(limit, video.currentTime + delta));
           return true;
         },
+        setRate: (rate) => {
+          if (!Number.isFinite(rate) || rate <= 0) return false;
+          video.playbackRate = rate;
+          // 改速率会改变「每毫秒推进多少」，高亮插值必须立刻知道，
+          // 否则要等下一次 timeupdate（最多 250ms）才对得上。
+          publish();
+          return true;
+        },
+        position: () => (Number.isFinite(video.currentTime) ? video.currentTime : null),
+        duration: () => (Number.isFinite(video.duration) ? video.duration : null),
       });
     };
 
-    const onTimeUpdate = () => publishPosition(video.currentTime);
+    /**
+     * 位置上报要**带上此刻的推进速率**：暂停时是 0，1.5 倍速时是 1.5。
+     * 订阅者（transcript/useHighlight）靠它在两次 timeupdate 之间插值，
+     * 把实测 166ms 的高亮量化滞后压到一帧；rate=0 让插值在暂停后立刻停住。
+     */
+    const publish = () => publishPosition(video.currentTime, video.paused ? 0 : video.playbackRate);
     if (video.readyState >= 1) ready();
     video.addEventListener("loadedmetadata", ready);
-    video.addEventListener("timeupdate", onTimeUpdate);
+    video.addEventListener("timeupdate", publish);
+    // play/pause/ratechange/seeked 各补一次：只靠 timeupdate 的话，
+    // 「按下暂停」到「插值停住」之间会有最多 250ms 的空窗，高亮会多爬一小段。
+    video.addEventListener("play", publish);
+    video.addEventListener("pause", publish);
+    video.addEventListener("ratechange", publish);
+    video.addEventListener("seeked", publish);
     return () => {
       video.removeEventListener("loadedmetadata", ready);
-      video.removeEventListener("timeupdate", onTimeUpdate);
+      video.removeEventListener("timeupdate", publish);
+      video.removeEventListener("play", publish);
+      video.removeEventListener("pause", publish);
+      video.removeEventListener("ratechange", publish);
+      video.removeEventListener("seeked", publish);
       detach?.();
     };
   }, [register, publishPosition]);
@@ -159,6 +189,13 @@ export function MediaSurface({
         controls
         preload="metadata"
         playsInline
+        /* tabIndex=-1：把 <video> 从 Tab 序列里拿掉。
+           它自己的方向键步长由浏览器定（实测 Chrome 7.2 秒），与这一页
+           承诺的 5 秒不一致；快捷键现在统一由 player/shortcuts.ts 接管
+           （那里也把 VIDEO 从「自己吃键」的名单里去掉了），Tab 走到这里
+           只会给用户一个「看起来能操作、但语义不一样」的落点。
+           鼠标点画面仍然可以聚焦并使用原生控件条，那条路一个像素都没动。 */
+        tabIndex={-1}
         {...(taskId ? { src: mediaUrl(taskId) } : {})}
       />
       {audioTitle ? (

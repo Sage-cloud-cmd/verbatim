@@ -70,3 +70,27 @@ export function describeCascade(result: SegmentUpdateResult): string {
   if (!lost.length) return "转录内容已更新";
   return `依赖这段文字的${lost.join("、")}已失效，需要重新生成`;
 }
+
+/**
+ * 保存片段时撞上「别处已经改过这条任务」（HTTP 409）。
+ *
+ * 服务端的原话是「字幕已在其他页面修改，本次编辑未覆盖新版本；请刷新后重试」。
+ * 实测（审计 AD）用户照做也没用：**再点一次保存还是 409**——因为本地缓存里的
+ * `content_revision` 从来没被更新过，除非真的整页刷新，而刷新会把他正在写的
+ * 那句话一起丢掉。于是这条提示是一个死胡同：唯一的出路会毁掉自己的输入。
+ *
+ * 新的处理：面板层收到 409 就**自己重拉一次任务详情**写回 revision，然后抛出
+ * 这个错误。编辑器据此在框旁边说一句「这句在别处改过，已载入新版本」，
+ * 草稿原样留着，旁边给一颗「用我的内容再试」——按下去就是带着新 revision
+ * 的第二次保存，成功率是 100%（除非又有人在这两秒里改了第三次）。
+ */
+export class SegmentConflictError extends Error {
+  constructor(message = "这句在别处改过，已载入新版本") {
+    super(message);
+    this.name = "SegmentConflictError";
+  }
+}
+
+export function isSegmentConflict(error: unknown): boolean {
+  return error instanceof SegmentConflictError;
+}

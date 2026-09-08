@@ -14,17 +14,30 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  ACCOUNT_HELP_TEXT,
   changePasswordIssue,
+  cooldownSecondsLeft,
   DEFAULT_NEXT,
   IDLE_INVITE_PREVIEW,
+  IDLE_RATE_LIMIT,
   INVITE_INVALID_TEXT,
   inviteBlocksSubmit,
   invitePreviewText,
+  isAdminOnlyPath,
+  loginErrorHint,
+  loginLanding,
   PASSWORD_MISMATCH_TEXT,
+  RATE_LIMIT_COOLDOWN_MS,
+  RATE_LIMIT_MAX_COOLDOWN_MS,
+  RATE_LIMIT_REPEAT_COOLDOWN_MS,
+  RATE_LIMIT_REPEAT_TEXT,
+  rateLimitText,
   readAuthQuery,
   reduceInvitePreview,
+  reduceRateLimit,
   sanitizeNext,
   type InvitePreview,
+  type RateLimitState,
 } from "../src/auth/authState.ts";
 
 /* ── sanitizeNext ─────────────────────────────────────────────────────── */
@@ -187,4 +200,134 @@ test("两次新密码不一致要有一句话，一致则没有", () => {
   // 大小写与首尾空白都是真实差异，不许「贴心地」抹平。
   assert.equal(changePasswordIssue("Abcdefghij", "abcdefghij"), PASSWORD_MISMATCH_TEXT);
   assert.equal(changePasswordIssue("abcdefghij ", "abcdefghij"), PASSWORD_MISMATCH_TEXT);
+});
+
+/* ── 限流：连续 429 的升级 ───────────────────────────────────────────── */
+
+const SERVER_429 = "尝试过于频繁，请稍后重试";
+
+test("第一次 429：10 秒冷却，文案原样用服务端那句", () => {
+  const next = reduceRateLimit(IDLE_RATE_LIMIT, { type: "limited", now: 1_000 });
+  assert.equal(next.strikes, 1);
+  assert.equal(next.until, 1_000 + RATE_LIMIT_COOLDOWN_MS);
+  assert.equal(RATE_LIMIT_COOLDOWN_MS, 10_000);
+  // 第一次不改口径：措辞权还在后端。
+  assert.equal(rateLimitText(next, SERVER_429), SERVER_429);
+  assert.equal(cooldownSecondsLeft(next, 1_000), 10);
+});
+
+test("第二次连续 429：冷却拉到 60 秒，文案不再承诺秒数", () => {
+  const first = reduceRateLimit(IDLE_RATE_LIMIT, { type: "limited", now: 0 });
+  const second = reduceRateLimit(first, { type: "limited", now: 20_000 });
+  assert.equal(second.strikes, 2);
+  assert.equal(second.until, 20_000 + RATE_LIMIT_REPEAT_COOLDOWN_MS);
+  assert.equal(RATE_LIMIT_REPEAT_COOLDOWN_MS, 60_000);
+  assert.equal(rateLimitText(second, SERVER_429), RATE_LIMIT_REPEAT_TEXT);
+  assert.equal(RATE_LIMIT_REPEAT_TEXT, "登录尝试过于频繁，请几分钟后再试");
+  // 服务端的窗口是 300 秒；这句话里不许再出现一个具体秒数去骗人。
+  assert.ok(!/\d/.test(RATE_LIMIT_REPEAT_TEXT), "升级后的文案不该带数字");
+  // 第三次继续按 60 秒，不再往上加。
+  const third = reduceRateLimit(second, { type: "limited", now: 90_000 });
+  assert.equal(third.strikes, 3);
+  assert.equal(third.until, 90_000 + RATE_LIMIT_REPEAT_COOLDOWN_MS);
+  assert.equal(rateLimitText(third, SERVER_429), RATE_LIMIT_REPEAT_TEXT);
+});
+
+test("非 429 的结局把连续计数清零", () => {
+  const first = reduceRateLimit(IDLE_RATE_LIMIT, { type: "limited", now: 0 });
+  const settled = reduceRateLimit(first, { type: "settled" });
+  assert.deepEqual(settled, IDLE_RATE_LIMIT);
+  // 清零之后再撞上 429，又是「第一次」。
+  const again = reduceRateLimit(settled, { type: "limited", now: 5_000 });
+  assert.equal(again.strikes, 1);
+  assert.equal(again.until, 5_000 + RATE_LIMIT_COOLDOWN_MS);
+});
+
+test("已经是空状态时 settled 不制造新对象（避免白白重渲染）", () => {
+  assert.equal(reduceRateLimit(IDLE_RATE_LIMIT, { type: "settled" }), IDLE_RATE_LIMIT);
+});
+
+test("服务端若给出 Retry-After 就用它，并且封顶", () => {
+  const withHeader = reduceRateLimit(IDLE_RATE_LIMIT, {
+    type: "limited",
+    now: 0,
+    retryAfterMs: 45_000,
+  });
+  assert.equal(withHeader.until, 45_000);
+  const absurd = reduceRateLimit(IDLE_RATE_LIMIT, {
+    type: "limited",
+    now: 0,
+    retryAfterMs: 86_400_000,
+  });
+  assert.equal(absurd.until, RATE_LIMIT_MAX_COOLDOWN_MS);
+  // 拿不到（null / NaN / 0）就回落到按次数定的那两个值。
+  for (const bogus of [null, undefined, Number.NaN, 0, -5]) {
+    const fallback = reduceRateLimit(IDLE_RATE_LIMIT, {
+      type: "limited",
+      now: 0,
+      retryAfterMs: bogus,
+    });
+    assert.equal(fallback.until, RATE_LIMIT_COOLDOWN_MS, String(bogus));
+  }
+});
+
+test("倒数：到点就是 0，不会给出负数", () => {
+  const state: RateLimitState = { strikes: 1, until: 10_000 };
+  assert.equal(cooldownSecondsLeft(state, 0), 10);
+  assert.equal(cooldownSecondsLeft(state, 9_100), 1);
+  assert.equal(cooldownSecondsLeft(state, 10_000), 0);
+  assert.equal(cooldownSecondsLeft(state, 30_000), 0);
+  assert.equal(cooldownSecondsLeft(IDLE_RATE_LIMIT, 0), 0);
+});
+
+/* ── 401：给一条出路 ─────────────────────────────────────────────────── */
+
+test("只有登录模式的 401 才跟一句引导", () => {
+  assert.equal(loginErrorHint("login", 401), ACCOUNT_HELP_TEXT);
+  assert.equal(loginErrorHint("login", 429), null);
+  assert.equal(loginErrorHint("login", 400), null);
+  assert.equal(loginErrorHint("login", null), null);
+  assert.equal(loginErrorHint("register", 401), null);
+  assert.equal(loginErrorHint("change", 401), null);
+});
+
+test("那句引导不泄露账号处于哪一种状态，但说得出下一步", () => {
+  assert.ok(ACCOUNT_HELP_TEXT.includes("联系站长"), "必须给出一个出口");
+  assert.ok(ACCOUNT_HELP_TEXT.includes("审核") && ACCOUNT_HELP_TEXT.includes("停用"));
+  // 它是「可能」，不是断言——断言了就等于把服务端捂住的状态说出去。
+  assert.ok(ACCOUNT_HELP_TEXT.includes("可能"));
+});
+
+/* ── 落点：角色决定去哪 ──────────────────────────────────────────────── */
+
+test("站长专属路径认得出来，查询串与 hash 不影响判断", () => {
+  assert.equal(isAdminOnlyPath("/admin"), true);
+  assert.equal(isAdminOnlyPath("/admin/"), true);
+  assert.equal(isAdminOnlyPath("/admin#users"), true);
+  assert.equal(isAdminOnlyPath("/admin?tab=1"), true);
+  // 兼容跳转前缀不在名单里：它永远不会出现在 next= 里（服务端写这个参数前
+  // 先过 _canonical_next），而且前端源码不许留它的字面量。
+  assert.equal(isAdminOnlyPath("/next/admin"), false);
+  assert.equal(isAdminOnlyPath("/"), false);
+  assert.equal(isAdminOnlyPath("/tasks/abc"), false);
+  // 别把只是前缀相同的路径也算进去。
+  assert.equal(isAdminOnlyPath("/administrator"), false);
+  assert.equal(isAdminOnlyPath("/admin-tools"), false);
+});
+
+test("会员带 ?next=/admin 时前端自己改落点，不去撞那道门", () => {
+  assert.equal(loginLanding("/admin", "user"), DEFAULT_NEXT);
+  assert.equal(loginLanding("/admin#users", "user"), DEFAULT_NEXT);
+  // 站长照常进后台。
+  assert.equal(loginLanding("/admin", "admin"), "/admin");
+  assert.equal(loginLanding("/admin#users", "admin"), "/admin#users");
+  // 非后台的落点一律原样保留。
+  assert.equal(loginLanding("/tasks/abc", "user"), "/tasks/abc");
+  assert.equal(loginLanding("/", "user"), "/");
+});
+
+test("角色未知时不降级——那时前端并不比服务端知道得多", () => {
+  assert.equal(loginLanding("/admin", null), "/admin");
+  assert.equal(loginLanding("/admin", undefined), "/admin");
+  assert.equal(loginLanding("/admin", ""), "/admin");
 });

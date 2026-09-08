@@ -18,7 +18,12 @@ html {
 
 body {
   margin: 0;
+  /* 双写而不是 @supports：不认 dvh 的浏览器只会丢掉第二行，认的会用它。
+     移动端地址栏收起/展开时 100vh 是一个**不变的最大值**，页面底部会被
+     浏览器 UI 压掉一截；100dvh 跟着实际可视高度走。软键盘同理——配合各页
+     HTML 的 interactive-widget=resizes-content，键盘弹出时视口会真的缩小。 */
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--surface-canvas);
   color: var(--text-primary);
   font-family:
@@ -54,6 +59,28 @@ select {
 a {
   color: var(--text-brand);
   text-underline-offset: 0.18em;
+}
+
+/* ── 点按高亮：全站关掉 ────────────────────────────────────────────────
+   移动端 WebKit / Chromium 会在 touchend 时给可点元素刷一层半透明蓝方块。
+   它是**系统色**，既不认这套语言的黄色焦点环，也不认卡片的圆角——在
+   2px 墨线的粗野版面上，那一闪就是一块跟谁都不搭的蓝。真正的按下反馈
+   本站自己给（Button 的 4px→1px 投影位移、行的 hover 底色），不需要它。
+
+   Button.module.css 里原本单独写过一条，但站上能点的东西远不止 <Button>：
+   tab、菜单项、<summary>、任务行里的链接、表单控件全都会闪。既然是「全站
+   都成立」的事，就归这里，组件里那条留着也无害（同值）。 */
+a,
+button,
+[role="button"],
+[role="tab"],
+[role="menuitem"],
+input,
+textarea,
+select,
+summary,
+label {
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* 兜底焦点环。自己定义了 box-shadow 焦点态的组件会用 --shadow-focus

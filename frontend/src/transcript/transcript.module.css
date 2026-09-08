@@ -155,14 +155,34 @@
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
   cursor: pointer;
-  transition:
-    background var(--dur-instant) var(--ease-out),
-    color var(--dur-instant) var(--ease-out);
+  /* 把行高里的空白吃满。
+   *
+   * 行高 1.85 意味着每一行有约 46% 是行距，而 <span> 的行内盒只有字的高度：
+   * 那些行距**看起来是这句话的一部分，点下去却什么都不是**。实测（审计 N）
+   * 按 6×3px 网格取样，57% 的点落空，其中最大一块正是这些空白。
+   *
+   * 行内元素的 padding-block **不改变行盒高度**（CSS 2.1 §10.8.1），所以这条
+   * 既不会把段落撑高、也不会改变分行——它只是把命中区和高亮底色补到本来就
+   * 属于这一行的那片空白上。0.42em × 2 ≈ 12.6px，正好补满 1.85 行高里
+   * 字面之外的部分（15px 字号：28 − 15 ≈ 13）。
+   *
+   * 配合 box-decoration-break: clone，跨行的句子每一行都各自补一次。 */
+  padding-block: 0.42em;
 }
 
 .sentence:hover {
   background: var(--brand-soft);
   color: var(--brand-on-soft);
+}
+
+/* 按压态：**pointer-down 就给反馈**，不等 click、更不等播放器回报位置。
+   实测（审计 D）从 pointerdown 到 seeking 是 37ms、到画面真的动是 41ms，
+   而这中间屏幕上什么都没发生——一句话点下去、手指还没抬起来，
+   用户已经在怀疑「是不是没点中」。
+   ⚠ 不写 transition：按压反馈必须是这一帧就到位的，加过渡等于又晚 150ms。 */
+.sentence:active {
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
 }
 
 .sentence:focus-visible {
@@ -171,11 +191,20 @@
 }
 
 /* 播放跟随高亮。由 useHighlight 直接写属性，React 不参与——
-   所以这条规则是「播放位置」的唯一视觉出口。 */
+   所以这条规则是「播放位置」的唯一视觉出口。
+   ⚠ 不能给 font-weight 加过渡，也不该给它加：变粗会改变文字宽度，
+   跟随时每一句都重排一次行，读者会看到整段字在抖。 */
 .sentence[data-active="true"] {
   background: var(--brand-soft-hover);
   color: var(--brand-on-soft);
   font-weight: var(--fw-medium);
+}
+
+/* 正在播的这一句被按下：仍然给按压色，否则「点正在播的那一句重听」
+   是这一页上唯一没有按压反馈的点击。 */
+.sentence[data-active="true"]:active {
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
 }
 
 /* ── 译文行 ───────────────────────────────────────────────────────────
@@ -244,13 +273,44 @@
         变黄的时间戳、句子级高亮，不缺这一条。
    用户点一下正在播的那一句，光标就落到那一段，工具条随即出现——需要它的时候
    它一定在。 */
+/* ⚠ **绝对定位，不进正文流。**
+ *
+ * 上一版是 `grid-column: 2` + `display: none → flex`：工具条一出现就在正文里
+ * 多占一行。实测（审计 O）点一句话之后，**它下面每一段都往下走 44px**——
+ * 用户想「连着点两三句听一段」，第二下点的位置上已经换成了另一句。
+ * 这是这一页最贵的一次版面位移：它发生在最高频的动作上。
+ *
+ * 改成浮在段落的右下角：整条工具条脱离正文流，点句造成的位移是 **0px**。
+ * 落点选右下而不是右上，因为一段的**最后一行几乎总是短的**（参差不齐的右边缘），
+ * 而第一行总是排满的——压在右上必定盖住正在读的字。
+ * 半个身位挂到段落框外（translateY(50%)），落在段间那 8px 留白上。
+ *
+ * 显隐仍由两条状态驱动，**没有一条是 :hover**（审计 D1：老实现是 opacity:0 +
+ * :hover，触屏上永久点不到）：
+ *   [data-cursor]  React 写的「光标 / 最后点中的那一段」
+ *   :focus-within  键盘 Tab 进来的那一瞬间
+ * 切的仍然是 display：不在这一段上时它既不占位也点不到。
+ *
+ * ⚠ 刻意**不**把「正在播这一段」（[data-active]）也算进来。理由与上一版相同：
+ * 屏幕上会同时出现两组按钮，而播放那一组是残的（「编辑这句」只在光标所在的
+ * 段落里渲染）；而且跟着播放位置一路下滑的一小条按钮，正是这次要从阅读区里
+ * 赶走的东西。 */
 .tools {
-  grid-column: 2;
+  position: absolute;
+  right: var(--space-2);
+  bottom: 0;
+  transform: translateY(50%);
+  z-index: 2;
   display: none;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: var(--space-3) 0 0 calc(var(--space-2) * -1);
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  /* 浮在文字上，必须是不透明的，否则下面那行字会透出来变成噪点。 */
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-control);
 }
 
 .paragraph[data-cursor="true"] .tools,
@@ -334,6 +394,30 @@
 
 .editorInput[aria-invalid="true"] {
   border-color: var(--line-danger);
+}
+
+/* 冲突提示：不是一条红字，是一条**带出路的**说明。
+   审计 AD 记的那条缺陷不在文案上，在于旧版只给了一句「请刷新后重试」——
+   而刷新会丢掉正在写的字。所以这里必须同时出现「已经替你载入了新版本」
+   和一颗「用我的内容再试」。 */
+.editorConflict {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+
+.editorConflictText {
+  flex: 1 1 24ch;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
 }
 
 .editorError {
@@ -445,6 +529,15 @@
 
 /* ── 触屏：热区抬到 44px，工具条恒定可见 ─────────────────────────────── */
 @media (pointer: coarse) {
+  /* 句子是按钮（role="button"）。触屏上按住它半秒会弹出系统的文本选择手柄，
+     把这一次「点句跳转」吃掉——这是触屏上最常见的一次误触。
+     ⚠ 段落 `<p>` 本身**不**加这条：整段选中复制是这一页的真实用途。
+     两者不冲突：user-select 在子元素上关掉，父元素的选择依然可以从别处起手。 */
+  .sentence {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
   .paragraph {
     grid-template-columns: minmax(0, 1fr);
     row-gap: var(--space-2);
@@ -566,6 +659,14 @@
 
 .headTabs::-webkit-scrollbar {
   display: none;
+}
+
+/* 「回到播放处」。只在让位期间出现，所以它不参与「这一行只有一种形态」那条
+   不变量——它与译文显隐按钮同一类：**内容/状态驱动的出现**，与容器多宽无关。
+   文字不省成图标：这是一个用户此刻并不预期存在的控件，一枚图标说不清它做什么。 */
+.backToPlaying {
+  flex: none;
+  white-space: nowrap;
 }
 
 .headSpacer {

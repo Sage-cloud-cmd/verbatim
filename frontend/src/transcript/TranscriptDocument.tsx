@@ -75,6 +75,12 @@ export interface TranscriptHandle {
   revealSegment: (index: number, options?: { focus?: boolean }) => void;
   /** 当前键盘光标所在的片段下标。 */
   cursor: () => number;
+  /**
+   * 回到正在播的这一句：把它滚到阅读区上 1/3 的锚点上。
+   * 返回 false 表示此刻还没有活动句（没开始播）。
+   * 面板头那颗「回到播放处」和 `.` 快捷键走的都是这一条。
+   */
+  scrollToActive: () => boolean;
 }
 
 export interface TranscriptDocumentProps {
@@ -97,6 +103,13 @@ export interface TranscriptDocumentProps {
   onCopy: (paragraph: ReadingParagraph) => void;
   /** 跳到某一刻。由面板层接到 seek 契约上。 */
   onSeek: (seconds: number) => void;
+  /**
+   * 此刻跟随是否生效。= 用户的长期开关 且 没有让位 且 不在行内编辑。
+   * 由面板层算好传进来——「让位」要在面板头露出一颗按钮，那颗按钮住在上一层。
+   */
+  follow: boolean;
+  /** 检测到用户自己滚动了。面板层据此进入让位态。 */
+  onUserScroll: () => void;
   handleRef?: Ref<TranscriptHandle> | undefined;
 }
 
@@ -116,6 +129,8 @@ export function TranscriptDocument({
   onSaveSegment,
   onCopy,
   onSeek,
+  follow,
+  onUserScroll,
   handleRef,
 }: TranscriptDocumentProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -136,13 +151,31 @@ export function TranscriptDocument({
     }
     return map;
   }, [grouped, segments.length]);
+  // 跟随的回调必须是稳定引用（换一次身份就重订阅一次播放位置），
+  // 所以映射表走 ref 而不是进依赖。
+  const ownerKeyRef = useRef(ownerKey);
+  ownerKeyRef.current = ownerKey;
+
+  /** 片段下标 → 它所属段落的 key。跟随进折叠段时要用它展开那一段。 */
+  const expandOwner = useCallback(
+    (index: number) => {
+      const key = ownerKeyRef.current[index];
+      if (key) onExpand(key);
+    },
+    [onExpand],
+  );
 
   // 编辑期间关掉自动滚动：正在改字的时候被滚走，光标就跑出视野了。
   const highlight = usePlaybackHighlight({
     rootRef,
     starts,
     ends,
-    follow: editingIndex === null,
+    follow: follow && editingIndex === null,
+    onUserScroll,
+    // 跟随走进一个被折叠的段落时把它展开。搜索路径（revealSegment）一直有
+    // 这一步，跟随路径漏了——于是「滚到了正确的位置，屏幕上却什么都看不见」，
+    // 因为那一句正落在 max-height 裁掉的行里。
+    onEnter: expandOwner,
   });
 
   // 段落断点变了（智能分段、保存片段）之后 React 会换掉整批 <article>，
@@ -162,6 +195,29 @@ export function TranscriptDocument({
     rootRef.current?.querySelector<HTMLElement>(`[data-seg="${index}"]`)?.focus();
   }, []);
 
+  /* ── 编辑器关掉之后，焦点回到那一句 ─────────────────────────────────
+   *
+   * 实测（审计 G3）：F2 打开编辑器 → Esc 关掉 → `document.activeElement` 变成
+   * `<body>`。此后 ↑/↓ 换句、Enter 跳转、F2 再编辑**全部落空**，因为那套键
+   * 绑在句子上（见 onKeyDown：焦点不在 `[data-seg]` 上就直接交给别人）；
+   * 空格也一样，它要求焦点不在输入控件里、而 body 上没有任何东西接得住
+   * 「我刚才在读第几句」。键盘用户按一次 Esc 就掉出了整条阅读动线，
+   * 只能用鼠标再点一下才能回来——那正是键盘路径存在的理由被抵消掉的时刻。
+   *
+   * ⚠ 只在焦点**确实无处可去**时接管（编辑器被卸载后 activeElement 会落到
+   *   body）。用户如果在关闭的同时把焦点交给了别的控件（点了面板头上的搜索），
+   *   抢回来就是另一种打断。
+   */
+  const previousEditing = useRef<number | null>(editingIndex);
+  useEffect(() => {
+    const from = previousEditing.current;
+    previousEditing.current = editingIndex;
+    if (editingIndex !== null || from === null) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    focusSegment(from);
+  }, [editingIndex, focusSegment]);
+
   const reveal = useCallback(
     (index: number, options?: { focus?: boolean }) => {
       const key = ownerKey[index];
@@ -178,10 +234,15 @@ export function TranscriptDocument({
     [ownerKey, onExpand],
   );
 
-  useImperativeHandle(handleRef, () => ({ revealSegment: reveal, cursor: () => cursor }), [
-    reveal,
-    cursor,
-  ]);
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      revealSegment: reveal,
+      cursor: () => cursor,
+      scrollToActive: highlight.scrollToActive,
+    }),
+    [reveal, cursor, highlight],
+  );
 
   const seekTo = useCallback(
     (seconds: number, index: number) => {
@@ -275,7 +336,7 @@ export function TranscriptDocument({
       <p id="transcript-keys" className={styles.keyHint}>
         点一句话跳到那一刻。键盘：<kbd>↑</kbd>/<kbd>↓</kbd> 换句，
         <kbd>PgUp</kbd>/<kbd>PgDn</kbd> 换段，<kbd>Enter</kbd> 跳转，
-        <kbd>F2</kbd> 编辑，<kbd>空格</kbd> 播放/暂停。
+        <kbd>F2</kbd> 编辑，<kbd>空格</kbd> 播放/暂停，<kbd>.</kbd> 回到正在播的这一句。
       </p>
       {grouped.map((paragraph) => {
         const translation = showTranslation

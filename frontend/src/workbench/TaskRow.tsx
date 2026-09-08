@@ -24,7 +24,7 @@ import { focusWhenExposed } from "../lib/focus";
 import type { TaskSummary } from "../api/tasks";
 import { formatDuration, formatEta, formatWhen } from "./format";
 import { MoreIcon, OpenIcon, RenameIcon, RetryIcon, TrashIcon } from "../design/icons";
-import { platformOf } from "./platform";
+import { needsReupload, platformOf } from "./platform";
 import { RollingNumber } from "./RollingNumber";
 import { StatusTile } from "./StatusTile";
 import styles from "./workbench.module.css";
@@ -45,6 +45,11 @@ export interface TaskRowProps {
   enter: boolean;
   /** 提交后刚插进来的那一条，播「落下」。 */
   fresh: boolean;
+  /**
+   * 重复提交时被指出来的那一条：滚进视野 + 高亮一下。
+   * 与 `fresh` 是两件事——它已经在列表里，不该再演一次入场动画。
+   */
+  highlight: boolean;
   /** 进度补间时长（毫秒）：必须等于真实数据到达的节拍，否则会出现静止期。 */
   tweenMs: number;
   /** 容量已满时的原因。重试和提交走同一道闸，满了就不该是可点的。 */
@@ -52,6 +57,8 @@ export interface TaskRowProps {
   onRetry: (task: TaskSummary) => Promise<unknown>;
   onDelete: (task: TaskSummary) => Promise<unknown>;
   onRename: (task: TaskSummary, title: string) => Promise<unknown>;
+  /** 媒体已经不在服务器上的那种失败：唯一的出路是把文件再传一次。 */
+  onReupload: () => void;
 }
 
 type RowMode = "idle" | "renaming" | "deleting";
@@ -61,13 +68,47 @@ export function TaskRow({
   index,
   enter,
   fresh,
+  highlight,
   tweenMs,
   intakeBlocked,
   onRetry,
   onDelete,
   onRename,
+  onReupload,
 }: TaskRowProps) {
   const [mode, setMode] = useState<RowMode>("idle");
+  const rowRef = useRef<HTMLLIElement | null>(null);
+
+  /**
+   * 把焦点还给本行那颗「⋯」。改名取消、删除撤防都要用它。
+   *
+   * `isConnected` 那道判断不是防御性代码：确认删除成功之后按钮失焦，
+   * ConfirmAction 会顺手调一次 onDisarm，而那时这一行已经从列表里拿掉了。
+   * 往一个游离节点上 focus 是个空操作，但它会**抢在**页面那边「焦点落到
+   * 下一行」之前跑，把结果变成 <body>。
+   */
+  const focusRowMenu = () => {
+    requestAnimationFrame(() => {
+      const row = rowRef.current;
+      if (!row?.isConnected) return;
+      /* 只有在焦点确实无处可去（或者还留在本行里）的时候才接管。
+         确认删除那条路上会撞车：页面已经把焦点交给了**下一行**的「⋯」，
+         而那一下失焦会让 ConfirmAction 撤防、顺手调到这里；这一帧里本行
+         可能还没被 React 摘掉（isConnected 仍是 true），于是焦点被抢回一个
+         马上就要消失的行，最后掉回 <body>。真实浏览器里是间歇性的——
+         取决于 React 提交与 rAF 的先后，两次跑可能一次对一次错。 */
+      const active = document.activeElement;
+      if (active && active !== document.body && !row.contains(active)) return;
+      row.querySelector<HTMLButtonElement>("[data-row-menu]")?.focus();
+    });
+  };
+
+  // 重复提交指过来的那一行：滚进视野。用 "nearest" 而不是 "center"——
+  // 已经看得见的行不该因为一次提示就把整页滚动位置改掉。
+  useEffect(() => {
+    if (!highlight) return;
+    rowRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [highlight]);
   const platform = platformOf(task);
   const detailHref = `/tasks/${encodeURIComponent(task.id)}`;
   const progress = Math.max(0, Math.min(100, Math.round(task.progress ?? 0)));
@@ -84,11 +125,18 @@ export function TaskRow({
 
   return (
     <li
+      ref={rowRef}
       className={styles.task}
-      data-flip-id={task.id}
+      /* 这一行是哪条任务。两个消费者：列表重排的 FLIP（useFlip）按它配对
+         前后两次渲染的同一行；删除之后的焦点落点（WorkbenchPage 的
+         focusAfterDelete）按它数出「下一行是谁」。不能用行内那颗「⋯」的
+         data-row-menu 代替——正在确认删除的那一行已经把「⋯」换成了确认
+         按钮，在它的序列里永远找不到自己。 */
+      data-task-id={task.id}
       data-state={task.status}
       data-enter={enter ? "true" : undefined}
       data-fresh={fresh ? "true" : undefined}
+      data-highlight={highlight ? "true" : undefined}
       data-testid="task-row"
       style={style}
     >
@@ -98,7 +146,12 @@ export function TaskRow({
         {mode === "renaming" ? (
           <RenameForm
             task={task}
-            onCancel={() => setMode("idle")}
+            onCancel={() => {
+              setMode("idle");
+              // Esc 之后输入框立刻卸载，焦点会掉回 <body>：键盘用户要从
+              // 页首重新 Tab 一遍才能回到这一行。还给打开它的那颗「⋯」。
+              focusRowMenu();
+            }}
             onSubmit={async (title) => {
               await onRename(task, title);
               setMode("idle");
@@ -147,12 +200,17 @@ export function TaskRow({
 
           {task.duration ? <Meta>{formatDuration(task.duration)}</Meta> : null}
 
-          {task.status === "pending" && task.queue_position ? (
+          {/* 排队行必须回答「还要多久」。位次是服务端给的，ETA 只有在队列里
+              每一条的时长都已知时才算得出来——算不出来的时候原来这里是**空白**，
+              于是一条刚提交的任务在屏幕上只有「排队中」三个字，看不出它是在
+              往前走还是卡住了。宁可写「预计时间待估算」，也不要留白。 */}
+          {task.status === "pending" ? (
             <Meta>
-              {task.attempts > 0 ? "重排 · " : ""}排在第 {task.queue_position} 位
+              {task.attempts > 0 ? "重排 · " : ""}
+              {task.queue_position ? `排在第 ${task.queue_position} 位 · ` : ""}
               {task.queue_duration_known && task.queue_eta_seconds
-                ? ` · ${formatEta(task.queue_eta_seconds)}`
-                : ""}
+                ? formatEta(task.queue_eta_seconds)
+                : "预计时间待估算"}
             </Meta>
           ) : null}
 
@@ -189,9 +247,13 @@ export function TaskRow({
             confirmLabel="确认删除？"
             size="sm"
             autoArm
-            onDisarm={() => setMode("idle")}
+            onDisarm={() => {
+              setMode("idle");
+              focusRowMenu();
+            }}
             onConfirm={() => onDelete(task)}
-            actionOptions={{ successMessage: "任务已删除" }}
+            /* 成功提示由 onDelete 自己发（它要带一颗「撤销」），
+               这里再发一条就会同时弹两张卡说同一件事。 */
           />
         </div>
       ) : (
@@ -202,11 +264,21 @@ export function TaskRow({
             retryPending={retry.pending}
             intakeBlocked={intakeBlocked}
             onRetry={() => void retry.run()}
+            onReupload={onReupload}
           />
           <DropdownMenu
             align="end"
             trigger={
-              <button type="button" className={styles.iconButton} aria-label={`${task.title} 的更多操作`}>
+              <button
+                type="button"
+                className={styles.iconButton}
+                /* 删除一行之后焦点要落到**下一行**的这颗按钮上，而下一行是
+                   另一个组件实例。跨组件传 ref 会让每一行都背上一个它自己
+                   用不到的回调；这里用一个稳定的属性做寻址，删除时按文档
+                   顺序找下一个即可（见 WorkbenchPage 的 focusAfterDelete）。 */
+                data-row-menu={task.id}
+                aria-label={`${task.title} 的更多操作`}
+              >
                 <MoreIcon />
               </button>
             }
@@ -265,18 +337,38 @@ function PrimaryRowAction({
   retryPending,
   intakeBlocked,
   onRetry,
+  onReupload,
 }: {
   task: TaskSummary;
   detailHref: string;
   retryPending: boolean;
   intakeBlocked: string | null;
   onRetry: () => void;
+  onReupload: () => void;
 }) {
   if (task.status !== "failed") {
     return (
       <a className={styles.rowButton} data-press="lift" href={detailHref}>
         {task.status === "success" ? "查看文稿" : "查看详情"}
       </a>
+    );
+  }
+
+  /* 媒体已经被清理掉的上传任务：重试这条路是**永远**走不通的，服务端每次
+     都会 409。给它一颗禁用的「重试」再配一句解释，等于让用户面对一个死按钮
+     读一段说明。真正的出路只有一条——把文件再传一次，所以主操作直接换成它。 */
+  if (needsReupload(task)) {
+    return (
+      <button
+        type="button"
+        className={cx(styles.rowButton, styles.retryButton)}
+        data-press="lift"
+        data-testid="row-reupload"
+        onClick={onReupload}
+      >
+        <RetryIcon size={13} />
+        重新上传
+      </button>
     );
   }
 

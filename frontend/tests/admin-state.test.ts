@@ -14,21 +14,26 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { AdminUser } from "../src/api/admin.ts";
+import type { AuditEntry } from "../src/api/admin.ts";
 import {
   ACCOUNT_STATUS_LABEL,
   AUDIT_LABEL,
   absoluteTime,
+  applyUserStatus,
   auditLabel,
   availableActions,
   countByStatus,
   expiryText,
   failureChips,
+  filterAudit,
   filterUsers,
   inviteLink,
   inviteStateLabel,
   relativeTime,
   sectionFromHash,
   sortUsers,
+  undoStatusFor,
+  USERS_TITLE_ID,
 } from "../src/admin/adminState.ts";
 
 /* ── 造数据 ───────────────────────────────────────────────────────────── */
@@ -280,4 +285,142 @@ test("四个账号状态各有一句中文，互不重复", () => {
   const labels = Object.values(ACCOUNT_STATUS_LABEL);
   assert.equal(labels.length, 4);
   assert.equal(new Set(labels).size, 4);
+});
+
+/* ── 乐观更新 ─────────────────────────────────────────────────────────── */
+
+test("换掉一行的状态，返回新数组且不动原数组", () => {
+  const before = [
+    user({ id: "a", email: "a@example.test", status: "pending" }),
+    user({ id: "b", email: "b@example.test", status: "approved" }),
+  ];
+  const after = applyUserStatus(before, "a", "approved");
+  assert.notEqual(after, before, "必须是新数组，否则 setQueryData 不会触发重渲染");
+  assert.equal(before[0]!.status, "pending", "原数组不许被改");
+  assert.equal(after[0]!.status, "approved");
+  // 没被点到的那一行连对象引用都不该换（React 才能跳过它）。
+  assert.equal(after[1], before[1]);
+});
+
+test("换的是 id 对上的那一行，认不出 id 就整份原样返回", () => {
+  const before = [user({ id: "a", email: "a@example.test", status: "pending" })];
+  const after = applyUserStatus(before, "nope", "approved");
+  assert.deepEqual(after, before);
+  assert.equal(after[0]!.status, "pending");
+});
+
+/* ── 撤销 ─────────────────────────────────────────────────────────────── */
+
+test("能撤的只有服务端接得住的那三个状态", () => {
+  // 停用之前是已启用 → 撤销回已启用。
+  assert.equal(undoStatusFor("approved"), "approved");
+  // 恢复启用之前是已停用 / 已拒绝 → 撤销回去。
+  assert.equal(undoStatusFor("disabled"), "disabled");
+  assert.equal(undoStatusFor("rejected"), "rejected");
+});
+
+test("待审核撤不回去——服务端只接受 approved/rejected/disabled", () => {
+  // 所以批准与拒绝这两步不许画「撤销」：那颗按钮点下去必然 400。
+  assert.equal(undoStatusFor("pending"), null);
+  assert.equal(undoStatusFor(""), null);
+  assert.equal(undoStatusFor("unknown-status"), null);
+});
+
+/* ── 操作记录筛选 ─────────────────────────────────────────────────────── */
+
+function entry(overrides: Partial<AuditEntry> & { id: string }): AuditEntry {
+  return {
+    actor_id: "owner",
+    actor_email: "owner@example.test",
+    action: "user.approved",
+    target_id: null,
+    target_email: null,
+    detail: "批准账号，可以正常使用",
+    created_at: "2026-01-01T00:00:00+00:00",
+    ...overrides,
+  };
+}
+
+const AUDIT_ROWS: AuditEntry[] = [
+  entry({ id: "1", action: "user.approved", target_email: "member-a@example.test" }),
+  // 邮箱大小写按用户输入原样存着（服务端不改写显示用的地址），
+  // 所以筛选必须两边都转小写——只转筛选词，这一条就漏了。
+  entry({ id: "2", action: "user.disabled", target_email: "Member-B@Example.test" }),
+  entry({
+    id: "3",
+    action: "invite.create",
+    actor_email: "second-admin@example.test",
+    target_email: null,
+    detail: "创建邀请码「给 member-a 的」，可用 1 次",
+  }),
+];
+
+test("空筛选词等于不筛，并且给的是一份新数组", () => {
+  const all = filterAudit(AUDIT_ROWS, "");
+  assert.deepEqual(all, AUDIT_ROWS);
+  assert.notEqual(all, AUDIT_ROWS);
+  assert.deepEqual(filterAudit(AUDIT_ROWS, "   "), AUDIT_ROWS);
+});
+
+test("按邮箱筛：操作者与对象都算", () => {
+  assert.deepEqual(
+    filterAudit(AUDIT_ROWS, "member-b").map((row) => row.id),
+    ["2"],
+  );
+  assert.deepEqual(
+    filterAudit(AUDIT_ROWS, "second-admin").map((row) => row.id),
+    ["3"],
+  );
+  // owner 是前两条的操作者。
+  assert.deepEqual(
+    filterAudit(AUDIT_ROWS, "owner@").map((row) => row.id),
+    ["1", "2"],
+  );
+});
+
+test("按动作筛：中文名与原始键都认", () => {
+  assert.deepEqual(
+    filterAudit(AUDIT_ROWS, "停用").map((row) => row.id),
+    ["2"],
+  );
+  assert.deepEqual(
+    filterAudit(AUDIT_ROWS, "user.approved").map((row) => row.id),
+    ["1"],
+  );
+  assert.deepEqual(
+    filterAudit(AUDIT_ROWS, "邀请").map((row) => row.id),
+    ["3"],
+  );
+});
+
+test("大小写不敏感，且摘要不参与匹配", () => {
+  // 筛选词大写：needle 要转小写。
+  assert.deepEqual(
+    filterAudit(AUDIT_ROWS, "MEMBER-A").map((row) => row.id),
+    ["1"],
+    "筛选词的大小写不该影响结果",
+  );
+  // 字段大写（库里存的就是 Member-B@Example.test）：字段也要转小写。
+  assert.deepEqual(
+    filterAudit(AUDIT_ROWS, "member-b").map((row) => row.id),
+    ["2"],
+    "被筛字段的大小写不该影响结果",
+  );
+  // 第 3 条的摘要里出现了 member-a，但它不是这条记录的对象——
+  // 摘要参与匹配的话「筛 member-a」就会把不相干的记录也捞出来。
+  assert.equal(
+    filterAudit(AUDIT_ROWS, "member-a").length,
+    1,
+    "detail 不许参与匹配",
+  );
+});
+
+test("筛不到就是空列表，不是回落成全部", () => {
+  assert.deepEqual(filterAudit(AUDIT_ROWS, "nobody@example.test"), []);
+});
+
+/* ── 焦点锚点 ─────────────────────────────────────────────────────────── */
+
+test("账号管理标题的 id 是个常量，两处引用不会漂移", () => {
+  assert.equal(USERS_TITLE_ID, "admin-users-title");
 });

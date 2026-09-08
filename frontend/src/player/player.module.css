@@ -416,6 +416,20 @@
   background: var(--surface-hover);
 }
 
+/* ── 触屏专用的第二副长相：v 形折叠图标 ───────────────────────────────
+   细指针下这条缝能拖（连续调画面高度），那颗药丸就是「可以抓」的写法。
+   触屏下它拖不动——单栏布局里左栏高度由内容决定，「占左栏百分之几」
+   没有参照物，所以 PlayerSeam 在 pointerType==='touch' 时根本不进拖拽分支。
+   一根看起来能拖、实际拖不动的把手是**假承诺**：用户会拖三次然后放弃，
+   而这条缝真正做得到的那件事（点一下收起画面）反而没人发现。
+   所以粗指针下换成一枚 v 形——它说的正是唯一做得到的那个动作。 */
+.seamFold {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+
 .seam:focus-visible {
   outline: none;
   border-radius: var(--radius-control-sm);
@@ -497,6 +511,69 @@
   min-width: 0;
 }
 
+/* ── 续播提示条 ───────────────────────────────────────────────────────
+   「已从 07:00 继续 · 从头开始」。一次性的：用户表态之后就不再出现。
+
+   没有它，「一打开就从中间开始播」会被读成「我分享的时间点丢了」或
+   「链接坏了」。所以这条提示的重点不是好看，是**可撤销**——右边那颗
+   「从头开始」必须和文字同样显眼，它是这条提示存在的理由。
+   位置贴在画面正下方而不是转录面板头：它说的是播放的事，
+   而转录面板头那一行已经是这一页最密的一排控件。 */
+.resumeBar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin: var(--space-2) var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+}
+
+.resumeText {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.resumeAction,
+.resumeDismiss {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+
+.resumeDismiss {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.resumeAction:hover,
+.resumeDismiss:hover {
+  background: var(--surface-hover);
+}
+
+.resumeAction:focus-visible,
+.resumeDismiss:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
 /* ── 小鹅通状态条 ───────────────────────────────────────────────────── */
 .xiaoeBar {
   display: flex;
@@ -576,6 +653,20 @@
 
   .seam::before {
     inset: 0;
+  }
+
+  /* 触屏：药丸退场，v 形上场。理由见 .seamFold 那一段。 */
+  .seamGrip {
+    display: none;
+  }
+
+  .seamFold {
+    display: inline-flex;
+  }
+
+  .resumeAction,
+  .resumeDismiss {
+    min-height: 44px;
   }
 
   .surfaceToggleIcon {

@@ -13,8 +13,13 @@
  * 两条与老登录页不同的地方（有意为之）：
  *   1. 提交走 useAsyncAction，连点 5 次只发 1 个请求（老页面靠 `submit.disabled`，
  *      同一帧内连发仍会漏过去）；
- *   2. 429 之后按钮会真的禁用 10 秒并倒数——老页面只把错误文字打出来，
+ *   2. 429 之后按钮会真的禁用并倒数——老页面只把错误文字打出来，
  *      用户会继续点，把限流窗口一直续上。
+ *
+ * 版面上有一条**不能回退**的约束：报错行在提交按钮**下面**。
+ * 它原来在按钮上方，出现时把按钮整个往下推了 32px（1280 宽实测；文案换行更多）——
+ * 手指/鼠标停在原处再点一次，点到的是那条刚长出来的错误条。反馈必须出现在
+ * 不会移动下一步动作的地方，所以它排在按钮之后（`role="alert"` 保证读屏照样播报）。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -29,20 +34,25 @@ import { describeError, useAsyncAction } from "../hooks/useAsyncAction";
 import { cx } from "../lib/cx";
 import {
   changePasswordIssue,
+  cooldownSecondsLeft,
   DEFAULT_NEXT,
   IDLE_INVITE_PREVIEW,
+  IDLE_RATE_LIMIT,
   invitePreviewText,
+  loginErrorHint,
+  loginLanding,
+  rateLimitText,
   readAuthQuery,
   reduceInvitePreview,
+  reduceRateLimit,
   type AuthMode,
   type InvitePreview,
+  type RateLimitState,
 } from "./authState";
 import styles from "./login.module.css";
 
 /** 邀请码预览的防抖。比一次按键快，比一次「打完一个码」慢。 */
 const INVITE_DEBOUNCE_MS = 400;
-/** 429 之后按钮禁用多久。与服务端的窗口无关，只是让人别再继续点。 */
-const RATE_LIMIT_COOLDOWN_MS = 10_000;
 
 const FIELD_ID = {
   email: "auth-email",
@@ -55,6 +65,8 @@ const FIELD_ID = {
 interface Message {
   kind: "error" | "success";
   text: string;
+  /** 跟在裁决后面的一句引导。只有 401 才有（见 authState.loginErrorHint）。 */
+  hint?: string | undefined;
 }
 
 const COPY: Record<AuthMode, { title: string; tip: string; submit: string }> = {
@@ -120,8 +132,15 @@ export function LoginPage() {
   const [revealed, setRevealed] = useState({ password: false, next: false, confirm: false });
   const [message, setMessage] = useState<Message | null>(null);
   const [preview, setPreview] = useState<InvitePreview>(IDLE_INVITE_PREVIEW);
-  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [rateLimit, setRateLimit] = useState<RateLimitState>(IDLE_RATE_LIMIT);
   const [clock, setClock] = useState(() => Date.now());
+  /**
+   * 登录时服务端回的角色，只在「登录成功但要先改密」这条路上留着。
+   *
+   * 它的唯一用途是改密成功后决定落点（见下面的 loginLanding）。直接落在
+   * `?mode=change` 的人这里是 null——那时前端不知道角色，也就不做任何降级。
+   */
+  const [sessionRole, setSessionRole] = useState<string | null>(null);
   /**
    * 「渲染完之后把焦点放到这里」。
    *
@@ -142,16 +161,19 @@ export function LoginPage() {
 
   /* 限流冷却：只在冷却期间跑计时器，到点就自己停。 */
   useEffect(() => {
-    if (cooldownUntil === 0) return;
+    if (rateLimit.until === 0) return;
     const timer = window.setInterval(() => {
       const now = Date.now();
       setClock(now);
-      if (now >= cooldownUntil) setCooldownUntil(0);
+      // 冷却到点只解开按钮（until 归零），**不清 strikes**：
+      // 下一次再撞上 429 仍然算「连续第二次」，该升级就升级。
+      if (now >= rateLimit.until) {
+        setRateLimit((current) => ({ strikes: current.strikes, until: 0 }));
+      }
     }, 250);
     return () => window.clearInterval(timer);
-  }, [cooldownUntil]);
-  const cooldownLeft =
-    cooldownUntil > clock ? Math.ceil((cooldownUntil - clock) / 1000) : 0;
+  }, [rateLimit.until]);
+  const cooldownLeft = cooldownSecondsLeft(rateLimit, clock);
 
   /* 邀请码预览：防抖 400ms，切走模式或改码就把上一次请求取消掉。 */
   useEffect(() => {
@@ -218,7 +240,8 @@ export function LoginPage() {
           return;
         }
         await changePassword(password, newPassword);
-        window.location.assign(query.next);
+        const landing = loginLanding(query.next, sessionRole);
+        window.location.assign(landing);
         return;
       }
 
@@ -239,6 +262,7 @@ export function LoginPage() {
       }
 
       const result = await login(email.trim(), password);
+      setSessionRole(result.user?.role ?? null);
       if (result.user?.must_change_password) {
         // 不跳转：跳过去也会被中间件弹回来（它只放行 /api/me、/api/logout、
         // /api/change-password），用户会看见一次莫名其妙的闪跳。
@@ -246,17 +270,39 @@ export function LoginPage() {
         setFocusTarget(FIELD_ID.password);
         return;
       }
-      window.location.assign(query.next);
+      // 会员带着 `?next=/admin` 进来时不要先跳过去再被中间件 302 回来：
+      // 登录响应里已经有角色，落点在这里就能定死（见 authState.loginLanding）。
+      const landing = loginLanding(query.next, result.user?.role ?? null);
+      window.location.assign(landing);
     },
     {
       // 反馈只走表单内的那一行，不发 toast：这一页没有别的内容会把它挡住。
       silent: true,
+      onSuccess: () => {
+        // 注册成功会停在本页，连续 429 的计数不该跨过一次成功继续攒。
+        setRateLimit((current) => reduceRateLimit(current, { type: "settled" }));
+      },
       onError: (error) => {
-        setMessage({ kind: "error", text: describeError(error) });
-        if (error instanceof ApiError && error.status === 429) {
-          setCooldownUntil(Date.now() + RATE_LIMIT_COOLDOWN_MS);
-          setClock(Date.now());
+        const status = error instanceof ApiError ? error.status : null;
+        if (status === 429) {
+          const now = Date.now();
+          // 这里读的是本次渲染的 rateLimit：按钮在冷却期间是禁用的，
+          // 所以两次 429 之间必然隔着一次重渲染，读到的一定是最新值。
+          // retryAfterMs 传 null——服务端目前不发 Retry-After（见 api/routes/auth.py），
+          // 契约层也拿不到响应头；等它有了，从这里喂进去即可。
+          const next = reduceRateLimit(rateLimit, { type: "limited", now, retryAfterMs: null });
+          setRateLimit(next);
+          setClock(now);
+          setMessage({ kind: "error", text: rateLimitText(next, describeError(error)) });
+          return;
         }
+        setRateLimit((current) => reduceRateLimit(current, { type: "settled" }));
+        const hint = loginErrorHint(mode, status);
+        setMessage({
+          kind: "error",
+          text: describeError(error),
+          ...(hint ? { hint } : {}),
+        });
       },
     },
   );
@@ -468,16 +514,10 @@ export function LoginPage() {
             />
           ) : null}
 
-          {message ? (
-            <p
-              className={styles.message}
-              data-kind={message.kind}
-              role={message.kind === "error" ? "alert" : "status"}
-            >
-              {message.text}
-            </p>
-          ) : null}
-
+          {/* 报错行排在按钮**之后**，阅读顺序也对得上：「按了什么」在上，
+              「结果是什么」在下。这一行长出来只会往下推它下面的东西，
+              按钮的 y 由它上面的东西唯一决定（真实浏览器实测：报错前后
+              按钮 top 一致）。 */}
           <Button
             type="submit"
             variant="primary"
@@ -489,6 +529,19 @@ export function LoginPage() {
           >
             {cooldownLeft > 0 ? `请稍候 ${cooldownLeft} 秒` : copy.submit}
           </Button>
+
+          {message ? (
+            <p
+              className={styles.message}
+              data-kind={message.kind}
+              role={message.kind === "error" ? "alert" : "status"}
+            >
+              {message.text}
+              {message.hint ? (
+                <span className={styles.messageHint}>{message.hint}</span>
+              ) : null}
+            </p>
+          ) : null}
 
           {mode === "change" ? (
             <Button

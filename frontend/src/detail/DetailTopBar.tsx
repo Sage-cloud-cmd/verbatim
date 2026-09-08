@@ -61,6 +61,11 @@ import styles from "./detail.module.css";
 /** 服务端 TaskTitleUpdateInput 允许 500，老页面自己收到 180，沿用之。 */
 const TITLE_MAX = 180;
 
+/** 与 Workspace.tsx / detail.module.css 的断点严格一致；改一处必须改三处。 */
+const SINGLE_COLUMN_MAX_WIDTH = 820;
+/** 往下滚过这么多像素，顶栏收成一排。 */
+const COMPACT_AFTER_PX = 24;
+
 const THEME_LABEL: Record<ThemePreference, string> = {
   system: "跟随系统",
   light: "浅色",
@@ -99,6 +104,39 @@ export function DetailTopBar({
   useEffect(() => {
     if (task?.title) document.title = `${task.title} · Video Transcriber`;
   }, [task?.title]);
+
+  /* ── 滚动时顶栏收成一排（≤820px）────────────────────────────────────
+   *
+   * 375×812 实测：顶栏 188px（23% 视口）+ 画面 + 面板头，正文只剩 21%。
+   * 顶栏是粘性的，所以这 188px 是**一直**占着的——读一整篇长转录的全过程里，
+   * 屏幕最上面近四分之一始终写着任务名、状态、来源和两颗切栏按钮，
+   * 而那些信息读者只需要看一眼。
+   *
+   * 往下滚就把「元信息 + 切栏」收起来（只留返回、标题、操作），往上滚立刻还原。
+   * 不做成「一滚就全隐藏」：切栏那两颗按钮是单栏下去 AI 工作区的主入口，
+   * 整条藏掉会让人找不到（左右滑手势是补充，不是替代）。
+   *
+   * ⚠ 监听走 document 的**捕获**阶段：单栏下真正在滚的是 `.workspace`，
+   *   scroll 事件不冒泡，只有捕获阶段拿得到。
+   */
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    let last = 0;
+    const onScroll = (event: Event) => {
+      if (window.innerWidth > SINGLE_COLUMN_MAX_WIDTH) {
+        setCompact(false);
+        return;
+      }
+      const node = event.target as HTMLElement | null;
+      const top = node && "scrollTop" in node ? node.scrollTop : 0;
+      if (top <= COMPACT_AFTER_PX) setCompact(false);
+      else if (top > last + 4) setCompact(true);
+      else if (top < last - 8) setCompact(false);
+      last = top;
+    };
+    document.addEventListener("scroll", onScroll, true);
+    return () => document.removeEventListener("scroll", onScroll, true);
+  }, []);
 
   /**
    * 导出。四种格式共用一个动作，于是「连点两下」「先点 txt 再点 srt」都只会
@@ -162,7 +200,7 @@ export function DetailTopBar({
   const initial = (user?.email ?? "?").slice(0, 1).toUpperCase();
 
   return (
-    <header className={styles.topbar}>
+    <header className={styles.topbar} data-compact={compact ? "true" : undefined}>
       <div className={styles.topbarMain}>
         <a className={styles.back} href="/" data-press="lift" aria-label="返回工作台">
           <ArrowLeftIcon size={17} />

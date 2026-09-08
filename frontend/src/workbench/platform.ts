@@ -27,6 +27,26 @@ const TABLE: Record<string, PlatformInfo> = {
 
 const UNKNOWN: PlatformInfo = { shape: "file", name: "其他来源", viaExtension: false };
 
+/**
+ * 这一行的正确出路是不是「把文件再传一次」。
+ *
+ * 后端 `domain/task_retry.py` 里，`source_type === "upload"` 的失败任务只有
+ * **一个**不能重试的理由：本地媒体已经被清理掉了（`_LOCAL_MEDIA_SOURCES`
+ * 那一支，文案是「上传媒体已不存在，请重新上传」）。demo / 抖音 / 导入字幕
+ * 各有各的来源类型或 `imported_transcript` 标记，不会落进这一支。
+ *
+ * 所以这里按**字段**判定，不去匹配那句中文——后端改一个字，字符串匹配就
+ * 静默失效，而失效的表现只是按钮换回了「重试」，点下去必得 409。
+ */
+export function needsReupload(task: TaskSummary): boolean {
+  return (
+    task.status === "failed" &&
+    !task.retryable &&
+    !task.imported_transcript &&
+    task.source_type === "upload"
+  );
+}
+
 export function platformOf(task: TaskSummary): PlatformInfo {
   // 导入的字幕不是「从某个平台抓来的媒体」，它自己就是一种来源形状。
   if (task.imported_transcript) return { shape: "caption", name: "导入字幕", viaExtension: true };
@@ -39,13 +59,30 @@ export function platformOf(task: TaskSummary): PlatformInfo {
 
 export type DetectedKind = "bilibili" | "youtube" | "douyin" | "xiaoe" | "url" | "empty";
 
+/**
+ * 「那我现在该怎么办」——提示里那几颗按钮。
+ *
+ * 说明文字本身是对的（「抖音不能从服务端抓取，请安装 Chrome 扩展」），但它是
+ * 一条**死胡同**：屏幕上没有任何东西可以点。手机上尤其明显，用户刚从抖音复制
+ * 完链接切过来，读到这句话之后唯一能做的事是把输入框清空。
+ *
+ * 所以判定结果除了「为什么不行」，还要带上「现在能走哪几条路」。渲染成什么
+ * （按钮 / 链接 / 菜单）由 Composer 决定，这里只说有哪几条。
+ */
+export type DetectedAction = "paste" | "file" | "extension";
+
 export interface Detected {
   kind: DetectedKind;
   /** 能否直接从网页提交。false 时提交按钮禁用并给出 reason。 */
   submittable: boolean;
   label: string;
   reason?: string;
+  /** 提示旁边该出现哪几颗动作按钮。空数组 = 这条提示不需要出路（它本身就是好消息）。 */
+  actions?: DetectedAction[];
 }
+
+/** 三个「服务端抓不到」的平台共用的出路：先粘字幕，或者直接传本地文件。 */
+const EXTENSION_ACTIONS: DetectedAction[] = ["paste", "file"];
 
 const PATTERNS: Array<[DetectedKind, RegExp]> = [
   ["bilibili", /(^|\.)bilibili\.com|(^|\.)b23\.tv/i],
@@ -76,7 +113,8 @@ export function detect(raw: string): Detected {
       kind: "empty",
       submittable: false,
       label: "",
-      reason: "没识别出链接。粘贴一个视频地址，或点「选择文件」上传本地文件",
+      reason: "没识别出链接。粘贴一个视频地址，或者直接上传本地文件",
+      actions: ["file"],
     };
   }
 
@@ -93,13 +131,16 @@ export function detect(raw: string): Detected {
       return { kind, submittable: true, label: "已识别 B 站链接，提交时会自动清理分享文案" };
     }
     const hint = EXTENSION_HINT[kind] ?? "该平台需要通过 Chrome 扩展提交";
-    return { kind, submittable: false, label: "", reason: hint };
+    return { kind, submittable: false, label: "", reason: hint, actions: EXTENSION_ACTIONS };
   }
 
   return {
     kind: "url",
     submittable: false,
     label: "",
-    reason: "目前只支持 B 站链接直接提交；其他平台请用 Chrome 扩展，本地文件请用「选择文件」",
+    // 出路已经是旁边那两颗按钮了，句子里不再复述一遍「请用『选择文件』」——
+    // 同一件事说两遍，读的人还得先分辨这是两条路还是一条。
+    reason: "目前只有 B 站链接可以直接提交",
+    actions: EXTENSION_ACTIONS,
   };
 }

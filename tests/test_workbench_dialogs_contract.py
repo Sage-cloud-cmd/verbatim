@@ -644,11 +644,23 @@ def test_recording_reuses_the_composer_upload_path() -> None:
     # 容量预检必须真的**挡下来**，不能只是接口上留了个参数。
     start = _code(USE_UPLOAD)
     body = start[start.index("const startUpload = useCallback(") :]
-    body = body[: body.index("[toast],")]
+    # 切到这个 useCallback 的依赖数组为止。别按 `[toast],` 这一个字面量切——
+    # hook 多用一个依赖（乐观插入要 client）那一行就变了，测试会以
+    # ValueError 而不是断言失败的形式炸掉，读的人第一眼看不出是哪条约束破了。
+    body = body[: re.search(r"\n\s*\[[\w\s,]*\],\n", body).start()]
     assert "const reason = latest.current.capacityReason;" in body
-    assert re.search(r"if \(reason\) \{[^}]*return false;", body, flags=re.S), (
+    # 早退现在走 give()：它顺手把互斥闸放开再返回 false。闸在任何 await 之前
+    # 就合上了（时长预检要 await），所以每一条早退路径都必须放开它，否则这个
+    # hook 会在第一次被容量挡下之后永久卡死——屏幕上没有任何报错，只是从此
+    # 点「选择文件」再也不上传。
+    assert re.search(r"if \(reason\) \{[^}]*return (?:give\(\)|false);", body, flags=re.S), (
         "容量满了却仍然发出上传"
     )
+    assert re.search(
+        r"const give = \(\): false => \{[^}]*inFlight\.current = false;[^}]*return false;",
+        body,
+        flags=re.S,
+    ), "早退没有放开互斥闸"
     assert "if (file.size > MAX_UPLOAD_BYTES)" in body, "没有大小预检"
     for path in (COMPOSER, DIALOGS / "RecordDialog.tsx"):
         code = _code(path)
@@ -709,7 +721,11 @@ def test_the_duplicate_branch_is_a_success_not_an_error() -> None:
     assert '"duplicate": True' in server and "response.status_code = 200" in server
     dialog = _code(DIALOGS / "PasteSubtitlesDialog.tsx")
     assert "if (result.duplicate)" in dialog
-    assert "toast.info(" in dialog, "重复导入不该走 error 通道"
+    branch = dialog[dialog.index("if (result.duplicate)") :][:900]
+    # 「不是错误」现在由 variant 表达：这条通知带着一颗「打开原任务」的动作按钮，
+    # 走的是 toast.show 而不是 toast.info 那个只有标题+描述的简写。
+    assert '"info"' in branch or "toast.info(" in branch, "重复导入不该走 error 通道"
+    assert "toast.error(" not in branch
     assert "/tasks/${encodeURIComponent(result.id)}" in dialog, "没有给通往原任务的路"
 
 
@@ -1104,3 +1120,190 @@ def test_the_dialogs_added_no_server_endpoint_of_their_own() -> None:
         cwd=ROOT, capture_output=True, text=True, check=True,
     ).stdout.strip()
     assert changed == "", f"弹窗给自己加了服务端接口：\n{changed}"
+
+
+# ── 13. 外壳与基础设施 ──────────────────────────────────────────────────
+# 下面这一组守的都是「看不见、也不会报错」的东西:少一条 CSS 规则、
+# 少一个 meta 属性,页面照样渲染、测试照样绿,只有触屏用户点不中、
+# 软键盘一弹就把按钮吃掉。它们不属于任何一个弹窗,但每个弹窗都吃它们的亏,
+# 所以钉在这一份契约里。
+
+TOAST_TSX = FRONTEND / "components" / "Toast.tsx"
+TOAST_CSS = FRONTEND / "components" / "Toast.module.css"
+WORKBENCH_CSS = FRONTEND / "workbench" / "workbench.module.css"
+ADMIN_CSS = FRONTEND / "admin" / "admin.module.css"
+SEARCH_DIALOG = FRONTEND / "workbench" / "SearchDialog.tsx"
+HTML_ENTRIES = ("workbench.html", "detail.html", "login.html", "admin.html")
+
+# 触控目标下限。来源不是"设计偏好"而是 WCAG 2.5.5 与两家平台的人机指南
+# (iOS 44pt / Android 48dp),站内 Button、DropdownMenu、Toast 关闭键的
+# pointer:coarse 分支已经全部按这个数抬过。
+TOUCH_MIN_PX = 44
+
+
+def _bare_css(path: Path) -> str:
+    return re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
+
+
+def _block(css: str, opener: str) -> str:
+    """取出 `opener` 后面那一对花括号里的内容(允许嵌套)。"""
+    index = css.index(opener)
+    start = css.index("{", index + len(opener) - 1)
+    depth = 0
+    for cursor in range(start, len(css)):
+        if css[cursor] == "{":
+            depth += 1
+        elif css[cursor] == "}":
+            depth -= 1
+            if depth == 0:
+                return css[start + 1 : cursor]
+    raise AssertionError(f"{opener} 的花括号没有配对")
+
+
+def _duration_ms(value: str) -> float:
+    match = re.fullmatch(r"\s*([\d.]+)(ms|s)\s*", value)
+    assert match, f"读不出时长:{value!r}"
+    return float(match.group(1)) * (1 if match.group(2) == "ms" else 1000)
+
+
+def test_toast_can_carry_one_action() -> None:
+    """结果通知必须能挂一颗动作按钮,并且点完自己关掉。
+
+    这是别的批次要用的位子:提交成功→「打开任务」、删除→「撤销」、
+    重复提交→「打开原任务」、站长批准→「撤销」。没有这颗按钮,
+    「撤销」就只能退化成"再操作一次把它改回来",而删除根本没有回头路。
+    """
+    code = _code(TOAST_TSX)
+    assert "export interface ToastAction" in code, "没有把动作的形状导出去,别的批次没法标注类型"
+    assert re.search(r"\blabel:\s*string", code), "ToastAction 少了 label"
+    assert re.search(r"\bonClick:\s*\(\)\s*=>\s*void", code), "ToastAction 少了 onClick"
+    assert re.search(r"action\?:\s*ToastAction", code), "ToastOptions 上没有可选的 action"
+
+    # 渲染分支:有 action 才画按钮。
+    assert "record.action ?" in code, "Toast 没有按 action 分支渲染"
+    assert "className={styles.action}" in code, "动作按钮没有挂自己的样式类"
+    # 点完必须关掉这条,否则用户会怀疑「刚才那下点上没有」。
+    assert re.search(r"record\.action\?\.onClick\(\);\s*onDismiss\(record\.id\);", code), (
+        "动作点完之后没有关闭这条通知"
+    )
+    # 计时器在 hover / 聚焦时要暂停,不然「撤销」会在读的过程中消失。
+    assert "onPointerMove={() => setPaused(true)}" in code
+    assert "onFocusCapture={() => setPaused(true)}" in code
+
+
+def test_the_toast_action_is_thumb_sized_on_touch() -> None:
+    coarse = _block(_bare_css(TOAST_CSS), "@media (pointer: coarse)")
+    action = _block(coarse, ".action")
+    height = re.search(r"min-height:\s*(\d+)px", action)
+    assert height and int(height.group(1)) >= TOUCH_MIN_PX, (
+        f"触屏下动作按钮没有抬到 {TOUCH_MIN_PX}px:{action!r}"
+    )
+
+
+def test_the_toast_stays_out_of_the_thumb_zone_on_touch() -> None:
+    """375×812 上 toast 原本压在最底下那一排时间戳按钮(y 724–796)上。
+
+    它固定在右下角(见 Toast.module.css 抬头,右上角归顶栏,不许改回去),
+    所以只能整体抬高:88px ≈ 一条 44px 触控行加一格间距。
+    """
+    coarse = _block(_bare_css(TOAST_CSS), "@media (pointer: coarse)")
+    bottom = re.search(r"\.viewport\s*\{[^}]*?bottom:\s*(\d+)px", coarse, flags=re.S)
+    assert bottom, "触屏分支里没有抬高 toast 的落点"
+    assert int(bottom.group(1)) >= 2 * TOUCH_MIN_PX - 8, (
+        f"抬得不够,还会压住最底下那一排控件:{bottom.group(1)}px"
+    )
+
+
+def test_tap_highlight_is_killed_site_wide() -> None:
+    """点按高亮归全局,不再由各组件各写一条。
+
+    它是系统色的半透明蓝方块,既不认这套语言的黄焦点环也不认圆角。
+    只在 Button 上关掉是不够的:tab、菜单项、<summary>、任务行里的链接、
+    表单控件全都会闪,而这些恰恰是触屏上点得最多的东西。
+    """
+    css = _bare_css(GLOBAL_CSS)
+    match = re.search(r"([^{}]*?)\{[^{}]*-webkit-tap-highlight-color:\s*transparent", css, flags=re.S)
+    assert match, "global.css 里没有全局的点按高亮规则"
+    selectors = {part.strip() for part in match.group(1).split(",")}
+    for required in (
+        "a", "button", '[role="button"]', '[role="tab"]', '[role="menuitem"]',
+        "input", "textarea", "select", "summary", "label",
+    ):
+        assert required in selectors, f"全局点按高亮漏了 {required}"
+
+
+def test_full_height_layouts_have_a_dvh_fallback() -> None:
+    """100vh 在移动端是个**不变的最大值**:地址栏和软键盘都吃不掉它。
+
+    双写(vh 在前、dvh 在后)而不是 @supports:不认 dvh 的浏览器丢掉第二行,
+    认的用第二行,少一层嵌套。
+    """
+    for path, prop in (
+        (GLOBAL_CSS, "min-height"),
+        (WORKBENCH_CSS, "min-height"),
+        (ADMIN_CSS, "min-height"),
+        (DIALOG_COMPONENT_CSS, "max-height"),
+    ):
+        css = _bare_css(path)
+        assert "100dvh" in css, f"{path.name} 还只有 100vh,移动端会被浏览器 UI / 软键盘压掉一截"
+        vh = css.index("100vh")
+        dvh = css.index("100dvh")
+        assert vh < dvh, f"{path.name} 的 dvh 写在 vh 前面,会被后面的 vh 覆盖掉"
+        assert f"{prop}:" in css
+
+
+def test_every_html_entry_lets_the_soft_keyboard_shrink_the_viewport() -> None:
+    """interactive-widget=resizes-content:软键盘弹出时视口跟着缩。
+
+    不写这一条,Chrome 的默认行为是 resizes-visual —— 布局视口一动不动,
+    键盘直接盖在页面上。弹窗的「保存」和固定定位的 toast 都在最底下,
+    正好是被盖住的那一块;上面那条 dvh 也因此变成一句空话。
+    """
+    for name in HTML_ENTRIES:
+        html = (ROOT / "frontend" / name).read_text(encoding="utf-8")
+        meta = re.search(r'<meta name="viewport" content="([^"]+)"', html)
+        assert meta, f"{name} 没有 viewport meta"
+        assert "interactive-widget=resizes-content" in meta.group(1), (
+            f"{name} 的 viewport 没有声明 interactive-widget"
+        )
+
+
+def test_the_dialog_enters_fast_enough_to_type_into() -> None:
+    """弹窗是全站最高频的一层(⌘K 搜索、五个头像菜单弹窗、每一处确认)。
+
+    它挡在用户和下一步之间,300ms 起手时能感到「等了一下才能打字」。
+    """
+    css = _bare_css(DIALOG_COMPONENT_CSS)
+    used = re.search(r"animation:\s*contentIn\s+(\S+)", css)
+    assert used, "找不到 contentIn 的动画声明"
+    value = used.group(1)
+    var = re.fullmatch(r"var\((--[\w-]+)\)", value)
+    if var:
+        declared = re.search(rf"{re.escape(var.group(1))}:\s*([^;]+);", css)
+        assert declared, f"{var.group(1)} 在本文件里没有定义"
+        value = declared.group(1)
+    assert _duration_ms(value) <= 200, f"弹窗入场还是 {value}"
+
+
+def test_the_smallest_type_step_grows_on_touch() -> None:
+    """--fs-meta 是全站次要信息的下限,触屏上恰恰是要凑近看的那些字。
+
+    只抬 token,97 处 var(--fs-meta) 一个都不动。
+    """
+    css = _bare_css(TOKENS_CSS)
+    coarse = _block(css, "@media (pointer: coarse)")
+    match = re.search(r"--fs-meta:\s*(\d+)px", coarse)
+    assert match, "tokens.css 里没有粗指针下的 --fs-meta"
+    assert int(match.group(1)) >= 13, f"触屏下还是 {match.group(1)}px"
+    # 字阶仍然是 6 级:这里只是同一级换个取值,不许多出一支新 token。
+    assert "--fs-" not in coarse.replace("--fs-meta", ""), "粗指针分支里多出了别的字阶 token"
+
+
+def test_the_search_input_is_the_touch_target_itself() -> None:
+    """44px 原来全在 wrapper 上,<input> 只有 26px —— 上下各 9px 点不进去。"""
+    assert "<input" in _code(SEARCH_DIALOG), "搜索弹层里没有 input 了,这条契约要重写"
+    box = _block(_bare_css(WORKBENCH_CSS), ".searchBox input")
+    height = re.search(r"min-height:\s*(\d+)px", box)
+    assert height and int(height.group(1)) >= TOUCH_MIN_PX, (
+        f"搜索输入框本身没有 {TOUCH_MIN_PX}px:{box!r}"
+    )

@@ -34,21 +34,26 @@
  *    上百个段落一起重渲染。所以它只跟搜索词走，「当前是第几处」由
  *    useTranscriptSearch 直接写 `data-current` 属性，不进渲染路径。
  */
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { ApiError } from "../api/client";
+import { Button } from "../components/Button";
 import { useToast } from "../components/Toast";
 import { useAsyncAction } from "../hooks/useAsyncAction";
-import { updateSegment, type Chapter, type TaskDetail } from "../api/detail";
+import { fetchTask, updateSegment, type Chapter, type TaskDetail } from "../api/detail";
 import type { CurrentUser } from "../api/session";
 import { Panel, PanelBody, PanelHead, PanelTabs, TranscriptSkeleton } from "../detail/Panels";
 import { Timestamp } from "../detail/Timestamp";
 import { statusExplanation } from "../detail/format";
 import { usePlayback } from "../detail/playback";
-import { patchTask } from "../detail/useDetailTask";
+import { patchTask, taskKey } from "../detail/useDetailTask";
+import { PlayIcon } from "../design/icons";
+import { ownsKeyboard } from "../player/shortcuts";
 import { cx } from "../lib/cx";
 import { paragraphText, type ReadingParagraph } from "./grouping";
-import { describeCascade, segmentUpdatePatch } from "./segmentUpdate";
+import { describeCascade, SegmentConflictError, segmentUpdatePatch } from "./segmentUpdate";
+import { scrollParent } from "./useHighlight";
 import { TranscriptDocument, type TranscriptHandle } from "./TranscriptDocument";
 import { TranscriptTools } from "./TranscriptTools";
 import { translationVisible } from "./translate";
@@ -85,6 +90,9 @@ export interface TranscriptPanelProps {
   onTranslateLang: (code: string) => void;
   /** 用于取用户自己的 AI Key（翻译与智能分段都要）。 */
   user: CurrentUser | undefined;
+  /** 跟随播放滚动的长期开关（偏好键 vt-transcript-follow，按账号分区）。 */
+  followEnabled: boolean;
+  onFollowEnabled: (next: boolean) => void;
 }
 
 /**
@@ -102,6 +110,8 @@ export function TranscriptPanel({
   translateLang,
   onTranslateLang,
   user,
+  followEnabled,
+  onFollowEnabled,
 }: TranscriptPanelProps) {
   if (loading || !task) {
     return (
@@ -124,6 +134,8 @@ export function TranscriptPanel({
       translateLang={translateLang}
       onTranslateLang={onTranslateLang}
       user={user}
+      followEnabled={followEnabled}
+      onFollowEnabled={onFollowEnabled}
     />
   );
 }
@@ -136,6 +148,8 @@ function LoadedTranscript({
   translateLang,
   onTranslateLang,
   user,
+  followEnabled,
+  onFollowEnabled,
 }: Omit<TranscriptPanelProps, "task" | "loading"> & { task: TaskDetail }) {
   const client = useQueryClient();
   const toast = useToast();
@@ -145,6 +159,63 @@ function LoadedTranscript({
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const documentHandle = useRef<TranscriptHandle | null>(null);
+
+  /* ── 让位：用户自己滚了，跟随就停在原地 ──────────────────────────────
+   *
+   * 这是**本次会话**的临时状态，与 ⋯ 菜单里那个长期开关是两件事：
+   *   让位     「我现在在自己翻，别动我」——按一下「回到播放处」就结束
+   *   长期开关 「我从来不要它自己滚」——写进偏好，跨会话有效
+   * 实测（审计 C）旧实现两件事都没有：拖一次滚动条 526ms 后就被拽回去，
+   * 滚轮让位 5 秒后一次性跳回 540px，而全页面找不到任何一个跟随开关。
+   */
+  const [yielded, setYielded] = useState(false);
+  const onUserScroll = useCallback(() => setYielded(true), []);
+  const backToPlaying = useCallback(() => {
+    setYielded(false);
+    documentHandle.current?.scrollToActive();
+  }, []);
+
+  /* ── 三个 tab 各记各的滚动位置 ───────────────────────────────────────
+   *
+   * 实测（审计 R2）：正文滚到 2400 → 切到逐句再切回来，落在 192。
+   * 三个视图共用同一个滚动容器，切换时 scrollTop 只是被新内容的高度夹了一下，
+   * 谁的位置都没被记住——「切过去查个章节再回来接着读」这条路是断的。
+   *
+   * ⚠ 滚动容器要用 scrollParent 现找，不能写死选择器：两栏版面下它是面板的
+   * 滚动区，≤820px 单栏下它是整个工作区。
+   */
+  const savedScroll = useRef<Record<string, number>>({});
+  const previousView = useRef(view);
+  useEffect(() => {
+    const box = scrollParent(rootRef.current);
+    if (!box) return;
+    const from = previousView.current;
+    if (from !== view) {
+      savedScroll.current[from] = box.scrollTop;
+      previousView.current = view;
+    }
+    const target = savedScroll.current[view] ?? 0;
+    box.scrollTop = target;
+    // 三个视图的内容高度差很多（逐句是正文的六倍长），滚动范围要等一帧
+    // 才稳定下来，稳定之后再校一次，否则会被旧的 scrollHeight 夹住。
+    const timer = window.setTimeout(() => {
+      box.scrollTop = target;
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [view]);
+
+  /** `.` = 回到正在播的这一句。与面板头那颗按钮是同一条路。 */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "." || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented) return;
+      if (ownsKeyboard(document.activeElement) || ownsKeyboard(event.target)) return;
+      event.preventDefault();
+      backToPlaying();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [backToPlaying]);
 
   // 保存时要用**此刻**的 content_revision 与 segments，而不是打开编辑器那一刻的。
   // 轮询可能在编辑期间更新了任务；用旧值发出去就是一次注定的 409。
@@ -248,14 +319,37 @@ function LoadedTranscript({
   const onSaveSegment = useCallback(
     async (index: number, text: string) => {
       const current = latest.current;
-      const result = await updateSegment(
-        current.id,
-        index,
-        text,
-        Number(current.content_revision) || 0,
-      );
+      let result;
+      try {
+        result = await updateSegment(
+          current.id,
+          index,
+          text,
+          Number(current.content_revision) || 0,
+        );
+      } catch (caught) {
+        /* ── 409：别处改过这条任务 ──────────────────────────────────
+         * 服务端说「请刷新后重试」，实测（审计 AD）照做没用：再点一次保存
+         * 还是 409，因为本地的 content_revision 从来没更新过；而真的刷新
+         * 会把用户正在写的那句话一起丢掉。这条提示是个死胡同。
+         *
+         * 这里替用户走完那一步：重拉一次任务详情写回缓存（revision 跟着更新），
+         * 然后抛一个编辑器认得的错误——草稿留着，旁边多一颗「用我的内容再试」。 */
+        if (caught instanceof ApiError && caught.status === 409) {
+          try {
+            const fresh = await fetchTask(current.id);
+            client.setQueryData(taskKey(current.id), fresh);
+            latest.current = fresh;
+          } catch {
+            /* 连重拉都失败（离线 / 会话过期）：仍然按冲突处理，
+               让用户看到「已载入新版本」之外的重试入口，而不是一句英文异常。 */
+          }
+          throw new SegmentConflictError();
+        }
+        throw caught;
+      }
       // 一次性写回：segments + 译文四件套 + 派生内容四件套 + updated_at + 4 把锁。
-      patchTask(client, current.id, segmentUpdatePatch(current.segments ?? [], index, result));
+      patchTask(client, current.id, segmentUpdatePatch(latest.current.segments ?? [], index, result));
       setEditingIndex(null);
       toast.success("片段已保存", describeCascade(result));
     },
@@ -348,6 +442,8 @@ function LoadedTranscript({
         onSaveSegment={onSaveSegment}
         onCopy={onCopy}
         onSeek={onSeek}
+        follow={followEnabled && !yielded}
+        onUserScroll={onUserScroll}
         handleRef={documentHandle}
       />
     );
@@ -369,6 +465,21 @@ function LoadedTranscript({
             （见 detail/DetailTopBar.tsx）。它原本是这一行上唯一一段
             会跟控件抢宽度的静态文字，搬走之后这一行才可能只有一种形态。 */}
         <span className={styles.headSpacer} />
+        {/* 让位期间的唯一出口。它**只在让位时出现**——跟随正常工作时页面上
+            不该有一颗永远点不出变化的按钮。文字不省成图标：这是一个用户
+            此刻并不预期存在的控件，图标说不清它是干什么的。 */}
+        {yielded && followEnabled && segments.length ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            className={cx(styles.tool, styles.backToPlaying)}
+            icon={<PlayIcon size={14} />}
+            aria-label="回到正在播的这一句（快捷键 .）"
+            onClick={backToPlaying}
+          >
+            回到播放处
+          </Button>
+        ) : null}
         {segments.length ? (
           <TranscriptTools
             task={task}
@@ -377,6 +488,8 @@ function LoadedTranscript({
             lang={translateLang}
             onLang={onTranslateLang}
             user={user}
+            followEnabled={followEnabled}
+            onFollowEnabled={onFollowEnabled}
           />
         ) : null}
       </PanelHead>

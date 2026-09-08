@@ -42,7 +42,7 @@
  */
 import { useRef, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 
-import { ChevronDownIcon } from "../design/icons";
+import { ChevronDownIcon, ChevronUpIcon } from "../design/icons";
 import {
   heightFromPointer,
   isClick,
@@ -61,6 +61,11 @@ export interface PlayerSeamProps {
   collapsed: boolean;
   /** 此刻的高度百分比（拖拽中是即时值）。 */
   height: number;
+  /**
+   * 这条量程真正的上界（见 seam.ts 的 maxUsefulHeight）。
+   * 画面到自然高度就到顶了，再往下拖只会改一个看不见效果的偏好。
+   */
+  max?: number | undefined;
   /** 拖拽中的即时高度；传 null = 本次拖拽结束，回到偏好值。 */
   onPreview: (percent: number | null) => void;
   /** 落盘：把高度和折叠一起定下来。 */
@@ -74,6 +79,7 @@ export interface PlayerSeamProps {
 export function PlayerSeam({
   collapsed,
   height,
+  max = SEAM_MAX,
   onPreview,
   onCommit,
   onToggle,
@@ -91,12 +97,15 @@ export function PlayerSeam({
   const percentAt = (clientY: number): number => {
     const rect = paneRef.current?.getBoundingClientRect();
     if (!rect) return height;
-    return heightFromPointer(clientY, rect.top, rect.height);
+    return heightFromPointer(clientY, rect.top, rect.height, max);
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
-    const draggable = window.innerWidth > SINGLE_COLUMN_MAX_WIDTH;
+    // 触屏上这条缝拖不动（单栏布局里「占左栏百分之几」没有参照物），
+    // 于是它只是一个折叠开关——长相也跟着换成一枚 v 形，见 render。
+    const draggable =
+      window.innerWidth > SINGLE_COLUMN_MAX_WIDTH && event.pointerType !== "touch";
     press.current = {
       id: event.pointerId,
       x: event.clientX,
@@ -149,7 +158,7 @@ export function PlayerSeam({
       aria-label="调整视频高度；回车收起或展开视频"
       aria-valuenow={collapsed ? 0 : Math.round(height)}
       aria-valuemin={0}
-      aria-valuemax={SEAM_MAX}
+      aria-valuemax={Math.round(max)}
       tabIndex={0}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -170,10 +179,13 @@ export function PlayerSeam({
           return;
         }
         if (event.key === "End") {
-          onCommit(SEAM_MAX, false);
+          onCommit(max, false);
           return;
         }
-        onCommit(stepHeight(height, event.key === "ArrowDown" ? SEAM_STEP : -SEAM_STEP), false);
+        onCommit(
+          stepHeight(height, event.key === "ArrowDown" ? SEAM_STEP : -SEAM_STEP, max),
+          false,
+        );
       }}
     >
       {collapsed ? (
@@ -185,7 +197,22 @@ export function PlayerSeam({
           视频
         </span>
       ) : (
-        <span className={styles.seamGrip} aria-hidden="true" />
+        <>
+          {/* 两副抓手，同一个元素上按指针类型二选一（CSS 的 pointer: coarse 切换）。
+
+              细指针：卡片下沿正中那颗描边小药丸。它既是「可以抓」的写法，
+              也是卡片的下收口（画面到此为止）。
+
+              粗指针：药丸在触屏上是**假承诺**。触屏拖不动这条缝（单栏下
+              「占左栏百分之几」没有参照物，pointerType==='touch' 时 draggable
+              为 false），一颗看起来能抓的药丸只会让人拖了三次然后放弃。
+              换成一枚 v 形：它说的是「点一下收起画面」，而那正是这里唯一
+              做得到的动作。 */}
+          <span className={styles.seamGrip} aria-hidden="true" />
+          <span className={styles.seamFold} aria-hidden="true">
+            <ChevronUpIcon size={16} />
+          </span>
+        </>
       )}
     </div>
   );

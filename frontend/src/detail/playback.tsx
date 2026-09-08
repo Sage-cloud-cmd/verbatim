@@ -59,10 +59,32 @@ export interface PlayerAdapter {
   toggle?: (() => boolean) | undefined;
   /** 相对快进快退（秒，可负）。←/→ 用它。 */
   nudge?: ((deltaSeconds: number) => boolean) | undefined;
+  /**
+   * 倍速。`[` / `]` 与面板头那颗 `1×` 药丸用它。
+   * 没有这个方法 = 这个平台的倍速不归我们管（B 站 / 抖音的官方嵌入页），
+   * 界面据此把药丸整个撤掉，而不是给一颗按了没反应的按钮。
+   */
+  setRate?: ((rate: number) => boolean) | undefined;
+  /**
+   * 跳过去但**不起播**。续播（「上次听到 07:00」）走这条路：
+   * `seek` 会顺带 play()，那是「用户点了一句话」该有的行为，
+   * 而「回到上次听到的地方」绝不该在用户还没表态时就开始出声。
+   */
+  restore?: ((seconds: number) => boolean) | undefined;
+  /** 当前播放位置（秒）。进度记忆要在离开页面那一刻问它一次。 */
+  position?: (() => number | null) | undefined;
+  /** 媒体总时长（秒）。读不到就别实现——续播判据会退化成「只看秒数」。 */
+  duration?: (() => number | null) | undefined;
 }
 
-/** 播放位置订阅者。单位是秒。 */
-export type PositionListener = (seconds: number) => void;
+/**
+ * 播放位置订阅者。
+ *
+ * `rate` 是**此刻的实际推进速率**：暂停时必须是 0，1.5 倍速播放时是 1.5。
+ * 订阅者（useHighlight）用它在两次上报之间做插值，把 timeupdate 的
+ * 250ms 量化滞后压到一帧；rate=0 时插值自动停住，所以暂停之后高亮不会往前爬。
+ */
+export type PositionListener = (seconds: number, rate?: number) => void;
 
 export interface PlaybackApi {
   /**
@@ -88,6 +110,15 @@ export interface PlaybackApi {
   canNudge: boolean;
   /** T2 在播放器挂载时调用，返回卸载函数。 */
   attach: (adapter: PlayerAdapter | null) => () => void;
+  /**
+   * 播放倍速。值住在页面的偏好里（vt-playback-rate，按账号分区），
+   * 由 PlaybackProvider 转发给适配器——转录面板头上那颗药丸和播放器
+   * 因此永远说的是同一个数。
+   */
+  rate: number;
+  setRate: (rate: number) => void;
+  /** 这个平台的倍速归不归我们管。false 时不要渲染倍速控件。 */
+  canRate: boolean;
 
   /* ── 播放位置：T2 生产，T3 消费 ──────────────────────────────────────
    *
@@ -97,8 +128,8 @@ export interface PlaybackApi {
    * 所以位置用发布/订阅推给需要它的那一个组件，由它自己决定改哪一个 DOM 节点。
    */
 
-  /** T2 的播放器每次知道新位置时调用。 */
-  publishPosition: (seconds: number) => void;
+  /** T2 的播放器每次知道新位置时调用。`rate` 见 PositionListener 的说明。 */
+  publishPosition: (seconds: number, rate?: number) => void;
   /**
    * 订阅播放位置，返回退订函数。订阅那一刻若已有已知位置，会立即回调一次，
    * 订阅者不必空等到下一个 tick 才对齐高亮。
@@ -106,6 +137,8 @@ export interface PlaybackApi {
   subscribePosition: (listener: PositionListener) => () => void;
   /** 最近一次已知位置；播放器没上报过（B 站 / 抖音）时是 null。 */
   getPosition: () => number | null;
+  /** 媒体总时长；播放器给不出时是 null。续播判据（resume.ts）要用它。 */
+  getDuration: () => number | null;
 }
 
 const PlaybackContext = createContext<PlaybackApi | null>(null);
@@ -154,15 +187,29 @@ export function originLink(
 export interface PlaybackProviderProps {
   /** 无播放器时的原站回落。返回 null 表示这条任务没有可跳转的原站地址。 */
   resolveOriginLink: (seconds: number) => string | null;
+  /** 用户的倍速偏好（vt-playback-rate）。由页面层持有与落盘。 */
+  rate: number;
+  /** 用户改了倍速。页面层负责写偏好。 */
+  onRateChange: (rate: number) => void;
   children: ReactNode;
 }
 
-export function PlaybackProvider({ resolveOriginLink, children }: PlaybackProviderProps) {
+export function PlaybackProvider({
+  resolveOriginLink,
+  rate,
+  onRateChange,
+  children,
+}: PlaybackProviderProps) {
   const toast = useToast();
   const adapter = useRef<PlayerAdapter | null>(null);
   const [canSeek, setCanSeek] = useState(false);
   const [canControl, setCanControl] = useState(false);
   const [canNudge, setCanNudge] = useState(false);
+  const [canRate, setCanRate] = useState(false);
+  // 倍速值住在偏好里，但适配器换人时要立刻补一次——新播放器起播的默认速率
+  // 永远是 1，不补就会出现「药丸写着 1.5×，声音是 1×」。
+  const rateRef = useRef(rate);
+  rateRef.current = rate;
   const [activeIndex, setActiveIndex] = useState(-1);
   // 回落链接每次都现算（source 可能随轮询更新），所以放 ref 而不是进依赖。
   const resolve = useRef(resolveOriginLink);
@@ -176,12 +223,15 @@ export function PlaybackProvider({ resolveOriginLink, children }: PlaybackProvid
     setCanSeek(Boolean(next));
     setCanControl(Boolean(next?.toggle));
     setCanNudge(Boolean(next?.nudge));
+    setCanRate(Boolean(next?.setRate));
+    next?.setRate?.(rateRef.current);
     return () => {
       if (adapter.current === next) {
         adapter.current = null;
         setCanSeek(false);
         setCanControl(false);
         setCanNudge(false);
+        setCanRate(false);
         // 播放器换了（小鹅通恢复画面、任务轮询换源）之后，上一个播放器的最后
         // 一个位置不再代表任何东西。留着它会让订阅者在新播放器起播前先跳一次
         // 到旧位置的高亮。
@@ -190,22 +240,37 @@ export function PlaybackProvider({ resolveOriginLink, children }: PlaybackProvid
     };
   }, []);
 
-  const publishPosition = useCallback((seconds: number) => {
+  const publishPosition = useCallback((seconds: number, rateNow = 0) => {
     const value = Number(seconds);
     if (!Number.isFinite(value)) return;
     position.current = Math.max(0, value);
-    for (const listener of listeners.current) listener(position.current);
+    const speed = Number.isFinite(rateNow) && rateNow > 0 ? rateNow : 0;
+    for (const listener of listeners.current) listener(position.current, speed);
   }, []);
 
   const subscribePosition = useCallback((listener: PositionListener) => {
     listeners.current.add(listener);
-    if (position.current !== null) listener(position.current);
+    // 立即回调用 rate=0：订阅那一刻我们只知道位置，不知道现在是不是在播，
+    // 猜一个非零速率会让刚挂载的高亮先往前飘一段。下一次真正的上报会纠正它。
+    if (position.current !== null) listener(position.current, 0);
     return () => {
       listeners.current.delete(listener);
     };
   }, []);
 
-  const getPosition = useCallback(() => position.current, []);
+  const getPosition = useCallback(
+    () => adapter.current?.position?.() ?? position.current,
+    [],
+  );
+  const getDuration = useCallback(() => adapter.current?.duration?.() ?? null, []);
+
+  const setRate = useCallback(
+    (next: number) => {
+      adapter.current?.setRate?.(next);
+      onRateChange(next);
+    },
+    [onRateChange],
+  );
 
   const seek = useCallback(
     (seconds: number, index?: number) => {
@@ -232,9 +297,13 @@ export function PlaybackProvider({ resolveOriginLink, children }: PlaybackProvid
       canControl,
       canNudge,
       attach,
+      rate,
+      setRate,
+      canRate,
       publishPosition,
       subscribePosition,
       getPosition,
+      getDuration,
     }),
     [
       seek,
@@ -243,9 +312,13 @@ export function PlaybackProvider({ resolveOriginLink, children }: PlaybackProvid
       canControl,
       canNudge,
       attach,
+      rate,
+      setRate,
+      canRate,
       publishPosition,
       subscribePosition,
       getPosition,
+      getDuration,
     ],
   );
 

@@ -17,6 +17,14 @@
 }
 
 .content {
+  /* 入场时长：组件级参数，按 token 规范留在模块里（同 --dialog-width）。
+     刻意不复用 --dur-base(300ms)：那支 token 还管 FLIP 重排与遮罩淡入，
+     动它会连带改掉别处。弹窗是全站最高频的一层——⌘K 搜索、五个头像菜单
+     弹窗、详情页的每个确认都走它，而它是**挡在用户和下一步之间**的动效：
+     300ms 起手时已经能感到「等了一下才能打字」。200ms 仍看得见落位方向，
+     但不再排队。曲线不动，保持原来的 out 型回弹。 */
+  --dialog-in-dur: 200ms;
+
   position: fixed;
   z-index: 1000;
   top: 50%;
@@ -25,13 +33,17 @@
   flex-direction: column;
   width: min(var(--dialog-width, 520px), calc(100vw - var(--space-6)));
   max-height: calc(100vh - var(--space-8));
+  /* 软键盘弹出时 100vh 不变，弹窗会被键盘从下面吃掉一截（表单类弹窗的
+     「保存」正好在最底下）。dvh 跟着可视高度走，配合 HTML 上的
+     interactive-widget=resizes-content 才真的生效。 */
+  max-height: calc(100dvh - var(--space-8));
   padding: var(--space-6);
   border: var(--line-width) solid var(--line-default);
   border-radius: var(--radius-panel);
   background: var(--surface-overlay);
   box-shadow: var(--shadow-card);
   transform: translate(-50%, -50%);
-  animation: contentIn var(--dur-base) var(--ease-spring);
+  animation: contentIn var(--dialog-in-dur) var(--ease-spring);
 }
 
 .content[data-state="closed"] {

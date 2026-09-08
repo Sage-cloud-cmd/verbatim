@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -15,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from videotranscriber.domain.media_limits import (
@@ -236,6 +238,40 @@ async def auth_middleware(request: Request, call_next):
             return JSONResponse({"detail": "任务不存在"}, status_code=404)
         return RedirectResponse("/", status_code=302)
     return await call_next(request)
+
+
+# ── gzip:文本产物压,媒体流不压 ────────────────────────────────────────
+# 首屏是 Vite 产物(HTML + 一堆 JS/CSS),压不压差一个数量级:实测首屏传输
+# 551KB → 172KB。minimum_size=1024 是因为本站几乎所有 JSON 响应都在 1KB 以下,
+# 压它们只换来一个 gzip 头和一次 CPU。
+#
+# ⚠ 必须自己排除媒体,不能指望中间件替你判断:starlette 0.49 的 GZipMiddleware
+# 只按 Accept-Encoding 决定压不压,Content-Type 那一侧只排除 text/event-stream
+# (DEFAULT_EXCLUDED_CONTENT_TYPES),video/* 与 audio/* 一样会被压。落到
+# /api/tasks/{id}/media 这条 FileResponse 上有两个后果:
+#   1. 已经是压缩容器的 mp4/m4a 再压一遍,只烧 CPU,体积几乎不变;
+#   2. 更要命的是 Range —— FileResponse 分块发,走的是中间件的流式分支,
+#      Content-Length 会被删掉、补上 Content-Encoding: gzip。播放器拿 206 +
+#      Content-Range 去拼字节区间,再叠一层内容编码,拖动进度条就会错位。
+# 所以这里按「路径是媒体」或「请求带 Range」两条件直接绕过压缩。
+_MEDIA_PATH_RE = re.compile(r"^/api/tasks/[^/]+/media/?$")
+
+
+class SelectiveGZipMiddleware(GZipMiddleware):
+    """GZipMiddleware,但媒体流与任何 Range 请求原样放行(理由见上方注释)。"""
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            has_range = any(name == b"range" for name, _ in scope.get("headers") or ())
+            if has_range or _MEDIA_PATH_RE.match(scope.get("path", "")):
+                await self.app(scope, receive, send)
+                return
+        await super().__call__(scope, receive, send)
+
+
+# 放在 auth_middleware **之后**注册,于是 gzip 是最外层:鉴权照常在里面跑,
+# 压缩只是对最终响应体再包一层,两者互不影响顺序。
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
 
 
 app.include_router(build_auth_router(AuthRouteDependencies(

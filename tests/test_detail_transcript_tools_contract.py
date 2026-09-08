@@ -342,8 +342,11 @@ def test_the_language_badge_is_rendered_unconditionally() -> None:
     「🌐 中 ▾」读得出「翻译成中文」，「🌐 ▾」读不出。
     """
     code = _code(TOOLS)
-    assert code.count("<span className={styles.langBadge}") == 2, (
-        "翻译按钮的两种形态各要有一枚角标"
+    # 三种形态，不是两种：**空操作态**是本次新增的（审计 V）——目标语言与转录
+    # 本身相同时，那颗按钮不再发一次注定什么也不做的请求，而是直接打开语言菜单。
+    # 它同样要带角标：读者要看的正是「现在选的是哪一种语言」。
+    assert code.count("<span className={styles.langBadge}") == 3, (
+        "翻译按钮的三种形态（待翻译、翻译中、空操作）各要有一枚角标"
     )
     assert not re.search(r"(\?|&&)\s*\(?\s*<span className=\{styles\.langBadge\}", code), (
         "角标被条件包住了：它是状态，任何时候都得在"
@@ -460,3 +463,45 @@ def test_font_sizes_come_from_the_token_scale_only() -> None:
     css = re.sub(r"/\*.*?\*/", "", (SRC / "transcript.module.css").read_text(encoding="utf-8"), flags=re.S)
     for value in re.findall(r"font-size:\s*([^;]+);", css):
         assert value.strip().startswith("var(--fs-"), f"字号没走字阶：{value.strip()}"
+
+
+def test_the_translate_button_is_never_a_no_op_in_the_default_state() -> None:
+    """审计 V：一条中文转录 + 默认目标语言 zh，点「翻译」会真的发一次
+    `POST /api/tasks/{id}/translate`，2.5 秒后回一句「转录本身就是简体中文，
+    没有调用翻译模型」。
+
+    也就是说：**这一页最常见的那一种状态下，那颗按钮是一颗空操作按钮**——
+    用户按下去、等了两秒半、被告知什么也没发生。改成直接打开语言菜单，
+    把他送到真正该做的那一步。
+    """
+    pure = _code(TRANSLATE_PURE)
+    assert "export function sameLanguage" in pure
+    assert '"zh"' in pure and "hant" in pure, (
+        "简繁之间是真的要翻的，不能算作同一种语言"
+    )
+    code = _code(TOOLS)
+    assert "sameLanguage(task.language, lang)" in code
+    assert "noop ? (" in code, "空操作态要有自己的一支，而不是照旧发请求"
+    body = TOOLS.read_text(encoding="utf-8")
+    assert "选择要翻译成的语言" in body, "无障碍名要说清这一颗此刻做什么"
+    assert "这条转录本身就是" in body, "菜单里要解释为什么它变了"
+    # 两个触发器共用同一份菜单内容：各写一份就会出现「换语言的入口有两种内容」。
+    assert code.count("languageMenu}") == 2 and "const languageMenu = (" in code
+
+
+def test_the_follow_switch_is_a_long_term_setting_not_the_yield_state() -> None:
+    """跟随有两件事，混成一件就会互相踩：
+
+      让位     「我现在在自己翻，别动我」——按一下「回到播放处」就结束（会话内）
+      长期开关 「我从来不要页面自己滚」——写进偏好，跨会话有效
+
+    合成一个之后，用户滚一次就等于永久关掉了跟随，而他只是想往回看一眼。
+    """
+    code = _code(TOOLS)
+    assert "followEnabled" in code and "onFollowEnabled" in code
+    assert "DropdownMenuCheckboxItem" in code
+    body = TOOLS.read_text(encoding="utf-8")
+    assert "跟随播放滚动" in body
+    panel = _code(PANEL)
+    assert "followEnabled && !yielded" in panel, "两件事要相与，而不是共用一个变量"
+    assert "setYielded(false)" in panel, "「回到播放处」结束的是让位，不是那个偏好"

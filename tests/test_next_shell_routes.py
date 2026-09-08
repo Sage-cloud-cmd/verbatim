@@ -269,3 +269,86 @@ def test_the_primary_paths_serve_the_new_shell_and_the_old_files_are_gone() -> N
         assert client.get(f"/static/{name}").status_code == 404, f"/static/{name} 不是 404"
     # 留下来的那一张必须还在:它是 /favicon.ico 的 307 落点。
     assert client.get("/static/favicon.svg").status_code == 200
+
+
+# ── gzip:文本产物压,媒体流不压 ────────────────────────────────────────
+# 新壳的首屏是一堆 JS/CSS。不压的话首屏传输 551KB,3G 上白屏 3.4 秒;
+# 压了 172KB / 1.6 秒。所以「压缩到底有没有开」是一条要钉住的契约,
+# 而不是一次调优——它靠一行 add_middleware 存在,删掉不会有任何报错。
+#
+# 同样要钉的是它**不许**碰哪里:starlette 的 GZipMiddleware 只按
+# Accept-Encoding 决定压不压,Content-Type 那一侧只排除 text/event-stream,
+# video/* 与 audio/* 一样会被压。落在 /api/tasks/{id}/media 上,
+# FileResponse 走流式分支会删掉 Content-Length 补上 Content-Encoding,
+# 播放器再拿 Range 去拼字节区间就会错位。这两条测试一条守「开着」,
+# 一条守「没伸到媒体上」。
+
+
+def test_text_responses_are_gzipped() -> None:
+    """HTML 与产物 JS 必须带 content-encoding: gzip。"""
+    _reset()
+    _user("gzip-user@example.com")
+    client = _client_for("gzip-user@example.com")
+
+    asset = next(iter(sorted((BUILD_DIR / "assets").glob("*.js"))))
+    assert asset.stat().st_size > 1024, "挑一个大于 minimum_size 的产物来验,否则测的是别的东西"
+
+    for route in ("/", f"/static/app/assets/{asset.name}"):
+        response = client.get(route, headers={"Accept-Encoding": "gzip"})
+        assert response.status_code == 200, route
+        assert response.headers.get("content-encoding") == "gzip", (
+            f"{route} 没有被压缩;首屏会退回未压缩的体积"
+        )
+        # 压缩不能改变内容:httpx 已经解过码,这里比的是解码后的正文。
+        assert response.content, route
+
+    # 不声明 gzip 的客户端拿到的仍是原文。
+    plain = client.get("/", headers={"Accept-Encoding": "identity"})
+    assert plain.status_code == 200
+    assert "content-encoding" not in plain.headers
+    assert '<div id="root"></div>' in plain.text
+
+
+def test_media_is_never_gzipped() -> None:
+    """媒体流与任何 Range 请求都必须原样放行(理由见本节抬头)。"""
+    _reset()
+    owner = _user("gzip-media@example.com")
+    media = storage.UPLOAD_DIR / "gzip-media-task.mp4"
+    # 内容要大于 minimum_size(1024),否则「没压」可能只是因为它太小,
+    # 排除逻辑删掉了测试也照样绿。
+    media.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x11" * 4096)
+    storage.create_task({
+        "id": "gzip-media-task", "owner_id": owner["id"], "title": "demo.mp4",
+        "source_type": "upload", "media_path": str(media), "status": "success",
+    })
+    client = _client_for("gzip-media@example.com")
+
+    response = client.get("/api/tasks/gzip-media-task/media", headers={"Accept-Encoding": "gzip"})
+    assert response.status_code == 200
+    assert "content-encoding" not in response.headers, "媒体被压了"
+    # 没被改写才有 Content-Length,播放器靠它显示时长与做进度条。
+    assert response.headers["content-length"] == str(media.stat().st_size)
+
+    # Range 请求(拖进度条)不论落在哪条路由上都不许被压:206 的
+    # Content-Range 与被重写的 Content-Length/Content-Encoding 对不上。
+    ranged = client.get(
+        "/api/tasks/gzip-media-task/media",
+        headers={"Accept-Encoding": "gzip", "Range": "bytes=0-1023"},
+    )
+    assert ranged.status_code == 206
+    assert "content-encoding" not in ranged.headers
+    assert ranged.headers["content-range"].startswith("bytes 0-1023/")
+    assert len(ranged.content) == 1024
+
+    # 同一条规则要能独立于路径成立。只按路径排除的话,任何一条**别的**
+    # 会发 206 的路由(静态产物就会)照样会被压出一个「Content-Range 说
+    # 1024 字节、Content-Length 说 631 字节」的响应。这里挑一个不在媒体
+    # 路径上的 206 来守住 Range 这一条分支本身。
+    asset = next(iter(sorted((BUILD_DIR / "assets").glob("*.js"))))
+    static_range = client.get(
+        f"/static/app/assets/{asset.name}",
+        headers={"Accept-Encoding": "gzip", "Range": "bytes=0-1023"},
+    )
+    assert static_range.status_code == 206
+    assert "content-encoding" not in static_range.headers, "206 被压了,字节区间会对不上"
+    assert len(static_range.content) == 1024

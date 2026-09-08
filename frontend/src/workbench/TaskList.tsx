@@ -12,7 +12,7 @@ import styles from "./workbench.module.css";
 
 export type TaskFilter = "all" | "running" | "done" | "failed";
 
-function groupOf(task: TaskSummary): Exclude<TaskFilter, "all"> {
+export function groupOf(task: TaskSummary): Exclude<TaskFilter, "all"> {
   if (task.status === "failed") return "failed";
   if (task.status === "success") return "done";
   return "running";
@@ -24,10 +24,22 @@ export interface TaskListProps {
   error: unknown;
   filter: TaskFilter;
   onFilterChange: (filter: TaskFilter) => void;
-  /** 首屏入场只播一次；轮询回来不再重播。 */
-  playEnter: boolean;
+  /**
+   * 播入场动画的那一批 id（首屏那一批），动画窗口过去之后传 null。
+   *
+   * 原来是一个布尔 `playEnter`，由一个 ref 在「拿到第一批数据」时算出来。
+   * 那个 ref 在 effect 里被翻掉，而翻掉它的那次 effect 不会重渲染，于是布尔
+   * 直到**下一次轮询**（2 秒后）才变成 false ——听起来像「动画播完了才关」，
+   * 实际上是那次重渲染把 `data-enter` 从行上摘掉了，400ms 的入场动画只播了
+   * 一帧多一点（实测 45ms）就被截断。改成一个冻结下来的 id 集合之后：
+   * 首屏那几行从**第一帧**就带着 data-enter（不会像后补属性那样先闪一下），
+   * 轮询回来的更新不影响它们，后面新插进来的行也不会被误播。
+   */
+  enterIds: ReadonlySet<string> | null;
   /** 刚提交出来的那一条，播「落下」。 */
   freshId: string | null;
+  /** 重复提交时指过去的那一条：滚进视野并高亮。 */
+  highlightId: string | null;
   tweenMs: number;
   /** 容量已满时的原因；透传给行内重试按钮，和提交按钮共用同一道闸。 */
   intakeBlocked: string | null;
@@ -35,6 +47,12 @@ export interface TaskListProps {
   onDelete: (task: TaskSummary) => Promise<unknown>;
   onRename: (task: TaskSummary, title: string) => Promise<unknown>;
   onReload: () => void;
+  /** 媒体已被清理的失败行，主操作是「重新上传」。 */
+  onReupload: () => void;
+  /** 空态三张卡各自的去处。 */
+  onFocusInput: () => void;
+  onPickFile: () => void;
+  onOpenExtension: () => void;
 }
 
 export function TaskList({
@@ -43,14 +61,19 @@ export function TaskList({
   error,
   filter,
   onFilterChange,
-  playEnter,
+  enterIds,
   freshId,
+  highlightId,
   tweenMs,
   intakeBlocked,
   onRetry,
   onDelete,
   onRename,
   onReload,
+  onReupload,
+  onFocusInput,
+  onPickFile,
+  onOpenExtension,
 }: TaskListProps) {
   const listRef = useRef<HTMLUListElement | null>(null);
 
@@ -130,7 +153,11 @@ export function TaskList({
           ))}
         </div>
       ) : counts.all === 0 ? (
-        <EmptyState />
+        <EmptyState
+          onFocusInput={onFocusInput}
+          onPickFile={onPickFile}
+          onOpenExtension={onOpenExtension}
+        />
       ) : (
         <ul className={styles.tasks} ref={listRef}>
           {visible.map((task, index) => (
@@ -138,13 +165,15 @@ export function TaskList({
               key={task.id}
               task={task}
               index={index}
-              enter={playEnter}
+              enter={enterIds?.has(task.id) ?? false}
               fresh={task.id === freshId}
+              highlight={task.id === highlightId}
               tweenMs={tweenMs}
               intakeBlocked={intakeBlocked}
               onRetry={onRetry}
               onDelete={onDelete}
               onRename={onRename}
+              onReupload={onReupload}
             />
           ))}
         </ul>

@@ -122,12 +122,56 @@ def test_the_sanitizer_rejects_every_shape_of_off_site_target() -> None:
 
 
 def test_navigation_only_ever_uses_the_sanitized_value() -> None:
-    """跳转只准用 query.next 或写死的常量，不许出现第三个来源。"""
+    """跳转只准用消毒过的落点或写死的常量，不许出现第三个来源。
+
+    `landing` 不是第三个来源：它是 `loginLanding(query.next, role)` 的结果，
+    输入仍然只有 query.next（见下面那条测试）。
+    """
     page = _code(LOGIN_PAGE)
     targets = re.findall(r"location\.assign\(([^)]+)\)", page)
     assert targets, "登录成功之后一次跳转都没有？"
     for target in targets:
-        assert target in {"query.next", "DEFAULT_NEXT", '"/login"'}, target
+        assert target in {"landing", "DEFAULT_NEXT", '"/login"'}, target
+    assert page.count("const landing = loginLanding(query.next,") == 2, (
+        "landing 必须只从 loginLanding(query.next, …) 来"
+    )
+
+
+def test_a_member_is_never_sent_to_the_admin_console() -> None:
+    """会员带着 `?next=/admin` 登录时，落点在前端就定死，不去撞那道门。
+
+    老行为是先跳 `/admin`、被中间件 302 回 `/`：用户看见的是「进后台失败了
+    一下」，而这一跳完全可以省——登录响应里就带着角色（服务端返回的是
+    `/api/me` 的同一份 `_public_user`）。
+    """
+    state = AUTH_STATE.read_text(encoding="utf-8")
+    assert "export function loginLanding" in state
+    body = state[state.index("export function loginLanding") :]
+    body = body[: body.index("\n}")]
+    assert 'role !== "admin"' in body, "落点判定里没有看角色"
+    assert "isAdminOnlyPath(next)" in body
+    assert "DEFAULT_NEXT" in body, "非站长的落点必须回到工作台"
+    # 角色未知时不许降级：那时前端并不比服务端知道得多。
+    assert "if (role &&" in body, "role 为 null 时也降级了，站长会被送错地方"
+
+    # 名单里必须有正式地址；兼容跳转前缀**不**在里面，也不该在里面：
+    # 服务端写 next= 之前先过 _canonical_next 把前缀摘掉，而 frontend/src 里
+    # 一条 /next 字面量都不许留（tests/test_next_shell_routes.py 会扫）。
+    admin_only = re.search(r"ADMIN_ONLY_PATHS = new Set\(\[([^\]]*)\]\)", state)
+    assert admin_only, "找不到站长专属路径名单"
+    assert '"/admin"' in admin_only.group(1)
+    app = (ROOT / "videotranscriber" / "web" / "application.py").read_text(encoding="utf-8")
+    assert 'if path in {"/admin", "/next/admin"} and user["role"] != "admin"' in app, (
+        "服务端那道门变了，前端名单要跟着改"
+    )
+    assert "def _canonical_next(path: str) -> str:" in app, (
+        "next= 不再规范化的话，兼容前缀会漏进来，前端名单就得跟着补"
+    )
+
+    # 角色取自登录响应本身，不再额外问一趟 /api/me。
+    page = _code(LOGIN_PAGE)
+    assert "loginLanding(query.next, result.user?.role ?? null)" in page
+    assert "fetchMe" not in page, "为了拿角色又加了一次往返"
 
 
 # ── 3. 401 与限流 ───────────────────────────────────────────────────────
@@ -164,9 +208,96 @@ def test_the_401_message_comes_from_the_server_not_from_the_page() -> None:
 def test_a_429_disables_the_button_instead_of_only_printing_a_line() -> None:
     """老页面只把限流文案打出来，用户会继续点，把窗口一直续上。"""
     page = _code(LOGIN_PAGE)
-    assert "RATE_LIMIT_COOLDOWN_MS = 10_000" in page
-    assert "error.status === 429" in page
+    assert "status === 429" in page
     assert "disabled={cooldownLeft > 0}" in page
+    # 冷却时长与文案是**状态机**的一部分，只能定义在 authState 里（那里能单测），
+    # 页面自己不许再写一个数。
+    assert re.search(r"RATE_LIMIT_\w+ = ", page) is None, "页面又自己定义了一份限流常量"
+    assert "reduceRateLimit(rateLimit, { type: \"limited\"" in page, (
+        "429 没有喂给限流状态机"
+    )
+
+
+def test_a_second_429_stops_promising_a_countdown_the_server_will_not_honour() -> None:
+    """第一次 10 秒是个停顿；第二次还说 10 秒就是在骗人。
+
+    服务端的窗口是 8 次 / 300 秒（web/application.py 的 `_limited`）。倒数完
+    再点仍然 429，界面等于反复承诺一个兑现不了的时刻。所以从第二次起：
+    冷却拉长，文案改成不带秒数的那一句。
+    """
+    state = AUTH_STATE.read_text(encoding="utf-8")
+    assert "RATE_LIMIT_COOLDOWN_MS = 10_000" in state, "第一次的行为不该变"
+    assert "RATE_LIMIT_REPEAT_COOLDOWN_MS = 60_000" in state
+
+    repeat = re.search(r'RATE_LIMIT_REPEAT_TEXT = "([^"]+)"', state)
+    assert repeat, "找不到升级后的文案"
+    assert not re.search(r"\d", repeat.group(1)), (
+        f"升级后的文案又承诺了一个具体秒数：{repeat.group(1)}"
+    )
+
+    reducer = state[state.index("export function reduceRateLimit") :]
+    reducer = reducer[: reducer.index("\n}")]
+    assert "strikes >= 2" in reducer, "第二次没有升级冷却"
+    assert "RATE_LIMIT_MAX_COOLDOWN_MS" in reducer, "服务端给的等待时长没有封顶"
+
+    text = state[state.index("export function rateLimitText") :]
+    text = text[: text.index("\n}")]
+    assert "strikes >= 2" in text, "第二次没有换文案"
+
+    # 服务端的窗口确实比 10 秒长得多——这条测试的前提。
+    app = (ROOT / "videotranscriber" / "web" / "application.py").read_text(encoding="utf-8")
+    assert "def _limited(request: Request, action: str, limit: int = 8, window: int = 300)" in app
+
+
+def test_the_error_line_never_pushes_the_submit_button_out_from_under_the_finger() -> None:
+    """报错行必须排在提交按钮**之后**。
+
+    它原来在按钮上方，一出现就把按钮往下推 32px（1280 宽实测，文案换行更多），
+    手指停在原处再按一次，按到的是这条刚长出来的错误行。
+    """
+    page = _code(LOGIN_PAGE)
+    submit = page.index('type="submit"')
+    message = page.index("className={styles.message}")
+    assert message > submit, "报错行又跑到提交按钮上方去了"
+    # 位置变了，播报不能变：错误仍然要打断读屏。
+    assert 'role={message.kind === "error" ? "alert" : "status"}' in page
+
+    # 另一半：卡片必须**贴着上方**。只把报错行挪到按钮下面还不够——一张垂直
+    # 居中的卡片长高 72px（报错行 56 + 一格间距 16）就会整张往上飘 36px，
+    # 按钮照样从手指底下跑掉，只是方向反了。
+    css = _css()
+    block = re.search(r"\.page\s*\{([^}]*)\}", css)
+    assert block, "找不到 .page"
+    body = block.group(1)
+    assert "place-items: start center" in body, (
+        "卡片又做垂直居中了：报错行一出现整张卡会重新居中，按钮还是会移位"
+    )
+    assert re.search(r"place-items:\s*center", body) is None
+    assert re.search(r"align-items:\s*center", body) is None
+
+
+def test_a_401_says_what_to_do_next_without_leaking_which_case_it_is() -> None:
+    """待审核 / 已停用 / 已拒绝的人用**对的**密码也只拿到那一句裁决。
+
+    服务端故意不区分这四种情况（这条边界不动），但只回那一句，后三种人会
+    一直重打密码。所以补一句对四种情况都成立、也不泄露状态的引导。
+    """
+    state = AUTH_STATE.read_text(encoding="utf-8")
+    help_text = re.search(r'ACCOUNT_HELP_TEXT = "([^"]+)"', state)
+    assert help_text, "找不到那句引导"
+    text = help_text.group(1)
+    assert "联系站长" in text, "引导必须给出一个真的出口"
+    assert "可能" in text, "写成断言就等于把服务端捂住的状态说出去了"
+
+    hint = state[state.index("export function loginErrorHint") :]
+    hint = hint[: hint.index("\n}")]
+    assert 'mode === "login"' in hint, "注册 / 改密的报错不该跟这句"
+    assert "status === 401" in hint, "429 与 400 不该跟这句"
+
+    page = _code(LOGIN_PAGE)
+    assert "loginErrorHint(mode, status)" in page
+    assert "styles.messageHint" in page, "引导没有被渲染出来"
+    assert ".messageHint" in _css(), "引导行没有自己的样式"
 
 
 # ── 4. 提交路径 ─────────────────────────────────────────────────────────

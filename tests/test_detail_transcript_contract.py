@@ -408,3 +408,211 @@ def test_touch_pointers_get_their_own_branch() -> None:
     assert "@media (pointer: coarse)" in css
     assert "@media (prefers-reduced-motion: reduce)" in css
 
+
+
+# ── 9. 边听边读：跟随、命中、按压、折叠、状态记忆 ───────────────────────
+#
+# 下面这一组钉的是**「改错了不会报错、只会让人说不出哪里难受」**的那一类：
+# 少一行监听、锚点从 1/3 变回 nearest、工具条从 absolute 变回 grid-column，
+# 三者都不会让任何测试变红，也不会在控制台留下一个字——但每一条都会让
+# 「一边听一边读」重新变成「一边听一边跟页面抢滚动条」。
+
+PANEL = SRC / "TranscriptPanel.tsx"
+DOCUMENT = SRC / "TranscriptDocument.tsx"
+FOLLOW = SRC / "follow.ts"
+HIGHLIGHT = SRC / "useHighlight.ts"
+SEGMENT_EDITOR = SRC / "SegmentEditor.tsx"
+
+
+def test_follow_yields_on_any_user_scroll_and_never_takes_the_scrollbar_back() -> None:
+    """审计 C：跟随只认 wheel / touchmove，而且 5 秒后自己抢回滚动条。
+
+    实测两条路各有一半是坏的：
+      · 拖滚动条既不是 wheel 也不是 touchmove，**526ms** 后跟随就把画面拽走了；
+      · 认得出的那条（滚轮）让位 5 秒，5 秒一到一次跳 540px——而用户此刻
+        多半正读到一半。
+
+    所以判据换成滚动容器的 `scroll`（拖滚动条、键盘翻页、滚轮、触摸都产生它），
+    自滚由 createFollowGate 摘出去；让位之后**不许有任何定时器**把它收回来，
+    恢复只有用户自己按「回到播放处」或 `.` 这一条路。
+    """
+    code = _code(HIGHLIGHT)
+    assert '"scroll"' in code, "跟随必须监听滚动容器的 scroll —— 拖滚动条只产生它"
+    assert "wheel" not in code and "touchmove" not in code, (
+        "wheel / touchmove 听不见拖滚动条与键盘翻页（审计 C）"
+    )
+    assert "createFollowGate" in code, "自滚要靠 gate 摘出去，不能靠一次性标志"
+    assert "FOLLOW_SUSPEND_MS" not in code
+    for timer in ("setTimeout", "setInterval"):
+        assert timer not in code, f"让位不许被 {timer} 收回来：恢复只能由用户发起"
+    assert "setTimeout" not in _code(FOLLOW) and "setInterval" not in _code(FOLLOW)
+
+    panel = _code(PANEL)
+    assert "yielded" in panel, "让位是本次会话的状态，要能被面板头看见"
+    assert "回到播放处" in PANEL.read_text(encoding="utf-8"), "让位期间必须有一条出口"
+    assert 'event.key !== "."' in panel, "`.` 是那颗按钮的键盘同义词"
+
+
+def test_the_active_sentence_is_anchored_at_the_top_third() -> None:
+    """审计 C2：`block:'nearest'` 的定义就是「用最小的位移把元素弄进视野」，
+
+    于是正在播的那一句常年贴着阅读区**下边缘**（实测跟随稳定后落在 95.7%），
+    下一句永远在屏幕外——而「边听边读」里读者最需要看到的恰恰是下一句。
+    """
+    follow = _code(FOLLOW)
+    assert "FOLLOW_ANCHOR_RATIO = 1 / 3" in follow, "锚点是阅读区上 1/3"
+    assert "FOLLOW_BAND = 0.6" in follow, "落在中间 60% 就一个像素都不动"
+    assert "return null" in follow, "「不要动」必须是 followScrollTop 的一种返回"
+    highlight = _code(HIGHLIGHT)
+    assert "followScrollTop" in highlight
+    assert 'block: "nearest"' not in highlight, "nearest 会把活动句一直压在视野边缘"
+    assert "anchorRatio" in follow
+
+
+def test_the_highlight_is_interpolated_between_reports() -> None:
+    """审计 H：本地媒体的 timeupdate 只有 4Hz，「这一句真的开始了」到「它亮起来」
+    的滞后中位实测 166ms——全部是量化误差，不是算得慢。
+
+    两次上报之间按 `位置 + 已过时间 × 速率` 推一次即可；速率必须由播放器如实
+    上报（暂停时是 0），否则暂停之后高亮会自己往前爬。
+    """
+    highlight = _code(HIGHLIGHT)
+    assert highlight.count("requestAnimationFrame(tick)") >= 2, (
+        "rAF 要自己续帧：只发一次等于只插值一帧，之后又退回 4Hz 的上报节奏"
+    )
+    assert "cancelAnimationFrame" in highlight, "组件卸载要停掉这条循环"
+    assert "extrapolatePosition" in highlight
+    follow = _code(FOLLOW)
+    assert "rate <= 0) return seconds" in follow, "暂停（rate=0）时高亮必须停住"
+    surface = _code(ROOT / "frontend" / "src" / "player" / "MediaSurface.tsx")
+    assert "video.paused ? 0 : video.playbackRate" in surface, "速率要如实上报"
+    for event in ("play", "pause", "ratechange", "seeked"):
+        assert f'"{event}", publish' in surface, f"{event} 之后要补一次上报"
+
+
+def test_follow_expands_the_paragraph_it_walks_into() -> None:
+    """折叠段里的句子被 max-height 裁掉了：不展开就会「滚到了正确的位置，
+    屏幕上却什么都看不见」。搜索路径一直有这一步，跟随路径漏了。
+    """
+    highlight = _code(HIGHLIGHT)
+    assert "onEnter" in highlight
+    # 光是留着这个 prop 不算数：真正要守的是「换句的那一刻通知调用方」这一行。
+    assert "notifyEnter.current?.(next)" in highlight, (
+        "跟随换到新的一句时必须先请调用方展开那一段，再滚"
+    )
+    assert "notifyEnter.current?.(index.current)" in highlight, (
+        "「回到播放处」也要走这一步，否则那一句可能仍被折叠裁着"
+    )
+    document = _code(DOCUMENT)
+    assert "expandOwner" in document and "onExpand(key)" in document
+    assert "onEnter: expandOwner" in document, "两端要真的接上"
+
+
+def test_collapse_is_only_for_the_really_long_paragraphs() -> None:
+    """审计 M：折叠沿用老实现的「全文超过 280 字」，在真实转录上等于「全部折叠」
+    ——实测 600 句的任务分成 38 段，**38 段全部默认折叠**，正文只露不到四成。
+
+    阅读分段的 DP 本来就是按「读起来多长」切的，切出来的每一段本来就该是
+    一口气读完的长度；对它们做折叠，折的是正常段落。改成按句数判，
+    并且阈值要说得出所以然（见 grouping.ts 的说明）。
+    """
+    grouping = _code(GROUPING)
+    assert "COLLAPSE_MIN_SENTENCES = 20" in grouping
+    assert "export function collapsible" in grouping
+    paragraph = _code(SRC / "Paragraph.tsx")
+    assert "isCollapsible(paragraph)" in paragraph
+    assert "paragraph.length > COLLAPSE_THRESHOLD" not in paragraph, (
+        "字数阈值在中英混排下不稳，也正是「全部折叠」的来源"
+    )
+
+
+def test_clicking_a_sentence_moves_nothing_on_the_page() -> None:
+    """审计 O：段落工具条原来是 `grid-column: 2` + `display:none → flex`，
+
+    一出现就在正文里多占一行——实测点一句话之后，它下面每一段都往下走 44px。
+    而「连着点两三句听一段」正是这一页最高频的动作：第二下点的位置上，
+    已经换成了另一句。所以工具条必须脱离正文流。
+    """
+    # 同一个类名在媒体查询里还会再出现，这里要的是**基础规则**（第一条）。
+    def base(name: str) -> str:
+        return next(body for selector, body in _css_rules() if selector.strip() == name)
+
+    assert "position: absolute" in base(".tools"), "工具条不能再进正文流（审计 O）"
+    assert "grid-column" not in base(".tools")
+    assert "position: relative" in base(".paragraph"), (
+        "绝对定位要有参照系，否则工具条会挂到整张页面上"
+    )
+
+
+def test_a_pressed_sentence_answers_in_the_same_frame() -> None:
+    """审计 D：从 pointerdown 到 seeking 是 37ms、到画面真的动是 41ms，
+    而这中间屏幕上什么都没发生——手指还没抬起来，用户已经在怀疑「没点中」。
+    """
+    css = re.sub(r"/\*.*?\*/", "", CSS.read_text(encoding="utf-8"), flags=re.S)
+    active = re.search(r"\.sentence:active\s*\{([^}]*)\}", css)
+    assert active, "句子缺少按压态"
+    assert "background" in active.group(1)
+    assert "transition" not in active.group(1), "按压反馈加过渡等于又晚一帧"
+
+
+def test_the_dead_pixels_inside_the_body_text_are_caught() -> None:
+    """审计 N：按 6×3px 网格取样 11220 个点，**57% 落空**——落点是行末那一小截、
+    句子之间的字距、以及段落自己的内边距。用户的体感是「有时候点一下会跳，
+    有时候没反应」，而他并不知道自己点的是「行末的空白」。
+
+    两件事一起解决：行高里的空白由 `.sentence` 的 padding-block 吃满
+    （行内元素的 padding 不改变行盒高度，所以分行不受影响），
+    剩下的由 `<p>` 接住换算成最近的一句。
+    """
+    css = re.sub(r"/\*.*?\*/", "", CSS.read_text(encoding="utf-8"), flags=re.S)
+    sentence = re.search(r"\.sentence\s*\{([^}]*)\}", css)
+    assert sentence and "padding-block" in sentence.group(1), (
+        "行高里的空白要被句子自己吃满，否则那 46% 的行距永远点不中"
+    )
+    paragraph = _code(SRC / "Paragraph.tsx")
+    assert 'data-hit-fallback="sentence"' in paragraph, "兜底要有可观测的形式"
+    assert "sentenceAtPoint" in paragraph
+    assert "closest(\"[data-seg]\")" in paragraph, "点在句子上时不要跳两次"
+
+
+def test_each_transcript_view_remembers_where_you_were_reading() -> None:
+    """审计 R2：正文滚到 2400 → 切到逐句再切回来，落在 192。
+
+    三个视图共用同一个滚动容器，切换时 scrollTop 只是被新内容的高度夹了一下，
+    谁的位置都没被记住——「切过去查个章节再回来接着读」这条路是断的。
+    """
+    panel = _code(PANEL)
+    assert "savedScroll" in panel and "previousView" in panel
+    assert "scrollParent(rootRef.current)" in panel, (
+        "滚动容器要现找：两栏下是面板的滚动区，单栏下是整个工作区"
+    )
+    assert "scrollParent" in _code(HIGHLIGHT), "两处必须用同一个判断，否则只有一种版面会好"
+
+
+def test_a_save_conflict_keeps_the_draft_and_offers_a_retry() -> None:
+    """审计 AD：服务端说「请刷新后重试」，照做没用——再点一次保存还是 409，
+    因为本地的 content_revision 从来没更新过；而真的刷新会把正在写的字丢掉。
+    那条提示是个死胡同：唯一的出路会毁掉自己的输入。
+    """
+    panel = _code(PANEL)
+    assert "caught.status === 409" in panel
+    assert "fetchTask(current.id)" in panel, "冲突时要替用户重拉一次 revision"
+    assert "SegmentConflictError" in panel
+    editor = SEGMENT_EDITOR.read_text(encoding="utf-8")
+    assert "用我的内容再试" in editor, "草稿必须留着，并且有一颗按钮能直接再试"
+    assert "这句在别处改过，已载入新版本" in editor
+    assert "isSegmentConflict" in _code(SEGMENT_EDITOR), "冲突不能再走通用 toast"
+
+
+def test_closing_the_editor_gives_the_focus_back_to_the_sentence() -> None:
+    """审计 G3：F2 打开 → Esc 关掉 → activeElement 变成 `<body>`。
+
+    此后 ↑/↓ 换句、Enter 跳转、F2 再编辑全部落空（那套键绑在句子上），
+    键盘用户按一次 Esc 就掉出了整条阅读动线。
+    """
+    document = _code(DOCUMENT)
+    assert "previousEditing" in document
+    assert "focusSegment(from)" in document
+    assert "active !== document.body" in document, (
+        "焦点已经被别的控件接走时不要抢回来，那是另一种打断"
+    )

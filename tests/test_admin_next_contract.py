@@ -32,6 +32,7 @@ ADMIN_DATA = ADMIN_SRC / "useAdminData.ts"
 USER_ROW = ADMIN_SRC / "UserRow.tsx"
 USERS_SECTION = ADMIN_SRC / "UsersSection.tsx"
 ACCESS_SECTION = ADMIN_SRC / "AccessSection.tsx"
+AUDIT_SECTION = ADMIN_SRC / "AuditSection.tsx"
 SHARED_AI_SECTION = ADMIN_SRC / "SharedAiSection.tsx"
 API_ADMIN = ROOT / "frontend" / "src" / "api" / "admin.ts"
 CONFIRM = ROOT / "frontend" / "src" / "components" / "ConfirmAction.tsx"
@@ -185,6 +186,15 @@ def _inside(index: int, spans: list[tuple[int, int]]) -> bool:
     return any(start < index < end for start, end in spans)
 
 
+def _action_body(code: str, name: str) -> str:
+    """`const <name> = useAsyncAction(...)` 的实参原文（含选项对象）。"""
+    marker = f"const {name} = useAsyncAction("
+    assert marker in code, f"找不到 {name} 这个动作"
+    start = code.index(marker) + len(marker) - 1
+    begin, end = _balanced(code, start, "(", ")")
+    return code[begin : end + 1]
+
+
 # ── 1. 并发：连点与双击 ─────────────────────────────────────────────────
 
 
@@ -268,6 +278,133 @@ def test_no_bare_fetch_anywhere_in_the_console() -> None:
         # `users.refetch()` 是 TanStack 的方法名，不是裸 fetch；只挡全局那一个。
         assert not re.search(r"(?<![\w.])fetch\(", code), f"{path.name} 绕过了契约层"
         assert "XMLHttpRequest" not in code, path.name
+
+
+def test_a_write_hands_focus_to_something_that_still_exists() -> None:
+    """按下去的那颗按钮往往就是这次操作要消灭的东西。
+
+    批准之后「批准」没了、删除之后整行没了、重置密码之后确认按钮没了——
+    不接管的话焦点掉回 `<body>`，键盘用户要从页首重新 Tab 一遍才能碰到下一行。
+    真实浏览器里量到过：键盘批准之后 `document.activeElement === document.body`。
+    """
+    row = _code(USER_ROW)
+    # 锚点是邮箱那一行：可程序聚焦，但不进 Tab 序列。
+    assert "ref={anchorRef} tabIndex={-1}" in row, "行内没有可聚焦的锚点"
+    assert "focusWhenExposed" in row, (
+        "同步 focus() 会打在还没渲染出来的元素上，必须按帧等它出现"
+    )
+    # 五条会让按钮消失的路径，一条都不许漏。
+    for name in ("approve", "reject", "disable", "enable", "undo"):
+        assert "focusRow()" in _action_body(row, name), f"{name} 成功之后焦点没有着落"
+    # 重置密码之后下一步一定是把明文拿走，焦点直接送到「复制」。
+    assert "focusAfterAction(() => copyRef.current)" in row
+    assert "ref={copyRef}" in row
+    # 删除之后整行都没了，只能还给分区标题。
+    assert "focusAfterAction(() => document.getElementById(USERS_TITLE_ID))" in row
+    users = _code(USERS_SECTION)
+    assert "id={USERS_TITLE_ID}" in users and "tabIndex={-1}" in users, (
+        "分区标题不可聚焦，删除之后焦点仍然会掉回 body"
+    )
+    state = ADMIN_STATE.read_text(encoding="utf-8")
+    assert 'USERS_TITLE_ID = "admin-users-title"' in state, (
+        "两处各写一遍 id 字符串，对不上时焦点会静悄悄地掉回 body"
+    )
+    # 焦点锚点必须看得见——否则和掉回 body 一样让键盘用户失去位置。
+    css = _css()
+    assert ".email:focus-visible" in css
+    assert ".sectionTitle:focus-visible" in css
+
+
+def test_reversible_status_changes_offer_an_undo_and_the_rest_do_not() -> None:
+    """停用 / 恢复启用一次 PATCH 就能还原，那就把还原摆在结果通知上。
+
+    批准与拒绝**没有**撤销：服务端只接受 approved / rejected / disabled，
+    改不回待审核。给一颗点下去必然 400 的「撤销」比不给更糟。
+    """
+    row = _code(USER_ROW)
+    assert "const undo = useAsyncAction(" in row, "撤销自己也必须走互斥闸"
+    assert "const back = undoStatusFor(previous)" in row
+    assert 'label: "撤销"' in row
+    assert "undo.run(back)" in row
+    for name in ("disable", "enable"):
+        body = _action_body(row, name)
+        assert "announce(" in body, f"{name} 的结果通知没有走带撤销的那一条"
+        # 「撤销要回到哪」必须在发请求之前读下来。
+        assert "const previous = user.status" in body, f"{name} 的原状态读晚了"
+    for name in ("approve", "reject"):
+        assert "announce(" not in _action_body(row, name), (
+            f"{name} 撤不回去（服务端不接受 pending），不许画撤销"
+        )
+    # 不可逆的三个：确认体里一颗动作都不许有。
+    for span_start, span_end in _confirm_spans(row):
+        span = row[span_start:span_end]
+        assert "撤销" not in span, "不可逆的操作挂了撤销"
+        assert "action:" not in span
+
+    state = ADMIN_STATE.read_text(encoding="utf-8")
+    body = state[state.index("export function undoStatusFor") :]
+    body = body[: body.index("\n}")]
+    for status in ('"approved"', '"rejected"', '"disabled"'):
+        assert status in body, f"{status} 应该撤得回去"
+    assert "pending" not in body, "待审核不该出现在可撤销名单里"
+    # 这条限制的来源在服务端，一起钉住。
+    server = SERVER.read_text(encoding="utf-8")
+    assert 'if payload.status not in {"approved", "rejected", "disabled"}' in server, (
+        "服务端接受的状态集合变了，撤销名单要跟着改"
+    )
+
+
+def test_approve_changes_the_row_before_the_server_answers() -> None:
+    """批准是站长连着做一叠的动作，不该每一次都等一趟往返。"""
+    row = _code(USER_ROW)
+    body = _action_body(row, "approve")
+    assert "client.setQueryData" in body, "批准仍然在等服务端回来才动界面"
+    assert 'applyUserStatus(current, user.id, "approved")' in body
+    # 失败必须回滚，而且要把错误继续抛出去（否则 useAsyncAction 会当成成功）。
+    assert "client.getQueryData<AdminUser[]>(USERS_KEY)" in body, "没有留快照就没法回滚"
+    assert "client.setQueryData(USERS_KEY, snapshot)" in body, "失败之后没有回滚"
+    assert "throw error" in body, "回滚之后把失败吞了"
+
+    state = ADMIN_STATE.read_text(encoding="utf-8")
+    assert "export function applyUserStatus" in state
+    pure = state[state.index("export function applyUserStatus") :]
+    pure = pure[: pure.index("\n}")]
+    assert "users.map(" in pure, "乐观更新必须产生新数组，不能就地改缓存"
+
+
+def test_the_audit_log_can_be_narrowed_without_another_round_trip() -> None:
+    """一页只有最近 100 条，本来就在内存里；为一个筛选框再问一次服务端只会卡手。"""
+    section = _code(AUDIT_SECTION)
+    assert "filterAudit(all, query)" in section
+    assert 'aria-label="按邮箱或动作筛选操作记录"' in section, "筛选框没有无障碍名"
+    assert 'type="search"' in section
+    assert "fetchAudit" not in section, "筛选不该再去问一次服务端"
+    # 空态要能区分「一条记录都没有」与「筛没了」。
+    assert "没有匹配的记录" in section
+
+    state = ADMIN_STATE.read_text(encoding="utf-8")
+    body = state[state.index("export function filterAudit") :]
+    body = body[: body.index("\n}")]
+    for field in ("actor_email", "target_email", "entry.action", "auditLabel"):
+        assert field in body, f"筛选漏了 {field}"
+    assert "detail" not in body, (
+        "摘要参与匹配会把不相干的记录也捞出来，筛选就不再是筛选"
+    )
+    assert "toLowerCase()" in body, "筛选必须大小写不敏感"
+
+
+def test_the_high_frequency_pills_and_menus_switch_at_150ms() -> None:
+    """分区药丸、筛选药丸、菜单触发器都是连着点的东西，220ms 的换色会叠在一起。"""
+    blocks = _rule_blocks(_css())
+    for selector in (".tab", ".filter", ".avatar", ".chevron"):
+        body = _block_named(blocks, selector)
+        transition = re.search(r"transition:([^;]*);", body)
+        assert transition, f"{selector} 没有过渡声明"
+        declared = transition.group(1)
+        assert "--dur-fast" not in declared, f"{selector} 还在用 220ms 的 --dur-fast"
+        assert "--dur-instant" in declared, f"{selector} 没有换到 150ms"
+    tokens = (ROOT / "frontend" / "src" / "design" / "tokens.css").read_text(encoding="utf-8")
+    assert "--dur-instant: 150ms" in tokens, "token 本身的值变了"
 
 
 # ── 2. 隐私与明文 ───────────────────────────────────────────────────────

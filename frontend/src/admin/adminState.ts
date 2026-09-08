@@ -124,6 +124,39 @@ export function availableActions(user: AdminUser, currentUserId: string | null):
   };
 }
 
+/* ── 乐观更新与撤销 ───────────────────────────────────────────────────── */
+
+/**
+ * 把一个账号的状态就地换掉，返回**新数组**（TanStack Query 的缓存必须是新引用
+ * 才会重渲染）。列表本身不排序——排序留给渲染时的 `filterUsers`，
+ * 这样这支函数可以在 setQueryData 里直接用，也能单测。
+ */
+export function applyUserStatus(
+  users: readonly AdminUser[],
+  userId: string,
+  status: AccountStatus,
+): AdminUser[] {
+  return users.map((user) => (user.id === userId ? { ...user, status } : user));
+}
+
+/**
+ * 「撤销」要把状态改回哪一个；`null` = 这一步撤不回去，不许画那颗按钮。
+ *
+ * 服务端 `PATCH /api/admin/users/{id}/status` 只接受 approved / rejected / disabled
+ * （见 api/routes/admin.py 的 `if payload.status not in {...}`），**待审核改不回去**。
+ * 所以从待审核出发的两步（批准 / 拒绝）没有撤销：给一颗点下去必然 400 的
+ * 「撤销」，比不给更糟——它承诺了一件做不到的事。
+ *
+ * 能撤的是另外两步：
+ *   停用（已启用 → 已停用）    撤销 → 已启用
+ *   恢复启用（已停用/已拒绝 → 已启用） 撤销 → 已停用 / 已拒绝
+ */
+export function undoStatusFor(previous: string): AccountStatus | null {
+  return previous === "approved" || previous === "rejected" || previous === "disabled"
+    ? previous
+    : null;
+}
+
 /* ── 时间与数字 ───────────────────────────────────────────────────────── */
 
 function parseTime(value: string | null | undefined): Date | null {
@@ -226,6 +259,27 @@ export function auditLabel(entry: Pick<AuditEntry, "action">): string {
   return AUDIT_LABEL[entry.action] ?? entry.action;
 }
 
+/**
+ * 按邮箱 / 动作过滤操作记录。大小写不敏感的子串匹配，空串等于不筛。
+ *
+ * 在客户端筛：这一页一次只取最近 100 条（`fetchAudit(100)`），本来就在内存里，
+ * 为一个筛选框再去服务端问一次只会让键入卡半拍。要翻更早的记录是另一件事
+ * （需要服务端支持游标），这里不假装自己能做到。
+ *
+ * 匹配四个字段：操作者邮箱、对象邮箱、动作键（`user.disabled`）、动作中文名
+ * （「停用账号」）。摘要 detail **不参与**——它是一句自由文本，混进来会让
+ * 「搜 owner」把所有提到 owner 的摘要也捞出来，筛选就不再是筛选。
+ */
+export function filterAudit(entries: readonly AuditEntry[], query: string): AuditEntry[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...entries];
+  return entries.filter((entry) =>
+    [entry.actor_email, entry.target_email ?? "", entry.action, auditLabel(entry)].some(
+      (field) => field.toLowerCase().includes(needle),
+    ),
+  );
+}
+
 /* ── 平台 ─────────────────────────────────────────────────────────────── */
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -265,6 +319,15 @@ export const SECTION_LABEL: Record<SectionId, string> = {
   "shared-ai": "共享 AI",
   audit: "操作记录",
 };
+
+/**
+ * 「账号管理」那个标题的 id。
+ *
+ * 删除账号之后整行连同刚才按下的那颗按钮一起消失，焦点无处可还——只能交给
+ * 这一层仍然存在的东西。写成常量而不是两处各写一遍字符串：一旦对不上，
+ * 焦点会静悄悄地掉回 `<body>`，而这正是这次要修的毛病。
+ */
+export const USERS_TITLE_ID = "admin-users-title";
 
 /** 认不出来的 hash 一律回到运行概览，不留空白页。 */
 export function sectionFromHash(hash: string): SectionId {

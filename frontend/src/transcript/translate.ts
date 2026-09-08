@@ -24,6 +24,37 @@ export const TRANSLATE_LANGS: readonly LanguageOption[] = [
 
 export const DEFAULT_TRANSLATE_LANG = "zh";
 
+/**
+ * 「翻译成」的目标语言和转录本身是同一种吗？
+ *
+ * 实测（审计 V）：一条中文转录、目标语言默认 zh，点「翻译」会真的发一次
+ * `POST /api/tasks/{id}/translate`，2.5 秒后回一句
+ * 「转录本身就是简体中文 / 没有调用翻译模型，也没有产生费用」。
+ * 也就是说：**唯一的默认状态下，那颗按钮是一颗空操作按钮**——
+ * 用户按下去、等了两秒半、被告知什么也没发生。
+ *
+ * 判定要宽一点：服务端存的语言码可能是 `zh`、`zh-CN`、`zh-Hans`、`ZH`，
+ * 目标语言里有 `zh` 和 `zh-Hant`。规则是「主语言相同，且不是简繁之别」。
+ * 简繁之间是**真的要翻**的，不能算作同一种。
+ */
+export function sameLanguage(
+  transcriptLang: string | null | undefined,
+  targetLang: string | null | undefined,
+): boolean {
+  const from = String(transcriptLang ?? "").trim().toLowerCase();
+  const to = String(targetLang ?? "").trim().toLowerCase();
+  if (!from || !to) return false;
+  if (from === to) return true;
+  const primary = (code: string) => code.split(/[-_]/)[0] ?? code;
+  if (primary(from) !== primary(to)) return false;
+  // 中文要看字形：zh-Hant 与 zh-Hans / zh-CN 之间是要翻的。
+  if (primary(from) === "zh") {
+    const script = (code: string) => (/hant|tw|hk|mo/.test(code) ? "hant" : "hans");
+    return script(from) === script(to);
+  }
+  return true;
+}
+
 export function languageLabel(code: string): string {
   return TRANSLATE_LANGS.find((item) => item.code === code)?.label ?? code;
 }

@@ -375,3 +375,146 @@ def test_the_top_bar_does_not_say_the_status_twice() -> None:
     fmt = (DETAIL_SRC / "format.ts").read_text(encoding="utf-8")
     assert '"转录完成"' in fmt and "转录失败：" in fmt
 
+
+
+# ── 9. 边听边读改造新增的三把键与三条版面不变量 ─────────────────────────
+
+WORKSPACE = DETAIL_SRC / "Workspace.tsx"
+TOPBAR = DETAIL_SRC / "DetailTopBar.tsx"
+SWIPE = DETAIL_SRC / "swipe.ts"
+
+
+def test_the_three_new_preference_keys_are_scoped_on_purpose() -> None:
+    """本次改造新增三把键，分区规则**不是同一条**，所以必须逐把钉住：
+
+      vt-playback-rate      按账号——倍速是一个人的听力习惯
+      vt-transcript-follow  按账号——「我要不要页面自己滚」也是习惯
+      vt-player-time        按**任务**——「上次听到哪儿」是这一条内容的属性，
+                            不是这个人的属性；按账号分区会让同一个人的两条
+                            任务互相覆盖进度。
+
+    分区写错不会报错：它只会让同一台电脑上的另一个账号继承别人的习惯，
+    或者让 A 的播放进度跳到 B 的页面上。
+    """
+    # 说明性注释里会原样写出「vt-player-time:{taskId}」，那不是分区归属的证据。
+    source = _code(PREFERENCES)
+    partitioned = source[
+        source.index("export const PARTITIONED_KEYS") : source.index("export const TASK_KEYS")
+    ]
+    for key in ("vt-playback-rate", "vt-transcript-follow"):
+        assert f'"{key}"' in partitioned, f"{key} 必须落在按账号分区的那一组里"
+    task_block = source[
+        source.index("export const TASK_KEYS") : source.index("export const GLOBAL_KEYS")
+    ]
+    assert '"vt-player-time"' in task_block, "进度记忆按任务分区，不按账号"
+    assert "vt-player-time" not in partitioned
+    # 默认值与各自的纯算术模块必须说同一个数。
+    assert '[PARTITIONED_KEYS.playbackRate]: "1"' in source
+    assert "DEFAULT_RATE = 1" in _code(ROOT / "frontend" / "src" / "player" / "rate.ts")
+    assert '[PARTITIONED_KEYS.followPlayback]: "1"' in source, (
+        "跟随默认开着：不开的话「边听边读」这条主线第一次进来就是断的"
+    )
+    # 无后缀的裸键同样要清掉：有人手写一个 `vt-player-time`，所有任务就会共用它。
+    body = source[source.index("export function discardLegacyPreferences") :]
+    body = body[: body.index("\n}\n")]
+    assert "TASK_KEYS" in body
+
+
+def test_the_left_pane_default_is_one_number_in_two_places() -> None:
+    """43 → 50。左栏装着画面和正文两样东西，右栏只装 AI 工作区；
+
+    43% 下 1280px 窗口的左栏只有 537px，画面和正文要分这一点宽度。
+    两处各写一个数不会报错——只会让「从没调过分栏的用户」拿到的默认值
+    取决于偏好有没有写过，这是最难复现的一类不一致。
+    """
+    assert "PANE_DEFAULT = 50" in _code(WORKSPACE)
+    assert '[PARTITIONED_KEYS.leftPaneSize]: "50"' in _code(PREFERENCES)
+
+
+def test_dragging_the_divider_turns_the_grid_transition_off() -> None:
+    """审计 U2：`.workspace` 上那条 300ms 的 grid-template-columns 过渡是给
+    专注模式那次一步到位的收起用的，而拖拽是**每一帧**都在改列宽：过渡让每
+    一帧都追一个 300ms 的动画，于是列宽永远落在指针后面。
+
+    实测拖 120px 时左栏与指针差 **52px**，松手后还要再自己走 200ms 才停——
+    用户的原话是「不跟手、还回弹」。
+    """
+    css = re.sub(r"/\*.*?\*/", "", DETAIL_CSS.read_text(encoding="utf-8"), flags=re.S)
+    rule = re.search(r":global\(body\.vt-resizing\)\s*\.workspace\s*\{([^}]*)\}", css)
+    assert rule, "拖拽期间必须有一条把 .workspace 过渡关掉的规则"
+    assert "transition: none" in rule.group(1)
+    workspace = _code(WORKSPACE)
+    assert 'classList.add("vt-resizing")' in workspace
+    assert 'classList.remove("vt-resizing")' in workspace
+
+
+def test_single_column_scroll_memory_targets_the_real_scroller() -> None:
+    """审计 R：≤820px 下 `.pane` 是 overflow: visible，真正在滚的是外面那层
+    `.workspace`。上一版存取的是 `.pane`，于是「保存」永远存到 0、「恢复」
+    永远是无操作，而 workspace 的滚动位置原封不动地被带进新的一栏——
+
+    实测在正文里滚到 1200 之后切到「AI 工作区」，直接落在笔记中段，
+    那一排 tab 已经在视口上方 **887px**，用户以为自己点错了。
+    """
+    workspace = _code(WORKSPACE)
+    block = workspace[workspace.index("savedScroll") :]
+    block = block[: block.index("return () => window.clearTimeout(timer)")]
+    assert "box.scrollTop" in block, "存取目标必须是滚动容器本身"
+    assert "leftRef.current" not in block and "rightRef.current" not in block, (
+        "`.pane` 在单栏下不滚动，存它等于永远存 0（审计 R）"
+    )
+    assert "{ transcript: 0, aside: 0 }" in workspace, "新入场的一栏从头开始"
+    css = re.sub(r"/\*.*?\*/", "", DETAIL_CSS.read_text(encoding="utf-8"), flags=re.S)
+    mobile = css[css.index("@media (max-width: 820px)") :]
+    scroller = re.search(r"\.workspace\s*\{([^}]*)\}", mobile)
+    assert scroller and "overflow" in scroller.group(1), (
+        "单栏下 .workspace 必须是那个滚动容器，否则这条记忆存错了对象"
+    )
+
+
+def test_swiping_left_and_right_switches_panes_on_a_phone() -> None:
+    """单栏下两栏内容只能靠顶栏那一排按钮切换，而那排按钮在屏幕最上方：
+    读到一半想看笔记，得先把大拇指举到顶栏。左右滑是这种「两页并排」版面
+    的通用手势，成本是零个像素。
+
+    三条判据缺一不可，每一条都对着一种误触（见 detail/swipe.ts）。
+    """
+    swipe = _code(SWIPE)
+    assert "SWIPE_THRESHOLD = 60" in swipe, "位移阈值太小会把「读正文时手指一挪」算成切页"
+    assert "SWIPE_RATIO = 1.5" in swipe, "竖着滚正文时手指从来不是完全垂直的"
+    workspace = _code(WORKSPACE)
+    assert "onTouchStart" in workspace and "onTouchEnd" in workspace
+    assert "ok: !ownsHorizontalGesture(" in workspace, (
+        "起点落在思维导图画布或横向滚动条上时不能接管这一次滑动"
+    )
+    assert "touchAction" in workspace and "overflowX" in workspace, (
+        "两类「自己要横向手势」的元素都要认得：声明了 touch-action 的画布，"
+        "以及真的能横向滚的容器"
+    )
+    touch = workspace[workspace.index("onTouchStart") : workspace.index("onTouchCancel")]
+    assert "preventDefault" not in touch, "手势必须是被动的：竖向滚动一个像素都不能受影响"
+    css = re.sub(r"/\*.*?\*/", "", DETAIL_CSS.read_text(encoding="utf-8"), flags=re.S)
+    mobile = css[css.index("@media (max-width: 820px)") :]
+    assert "touch-action: pan-y" in mobile
+
+
+def test_the_top_bar_shrinks_while_you_read_on_a_phone() -> None:
+    """375×812 实测：顶栏 188px（23% 视口）而且是粘性的——读一整篇长转录的
+    全过程里，屏幕最上面近四分之一始终写着任务名、状态、来源和两颗切栏按钮，
+    正文真正可读的只剩 28%。
+
+    ⚠ 收起的只是元信息与切栏；**不做成一滚就整条隐藏**：切栏那两颗按钮是
+    单栏下去 AI 工作区的主入口，藏掉会让人找不到（左右滑是补充，不是替代）。
+    """
+    topbar = _code(TOPBAR)
+    assert "data-compact" in topbar
+    assert "SINGLE_COLUMN_MAX_WIDTH = 820" in topbar, "断点三处必须一致"
+    assert '"scroll", onScroll, true' in topbar, (
+        "单栏下真正在滚的是 .workspace，scroll 不冒泡，只有捕获阶段拿得到"
+    )
+    css = re.sub(r"/\*.*?\*/", "", DETAIL_CSS.read_text(encoding="utf-8"), flags=re.S)
+    compact = re.search(r'\.topbar\[data-compact="true"\][^{]*\{([^}]*)\}', css)
+    assert compact and "display: none" in compact.group(1)
+    assert ".back" not in re.search(
+        r'(\.topbar\[data-compact="true"\][^{]*)\{', css
+    ).group(1), "返回与标题任何时候都不该被收起"

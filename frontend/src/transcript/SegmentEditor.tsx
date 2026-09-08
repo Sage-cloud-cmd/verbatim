@@ -17,7 +17,9 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../components/Button";
 import { ConfirmAction } from "../components/ConfirmAction";
-import { useAsyncAction } from "../hooks/useAsyncAction";
+import { useToast } from "../components/Toast";
+import { describeError, useAsyncAction } from "../hooks/useAsyncAction";
+import { isSegmentConflict } from "./segmentUpdate";
 import { useEnterSubmit } from "../hooks/useEnterSubmit";
 import { formatTimecode } from "../detail/format";
 import { cx } from "../lib/cx";
@@ -38,9 +40,12 @@ export interface SegmentEditorProps {
 }
 
 export function SegmentEditor({ index, start, initialText, onSave, onClose }: SegmentEditorProps) {
+  const toast = useToast();
   const [text, setText] = useState(initialText);
   const [discardArmed, setDiscardArmed] = useState(false);
   const [touched, setTouched] = useState(false);
+  /** 别处改过这条任务（409）。草稿留着，旁边给一颗「用我的内容再试」。 */
+  const [conflict, setConflict] = useState(false);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const discardRef = useRef<HTMLSpanElement | null>(null);
@@ -53,7 +58,26 @@ export function SegmentEditor({ index, start, initialText, onSave, onClose }: Se
     async () => {
       await onSave(text.trim());
     },
-    { successMessage: undefined },
+    {
+      /**
+       * 反馈全部由这里分流，不走自动 toast：
+       *   冲突 → **行内**说明 + 一颗重试按钮（草稿不动）。这是审计 AD 的修复点：
+       *          旧版只发一条「请刷新后重试」的 toast，而刷新会丢掉正在写的字，
+       *          不刷新则第二次保存必然还是 409。
+       *   其他 → 照旧一条 toast。
+       */
+      silent: true,
+      onSuccess: () => setConflict(false),
+      onError: (caught) => {
+        if (isSegmentConflict(caught)) {
+          setConflict(true);
+          // 焦点回到输入框：用户接下来多半是想看看自己写的还在不在。
+          areaRef.current?.focus();
+          return;
+        }
+        toast.error(describeError(caught));
+      },
+    },
   );
 
   const submit = () => {
@@ -62,6 +86,7 @@ export function SegmentEditor({ index, start, initialText, onSave, onClose }: Se
       areaRef.current?.focus();
       return;
     }
+    setConflict(false);
     void save.run();
   };
 
@@ -89,7 +114,10 @@ export function SegmentEditor({ index, start, initialText, onSave, onClose }: Se
   }, [discardArmed]);
 
   return (
-    <div ref={rootRef} className={styles.editor}>
+    /* data-segment-editor：段落那一层的「点空白跳到最近一句」兜底靠它把
+       编辑器整块摘出去——编辑到一半点一下输入框旁边的空白，不该把播放头
+       挪走（见 Paragraph.tsx 的 onClick）。 */
+    <div ref={rootRef} className={styles.editor} data-segment-editor="">
       <div className={styles.editorHead}>
         <span className={styles.editorLabel}>
           编辑第 {index + 1} 句 · {code}
@@ -129,6 +157,19 @@ export function SegmentEditor({ index, start, initialText, onSave, onClose }: Se
         <p id={`seg-error-${index}`} className={styles.editorError} role="alert">
           片段文本不能为空。删掉整句请用导出后再编辑，这里至少要留一个字。
         </p>
+      ) : null}
+
+      {/* 冲突：说清楚发生了什么、已经替你做了什么、下一步按哪里。
+          三句话缺一不可——只说「别处改过」等于把用户留在原地。 */}
+      {conflict ? (
+        <div className={styles.editorConflict} role="alert">
+          <p className={styles.editorConflictText}>
+            这句在别处改过，已载入新版本。你写的内容还在下面，没有被覆盖。
+          </p>
+          <Button variant="primary" size="sm" loading={save.pending} onClick={submit}>
+            用我的内容再试
+          </Button>
+        </div>
       ) : null}
 
       <div className={styles.editorActions}>

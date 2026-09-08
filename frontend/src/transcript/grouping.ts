@@ -206,8 +206,37 @@ export function groupSegments(
   return paragraphs;
 }
 
-/** 段落全文超过这个字数就允许折叠（与老实现的 280 一致）。 */
+/**
+ * 折叠阈值：**一段超过 20 句才允许折叠**。
+ *
+ * 上一版沿用老实现的「全文超过 280 字」。在真实转录上那等于「全部折叠」——
+ * 实测 600 句的任务分成 38 段，**38 段全部默认折叠**，每段只露 6 行，
+ * 屏幕上看得见的正文不到四成。而阅读分段的 DP 本来就是按「读起来多长」
+ * 切的（targetSec 45 / targetW 320），切出来的每一段本来就该是一口气读完的
+ * 长度——对它们做折叠，折的是**正常段落**，不是超长段落。
+ *
+ * 换成句数而不是字数，理由是「折叠」要防的是「一段长到把下一段挤出屏幕」，
+ * 而屏幕上占几行由句数说得更稳：同样 800 字，中文和英文的行数差近一倍
+ * （这正是 readingWeight 存在的原因）。句数则不受语种影响。
+ *
+ * 20 这个数：DP 的硬上限是 95 秒 / 权重 650，按 1.2–3 秒一句折算，正常段落
+ * 落在 8–18 句；20 句以上的段落只可能来自「智能分段（AI）」给的大断点，
+ * 或一整段没有标点的连读——那才是真正需要「先收起来」的东西。
+ * 实测 j2-video（600 句）在这条阈值下默认折叠 0 段。
+ */
+export const COLLAPSE_MIN_SENTENCES = 20;
+
+/**
+ * 段落全文字数的旧阈值。**已不再用于折叠判定**，保留只是因为
+ * `ReadingParagraph.length` 仍然要算出来（复制本段、导出对齐都要用）。
+ * @deprecated 用 COLLAPSE_MIN_SENTENCES 判断折叠。
+ */
 export const COLLAPSE_THRESHOLD = 280;
+
+/** 这一段要不要给「展开 / 收起」的入口。 */
+export function collapsible(paragraph: ReadingParagraph): boolean {
+  return paragraph.items.length > COLLAPSE_MIN_SENTENCES;
+}
 
 export function paragraphText(paragraph: ReadingParagraph): string {
   return paragraph.items

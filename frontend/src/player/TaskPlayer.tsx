@@ -44,7 +44,11 @@ import { XiaoeBar } from "./XiaoeBar";
 import { YouTubeSurface } from "./YouTubeSurface";
 import type { PlayerHost } from "./host";
 import { usePlayerShortcuts } from "./shortcuts";
-import { clampHeight, shouldCollapse } from "./seam";
+import { stepRate } from "./rate";
+import { decideResume, readSavedTime, RESUME_WRITE_INTERVAL_MS, writeSavedTime } from "./resume";
+import { clampHeight, maxUsefulHeight, shouldCollapse } from "./seam";
+import { formatTimecode } from "../detail/format";
+import { TASK_KEYS, readTaskPreference, writeTaskPreference } from "../detail/preferences";
 import { choosePlayback, isAudioOnly, originButtonLabel } from "./sources";
 import { useXiaoePlayback } from "./useXiaoePlayback";
 import styles from "./player.module.css";
@@ -84,7 +88,16 @@ export function TaskPlayer({
   onReveal,
 }: TaskPlayerProps) {
   const toast = useToast();
-  const { attach, publishPosition, canSeek, canControl } = usePlayback();
+  const {
+    attach,
+    publishPosition,
+    subscribePosition,
+    canSeek,
+    canControl,
+    canRate,
+    rate,
+    setRate,
+  } = usePlayback();
   const [bailedKey, setBailedKey] = useState<string | null>(null);
 
   /* ── 画面高度 ──────────────────────────────────────────────────────────
@@ -116,10 +129,6 @@ export function TaskPlayer({
     return () => observer.disconnect();
   }, []);
 
-  const shownHeight = dragHeight ?? clampHeight(height);
-  // 拖到收起区间时画面立刻收起，松手前就看得到结果，不必猜。
-  const shownCollapsed = dragHeight === null ? collapsed : shouldCollapse(dragHeight);
-
   const notify = useCallback(
     (message: string, kind: "info" | "error" = "info") => {
       if (kind === "error") toast.error(message);
@@ -142,6 +151,94 @@ export function TaskPlayer({
         : { kind: "origin" as const, key: "origin:" },
     [task, xiaoe.videoUrl, xiaoe.generation],
   );
+
+  /* ── 上次听到哪儿（进度记忆）─────────────────────────────────────────
+   *
+   * 实测（审计 AF）：离开时 currentTime=500s，从工作台绕一圈回来是 0，
+   * 直接刷新也是 0。一条 12 分钟的转录要分几次听完，每次回来都得自己拖。
+   *
+   * 键是 `vt-player-time:{taskId}`，**按任务分**而不是按账号分——记的是
+   * 这一条内容听到哪儿了，与谁在听无关（见 detail/preferences.ts 的 TASK_KEYS）。
+   *
+   * ⚠ 这个键刻意**不走 useDetailPreferences**：那一层每次写入都要过一次
+   * React state，而这里是播放中每 5 秒写一次，等于每 5 秒把整页重渲染一遍。
+   * 它也不需要那一层解决的问题（等 /api/me 定作用域）——任务 id 一开始就在手。
+   */
+  const savedTime = useRef<number | null>(null);
+  const restored = useRef(false);
+  const [resumedFrom, setResumedFrom] = useState<number | null>(null);
+  const taskId = task?.id ?? "";
+
+  useEffect(() => {
+    if (!taskId) return;
+    savedTime.current = readSavedTime(readTaskPreference(TASK_KEYS.playerTime, taskId));
+    restored.current = false;
+    setResumedFrom(null);
+  }, [taskId]);
+
+  useEffect(() => {
+    if (!taskId) return;
+    let lastWrite = 0;
+    let lastRate = 0;
+    let latest = 0;
+    const store = (seconds: number) => {
+      lastWrite = Date.now();
+      writeTaskPreference(TASK_KEYS.playerTime, taskId, writeSavedTime(seconds));
+    };
+    const stop = subscribePosition((seconds, rateNow = 0) => {
+      latest = seconds;
+      const now = Date.now();
+      // 播放中每 5 秒一次；刚从「在播」变成「暂停」时立刻补一次——
+      // 用户按下暂停就走开是最常见的离开方式。
+      if (rateNow > 0 && now - lastWrite >= RESUME_WRITE_INTERVAL_MS) store(seconds);
+      else if (lastRate > 0 && rateNow === 0) store(seconds);
+      lastRate = rateNow;
+    });
+    // 关标签页 / 前进后退：pagehide 是移动端唯一可靠的那一个（visibilitychange
+    // 在 iOS 上不一定会跟一次 unload）。
+    const flush = () => {
+      if (latest > 0) store(latest);
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", flush);
+    return () => {
+      stop();
+      flush();
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", flush);
+    };
+  }, [taskId, subscribePosition]);
+
+  /* ── 接缝的真实上界 ──────────────────────────────────────────────────
+   *
+   * `.stage` 有 aspect-ratio，所以画面高度到「舞台宽 ÷ 比例」就到顶了：
+   * 再往下拖屏幕上一个像素都不会变，而偏好还在被改（审计 AC：拖到 53%
+   * 画面仍是 292px，vt-player-height 却从 42 变成了 53）。
+   * 这里把量程按内容夹住——拖到自然高度就顶住了，也不会留下一个用户
+   * 从未看到过效果的数。
+   *
+   * ⚠ 只夹**显示与提交**，不回写偏好：窗口窄的时候夹一次就把用户在宽窗口下
+   * 调好的 60% 永久改成 35%，那是另一种「悄悄改设置」。
+   */
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageWidth, setStageWidth] = useState(0);
+  useEffect(() => {
+    const node = stageRef.current;
+    if (!node) return;
+    const sync = () => setStageWidth(node.clientWidth);
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  // 与 player.module.css 的 .stage / .stagePortrait 必须一致。
+  const aspect = choice.kind === "douyin" && !bailedKey ? 1280 / 755 : 16 / 9;
+  const heightCap = maxUsefulHeight(paneHeight, stageWidth / aspect);
+
+  const shownHeight = dragHeight ?? clampHeight(height, heightCap);
+  // 拖到收起区间时画面立刻收起，松手前就看得到结果，不必猜。
+  const shownCollapsed = dragHeight === null ? collapsed : shouldCollapse(dragHeight);
+
 
   /* ── 适配器接线 ────────────────────────────────────────────────────── */
 
@@ -170,6 +267,10 @@ export function TaskPlayer({
         },
         ...(next.toggle ? { toggle: next.toggle } : {}),
         ...(next.nudge ? { nudge: next.nudge } : {}),
+        ...(next.restore ? { restore: next.restore } : {}),
+        ...(next.setRate ? { setRate: next.setRate } : {}),
+        ...(next.position ? { position: next.position } : {}),
+        ...(next.duration ? { duration: next.duration } : {}),
       };
       adapter.current = wrapped;
       const detach = attach(wrapped);
@@ -182,6 +283,21 @@ export function TaskPlayer({
       if (target !== null && (previous?.key !== choice.key || remount)) {
         applied.current = { key: choice.key, at: performance.now() };
         wrapped.seek(target);
+      }
+
+      // ── 续播：上次听到哪儿 ─────────────────────────────────────────
+      // 判据在 ./resume.ts（<10s 不续、离结尾 15s 内不续、深链一律优先）。
+      // 走 restore 而不是 seek：回到上次的位置不该顺带开始出声。
+      if (!restored.current && wrapped.restore) {
+        restored.current = true;
+        const decision = decideResume({
+          saved: savedTime.current,
+          duration: wrapped.duration?.() ?? null,
+          deepLink: target,
+        });
+        if (decision.resume && wrapped.restore(decision.seconds)) {
+          setResumedFrom(decision.seconds);
+        }
       }
 
       return () => {
@@ -199,10 +315,29 @@ export function TaskPlayer({
     [register, publishPosition, fallback, notify],
   );
 
+  /* ── 倍速：`[` 慢一档、`]` 快一档 ─────────────────────────────────────
+   * 值住在页面偏好里（vt-playback-rate），面板头那颗药丸与这两个键改的是
+   * 同一个数——两处各存一份就会出现「药丸写着 1.5×，按 `[` 从 1× 开始降」。
+   */
+  const rateRef = useRef(rate);
+  rateRef.current = rate;
+  const stepPlaybackRate = useCallback(
+    (direction: 1 | -1) => {
+      if (!adapter.current?.setRate) return false;
+      const next = stepRate(rateRef.current, direction);
+      if (next === rateRef.current) return true; // 已经在这一端，吞掉按键但不提示
+      setRate(next);
+      return true;
+    },
+    [setRate],
+  );
+
   usePlayerShortcuts({
-    enabled: canControl,
+    // 倍速与播放/暂停共用同一条闸：能控播放的平台才谈得上调速。
+    enabled: canControl || canRate,
     toggle: useCallback(() => adapter.current?.toggle?.() ?? false, []),
     nudge: useCallback((delta: number) => adapter.current?.nudge?.(delta) ?? false, []),
+    rate: stepPlaybackRate,
   });
 
   /** 小鹅通的临时流失效：丢掉画面、切回 MP3，并说清楚怎么恢复（不提地址）。 */
@@ -265,6 +400,7 @@ export function TaskPlayer({
         }
       >
         <div
+          ref={stageRef}
           className={cx(styles.stage, choice.kind === "douyin" && !bailed && styles.stagePortrait)}
           aria-busy={loading || undefined}
           // 收起时里面的控件不该还能被 Tab 走到——它们此刻是看不见的。
@@ -286,11 +422,43 @@ export function TaskPlayer({
         </div>
       ) : null}
 
+      {/* 续播提示：一次性的，用户表态（或跳到别处）之后就不再出现。
+          没有这一条，「一打开就从 07:00 开始」会被读成「链接坏了 / 分享的时间点丢了」。 */}
+      {resumedFrom !== null ? (
+        <div className={styles.resumeBar} role="status">
+          <span className={styles.resumeText}>
+            已从 {formatTimecode(resumedFrom)} 继续
+          </span>
+          <button
+            type="button"
+            className={styles.resumeAction}
+            data-press="lift"
+            onClick={() => {
+              adapter.current?.restore?.(0);
+              writeTaskPreference(TASK_KEYS.playerTime, taskId, "0");
+              savedTime.current = null;
+              setResumedFrom(null);
+            }}
+          >
+            从头开始
+          </button>
+          <button
+            type="button"
+            className={styles.resumeDismiss}
+            aria-label="知道了，收起这条提示"
+            onClick={() => setResumedFrom(null)}
+          >
+            知道了
+          </button>
+        </div>
+      ) : null}
+
       {task?.source_type === "xiaoe" ? <XiaoeBar playback={xiaoe} /> : null}
 
       <PlayerSeam
         collapsed={shownCollapsed}
         height={shownHeight}
+        max={heightCap}
         paneRef={paneRef}
         onPreview={setDragHeight}
         onCommit={(percent, next) => {

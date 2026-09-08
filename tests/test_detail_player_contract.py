@@ -125,12 +125,12 @@ def test_the_deep_link_fires_when_a_player_becomes_seekable() -> None:
 
 def test_shortcuts_never_steal_keys_from_an_editor() -> None:
     """老实现的黑名单只有 INPUT/TEXTAREA/SELECT/BUTTON，漏了 contenteditable：
-    编辑导图节点时空格会触发播放。四个标签一个都不能少，再补上 contenteditable。
+    编辑导图节点时空格会触发播放。输入类标签一个都不能少，再补上 contenteditable。
     """
     code = _code(PLAYER_SRC / "shortcuts.ts")
     assert "isContentEditable" in code
     assert "contenteditable" in code
-    for tag in ("INPUT", "TEXTAREA", "SELECT", "BUTTON"):
+    for tag in ("INPUT", "TEXTAREA", "SELECT"):
         assert tag in code, tag
     # 弹层里的方向键属于那个弹层。
     assert 'role="dialog"' in code and 'role="menu"' in code
@@ -138,6 +138,80 @@ def test_shortcuts_never_steal_keys_from_an_editor() -> None:
     assert "event.metaKey || event.ctrlKey || event.altKey" in code
     # 做不到就把按键还给页面，否则用户会以为页面卡住了。
     assert "if (handled) event.preventDefault()" in code
+
+
+def _typing_tags() -> str:
+    code = _code(PLAYER_SRC / "shortcuts.ts")
+    start = code.index("const TYPING_TAGS")
+    return code[start : code.index("\n", code.index("]", start))]
+
+
+def test_button_is_not_on_the_blacklist_so_one_click_cannot_kill_the_shortcuts() -> None:
+    """审计 G2：点过页面上任何一颗按钮之后，空格与 ←/→ 就全失效了。
+
+    实测「点一下逐句 tab → 按空格 → 视频纹丝不动」。而读转录时用户几乎一定会
+    先点点什么（切 tab、开搜索、翻译），所以这条命中率极高，用户的结论是
+    「这一页的快捷键是坏的」。
+
+    去掉 BUTTON 之后必须补上另一半：`<button>` 的原生语义就是空格激活，
+    键盘用户 Tab 到「导出」上按空格必须导出。判据不是「是不是按钮」，
+    而是「这个焦点是怎么来的」——`:focus-visible` 正是为这件事发明的伪类。
+    """
+    tags = _typing_tags()
+    assert "BUTTON" not in tags, "BUTTON 不能再进 TYPING_TAGS（审计 G2）"
+    assert "VIDEO" not in tags and "AUDIO" not in tags, (
+        "<video> 的原生方向键步长是浏览器定的（实测 7.2 秒），"
+        "与这一页承诺的 5 秒不一致；快捷键必须由我们统一接管"
+    )
+    code = _code(PLAYER_SRC / "shortcuts.ts")
+    assert "keyboardFocusedButton" in code
+    assert ":focus-visible" in code
+    assert 'key === " " &&' in code, "只有空格要还给键盘聚焦的按钮，方向键不必"
+    # <video> 同时要退出 Tab 序列，否则用户仍会 Tab 到一个语义不同的落点上。
+    assert "tabIndex={-1}" in _code(PLAYER_SRC / "MediaSurface.tsx")
+
+
+def test_playback_rate_is_a_real_control_not_a_hidden_native_gear() -> None:
+    """倍速：原生 <video> 把它藏在控件条右端那颗齿轮里，而 iframe 播放器
+    （B 站 / YouTube / 抖音）那颗齿轮我们连碰都碰不到。所以它必须是页面自己的
+    控件，并且和播放器说的是同一个数（值住在偏好里，由契约层转发给适配器）。
+    """
+    rate = _code(PLAYER_SRC / "rate.ts")
+    assert "PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2]" in rate
+    playback = _code(DETAIL_SRC / "playback.tsx")
+    assert "setRate" in playback and "canRate" in playback
+    # 平台不支持就不渲染控件，而不是给一颗按了没反应的按钮。
+    tools = _code(FRONT / "transcript" / "TranscriptTools.tsx")
+    assert "canRate ?" in tools
+    shortcuts = _code(PLAYER_SRC / "shortcuts.ts")
+    assert '"["' in shortcuts and '"]"' in shortcuts, "[ / ] 是倍速的键盘入口"
+
+
+def test_the_seam_range_is_clamped_by_the_natural_picture_height() -> None:
+    """审计 AC：左栏 796px 高、画面自然高度只有 282px（35%），而接缝量程是
+    20%–65%。用户从 35% 拖到 53%，画面纹丝不动，偏好却从 42 变成了 53——
+    一次用户从来没看到过效果的设置改动。
+    """
+    seam = _code(PLAYER_SRC / "seam.ts")
+    assert "maxUsefulHeight" in seam
+    player = _code(PLAYER_SRC / "TaskPlayer.tsx")
+    assert "maxUsefulHeight(" in player, "上界必须由画面自然高度算出来"
+    assert "max={heightCap}" in player, "接缝要拿到这个上界，否则拖拽仍然越界"
+
+
+def test_the_player_remembers_where_you_stopped() -> None:
+    """审计 AF：离开时 500s，绕一圈回来 ct=0，直接刷新也是 0。"""
+    resume = _code(PLAYER_SRC / "resume.ts")
+    assert "RESUME_MIN_SECONDS = 10" in resume
+    assert "RESUME_WRITE_INTERVAL_MS = 5000" in resume
+    player = _code(PLAYER_SRC / "TaskPlayer.tsx")
+    assert "TASK_KEYS.playerTime" in player
+    assert "decideResume" in player
+    # 续播不能顺带起播：restore 与 seek 是两件事。
+    assert "wrapped.restore(decision.seconds)" in player
+    assert "restore:" in _code(PLAYER_SRC / "MediaSurface.tsx")
+    # 一次性提示必须给「从头开始」这条退路，否则用户会以为深链失效了。
+    assert "从头开始" in (PLAYER_SRC / "TaskPlayer.tsx").read_text(encoding="utf-8")
 
 
 def test_shortcut_step_matches_the_legacy_five_seconds() -> None:
@@ -155,7 +229,14 @@ def test_collapsing_the_player_never_unmounts_the_iframe() -> None:
     assert collapsed, "找不到折叠状态的样式"
     assert "display" not in collapsed.group(1)
     assert "grid-template-rows" in collapsed.group(1)
-    assert "display: none" not in css and "display:none" not in css
+    # ⚠ 只禁**画面这条链路**上的 display:none。接缝的两副抓手（细指针的药丸 /
+    # 粗指针的 v 形）本来就是二选一，那里的 display:none 是正确的写法。
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        if not re.search(r"\.(stageWrap|stage|surface|video|frame|douyinStage)\b", selector):
+            continue
+        assert "display: none" not in body and "display:none" not in body, (
+            f"画面链路上出现了 display:none（{selector.strip()}）——iframe 会被卸载"
+        )
 
     page = _code(DETAIL_SRC / "DetailPage.tsx")
     assert "PARTITIONED_KEYS.playerCollapsed" in page, "折叠状态必须按分区键持久化"
@@ -200,8 +281,11 @@ def test_the_seam_is_a_keyboard_operable_separator() -> None:
     for key in ('"ArrowUp"', '"ArrowDown"', '"Home"', '"End"', '"Enter"'):
         assert key in code, f"接缝少了键盘入口 {key}"
     # 量程三件套一件不少：收起是这条量程真实可达的一端（valuenow 报 0）。
-    for attr in ("aria-valuenow=", "aria-valuemin={0}", "aria-valuemax={SEAM_MAX}"):
+    for attr in ("aria-valuenow=", "aria-valuemin={0}", "aria-valuemax="):
         assert attr in code, f"接缝少了 {attr}"
+    # 上界不再是写死的 SEAM_MAX：它由画面自然高度算出来（见
+    # test_the_seam_range_is_clamped_by_the_natural_picture_height）。
+    assert "aria-valuemax={Math.round(max)}" in code
     # ↑/↓ 不许冒到正文的段落导航去（那里 ↑/↓ 是换句）。
     assert "event.stopPropagation()" in code
     # 纯算术留在可单测的模块里，组件只做接线。
@@ -454,3 +538,27 @@ def test_the_playback_key_prevents_polling_from_reloading_the_picture() -> None:
     assert "export function choosePlayback" in code and "key:" in code
     player = _code(PLAYER_SRC / "TaskPlayer.tsx")
     assert "key={choice.key}" in player, "形态指纹要当 React key，指纹不变就不重建"
+
+
+def test_the_rate_menu_offers_exactly_five_steps_and_says_its_keys() -> None:
+    """五档，刻意不做无级调速：读者要的是「慢一点」，不是 1.13×。
+
+    菜单必须由 PLAYBACK_RATES 渲染，而不是手写五个 `<DropdownMenuRadioItem>`
+    ——手写那一份会和 `[` / `]` 走的档位表分家，于是按键跳过菜单里有的一档。
+    快捷键清单也要跟着能力走：调不了速的平台不该在说明里出现 `[` / `]`。
+    """
+    rate = _code(PLAYER_SRC / "rate.ts")
+    assert rate.count(",") >= 4 and "PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2]" in rate
+    assert "stepRate" in rate and "clampRate" in rate
+    tools = _code(FRONT / "transcript" / "TranscriptTools.tsx")
+    assert "PLAYBACK_RATES.map(" in tools, "菜单要由同一张档位表渲染，不能手写"
+    assert "setRate(Number(next))" in tools
+    assert "canRate ? (" in tools, "平台调不了速就整个撤掉，而不是给一颗没反应的按钮"
+    assert "canRate={canRate}" in tools, "快捷键清单要跟着能力走"
+    assert "慢一档 / 快一档" in (FRONT / "transcript" / "TranscriptTools.tsx").read_text(
+        encoding="utf-8"
+    )
+    # 值只有一处来源：偏好 → PlaybackProvider → 适配器。
+    page = _code(DETAIL_SRC / "DetailPage.tsx")
+    assert "PARTITIONED_KEYS.playbackRate" in page
+    assert "onRateChange={setPlaybackRate}" in page

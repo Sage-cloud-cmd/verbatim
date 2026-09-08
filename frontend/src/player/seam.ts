@@ -33,9 +33,33 @@ export const SEAM_CLICK_SLOP = 4;
 export const SEAM_STEP = 4;
 
 /** 夹到合法区间。非数字回落到默认值，而不是回落到 0（那等于悄悄收起画面）。 */
-export function clampHeight(value: number): number {
-  if (!Number.isFinite(value)) return SEAM_DEFAULT;
-  return Math.max(SEAM_MIN, Math.min(SEAM_MAX, value));
+export function clampHeight(value: number, max: number = SEAM_MAX): number {
+  if (!Number.isFinite(value)) return Math.min(SEAM_DEFAULT, max);
+  return Math.max(SEAM_MIN, Math.min(max, value));
+}
+
+/**
+ * 这条量程真正的上界：**画面自然高度**换算成的百分比。
+ *
+ * 画面有 aspect-ratio，高度上限一旦超过「宽 ÷ 比例」，再往下拖屏幕上一个像素
+ * 都不会变——但偏好还在被改。实测（审计 AC）：左栏 796px 高，画面自然高度
+ * 只有 282px（= 35%），而接缝的名义量程是 20%–65%；用户从 35% 拖到 53%，
+ * 画面纹丝不动，松手后 `vt-player-height` 却从 42 变成了 53。
+ * 那是一次**看不见的设置改动**：下次窗口变大，画面会莫名其妙比记忆中更高。
+ *
+ * 所以上界要按内容夹住：拖到自然高度就到底了，手感上「顶住了」，
+ * 偏好里也不会留下一个用户从没看到过效果的数。
+ *
+ * @param paneHeight   左栏可视高度（px）
+ * @param naturalPx    画面在当前宽度下的自然高度（px）= 舞台宽 ÷ 比例
+ */
+export function maxUsefulHeight(paneHeight: number, naturalPx: number): number {
+  if (!(paneHeight > 0) || !(naturalPx > 0) || !Number.isFinite(paneHeight) || !Number.isFinite(naturalPx)) {
+    return SEAM_MAX;
+  }
+  const percent = (naturalPx / paneHeight) * 100;
+  // 下界仍是 SEAM_MIN：画面再矮也得留出看得见的一条，否则「拖不动」。
+  return Math.max(SEAM_MIN, Math.min(SEAM_MAX, Math.round(percent * 10) / 10));
 }
 
 /**
@@ -48,11 +72,12 @@ export function heightFromPointer(
   pointerY: number,
   paneTop: number,
   paneHeight: number,
+  max: number = SEAM_MAX,
 ): number {
-  if (!(paneHeight > 0)) return SEAM_DEFAULT;
+  if (!(paneHeight > 0)) return Math.min(SEAM_DEFAULT, max);
   const percent = ((pointerY - paneTop) / paneHeight) * 100;
-  if (!Number.isFinite(percent)) return SEAM_DEFAULT;
-  return Math.max(0, Math.min(SEAM_MAX, percent));
+  if (!Number.isFinite(percent)) return Math.min(SEAM_DEFAULT, max);
+  return Math.max(0, Math.min(max, percent));
 }
 
 /** 这个百分比该不该显示成「收起」。 */
@@ -66,8 +91,8 @@ export function isClick(dx: number, dy: number): boolean {
 }
 
 /** 键盘调节。dx 为正 = 画面变高。 */
-export function stepHeight(current: number, delta: number): number {
-  return clampHeight(clampHeight(current) + delta);
+export function stepHeight(current: number, delta: number, max: number = SEAM_MAX): number {
+  return clampHeight(clampHeight(current, max) + delta, max);
 }
 
 /**
@@ -77,13 +102,13 @@ export function stepHeight(current: number, delta: number): number {
  * clampHeight 会得到下界 20，于是「偏好还没写过」的用户一进页面就拿到一个
  * 比默认矮一半的画面，而他从来没调过。
  */
-export function readHeight(raw: string | null | undefined): number {
+export function readHeight(raw: string | null | undefined, max: number = SEAM_MAX): number {
   const text = String(raw ?? "").trim();
-  if (!text) return SEAM_DEFAULT;
-  return clampHeight(Number(text));
+  if (!text) return Math.min(SEAM_DEFAULT, max);
+  return clampHeight(Number(text), max);
 }
 
 /** 写回偏好的形式：整数百分比，与 vt-detail-left-pane 的写法一致。 */
-export function writeHeight(percent: number): string {
-  return String(Math.round(clampHeight(percent)));
+export function writeHeight(percent: number, max: number = SEAM_MAX): string {
+  return String(Math.round(clampHeight(percent, max)));
 }

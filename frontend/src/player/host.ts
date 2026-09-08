@@ -19,8 +19,15 @@ export interface PlayerHost {
    * 那条缺陷的另一种长法。
    */
   register: (adapter: PlayerAdapter) => () => void;
-  /** 上报播放位置（秒）。T3 的播放跟随高亮订阅它。 */
-  publishPosition: (seconds: number) => void;
+  /**
+   * 上报播放位置（秒）。T3 的播放跟随高亮订阅它。
+   *
+   * `rate` 是此刻的**实际推进速率**：暂停时传 0，1.5 倍速播放时传 1.5。
+   * 高亮靠它在两次上报之间插值（本地媒体的 timeupdate 只有 4Hz，实测量化
+   * 滞后中位 166ms）。给不出速率的平台（B 站 / 抖音）省略这个参数即可，
+   * 那边本来也没有位置上报。
+   */
+  publishPosition: (seconds: number, rate?: number) => void;
   /** 这个平台的页内播放挂不上（脚本被墙、嵌入页超时）：回落到原站卡片。 */
   fallback: () => void;
   /** 给用户的一句话。**不得带媒体地址**。 */

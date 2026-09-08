@@ -25,6 +25,7 @@
   --ad-topbar-h: 72px;
 
   min-height: 100vh;
+  min-height: 100dvh; /* 见 global.css 的同名双写说明 */
   background: var(--surface-canvas);
 }
 
@@ -159,16 +160,18 @@
   color: var(--text-primary);
   font-size: var(--fs-support);
   font-weight: var(--fw-bold);
-  transition: background-color var(--dur-fast) var(--ease-standard);
+  transition: background-color var(--dur-instant) var(--ease-standard);
 }
 
 .avatarButton:hover .avatar {
   background: var(--surface-hover);
 }
 
+/* 菜单开合的箭头也是 150ms：它必须和菜单一起到位，慢一档就会看见箭头
+   还在转、菜单已经开好了。 */
 .chevron {
   color: var(--text-tertiary);
-  transition: transform var(--dur-fast) var(--ease-out);
+  transition: transform var(--dur-instant) var(--ease-out);
 }
 
 .avatarButton[aria-expanded="true"] .chevron {
@@ -212,9 +215,13 @@
   white-space: nowrap;
   cursor: pointer;
   box-shadow: var(--shadow-control);
+  /* 颜色过渡走 --dur-instant(150ms) 而不是全站默认的 --dur-fast(220ms)：
+     分区是**高频**切换（站长在五个分区之间来回跳），220ms 的换色在连点时
+     会叠在一起，看起来像页面跟不上手。位移仍然用 --dur-press，那是按压反馈，
+     和这条无关。 */
   transition:
-    background-color var(--dur-fast) var(--ease-standard),
-    color var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-instant) var(--ease-standard),
+    color var(--dur-instant) var(--ease-standard),
     box-shadow var(--dur-press) var(--ease-out),
     transform var(--dur-press) var(--ease-out);
 }
@@ -279,6 +286,13 @@
   line-height: var(--lh-title);
   letter-spacing: var(--tr-tight);
   font-weight: var(--fw-title);
+}
+
+/* 删除一个账号之后整行都没了，焦点还给分区标题（同样是 tabIndex={-1}）。 */
+.sectionTitle:focus-visible {
+  outline: none;
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-focus);
 }
 
 .sectionNote {
@@ -459,9 +473,10 @@
   font-weight: var(--fw-medium);
   white-space: nowrap;
   cursor: pointer;
+  /* 同上：筛选也是连着点的，150ms。 */
   transition:
-    background-color var(--dur-fast) var(--ease-standard),
-    color var(--dur-fast) var(--ease-standard);
+    background-color var(--dur-instant) var(--ease-standard),
+    color var(--dur-instant) var(--ease-standard);
 }
 
 .filter:hover {
@@ -587,6 +602,16 @@
   font-weight: var(--fw-title);
   color: var(--text-primary);
   overflow-wrap: anywhere;
+}
+
+/* 写操作做完之后焦点落在邮箱这一行（tabIndex={-1}，见 UserRow 的 anchorRef）。
+   它不进 Tab 序列，但键盘用户必须**看得见**焦点去了哪，否则和掉回 <body>
+   一样让人失去位置。鼠标点击不会命中 :focus-visible，所以这圈线只有
+   键盘路径看得到。 */
+.email:focus-visible {
+  outline: none;
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-focus);
 }
 
 /* 账号状态徽章：平涂语义色 + 2px 墨线 + 墨字。四支色与任务状态徽章共用

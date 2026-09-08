@@ -18,7 +18,8 @@ import { Button } from "../components/Button";
 import { Timestamp } from "../detail/Timestamp";
 import { formatTimecode } from "../detail/format";
 import { cx } from "../lib/cx";
-import { COLLAPSE_THRESHOLD, type ReadingParagraph } from "./grouping";
+import { collapsible as isCollapsible, type ReadingParagraph } from "./grouping";
+import { sentenceAtPoint } from "./hitTest";
 import { languageBadge } from "./translate";
 import { SegmentEditor } from "./SegmentEditor";
 import styles from "./transcript.module.css";
@@ -82,7 +83,9 @@ function ParagraphView({
     articleRef.current?.setAttribute("data-commits", String(commits.current));
   });
 
-  const collapsible = paragraph.length > COLLAPSE_THRESHOLD;
+  // 折叠只留给**超长段**（>20 句）。上一版按字数判（280 字），在真实转录上
+  // 等于「全部折叠」——实测 38 段全折，正文只露不到四成。见 grouping.ts。
+  const collapsible = isCollapsible(paragraph);
   const owned = cursorIndex !== null;
   /** roving tabindex：只有光标所在的这一段是可 Tab 的。 */
   const tab = owned ? 0 : -1;
@@ -102,6 +105,35 @@ function ParagraphView({
          由它直接写 DOM、React 不参与；两者同名会互相擦掉。 */
       data-cursor={owned ? "true" : undefined}
       data-collapsed={collapsible && !expanded ? "true" : undefined}
+      /* 正文里除了句子本身，还有大片「看起来是正文、点下去没反应」的空白：
+         行末那一小截、句子之间的字距、段落的内边距，以及**左边那条 56px 的
+         时间戳栏**。实测按 6×3px 网格取样（审计 N / ux-audit/fix-d/d-hit.log）：
+         把兜底只挂在 <p> 上时仍有 23% 的点落空，其中三分之二正落在时间戳栏
+         里——那一栏在屏幕上就是这一段的一部分，点它却什么都不会发生。
+
+         所以兜底挂在整行（<article>）上，换算成「最近的一句」。
+         `data-hit-fallback` 是这条兜底的**可观测形式**：契约测试与浏览器探针
+         都按它统计「这个像素点下去会不会跳」，而不是只看 closest('[data-seg]')
+         —— 后者会把已经修好的像素继续算成落空。 */
+      data-hit-fallback="sentence"
+      onClick={(event) => {
+        const target = event.target as HTMLElement;
+        // 点在句子上：那一句自己的 onClick 已经处理过了，不要跳两次。
+        if (target.closest("[data-seg]")) return;
+        // 控件与编辑器归它们自己：时间戳、段落工具条、行内编辑器里的
+        // 任何一次点击都不该顺带把播放头挪走。
+        if (target.closest('button,a,input,textarea,select,[role="button"],[data-segment-editor]')) {
+          return;
+        }
+        // 用户在划词选文：这不是一次「跳到这一刻」。
+        const selection = window.getSelection();
+        if (selection && !selection.isCollapsed) return;
+        const index = sentenceAtPoint(event.currentTarget, event.clientX, event.clientY);
+        if (index === null) return;
+        const item = paragraph.items.find((entry) => entry.index === index);
+        if (!item) return;
+        onSeek(Number(item.segment.start) || 0, index);
+      }}
     >
       <Timestamp
         seconds={paragraph.start}
@@ -109,6 +141,8 @@ function ParagraphView({
         tabIndex={tab}
       />
 
+      {/* 点空白的兜底挂在外层 <article> 上（见那里的 onClick），
+          这样时间戳栏与段落内边距也一并接住。 */}
       <p className={styles.text}>
         {paragraph.items.map(({ segment, index }) => (
           <span

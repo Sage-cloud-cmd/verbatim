@@ -521,6 +521,16 @@
   transition: grid-template-columns var(--dur-base) var(--ease-spring-soft);
 }
 
+/* ⚠ 拖分栏期间必须**关掉这条过渡**。
+   它是给专注模式那次一步到位的收起用的（300ms 弹性曲线），而拖拽是每一帧
+   都在改 grid-template-columns：过渡会让每一帧都追一个 300ms 的动画，于是
+   列宽永远落在指针后面。实测（审计 U2）：拖 120px 时左栏与指针差 52px，
+   松手之后还要再自己走 200ms 才停——用户的原话是「不跟手、还回弹」。
+   类名由 Workspace.tsx 在 pointerdown/up 上加减，与手柄显形用的是同一个。 */
+:global(body.vt-resizing) .workspace {
+  transition: none;
+}
+
 /* 专注模式：左栏与手柄一起收到 0。刻意不用 display:none——
    播放器 iframe 必须留在文档里，否则展开时要重新起播。 */
 .workspace[data-focus="true"] {
@@ -909,6 +919,19 @@
 
 /* ── 触屏：热区抬到 44px，且不依赖 hover ─────────────────────────────── */
 @media (pointer: coarse) {
+  /* ── 触屏上不该被长按选中的东西 ────────────────────────────────────
+     触屏没有 hover，「按住」是它唯一的犹豫动作：手指停在标题或某一句话上
+     半秒，系统就会弹出选择手柄和「拷贝 / 查询」菜单，把这一次点击吃掉。
+     标题是一行装饰性的文字（要改名有专门的按钮），句子是一个按钮
+     （role="button"），两者都不该进选择。
+     ⚠ **段落正文本身保持可选**：整段复制是这一页的真实用途，
+       段落工具条上那颗「复制本段」只是其中一条路，不是唯一一条。 */
+  .title,
+  .meta {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
   .iconButton,
   .back,
   .actionButton,
@@ -983,10 +1006,62 @@
     display: flex;
   }
 
+  /* ── 顶栏在窄屏上只占一排半（本次改造）──────────────────────────────
+     375×812 实测顶栏 188px = 23% 视口，而它是粘性的：读一整篇长转录的全过程
+     里，屏幕最上面近四分之一始终写着任务名、状态、来源和两颗切栏按钮。
+     正文真正可读的只剩 230px（28%）。
+
+     三步压缩，合计省下约 90px：
+       1. 标题与元信息**并成一排**（原来是上下两行）——元信息只有
+          「已完成 · 本地文件 · 12 分钟 · 600 句」，它是标题的注脚，不是第二条内容。
+       2. 顶栏的纵向内边距收窄。
+       3. 往下滚时元信息与切栏一起收起（见 [data-compact]）。 */
+  .topbarMain {
+    padding-block: var(--space-2);
+  }
+
+  .titleZone {
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .titleRow {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .title {
+    /* 一排里标题必须能被省略号截断，否则元信息会被挤没。 */
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .meta {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  /* 往下滚：元信息与切栏收起，只留返回 + 标题 + 操作。往上滚立刻还原。
+     刻意**不**整条藏掉：切栏那两颗按钮是单栏下去 AI 工作区的主入口，
+     藏掉会让人找不到（左右滑手势是补充，不是替代）。 */
+  .topbar[data-compact="true"] .meta,
+  .topbar[data-compact="true"] .paneSwitch {
+    display: none;
+  }
+
   .workspace {
     display: block;
     padding: var(--detail-gutter);
     overflow: hidden auto;
+    /* 左右滑切栏（Workspace.tsx 的 onTouchStart/End）。
+       pan-y 明说「横向手势不归浏览器管」——竖向滚动一个像素都不受影响，
+       而思维导图画布自己声明的 touch-action: none 优先级更高，不受这条影响。 */
+    touch-action: pan-y;
   }
 
   .pane {
@@ -1074,23 +1149,13 @@
    元信息会一个字一个字地竖着断行、并钻到按钮底下（375px 实测）。
    改成：第一排放返回与操作，第二排整行给标题与元信息。 */
 @media (max-width: 620px) {
+  /* ⚠ 这里曾经把顶栏拆成两排（第一排返回 + 操作，第二排标题 + 元信息）。
+     那是在「标题与元信息各占一行」的前提下做的——两者并成一排之后，
+     再拆两排就是白白多占 44px，而 375px 下一排放得下：
+     返回 44 + 标题（可省略号截断）+ 三颗图标按钮 + 头像。
+     所以这条 wrap 撤掉，只保留窄屏该有的那几处收窄。 */
   .topbarMain {
-    flex-wrap: wrap;
     row-gap: var(--space-2);
-  }
-
-  .back {
-    order: 1;
-  }
-
-  .topbarActions {
-    order: 2;
-    margin-left: auto;
-  }
-
-  .titleZone {
-    order: 3;
-    flex: 1 0 100%;
   }
 
   /* 说明文字在窄屏隐藏，它前面那个分隔点也要一起走，否则行尾多一个孤零零的「·」。 */

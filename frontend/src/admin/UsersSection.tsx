@@ -18,7 +18,13 @@ import { Skeleton } from "../components/Skeleton";
 import { SearchIcon } from "../design/icons";
 import { useAsyncAction } from "../hooks/useAsyncAction";
 import { cx } from "../lib/cx";
-import { countByStatus, filterUsers, USER_FILTERS, type UserFilter } from "./adminState";
+import {
+  countByStatus,
+  filterUsers,
+  USERS_TITLE_ID,
+  USER_FILTERS,
+  type UserFilter,
+} from "./adminState";
 import { UserRow } from "./UserRow";
 import { invalidateAfterAccountAction, useUsers } from "./useAdminData";
 import styles from "./admin.module.css";
@@ -51,7 +57,11 @@ export function UsersSection({ currentUserId }: { currentUserId: string | null }
   return (
     <section className={styles.stack} aria-label="账号管理">
       <div className={styles.sectionHead}>
-        <h2 className={styles.sectionTitle}>账号管理</h2>
+        {/* tabIndex={-1}：删掉一个账号之后那一行连同按钮一起消失，
+            焦点还给这个标题（见 UserRow 里的 focusAfterAction）。 */}
+        <h2 className={styles.sectionTitle} id={USERS_TITLE_ID} tabIndex={-1}>
+          账号管理
+        </h2>
         <span className={cx(styles.sectionNote, "mono")}>
           共 {all.length} 个账号
         </span>

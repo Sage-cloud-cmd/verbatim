@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  COLLAPSE_THRESHOLD,
+  COLLAPSE_MIN_SENTENCES,
+  collapsible,
   findSegmentAt,
   groupSegments,
   paragraphText,
@@ -89,12 +90,23 @@ test("段落 key 绑在首句下标上：内容没变就不会换 key（审计 H
   );
 });
 
-test("段落长度用于折叠阈值，且与拼出来的正文长度一致", () => {
+test("段落长度与拼出来的正文长度一致（复制本段、导出对齐都靠它）", () => {
   const segments = makeSegments(20);
   const [paragraph] = groupSegments(segments, [0]);
   assert.ok(paragraph);
   assert.equal(paragraph.length, paragraphText(paragraph).length);
-  assert.ok(paragraph.length > COLLAPSE_THRESHOLD, "20 句应该长到需要折叠");
+});
+
+test("折叠只留给超长段：句数过阈值才给折叠入口", () => {
+  // 上一版按字数判（280 字），实测 600 句的真实转录 38 段**全部**默认折叠，
+  // 正文只露不到四成。现在按句数判，正常段落一段都不折。
+  const normal = groupSegments(makeSegments(COLLAPSE_MIN_SENTENCES), [0])[0];
+  assert.ok(normal);
+  assert.equal(collapsible(normal), false, "刚好 20 句还算正常段落，不该折叠");
+
+  const long = groupSegments(makeSegments(COLLAPSE_MIN_SENTENCES + 1), [0])[0];
+  assert.ok(long);
+  assert.equal(collapsible(long), true, "超过 20 句才是需要先收起来的超长段");
 });
 
 test("阅读权重：英文按词计并乘 2，否则英文段落会短得离谱", () => {

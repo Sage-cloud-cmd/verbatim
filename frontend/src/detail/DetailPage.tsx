@@ -21,6 +21,7 @@ import { AskPanel } from "../chat/AskPanel";
 import { MindmapPanel } from "../mindmap/MindmapPanel";
 import { NotesPanel } from "../notes/NotesPanel";
 import { collapsedNow, reduceCollapse, type CollapseAction } from "../player/collapse";
+import { readRate, writeRate } from "../player/rate";
 import { readHeight, writeHeight } from "../player/seam";
 import { TaskPlayer } from "../player/TaskPlayer";
 import { TranscriptPanel, type TranscriptView } from "../transcript/TranscriptPanel";
@@ -126,6 +127,27 @@ export function DetailPage() {
   const paneSize = clampPaneSize(Number(prefs.values[PARTITIONED_KEYS.leftPaneSize]) || PANE_DEFAULT);
 
   /**
+   * 播放倍速（偏好键 vt-playback-rate，按账号分区）。
+   * 值住在页面层、由 PlaybackProvider 转发给播放器适配器——转录面板头上那颗
+   * 药丸和 `[` / `]` 改的因此是同一个数。
+   */
+  const playbackRate = readRate(prefs.values[PARTITIONED_KEYS.playbackRate]);
+  const setPlaybackRate = useCallback(
+    (next: number) => prefs.set(PARTITIONED_KEYS.playbackRate, writeRate(next)),
+    [prefs],
+  );
+
+  /**
+   * 跟随播放滚动的长期开关（偏好键 vt-transcript-follow）。
+   * 与「让位」是两件事：让位是本次会话的临时状态，住在转录面板里。
+   */
+  const followPlayback = prefs.values[PARTITIONED_KEYS.followPlayback] !== "0";
+  const setFollowPlayback = useCallback(
+    (next: boolean) => prefs.set(PARTITIONED_KEYS.followPlayback, next ? "1" : "0"),
+    [prefs],
+  );
+
+  /**
    * 翻译目标语言（T3b）。偏好键 `vt-translate-lang` 按账号分区，与旧详情页共享，
    * 所以它必须由持有 prefs 的页面层读写，不能让转录面板自己去碰 localStorage
    * ——两处各写各的就会出现新旧页面选的语言不一致。
@@ -189,7 +211,11 @@ export function DetailPage() {
   }
 
   return (
-    <PlaybackProvider resolveOriginLink={resolveOriginLink}>
+    <PlaybackProvider
+      resolveOriginLink={resolveOriginLink}
+      rate={playbackRate}
+      onRateChange={setPlaybackRate}
+    >
       <div className={styles.page}>
         <DetailTopBar
           task={task}
@@ -208,6 +234,7 @@ export function DetailPage() {
           onPaneSize={setPaneSize}
           focusMode={focusMode}
           mobilePane={mobilePane}
+          onMobilePane={setMobilePane}
           left={
             <>
               <TaskPlayer
@@ -231,6 +258,8 @@ export function DetailPage() {
                 translateLang={translateLang}
                 onTranslateLang={setTranslateLang}
                 user={user}
+                followEnabled={followPlayback}
+                onFollowEnabled={setFollowPlayback}
               />
             </>
           }
