@@ -131,3 +131,43 @@ grep -rl 'claude-501' "$NEW" | xargs sed -i '' "s#/private/tmp/claude-501/[^\"' 
 - 不用 `@container`；字号只用 `--fs-*`；hover 不能是唯一显形手段；`prefers-reduced-motion` 归零；不装新依赖；不新建规划/说明文档。
 - 不 `git stash`；worktree 里可能有别人的改动，改前 `git status`。
 - 手机上横向滑动的 tab 条用户明确否决过——折行。
+
+## 7. 2026-09-08 停止时的状态（Codex 接手后的第一轮）
+
+执行方式：Claude 只做拆解、环境准备与验收，实现全部交给 Codex CLI 的 `gpt-6-astra`（用户在 Codex CLI 里选定，推理档 medium）。并行方式是同时起多个 `codex exec`，各自的文件范围互不重叠。
+
+**已完成并提交**
+
+| 提交 | 内容 |
+|---|---|
+| `17f6d14` | 第 2 节的两条过时断言，六次突变检查，pytest 940 通过 |
+| `44ef70a` | `scripts/ux-harness/seed.py` 缺 `seed_mindmap.py` 时降级为提示（该模块在抢救时丢失，需要验证思维导图时得重写） |
+| `33498a8` | `cdp.mjs` 增加附着模式（见下） |
+| `f47d88c` | 四个页面外壳补 `robots`、删三个零引用的失败态令牌、四份文档清理失效引用 |
+| `9aa859a` | 问答加载点在 reduced-motion 下保持转动 |
+
+**关键环境结论：Codex 沙箱里跑不了 Chrome**
+
+`headless Chrome` 在 Codex 的 workspace-write 沙箱里启动后立即 SIGABRT，`--no-sandbox`、全新 profile、补兼容参数都无效，stdout/stderr 为空。所以浏览器必须由沙箱外提供：
+
+```bash
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new \
+  --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 \
+  --user-data-dir=/tmp/vt-shared-chrome-9222 --no-first-run --disable-gpu &
+```
+
+然后所有驱动浏览器的命令都带 `CDP_PORT=9222`，`cdp.mjs` 会自动改走附着模式，现成探针一行都不用改。附着模式下 `close()` 只断连，不杀外部浏览器。
+
+**踩过的两个坑，重开时注意**
+
+1. 铺 harness 副本时必须用当前的 `scripts/ux-harness/cdp.mjs`。W 批那次副本是在附着模式合入之前铺的，`CDP_PORT` 被忽略，agent 在冒烟就卡死。
+2. 任务书里要把 `CDP_PORT=...` 写进每一条示例命令。D 批那次 agent 直接跑了不带环境变量的 `node smoke_check.mjs`，同样卡在启动 Chrome。
+
+**未完成**
+
+- **D 批（第 3.1 节）**：agent 没能进入浏览器，整张表一项未测。但它确实改了代码又在报告里写「改动 0」，这份改动**没有编译通过**（`TranscriptPanel.tsx` 的加载分支引用了只在 `LoadedTranscript` 内部定义的 `changeView`，tsc 报 TS2304）。改动仍在工作区未提交，同时备份在 `/tmp/vt-d-partial-20260908.patch` 与 `/tmp/vt-d-partial-新增测试文件.py`。要么补完（思路是把 `changeView` 提到两个分支都能用的位置），要么 `git checkout --` 丢弃。
+- **W 批（第 3.2 节）**：因为上面第 1 个坑，一项未测，代码零改动。
+- **A 批（第 3.3 节）**：未开始。它要动 `detail/DetailPage.tsx`，与 D 批冲突，必须等 D 落地再发。
+- 第 3.4 节的视觉取舍仍等用户拍板；第 3.5 节只剩已并入 A 批的「追问这一点」等条目。
+
+**收工时的进程状态**：Codex 全部停止，两台共享 Chrome（9222/9223）与两套隔离服务（8814/8824）都已 kill，用户自己的 8765 全程未碰。
