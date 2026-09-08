@@ -160,7 +160,8 @@ export function DetailPage() {
 
   const setPaneSize = useCallback(
     (percent: number) => {
-      prefs.set(PARTITIONED_KEYS.leftPaneSize, String(Math.round(clampPaneSize(percent))));
+      // 保存拖动的精确落点：取整百分比会在松手后跳回最多半个百分点。
+      prefs.set(PARTITIONED_KEYS.leftPaneSize, String(clampPaneSize(percent)));
     },
     [prefs],
   );

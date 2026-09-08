@@ -9,7 +9,7 @@
  * 面板头（`PanelHead`）是「内容级控制条」的唯一形态：它只承载作用于本面板内容的
  * 控件，并且贴在内容正上方。全局性的东西一律回顶栏，不在这里开第二条工具条。
  */
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode, Ref } from "react";
 
 import { Skeleton, SkeletonText } from "../components/Skeleton";
 import { cx } from "../lib/cx";
@@ -60,9 +60,21 @@ export function PanelHead({
 }
 
 /** 面板的滚动区。两栏都用它，免得内边距与滚动条留白各写一份。 */
-export function PanelBody({ busy, children }: { busy?: boolean; children: ReactNode }) {
+export function PanelBody({ busy, children, label, bodyRef }: {
+  busy?: boolean;
+  children: ReactNode;
+  label?: string;
+  bodyRef?: Ref<HTMLDivElement>;
+}) {
   return (
-    <div className={styles.panelBody} aria-busy={busy || undefined}>
+    <div
+      ref={bodyRef}
+      className={styles.panelBody}
+      aria-busy={busy || undefined}
+      tabIndex={label ? -1 : undefined}
+      role={label ? "region" : undefined}
+      aria-label={label}
+    >
       {children}
     </div>
   );
@@ -78,7 +90,7 @@ export function PanelTabs({
   label: string;
   options: ReadonlyArray<{ value: string; label: string; icon?: ReactNode }>;
   value: string;
-  onChange: (next: string) => void;
+  onChange: (next: string, event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
     <div className={styles.tabs} role="tablist" aria-label={label}>
@@ -92,7 +104,7 @@ export function PanelTabs({
              data-press 让 global.css 在降低动效下把位移整个取消。 */
           data-press="lift"
           aria-selected={value === option.value}
-          onClick={() => onChange(option.value)}
+          onClick={(event) => onChange(option.value, event)}
         >
           {option.icon}
           {option.label}

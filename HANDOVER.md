@@ -369,3 +369,75 @@ Claude 复跑结果，与 Codex 自述完全一致：tsc 0 错、pytest 944 通�
 **环境**：本轮独立目录 `/tmp/vt-d-0908-review`；同步时排除`.env*`、真实data和.venv，未执行sync.sh中的构建。8814使用隔离数据；8815为临时Vite源码预览，API代理到8814。所有浏览器驱动命令均显式带 `CDP_PORT=9222`。未运行 `npx vite build`，未动static/app，未提交，未访问或停止8765；未启动8812或Chrome。临时目录保留复测脚本、隔离数据和证据，不作为完成产物。
 
 收尾端口复查：自己启动的8814与8815均已停止；8812无监听；外部9222仍由PID60227监听且未被本轮终止。8765未被访问或操作。`git diff --check`通过。
+
+### D 批第 2 轮 · 2026-09-08
+
+**结论**：§3.1 实际17行，**17/17达标**。§8.1b的四处返工全部完成；结果追加在此，第1轮记录未覆盖。最终工作区含16个源码／测试／探针文件的改动（含上轮保留项），另修改本交接文档；未提交、未构建。
+
+**证据根目录**：`/tmp/vt-d-0908-review/out/r2/`。表中 `final/` 相对该目录。汇总 `final/acceptance.json` 保留逐项读数及来源：完整最终探针JSON和补测持久化的 `final/drag.json`。桌面1280×900，手机375×812、真实触屏事件；所有计时开始前检查 `document.visibilityState === "visible"`。有效轮 `console_errors=[]`，每轮页面数4→4。
+
+| 项（照抄 §3.1 的行） | 原值 | 实测 | 目标 | 达标 | 证据 |
+|---|---|---|---|---|---|
+| 播放中拖滚动条 +1200px，1s 内是否被抢回 | 526ms抢回 | 真实拖条5237→6496（+1259），1.1s后仍6496，恢复按钮出现；另精确设置+1200：5263→6463，1.1s后不变；按钮与`.`均恢复 | 不抢回；面板头出现「回到正在播的这一句」；点它/按`.`恢复 | ✓ | `final/acceptance.json` follow；`final/follow-yield.png`、`final/follow-anchor.png` |
+| 活动句在阅读区的相对位置 | 贴底 | 恢复锚点33.34%；句子在47.66%～62.84%时scrollTop保持2018；走到104.67%后滚至33.29% | 上1/3，走出中间60%才滚 | ✓ | band、follow读数；`final/band.png` |
+| 点一句后可见段落y位移 | 44px | 550.125→550.125，400ms后差0px，指针已移开 | 0 | ✓ | quality读数；`final/quality.png` |
+| 6×3px网格点击命中率 | 41% | 11249/11800=95.33%；含正文空白兜底，另抽8个空白点真实点击，8/8发起seek | ≥90% | ✓ | hit读数；`final/hit.png` |
+| 高亮滞后中位 | 166ms | 390帧、6次句边界，中位0ms（采样分辨率约一帧，不能解读为物理零延迟） | <50ms | ✓ | quality读数 |
+| 点过「逐句」按钮后空格/→ | 失效 | 第1轮改前：paused=true、200→200；现：空格播放、200→205（断言容差0.1s）；键盘激活仍保留tab焦点。额外插一层包装后也通过 | 可用（→走5s） | ✓ | keyboard读数；`final/keyboard.png` |
+| `<video>`有焦点时→ | 7.2s | 200→205s | 5s或不可聚焦 | ✓ | quality读数 |
+| 正文→逐句→正文scrollTop | 归0；第1轮偏14px | 经逐句、章节再返回，2400→2400、6500→6500 | 恢复 | ✓ | scroll读数；`final/scroll.png` |
+| 播放到500s刷新后currentTime | 0 | 刷新500s，续播提示恰1条；收起后继续播放不再出现；7s刷新为0且无提示 | ≈500且有一次性提示；<10s不续 | ✓ | resume读数；`final/resume.png` |
+| 编辑保存409 | 「请刷新」死胡同 | PATCH409→GET200→“用我的内容再试”PATCH200；草稿原样保留，保存后编辑器关闭，revision=2 | 自动重拉+「用我的内容再试」，草稿不丢 | ✓ | conflict读数；`final/conflict.png` |
+| 分栏拖拽跟手误差/松手回弹 | 52px/200ms | 本轮改前误差8.30～9.80px、回弹-4.69px；修正后最大0.015625px、回弹0px | <5px/0 | ✓ | `before/split/drag.json`为有效媒体下的改前对照；`final/drag.json`、`final/drag.png`为最终 |
+| 接缝拖到53%时画面高度 | 292不变、偏好被改 | 父容器796px，拖至其53%处y=509.88；画面上限288px，当前值=max=37%，实际保存值也为37% | 上限夹住 | ✓ | `final/drag.json`（包含saved值）；`final/drag.png` |
+| `]`两次→playbackRate，刷新后仍在 | 无 | 1→1.5，刷新仍1.5 | 1.5 | ✓ | quality读数 |
+| 375：切「AI工作区」后tab的top | -887 | 正文滚至1200，再切AI，tab top=177.1875px | ≥0 | ✓ | mobile读数；`final/mobile-ai.png` |
+| 375：正文可读区占比 | 21%；第1轮带续播状态10.57% | 本轮干净首屏改前37.66%→改后370.203/812=45.59%；横向溢出0px | ≥45% | ✓ | `before/mobile/mobile-initial.png`为有效媒体下的改前对照；`final/mobile-initial.png`为最终 |
+| 375：在AI面板左滑280px | 不切 | aside→transcript；再在转录右滑280px仍transcript，不向前回绕 | 切到转录栏 | ✓ | mobile读数；`final/mobile-reading.png` |
+| 默认折叠段数/跟随进入折叠段 | 38/38 | 普通600句0/38折叠；超长段种子每段30句，3/4折叠（首段播放自动展开）；进入最后一段后自动展开，活动句304.156～332.906px，完整落在360px阅读区内 | 只有超长段折叠；跟随自动展开 | ✓ | fold读数；`final/fold.png` |
+
+**改了什么**：
+- 保留收下的四处：手机titleZone的flex修正与meta不换行；PanelBody可选label；PanelTabs传递完整MouseEvent；切视图前保存scrollTop及layout effect恢复。
+- `transcript/viewScroll.ts` + `frontend/tests/transcript-view-scroll.test.ts`：将各视图位置记忆抽成不依赖DOM的模块；覆盖独立视图、回顶部、跨任务隔离、亚像素和非法值。没有恢复查源码字串的旧测试。
+- `detail/Panels.tsx`、`transcript/TranscriptPanel.tsx`：PanelBody接收明确的bodyRef，鼠标切换聚焦该节点，不再依赖parentElement；补回40ms补校的原因注释。
+- `detail/swipe.ts`及测试：只有末栏next回第一栏，首栏previous不动，符合本轮指定的不对称行为。
+- `detail/panePosition.ts`、`Workspace.tsx`、`DetailPage.tsx`及测试：指针坐标以grid内容盒计算，扣除padding和半个手柄宽度；保存精确百分比，去掉松手时的取整。前者消除固定偏移，后者消除回弹。
+- `transcript/TranscriptDocument.tsx`：展开集合改变后重新校正高亮锚点。只展开而不补校时，活动句底部410.91px，仍在360px视口外；修正后332.91px。**保留content-visibility:auto及原contain-intrinsic-size，未删性能优化。**
+- `player/player.module.css`：单栏视频预览上限从34vh改成15dvh，为首屏正文腾出空间；44px接缝和按钮热区保持。375×812的视觉变化见前后截图，仍交由Claude复核后统一构建提交。
+- 删除第1轮未跟踪的 `tests/test_detail_browser_next_contract.py`。浏览器回归移到 `scripts/ux-harness/probes/d-detail.mjs`，独立JS文件通过`node --check`，任一验收失败退出非0；只允许8814/8815，必须显式CDP_PORT=9222，并在finally回收自己的上下文。
+- 新增 `scripts/ux-harness/probes/d-seed.py`：复用原seed_j2造600句/24句，补120短句的超长段fixture和720秒视频。仅接受/tmp下隔离harness。旧任务删除会删除其媒体，因此新一轮媒体使用独立路径，避免新任务刚建好文件又被旧任务回收；连续重建已通过。基础账号仍由原harness/seed.py提供。
+
+**新增/改动的测试与突变检查**：
+
+| 行为 | 故意改坏的方式 | 结果 |
+|---|---|---|
+| 视图各记各的位置、未知视图从0开始 | 不保存；混用视图键；未知视图继承其他视图值 | 3个突变均失败 |
+| 回顶部覆盖旧值、任务间隔离 | 忽略0；将Map移到模块级共享 | 2个突变均失败 |
+| 亚像素及非法值 | 取整；保留负值；保留NaN；保留Infinity | 4个突变均失败 |
+| 分栏以内容盒和手柄中心计算 | 漏padding；漏半手柄；错误分母；百分比取整 | 4个突变均失败 |
+| 非法分栏几何 | 放过0宽度；放过非有限坐标 | 2个突变均失败 |
+| 指定的不对称滑动 | AI左滑仍停留；首栏右滑也回绕 | 2个突变均失败 |
+| 明确ref目标，而非DOM邻接 | 改回parentElement.focus；浏览器先插入中间包装层 | 空格失败、200→200，探针非0；恢复后通过 |
+| 超长段展开后校正 | 删除expanded依赖 | 句底410.91>360，探针非0；恢复后332.91，通过 |
+| 松手不回弹 | 保存百分比重新Math.round | 松手回弹5.109375px，探针非0；恢复后0，通过 |
+
+合计17个纯逻辑突变、3个浏览器突变全部检出，并已恢复源码。日志位于 `mutations/unit.json`、`mutations/browser.json` 及其同目录单项日志；恢复后纯逻辑10项通过，最后整轮浏览器通过。没有新增Python内嵌JS或默认skip的占位测试。
+
+**自查四件套**：tsc 0错误；pytest **944通过、无跳过**；前端node **348通过**；扩展node **21通过**。分别见 `tsc.log`、`pytest.log`、`frontend-tests.log`、`extension-tests.log`。探针JS语法检查、种子Python语法检查及 `git diff --check` 均通过。全绿后没有重复跑全量套件。
+
+**验证说明与没做到的**：
+- §3.1无未完成项。375首屏及滚动后已检查自定义按钮／链接／分隔条可见热区，无小于44px项、无页面横向溢出；正文内嵌句子另用网格和实际seek验证，不把它当独立44px按钮排版。
+- 对拖条，探针临时显露原生滚动条便于精确落点；mousemove明确携带left按钮和buttons=1。此前缺少该字段的拖动读数不作为验收。接缝额外读取**仅vt-player-height前缀**的偏好值，确认不只是画面夹住、保存值也夹住。
+- 种子媒体缺失的探针轮已作废，不计作产品失败或有效结果；最终证据只使用`final/acceptance.json`及其标明的来源。所有有效轮控制台为空、页面数4→4，未再出现上下文累积。
+- 本轮验证为8815源码预览→8814隔离API，**没有验证生产构建产物**（遵守“不跑vite build”）；§4的统一构建、产物核验与提交仍由Claude执行。未进入W/A批。
+
+**复跑**（不构建）：已保留临时harness及源码预览入口。若环境已停止，分别长驻启动 `bash /tmp/vt-d-0908-review/serve.sh` 和 `node /tmp/vt-d-0908-review/dev.mjs`；二者仅监听8814/8815。之后从仓库根运行：
+
+```bash
+/Users/adong/Documents/ToolsPackage/VideoTranscriber/.venv/bin/python scripts/ux-harness/probes/d-seed.py --harness /tmp/vt-d-0908-review
+CDP_PORT=9222 UX_BASE=http://127.0.0.1:8815 UX_OUT=/tmp/vt-d-0908-review/out/recheck node scripts/ux-harness/probes/d-detail.mjs keyboard scroll follow band hit drag mobile resume conflict fold quality
+```
+
+**环境**：只起8814隔离后端及8815源码预览；未起8812、worker或Chrome。Chrome使用本轮开始时仓库中的已修复cdp.mjs，未改该文件。未访问8765、未读取.env*、未触碰真实data、未构建、未提交。临时harness的数据、预览入口与证据供Claude复跑保留；端口收尾记录见下。
+
+收尾确认：8814、8815已停止，8812未启动；外部Chrome PID69012仍监听9222，最后有效探针页面数4→4，未终止用户提供的Chrome。8765未访问或操作。为排除缺失媒体对前值的影响，另在完整媒体下做了布局A/B：`before/mobile/`与`before/split/`；恢复源码后 `restored-layout/drag-mobile.json` 再次通过。`HANDOVER.md`仅追加（无删除），`git diff --check`通过。

@@ -19,6 +19,7 @@ import {
 } from "react";
 
 import { cx } from "../lib/cx";
+import { panePercentAt } from "./panePosition";
 import { paneAfterSwipe, swipeIntent } from "./swipe";
 import styles from "./detail.module.css";
 
@@ -89,6 +90,7 @@ export function Workspace({
   right,
 }: WorkspaceProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const dividerRef = useRef<HTMLDivElement | null>(null);
   const leftRef = useRef<HTMLDivElement | null>(null);
   const rightRef = useRef<HTMLDivElement | null>(null);
   const dragging = useRef(false);
@@ -117,9 +119,19 @@ export function Workspace({
   const size = dragSize ?? paneSize;
 
   const applyFromPointer = useCallback((clientX: number) => {
-    const rect = rootRef.current?.getBoundingClientRect();
-    if (!rect?.width) return;
-    setDragSize(clampPaneSize(((clientX - rect.left) / rect.width) * 100));
+    const root = rootRef.current;
+    if (!root) return;
+    const rect = root.getBoundingClientRect();
+    const style = window.getComputedStyle(root);
+    const left = parseFloat(style.paddingLeft) || 0;
+    const right = parseFloat(style.paddingRight) || 0;
+    const percent = panePercentAt(
+      clientX,
+      rect.left + root.clientLeft + left,
+      root.clientWidth - left - right,
+      dividerRef.current?.getBoundingClientRect().width ?? 0,
+    );
+    if (percent !== null) setDragSize(clampPaneSize(percent));
   }, []);
 
   useEffect(() => {
@@ -191,6 +203,7 @@ export function Workspace({
       </div>
 
       <div
+        ref={dividerRef}
         className={styles.divider}
         role="separator"
         aria-orientation="vertical"

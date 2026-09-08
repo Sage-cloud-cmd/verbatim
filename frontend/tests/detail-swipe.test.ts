@@ -38,10 +38,10 @@ test("非法数值不产生手势", () => {
   assert.equal(swipeIntent(-100, Number.NaN), null);
 });
 
-test("两端不回绕：在最后一栏继续左滑仍然停在原地", () => {
+test("AI左滑回转录，但转录右滑不往前跳", () => {
   assert.deepEqual([...PANE_ORDER], ["transcript", "aside"]);
   assert.equal(paneAfterSwipe("transcript", "next"), "aside");
-  assert.equal(paneAfterSwipe("aside", "next"), "aside");
+  assert.equal(paneAfterSwipe("aside", "next"), "transcript");
   assert.equal(paneAfterSwipe("aside", "previous"), "transcript");
   assert.equal(paneAfterSwipe("transcript", "previous"), "transcript");
   assert.equal(paneAfterSwipe("transcript", null), "transcript");

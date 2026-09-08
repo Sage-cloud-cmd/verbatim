@@ -34,7 +34,7 @@
  *    上百个段落一起重渲染。所以它只跟搜索词走，「当前是第几处」由
  *    useTranscriptSearch 直接写 `data-current` 属性，不进渲染路径。
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { ApiError } from "../api/client";
@@ -53,6 +53,7 @@ import { ownsKeyboard } from "../player/shortcuts";
 import { cx } from "../lib/cx";
 import { paragraphText, type ReadingParagraph } from "./grouping";
 import { describeCascade, SegmentConflictError, segmentUpdatePatch } from "./segmentUpdate";
+import { createViewScrollMemory } from "./viewScroll";
 import { scrollParent } from "./useHighlight";
 import { TranscriptDocument, type TranscriptHandle } from "./TranscriptDocument";
 import { TranscriptTools } from "./TranscriptTools";
@@ -158,6 +159,7 @@ function LoadedTranscript({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const documentHandle = useRef<TranscriptHandle | null>(null);
 
   /* ── 让位：用户自己滚了，跟随就停在原地 ──────────────────────────────
@@ -184,23 +186,24 @@ function LoadedTranscript({
    * ⚠ 滚动容器要用 scrollParent 现找，不能写死选择器：两栏版面下它是面板的
    * 滚动区，≤820px 单栏下它是整个工作区。
    */
-  const savedScroll = useRef<Record<string, number>>({});
-  const previousView = useRef(view);
-  useEffect(() => {
+  const savedScroll = useRef(createViewScrollMemory());
+  const changeView = (next: string, event: MouseEvent<HTMLButtonElement>) => {
+    const box = scrollParent(rootRef.current);
+    if (box) savedScroll.current.save(view, box.scrollTop);
+    // 鼠标切换后把键盘交回阅读区；键盘激活仍留在 tab 上。
+    if (event.detail > 0) {
+      bodyRef.current?.focus({ preventScroll: true });
+    }
+    onView(next);
+  };
+  useLayoutEffect(() => {
     const box = scrollParent(rootRef.current);
     if (!box) return;
-    const from = previousView.current;
-    if (from !== view) {
-      savedScroll.current[from] = box.scrollTop;
-      previousView.current = view;
-    }
-    const target = savedScroll.current[view] ?? 0;
+    const target = savedScroll.current.restore(view);
     box.scrollTop = target;
-    // 三个视图的内容高度差很多（逐句是正文的六倍长），滚动范围要等一帧
-    // 才稳定下来，稳定之后再校一次，否则会被旧的 scrollHeight 夹住。
-    const timer = window.setTimeout(() => {
-      box.scrollTop = target;
-    }, 40);
+    // 三个视图的内容高度差很多（逐句约为正文六倍），滚动范围要等一帧
+    // 才稳定；40ms后再校一次，避免被上一视图的scrollHeight夹住。
+    const timer = window.setTimeout(() => { box.scrollTop = target; }, 40);
     return () => window.clearTimeout(timer);
   }, [view]);
 
@@ -458,7 +461,7 @@ function LoadedTranscript({
     >
       <PanelHead>
         <span className={styles.headTabs}>
-          <PanelTabs label="转录视图" options={VIEWS} value={view} onChange={onView} />
+          <PanelTabs label="转录视图" options={VIEWS} value={view} onChange={changeView} />
         </span>
         {/* 「64 句」不在这一行上了：它是任务的事实，不是这块内容的控件，
             现在跟「已完成 · 本地文件 · 8 分钟」排在顶栏的副标题里
@@ -493,7 +496,7 @@ function LoadedTranscript({
           />
         ) : null}
       </PanelHead>
-      <PanelBody>
+      <PanelBody label="转录阅读区" bodyRef={bodyRef}>
         <div
           ref={rootRef}
           className={styles.panelRoot}

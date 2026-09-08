@@ -44,10 +44,10 @@ export function swipeIntent(
 export const PANE_ORDER = ["transcript", "aside"] as const;
 export type PaneName = (typeof PANE_ORDER)[number];
 
-/** 按手势算出下一栏。已经在这一端就返回原值（不回绕）。 */
+/** 按手势切换两栏；仅最后一栏的next回绕；第一栏previous仍停在原处。 */
 export function paneAfterSwipe(current: PaneName, intent: SwipeIntent): PaneName {
   if (!intent) return current;
   const at = PANE_ORDER.indexOf(current);
   const next = intent === "next" ? at + 1 : at - 1;
-  return PANE_ORDER[Math.max(0, Math.min(PANE_ORDER.length - 1, next))] ?? current;
+  return PANE_ORDER[Math.max(0, next) % PANE_ORDER.length] ?? current;
 }

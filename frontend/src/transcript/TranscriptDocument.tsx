@@ -180,9 +180,10 @@ export function TranscriptDocument({
 
   // 段落断点变了（智能分段、保存片段）之后 React 会换掉整批 <article>，
   // 写在 DOM 属性上的高亮不会自己回来，补贴一次。
+  // 跟随展开超长段也会改变高度；等展开提交后再校锚点，不能用折叠时的矩形滚动。
   useEffect(() => {
     highlight.reapply();
-  }, [grouped, highlight]);
+  }, [grouped, expanded, highlight]);
 
   const commits = useRef(0);
   useEffect(() => {

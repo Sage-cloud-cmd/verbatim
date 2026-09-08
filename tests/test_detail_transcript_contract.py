@@ -575,20 +575,6 @@ def test_the_dead_pixels_inside_the_body_text_are_caught() -> None:
     assert "closest(\"[data-seg]\")" in paragraph, "点在句子上时不要跳两次"
 
 
-def test_each_transcript_view_remembers_where_you_were_reading() -> None:
-    """审计 R2：正文滚到 2400 → 切到逐句再切回来，落在 192。
-
-    三个视图共用同一个滚动容器，切换时 scrollTop 只是被新内容的高度夹了一下，
-    谁的位置都没被记住——「切过去查个章节再回来接着读」这条路是断的。
-    """
-    panel = _code(PANEL)
-    assert "savedScroll" in panel and "previousView" in panel
-    assert "scrollParent(rootRef.current)" in panel, (
-        "滚动容器要现找：两栏下是面板的滚动区，单栏下是整个工作区"
-    )
-    assert "scrollParent" in _code(HIGHLIGHT), "两处必须用同一个判断，否则只有一种版面会好"
-
-
 def test_a_save_conflict_keeps_the_draft_and_offers_a_retry() -> None:
     """审计 AD：服务端说「请刷新后重试」，照做没用——再点一次保存还是 409，
     因为本地的 content_revision 从来没更新过；而真的刷新会把正在写的字丢掉。
