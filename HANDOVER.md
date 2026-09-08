@@ -1,6 +1,10 @@
-# 交接：新版前端「交互流畅度」改进（交给 Codex 继续）
+# 交接：新版前端「交互流畅度」改进（Claude ↔ Codex 文档协作）
 
-写于 2026-09-09。分支 `claude/videotranscriber-frontend-rebuild-d61e14`（git worktree，位于 `.claude/worktrees/videotranscriber-frontend-rebuild-d61e14`），未合并到 `main`。仓库规则见 `AGENTS.md`（Codex 会自动读取），本文只讲「做到哪了、还差什么、怎么验」。
+分支 `claude/videotranscriber-frontend-rebuild-d61e14`（git worktree，位于 `.claude/worktrees/videotranscriber-frontend-rebuild-d61e14`）。**这条分支只在本机，从未推送到 GitHub**（`origin` = `github.com/Sage-cloud-cmd/video-transcriber`，`main` 停在 `26ea8b2`）。仓库规则见 `AGENTS.md`，Codex 会自动读取。
+
+**协作方式（2026-09-08 起）**：Claude 负责需求拆解、环境准备、写任务书（§8）、验收；Codex 在同一个 worktree 目录里执行，把结果与状态写回 §9；Claude 复跑测试、核对浏览器数值，再决定提交。不再用 `codex exec` 互相派发，一切走本文档。
+
+**开工前按顺序读**：§7 环境准备（Chrome 绕行，跳过必卡死）→ §8 本轮任务书 → §4 收口流程 → §6 纪律。
 
 ## 0. 产品目标（用户原话）
 
@@ -13,25 +17,39 @@
 | 提交 | 内容 |
 |---|---|
 | `d3d33a7` … `4d671e2` | 新版前端整体落地：工作台 `/`、详情页 `/tasks/{id}`（转录、AI 笔记、问答、思维导图）、登录 `/login`、后台 `/admin`、五个低频弹窗；新页面已接管正式路径，`/next/*` 为 302 兼容跳转；旧页面与原型已删除 |
-| `4078c68` | **WIP 检查点**：交互流畅度审计后的四批改进（下表）。typecheck 通过；前端 node 343 / 扩展 21 全绿；pytest 938 通过、**2 条红**（见 §2） |
+| `4078c68` | **WIP 检查点**：交互流畅度审计后的四批改进（下表），四批的**代码都已写完**，缺的是浏览器数值验证 |
+| `17f6d14` | 修掉 `4078c68` 带出的两条过时断言（`test_queue_experience.py`、`test_workbench_next_contract.py`），六次突变检查 |
+| `44ef70a` | `scripts/ux-harness/seed.py` 缺 `seed_mindmap.py` 时降级为提示（该模块在抢救时丢失，**要验证思维导图得先重写它**） |
+| `33498a8` | `cdp.mjs` 增加附着模式：设 `CDP_PORT` 后 `Chrome.launch()` 自动改走附着，现成探针一行不用改 |
+| `f47d88c` | 四个页面外壳补 `<meta name="robots">`、删三个零引用的失败态令牌、四份文档清理失效引用 |
+| `9aa859a` | 问答「正在回答」加载点在 `prefers-reduced-motion` 下保持转动 |
+| `330e6c5` | 交接文档补第一轮状态 |
 
-四批改进的状态：
+四批改进的状态（**实现都已落地，剩验证**）：
 
 | 批 | 范围 | 实现 | 契约断言 + 突变检查 | 浏览器前后对比 |
 |---|---|---|---|---|
 | S 外壳 | `components/Toast*`、`Dialog.module.css`、`design/global.css`、`tokens.css`、`frontend/*.html`、`videotranscriber/web/application.py`（gzip） | ✅ | ✅ 14/14 | ✅（gzip：首屏 568KB→184KB，Fast 3G 白屏 3984→2112ms） |
 | L 登录/后台 | `auth/**`、`admin/**` | ✅ | ✅ 37/37 | ✅（报错时按钮位移 65px→0；第二次 429 改文案+60s；键盘批准后焦点落行内；停用/恢复启用 toast 带撤销；批准 11.8ms 乐观；`?next=/admin` 非站长 1 跳；操作记录可筛选） |
-| D 详情页 | `detail/**`、`transcript/**`、`player/**`（新文件 `transcript/follow.ts`、`hitTest.ts`、`player/rate.ts`、`resume.ts`、`detail/swipe.ts`） | ✅ | ✅ 34/34 | **进行到一半被中断**（最后一次读数：正文点击命中率 41%→94%）。剩余清单见 §3.1 |
-| W 工作台 | `workbench/**`、`api/tasks.ts`（新文件 `workbench/deleteQueue.ts`、`filterUrl.ts`、`mediaDuration.ts`） | ✅ | ✅ | **进行到一半被中断**（探针在写）。剩余清单见 §3.2；两条红测试由本批触发 |
+| D 详情页 | `detail/**`、`transcript/**`、`player/**`（新文件 `transcript/follow.ts`、`hitTest.ts`、`player/rate.ts`、`resume.ts`、`detail/swipe.ts`） | ✅ | ✅ 34/34 | ❌ **一项未测**（中断前唯一读数：正文点击命中率 41%→94%）。清单见 §3.1，任务书见 §8.1 |
+| W 工作台 | `workbench/**`、`api/tasks.ts`（新文件 `workbench/deleteQueue.ts`、`filterUrl.ts`、`mediaDuration.ts`） | ✅ | ✅ | ❌ **一项未测**。清单见 §3.2，任务书见 §8.2 |
 
-## 2. 先修的两条红测试（都是「旧断言过时」，不是回归）
+## 2. 当前基线（2026-09-08，Claude 亲手复跑）
 
-1. `tests/test_queue_experience.py::test_frontend_shows_wait_time_without_overflowing_the_status_column`
-   断言 `TaskRow.tsx` 含字面量 `排在第 {task.queue_position} 位`；W 批把它改成了 JS 模板串 `` `排在第 ${task.queue_position} 位 · ` `` 并在无 ETA 时显示「预计时间待估算」（`TaskRow.tsx` L206–213）。**改断言**去匹配新写法，并补一条「无 ETA 时显示『预计时间待估算』」。
-2. `tests/test_workbench_next_contract.py::test_focus_lands_somewhere_useful_after_a_destructive_action`
-   断言 `focusAfterDelete` 函数体含 `[data-row-menu]`；新实现按行 `[data-task-id]` 定位邻居再聚焦 `[data-row-menu="…"]`（`WorkbenchPage.tsx` L296–315，注释解释了为什么按行不按按钮）。**改断言**为匹配 `[data-row-menu`（不带右括号）或 `data-task-id` 的两步逻辑，并做突变检查。
+工作区**干净**，无未提交改动。
 
-修完跑：`/Users/adong/Documents/ToolsPackage/VideoTranscriber/.venv/bin/python -m pytest -q`（venv 在主仓库，不在 worktree 里）。
+| 检查 | 命令 | 结果 |
+|---|---|---|
+| typecheck | `cd frontend && npx tsc -p ../tsconfig.json --noEmit` | 0 错 |
+| 后端 + 契约 | `.venv/bin/python -m pytest -q` | 945 通过 |
+| 前端逻辑 | `cd frontend && node --test tests/*.test.ts` | 343 通过 |
+| 扩展 | `node --test extension/tests/*.test.js`（仓库根） | 21 通过 |
+
+第一轮 Codex 留下的一份半成品（详情页视图切换）**已丢弃**，原因：不编译、18 项一项没量、把 `.paragraph` 的 `content-visibility: auto` 直接删掉却没有任何性能读数、四条新测试全是「断言某字符串出现在某源文件里」。它里面**三个想法值得保留**，已写进 §8.1 的「参考思路」，不必再去翻那份补丁：
+
+1. 用 `event.detail > 0` 区分鼠标点击与键盘触发的 click，只有鼠标切视图才移焦点；
+2. 切视图时在 `onView()` **之前**存 `scrollTop`，别放在 effect 里（那时新视图已经把 scrollTop 夹到自己的范围了）；
+3. 阅读区滚动容器加 `tabIndex={-1}` + `role="region"`，让焦点能落进正文、快捷键接得住。
 
 ## 3. 还没做完的
 
@@ -115,14 +133,9 @@ AI 链路验证方法：`scripts/ux-harness/mock_ai.py` 起在 8812；后端拒�
 
 ## 5. 验证环境（`scripts/ux-harness/`，从会话临时目录抢救出来的）
 
-脚本里写死了旧的临时目录路径，先替换：
+脚本里写死了旧的临时目录路径，**替换命令见 §7.1 第 2 步**（这里原来那条只覆盖了一种路径形状，已作废）。
 
-```bash
-NEW=/tmp/vt-harness && mkdir -p "$NEW" && cp -R scripts/ux-harness/. "$NEW"/ && \
-grep -rl 'claude-501' "$NEW" | xargs sed -i '' "s#/private/tmp/claude-501/[^\"' ]*scratchpad/harness#$NEW#g"
-```
-
-然后读 `$NEW/README.md`：`sync.sh`（rsync worktree → `$NEW/repo/` 并在副本里构建，**原 worktree 不被触碰**）→ `restart.sh`（uvicorn 127.0.0.1:8814，数据目录 `$NEW/data/`，不是真实 `data/`）→ `seed.py`（站长 `owner@example.test`、会员若干含待审核/停用/拒绝/须改密、任务、邀请码，密码 `probe-pass-12345`）→ `cdp.mjs`（无依赖 CDP 封装：`Chrome.launch/goto/js/click/type/key/shot/emulate_media/touch/console_errors/requests/login/findByText/clickText/close`；Node 22+）。`probes/` 是五条旅程审计与各批验证用过的探针，改端口即可复用。已知限制：无转录 worker（`processing/success` 由 seed 写库模拟）；后端拒绝内网 AI 地址（用 `lvh.me` 绕）；服务启动会先跑一次过期清理。**做完必须 kill 自己起的 Chrome 与 8814/8812；用户自己的服务在 8765，绝对不动。**
+铺好之后读 `$NEW/README.md`：`sync.sh`（rsync worktree → `$NEW/repo/` 并在副本里构建，**原 worktree 不被触碰**）→ `restart.sh`（uvicorn 127.0.0.1:8814，数据目录 `$NEW/data/`，不是真实 `data/`）→ `seed.py`（站长 `owner@example.test`、会员若干含待审核/停用/拒绝/须改密、任务、邀请码，密码 `probe-pass-12345`）→ `cdp.mjs`（无依赖 CDP 封装：`Chrome.launch/goto/js/click/type/key/shot/emulate_media/touch/console_errors/requests/login/findByText/clickText/close`；Node 22+）。`probes/` 是五条旅程审计与各批验证用过的探针，改端口即可复用。已知限制：无转录 worker（`processing/success` 由 seed 写库模拟）；后端拒绝内网 AI 地址（用 `lvh.me` 绕）；服务启动会先跑一次过期清理。**做完必须 kill 自己起的 Chrome 与 8814/8812；用户自己的服务在 8765，绝对不动。**
 
 ## 6. 纪律（AGENTS.md 之外的本项目约定）
 
@@ -131,24 +144,17 @@ grep -rl 'claude-501' "$NEW" | xargs sed -i '' "s#/private/tmp/claude-501/[^\"' 
 - 不用 `@container`；字号只用 `--fs-*`；hover 不能是唯一显形手段；`prefers-reduced-motion` 归零；不装新依赖；不新建规划/说明文档。
 - 不 `git stash`；worktree 里可能有别人的改动，改前 `git status`。
 - 手机上横向滑动的 tab 条用户明确否决过——折行。
+- 测试范围按 `AGENTS.md` 的「测试范围（防止测试过头）」执行：不给可逆小改动写测试；断言行为不断言源码字面量；测试通过后没有新改动/新失败/新疑点就收工，不再扩大或重跑。
 
-## 7. 2026-09-08 停止时的状态（Codex 接手后的第一轮）
+## 7. 环境准备：每次开工照抄这一段
 
-执行方式：Claude 只做拆解、环境准备与验收，实现全部交给 Codex CLI 的 `gpt-6-astra`（用户在 Codex CLI 里选定，推理档 medium）。并行方式是同时起多个 `codex exec`，各自的文件范围互不重叠。
+### 7.1 Chrome 沙箱绕行（跳过这一步必然卡死）
 
-**已完成并提交**
+**Codex 的沙箱里跑不了 headless Chrome。** 启动后立刻 SIGABRT，stdout/stderr 全空；`--no-sandbox`、全新 profile、补兼容参数都无效。CLI 和桌面应用是同一套沙箱机制，桌面应用同样跑不了。前两批（D、W）就是卡在这里，一项数值都没量出来。
 
-| 提交 | 内容 |
-|---|---|
-| `17f6d14` | 第 2 节的两条过时断言，六次突变检查，pytest 940 通过 |
-| `44ef70a` | `scripts/ux-harness/seed.py` 缺 `seed_mindmap.py` 时降级为提示（该模块在抢救时丢失，需要验证思维导图时得重写） |
-| `33498a8` | `cdp.mjs` 增加附着模式（见下） |
-| `f47d88c` | 四个页面外壳补 `robots`、删三个零引用的失败态令牌、四份文档清理失效引用 |
-| `9aa859a` | 问答加载点在 reduced-motion 下保持转动 |
+唯一的绕法：**浏览器由沙箱外提供，脚本用 `CDP_PORT` 附着上去。**
 
-**关键环境结论：Codex 沙箱里跑不了 Chrome**
-
-`headless Chrome` 在 Codex 的 workspace-write 沙箱里启动后立即 SIGABRT，`--no-sandbox`、全新 profile、补兼容参数都无效，stdout/stderr 为空。所以浏览器必须由沙箱外提供：
+**第 1 步 · 在沙箱外起 Chrome。** 在你自己的终端窗口里跑（不要交给沙箱里的命令执行），跑完让它一直开着：
 
 ```bash
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new \
@@ -156,18 +162,110 @@ grep -rl 'claude-501' "$NEW" | xargs sed -i '' "s#/private/tmp/claude-501/[^\"' 
   --user-data-dir=/tmp/vt-shared-chrome-9222 --no-first-run --disable-gpu &
 ```
 
-然后所有驱动浏览器的命令都带 `CDP_PORT=9222`，`cdp.mjs` 会自动改走附着模式，现成探针一行都不用改。附着模式下 `close()` 只断连，不杀外部浏览器。
+确认活着：`curl -fsS http://127.0.0.1:9222/json/version | head -c 120`，能打印出 `Browser: HeadlessChrome/...` 才算成功。
 
-**踩过的两个坑，重开时注意**
+**第 2 步 · 铺一份 harness 副本并改掉写死的旧路径。** 路径有**两种形状**（`…/scratchpad/ux-audit/jN` 和 `…/scratchpad/harness-jN/…`），两条 `sed` 都要跑，顺序不能反。下面这段 Claude 实跑验证过，跑完 `grep -rn claude-501` 应当无残留：
 
-1. 铺 harness 副本时必须用当前的 `scripts/ux-harness/cdp.mjs`。W 批那次副本是在附着模式合入之前铺的，`CDP_PORT` 被忽略，agent 在冒烟就卡死。
-2. 任务书里要把 `CDP_PORT=...` 写进每一条示例命令。D 批那次 agent 直接跑了不带环境变量的 `node smoke_check.mjs`，同样卡在启动 Chrome。
+```bash
+cd /Users/adong/Documents/ToolsPackage/VideoTranscriber/.claude/worktrees/videotranscriber-frontend-rebuild-d61e14
+NEW=/tmp/vt-harness-d && rm -rf "$NEW" && mkdir -p "$NEW"/out "$NEW"/smoke && cp -R scripts/ux-harness/. "$NEW"/
+grep -rl 'claude-501' "$NEW" | xargs sed -i '' \
+  -e "s#/private/tmp/claude-501/[^\"' )]*/scratchpad/ux-audit#$NEW/out#g" \
+  -e "s#/private/tmp/claude-501/[^\"' )]*/scratchpad/harness[^/\"' )]*#$NEW#g"
+grep -rn 'claude-501' "$NEW" || echo "路径已全部改掉 ✓"
+```
 
-**未完成**
+**必须用当前 `scripts/ux-harness/` 里的 `cdp.mjs`**（附着模式是 `33498a8` 才加的）。用旧副本 → `CDP_PORT` 被忽略 → 又去沙箱里启动 Chrome → SIGABRT。上一轮 W 批就死在这里。自查一句：`grep -c CDP_PORT "$NEW"/cdp.mjs` 必须 > 0。
 
-- **D 批（第 3.1 节）**：agent 没能进入浏览器，整张表一项未测。但它确实改了代码又在报告里写「改动 0」，这份改动**没有编译通过**（`TranscriptPanel.tsx` 的加载分支引用了只在 `LoadedTranscript` 内部定义的 `changeView`，tsc 报 TS2304）。改动仍在工作区未提交，同时备份在 `/tmp/vt-d-partial-20260908.patch` 与 `/tmp/vt-d-partial-新增测试文件.py`。要么补完（思路是把 `changeView` 提到两个分支都能用的位置），要么 `git checkout --` 丢弃。
-- **W 批（第 3.2 节）**：因为上面第 1 个坑，一项未测，代码零改动。
-- **A 批（第 3.3 节）**：未开始。它要动 `detail/DetailPage.tsx`，与 D 批冲突，必须等 D 落地再发。
-- 第 3.4 节的视觉取舍仍等用户拍板；第 3.5 节只剩已并入 A 批的「追问这一点」等条目。
+**第 3 步 · 起隔离服务与种子数据。**
 
-**收工时的进程状态**：Codex 全部停止，两台共享 Chrome（9222/9223）与两套隔离服务（8814/8824）都已 kill，用户自己的 8765 全程未碰。
+```bash
+cd /tmp/vt-harness-d
+bash sync.sh          # rsync worktree → repo/ 并在副本里构建，原 worktree 不被触碰
+bash restart.sh       # uvicorn 127.0.0.1:8814，数据目录 /tmp/vt-harness-d/data
+/Users/adong/Documents/ToolsPackage/VideoTranscriber/.venv/bin/python seed.py
+/Users/adong/Documents/ToolsPackage/VideoTranscriber/.venv/bin/python probes/seed_j2.py   # D 批要：720 秒视频 + 600 句
+```
+
+`/api/health` 返回 `ok:false` 是**正常的**（隔离环境没有转录 worker），别去修。
+
+**第 4 步 · 冒烟。每一条驱动浏览器的命令都要带 `CDP_PORT=9222`，无一例外：**
+
+```bash
+cd /tmp/vt-harness-d && CDP_PORT=9222 node smoke_check.mjs
+cd /tmp/vt-harness-d && CDP_PORT=9222 node probes/j2-j2_hit.mjs
+cd /tmp/vt-harness-d && CDP_PORT=9222 node probes/j2-j2_follow.mjs
+```
+
+漏写 `CDP_PORT` 的表现就是「卡在启动 Chrome，没有任何输出」。上一轮 D 批就是这么卡的。看到这个现象先查环境变量，不要去改 `cdp.mjs`。
+
+### 7.2 探针的两个已知伪影
+
+- **鼠标停在按钮上会读到 hover 的 1px 位移**。量位移前先把鼠标挪开（`clickAt` 到空白处）。
+- **CDP 的某些调用会把页面切成 `visibilityState: hidden`，导致 rAF 冻结**、动画和 `requestAnimationFrame` 计时全部失真。嫌疑集中在 `Emulation.*` / `Page.bringToFront` 那一带，逐个排查。量任何和时间有关的数值之前，先 `chrome.js("document.visibilityState")` 确认是 `"visible"`。
+
+### 7.3 收工必做
+
+```bash
+lsof -i :8814 -i :8812 -i :9222 -i :8765
+```
+
+kill 掉自己起的 8814 / 8812 / 9222。**8765 是用户自己的服务器，绝对不动**——它出现在上面这条命令里只是为了确认你没碰它。
+
+## 8. 本轮任务书
+
+三批的**代码都已经写完并提交在 `4078c68`**，这一轮做的是「按目标表量数值 → 没达标就改 → 再量」，不是从零实现。派发顺序：**8.1（D）→ 8.2（W）→ 8.3（A）**，8.3 必须等 8.1 落地才能开。
+
+### 8.1 D 批：详情页浏览器验证【本轮先做这个】
+
+**目标**：把 §3.1 表里 18 项逐条量出来，未达标的改到达标。
+
+**可以改的文件**：`frontend/src/detail/**`、`frontend/src/transcript/**`、`frontend/src/player/**`，及其对应的 `frontend/tests/*.test.ts`、`tests/test_detail_*_contract.py`。
+
+**不要碰**：`frontend/src/workbench/**`、`notes/**`、`chat/**`、`mindmap/**`、`auth/**`、`admin/**`（分别属于 W 批和 A 批，改了会撞车）；`frontend/src/design/tokens.css` 的颜色体系；后端。
+
+**验收标准**：§3.1 表的「目标」列就是验收线，逐行给出「原值 → 实测值 → 达标 ✓/✗」。达标的不用改代码，只要贴数值和截图；没达标的改完再量一次，前后两个数都要写。
+
+**参考思路**（第一轮丢弃的半成品里唯一值得留的三点，见 §2）：`event.detail > 0` 区分鼠标/键盘触发；切视图时在 `onView()` **之前**存 `scrollTop`；阅读区滚动容器加 `tabIndex={-1}` + `role="region"`。
+
+**注意两个陷阱**：
+
+- `.paragraph` 上的 `content-visibility: auto` + `contain-intrinsic-size` 是给几千句长转录用的性能优化，`tests/test_detail_transcript_contract.py` 里有一条断言守着它。如果你怀疑它导致「点一句后段落位移 44px」或跟随锚点漂移，**先量出证据**（有它 / 没它两组数值 + 长转录的渲染耗时），再决定是改成固定 `contain-intrinsic-size`、加 `overflow-anchor`，还是真的删掉。不要为了让某一项达标就把它删了了事。
+- 那条断言的注释写着「前提变了本测试要重看」——那是让你**重新论证**，不是让你把断言翻个面接着跑。
+
+**用得上的探针**：`probes/j2-*.mjs`（`j2_hit` 命中率、`j2_follow` 跟随、`j2_clip*` 分栏与接缝、`j2_keys*` 快捷键、`j2_edit`/`j2_conflict` 编辑与 409、`j2_cold` 冷加载）。改端口和任务 id 就能复用。
+
+### 8.2 W 批：工作台浏览器验证【D 批落地后】
+
+**目标**：§3.2 表 16 项，做法同上。
+**可以改的文件**：`frontend/src/workbench/**`、`frontend/src/api/tasks.ts`，及其测试。
+**不要碰**：`detail/**`、`transcript/**`、`player/**`、`notes/**`、`chat/**`、`mindmap/**`。
+**用得上的探针**：`probes/j1-*.mjs`。
+
+### 8.3 A 批：AI 工作区【阻塞中，别开】
+
+范围与清单见 §3.3。它要改 `detail/DetailPage.tsx`、`detail/DetailTopBar.tsx`，**和 D 批同一批文件**，必须等 D 批提交、确认不冲突之后 Claude 才会派发。先做会撞车。
+
+另：思维导图那几项要先重写丢失的 `scripts/ux-harness/probes/seed_mindmap.py`（`seed.py` 现在缺它只会打印提示并跳过）。
+
+## 9. 执行回写区（Codex 填，Claude 读）
+
+每批做完，在这里加一节，Claude 会照着这里复跑验收。格式：
+
+```markdown
+### <批次> · <日期>
+
+**结论**：达标 N/M 项；改了 X 个文件。
+
+| 项（照抄 §3.x 的行） | 原值 | 实测 | 目标 | 达标 | 证据 |
+|---|---|---|---|---|---|
+| … | … | … | … | ✓/✗ | 截图或探针输出路径 |
+
+**改了什么**：文件 + 一句话为什么。
+**新增/改动的测试**：每条写清楚断言的是什么行为，以及突变检查的结果（把实现改坏 → 是否变红）。
+**自查四件套**：tsc / pytest / 前端 node / 扩展 node 各自的通过数。
+**没做到的**：哪几项、卡在哪、需要什么。
+**环境**：起了哪些端口、是否都已 kill。
+```
+
+**注意**：Claude 会**独立复跑**所有测试套件并亲自看 `git diff`，不以本节的自述为准。上一轮出现过「报告写改动 0、工作区里却有一批改不通过编译的代码」，所以照实写比写好看重要。
