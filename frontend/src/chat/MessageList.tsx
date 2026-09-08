@@ -125,9 +125,9 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
             </div>
             <div className={cx(styles.answer, styles.answerPending)}>
               <span className={styles.dots} aria-hidden="true">
-                <i />
-                <i />
-                <i />
+                <i data-motion="essential" />
+                <i data-motion="essential" />
+                <i data-motion="essential" />
               </span>
               正在梳理结论、证据和下一步问题…
             </div>

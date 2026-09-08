@@ -518,3 +518,27 @@ def test_the_top_bar_shrinks_while_you_read_on_a_phone() -> None:
     assert ".back" not in re.search(
         r'(\.topbar\[data-compact="true"\][^{]*)\{', css
     ).group(1), "返回与标题任何时候都不该被收起"
+
+
+def test_chat_loading_dots_are_each_essential_motion() -> None:
+    source = _code(ROOT / "frontend/src/chat/MessageList.tsx")
+    dots = re.search(r'<span\b[^>]*className=\{styles\.dots\}[^>]*>(.*?)</span>', source, re.S)
+    tags = re.findall(r'<i\b[^>]*>', dots.group(1) if dots else "")
+    assert len(tags) == 3 and all(
+        re.search(r'\bdata-motion="essential"', tag) for tag in tags
+    ), "三个实际执行动画的加载点必须各自标记 essential"
+
+
+def test_chat_reduced_motion_does_not_stop_loading_dots() -> None:
+    css = _code(ROOT / "frontend/src/chat/chat.module.css")
+    reduced_blocks = re.findall(
+        r"@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}",
+        css,
+    )
+    assert not any(
+        re.search(
+            r"[^{}]*\.dots\b[^{}]*\{[^{}]*\banimation(?:-name)?:\s*none\b",
+            block,
+        )
+        for block in reduced_blocks
+    ), "reduced-motion 不得用 animation: none 覆盖加载点的必要动效"

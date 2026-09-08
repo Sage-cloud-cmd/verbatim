@@ -384,11 +384,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dots i {
-    animation: none;
-    opacity: 0.55;
-  }
-
   .log {
     scroll-behavior: auto;
   }
