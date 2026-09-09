@@ -444,3 +444,66 @@ CDP_PORT=9222 UX_BASE=http://127.0.0.1:8815 UX_OUT=/tmp/vt-d-0908-review/out/rec
 **环境**：只起8814隔离后端及8815源码预览；未起8812、worker或Chrome。Chrome使用本轮开始时仓库中的已修复cdp.mjs，未改该文件。未访问8765、未读取.env*、未触碰真实data、未构建、未提交。临时harness的数据、预览入口与证据供Claude复跑保留；端口收尾记录见下。
 
 收尾确认：8814、8815已停止，8812未启动；外部Chrome PID69012仍监听9222，最后有效探针页面数4→4，未终止用户提供的Chrome。8765未访问或操作。为排除缺失媒体对前值的影响，另在完整媒体下做了布局A/B：`before/mobile/`与`before/split/`；恢复源码后 `restored-layout/drag-mobile.json` 再次通过。`HANDOVER.md`仅追加（无删除），`git diff --check`通过。
+
+
+### W 批 · 2026-09-08
+
+**结论**：§3.2 实际 **15/15 行达标**，各行的组合条件分别验证。§8.2 写「16 项」，但表格只有 15 行；本次未改任务书，也未漏掉删除行中的三个条件。基于 `7b24458`（包含 Claude 验收的 `4613fd3`）工作；改动共 **10 个文件**，全部留在工作区，未提交、未构建，未修改 `static/app/`。
+
+下表证据根目录 **`/tmp/vt-w-0909/out/`**；`final/results.json` 保存全部原始读数和逐组 `pass:true`，可用仓库里的 `scripts/ux-harness/probes/w-workbench.mjs` 复跑。原值按 §3.2 照录；额外列出的「本轮修前」来自本次真实浏览器，而非旧表推算。
+
+| 项（照抄 §3.2 的行） | 原值 | 实测 | 目标 | 达标 | 证据 |
+|---|---|---|---|---|---|
+| 4G 档提交链接：按下→行出现 | 387ms | 本轮修前 244.7ms → **49.8ms**；170ms 延迟、9/3Mbps；出现的是不可操作的待确认行，响应后替换为真实任务 | <100ms | ✓ | `before/results.json` submit；`final/results.json` submit/failure；`final/submit.png` |
+| 确认删除→行消失；toast 带「撤销」 | 382ms | 确认 click → 下一帧读数 **19.3 / 21.4 / 21.2ms**；三次 toast 均有撤销 | <50ms | ✓ | `final/results.json` deletion；`final/undo.png` |
+| 撤销 → 行回来，DELETE 请求 0；不撤销 5s 后 DELETE 恰 1；删除后立刻刷新页面 `pagehide` keepalive 仍发出 | — | 撤销后等待 5.5s：行恢复、DELETE 0；未撤销在 2.7s 仍隐藏且请求 0，**5003.8ms** 发出恰 1；刷新记录 `keepalive:true`、服务端新增恰 1 条 DELETE，重载后行不存在 | ✓ | ✓ | `final/results.json` deletion；`backend.log` |
+| 提交成功 toast「打开任务」；duplicate 原行滚入视口高亮 + 「打开原任务」 | 无 | 两颗 toast 动作均真实点击并抵达相应任务路径；重复原行从 top **3204.4px** 滚到 **734.4px**，高亮被观察到，未重复创建服务端任务 | ✓ | ✓ | `final/results.json` submit/duplicate；`final/duplicate.png` |
+| 删除 / 重命名 Esc 后 `activeElement` | body | 删除后焦点分别落到下一行 `seed-failed-1` / `seed-success-recent` 的菜单；重命名输入框取得焦点后 Esc 回到同一任务菜单 | 下一行「⋯」/ 该行「⋯」 | ✓ | `final/results.json` deletion/rename |
+| 冷加载后焦点在输入框；`/` 聚焦 | body | 冷加载聚焦为 true；先移走焦点再按 `/`，聚焦为 true | ✓ | ✓ | `final/results.json` base |
+| 容量满时 CLS | 0.054 | 桌面 **0**；375 触屏 **0.00843884**；实际发生未满→满提示切换 | <0.01 | ✓ | `final/results.json` cls/clsMobile；`final/capacity-full.png` |
+| 筛选「已完成」刷新后保留，URL `?status=` | 丢 | 重载前后 `?status=done`；选中「已完成 3」，三行均 success | ✓ | ✓ | `final/results.json` filter；`final/filter.png` |
+| 筛选切换稳定时间 | 332ms | 本轮修前几何动效 226.4ms → **208.3ms**（FLIP 和指示块均 180ms，计入绘制帧） | ≤220ms | ✓ | `before-extra/results.json` filter；`final/results.json` filter |
+| 空态三卡可点；页面级粘贴灌链接 | 0 可点 | 三卡分别聚焦链接、打开系统文件选择器、打开扩展弹窗；页面级 ClipboardEvent 注入后输入值匹配完整链接 | ✓ | ✓ | `final/results.json` empty；`final/empty.png` |
+| 12s 内 `/api/capacity` 请求数 | 6 | 有活动任务、页面 visible，连续 12s **2 次** | ≤2 | ✓ | `final/results.json` base |
+| worker 停摆且有活动任务 → 横幅 | 无 | 隔离环境无 worker、有 processing，实际渲染「转录服务未运行，任务会一直排队」 | ✓ | ✓ | `final/results.json` base；`final/base.png` |
+| 66 分钟 mp3 上传 | 被接受 | 真 MP3、浏览器实际读取元数据，约 **50ms** 显示「1 小时 06 分，超过 60 分钟」；POST/PUT **0** | 当场拦下，0 请求 | ✓ | `final/results.json` upload；`/tmp/vt-w-0909/66min.mp3` |
+| 375：输入框宽度 | 132px | input 本体 **307×48px**；document 横向溢出 **0px** | ≥299px | ✓ | `final/results.json` mobile；`final/mobile.png` |
+| 375：粘贴抖音链接 | 死胡同 | 提示仅一份，无 `composer-hint` 重复；两个按钮均 **80×44px**，真实触摸分别打开字幕弹窗 / 文件选择器；视口内小于 44px 的操作命中区 0 个 | 「粘贴字幕」「选择文件」两颗按钮可点，提示不重复 | ✓ | ✓ | `final/results.json` mobile；`final/mobile.png` |
+
+**改了什么**：
+
+- `frontend/src/workbench/Composer.tsx`：在等待网络之前通知工作台显示占位；响应或异常只撤掉本次占位，保留失败链接供重试。
+- `frontend/src/workbench/optimisticView.ts`：合并服务端任务与本地待确认提交 / 隐藏删除，轮询不能复活待撤销行。
+- `frontend/src/workbench/WorkbenchPage.tsx`：持有本地状态并记忆化派生视图；撤销与 DELETE 失败均解除隐藏；既有删除队列、keepalive 路径保留。
+- `frontend/src/workbench/TaskList.tsx`：待确认提交在任何筛选下都可见，避免用户提交后无反馈。
+- `frontend/src/workbench/TaskRow.tsx`：尚未获得服务端 id 的行只有状态说明，不暴露详情链接或删除菜单。
+- `frontend/src/workbench/useFlip.ts`、`workbench.module.css`：FLIP / 指示块同步缩到 180ms；375 下扩大编辑区域、隐藏装饰图标，抖音提示的动作另起一行，避免文字被挤成竖排。颜色体系未动。
+- `frontend/tests/workbench-view.test.ts`：新增两组本地视图行为测试。
+- `scripts/ux-harness/probes/w-workbench.mjs`：整合 J1 测量方式为 W 验收探针，硬性要求 CDP_PORT=9222，覆盖上述清单和提交失败回滚，失败退出非零，finally 释放自己的上下文。
+- `HANDOVER.md`：仅追加本节，保留 D 两轮记录。
+
+**新增/改动的测试**：
+
+- Node 两组、8 条行为断言：轮询隐藏待撤销行；撤销后恢复最新数据；尚未拿到列表时也显示占位；占位与新轮询共存；完成/失败移除占位不丢新数据；无数据保留 loading；识别临时任务；真实任务不被识别为临时任务。逐条对应的 8 个突变全部变红，已恢复：`out/unit-mutations.json`。
+- 真实浏览器新增路径：提交失败后占位清除、输入保留；占位没有可点击操作；有其他活动任务继续轮询时，待撤销行仍保持隐藏。将提交反馈推迟、取消占位清理、暴露占位操作、移除隐藏状态，4 个突变全部被抓住：`out/browser-mutations.json` 与 `out/mutations/*/results.json`。最后在恢复后的代码上完整复跑，12 个探针组全部 `pass:true`。
+- 纯字号/间距/时长没有新增源码字符串测试；既有契约测试按要求保留并通过。
+
+**自查四件套**：`tsc -p tsconfig.json --noEmit` 通过（0 错误）；pytest **944 passed**（4 条既有弃用警告）；前端 Node **350/350**；扩展 Node **21/21**。`node --check scripts/ux-harness/probes/w-workbench.mjs`、`git diff --check` 通过。日志在 `out/tsc.log`、`out/pytest.log`、`out/frontend-tests.log`、`out/extension-tests.log`。未运行任何 Vite build。
+
+**测量边界与探针伪影**：
+
+- 每组计时前确认 `document.visibilityState === 'visible'`，截图和位移采样前移开鼠标；最后全程 `console_errors()=[]`，上下文回收前后页面数 **4→4**。
+- 重命名最初在菜单退出完成前发 Esc，会把菜单关闭动作当作重命名取消；改为等「任务名称」输入框真实取得焦点再按 Esc，现有产品代码即通过，没有为此误改焦点逻辑。
+- 导航期间 Chrome 的 Network 事件漏掉了 keepalive DELETE（CDP 计数显示 0），不能据此判失败。探针记录原样委派给 fetch 的 `keepalive:true`，同时检查隔离后端访问日志增长恰 1 条及重载列表已删除，三者交叉验证；没有 mock 删除请求。
+- 容量满只在浏览器覆盖 `/api/capacity` 响应，避免改真实数据/服务配置；重复滚动场景给列表响应补 20 条只读展示夹具，目标 id、重复响应和 toast 跳转均来自真实隔离后端；失败提交以 700ms 延迟拒绝验证回滚。页面级粘贴使用 ClipboardEvent，文件选择使用真实 chooser 事件，MP3 使用 DOM 文件输入。
+- 既有 J1 脚本仍含旧端口/导入路径，本轮没有批量改它们；复跑统一用新 W 探针。
+
+**没做到的**：§3.2 无未达标项。没有验证真实转录 worker 的执行或生产服务；本批是工作台浏览器验收。构建、提交按用户要求留给 Claude，不代做。
+
+**环境**：隔离目录 `/tmp/vt-w-0909`，8814 为独立临时数据库的后端、8815 为当前工作区源码的 Vite dev 预览，均已关闭（本轮 PID 96140 / 95475，先前后端 PID 95469 已在重启时关闭）。用户提供的 9222 Chrome 保留，未启动自己的 Chrome；8765 从未请求、重启或改动。数据和证据保留供复跑，临时改写脚本与 seed 输出已清理。
+
+复跑：启动 `/tmp/vt-w-0909/serve.sh` 并把 stdout/stderr 写到 `/tmp/vt-w-0909/out/backend.log`，启动 `/tmp/vt-w-0909/dev.mjs`；运行该目录 `seed.py` 重置合成账号（输出丢弃），保留 `66min.mp3`。**不要运行 sync.sh**，它会构建。然后从工作区根执行：
+
+```bash
+CDP_PORT=9222 UX_OUT=/tmp/vt-w-0909/out/review node scripts/ux-harness/probes/w-workbench.mjs
+```

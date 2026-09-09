@@ -12,7 +12,7 @@
  *      都不许掉回 <body>。
  *   4. **状态写进地址**：筛选值进 `?status=`，刷新和分享都还在。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useToast } from "../components/Toast";
@@ -36,6 +36,7 @@ import { intakeBlockReason } from "./capacity";
 import { Composer, type ComposerHandle } from "./Composer";
 import { createDeleteQueue, UNDO_WINDOW_MS, type DeleteQueue } from "./deleteQueue";
 import { DEFAULT_FILTER, filterSearch, parseFilter } from "./filterUrl";
+import { workbenchView } from "./optimisticView";
 import { extractUrl } from "./platform";
 import { SearchDialog } from "./SearchDialog";
 import { Sprite } from "./Sprite";
@@ -104,7 +105,13 @@ export function WorkbenchPage() {
   const notice = useCompletionNotice();
   const notifying = notice.state === "on";
   const tasksQuery = useTaskList(notifying);
-  const tasks = tasksQuery.data;
+  const [hiddenIds, setHiddenIds] = useState<ReadonlySet<string>>(new Set());
+  const [submittingTask, setSubmittingTask] = useState<TaskSummary | null>(null);
+  // 待撤销的删除与正在提交的行是本地状态，不能被两秒轮询覆盖。
+  const tasks = useMemo(
+    () => workbenchView(tasksQuery.data, hiddenIds, submittingTask),
+    [tasksQuery.data, hiddenIds, submittingTask],
+  );
   const hasActive = Boolean(tasks?.some(isActive));
   const capacityQuery = useCapacity(hasActive);
   const healthQuery = useHealthGates();
@@ -245,8 +252,16 @@ export function WorkbenchPage() {
   /* ── 删除：先消失，5 秒内可撤销 ───────────────────────────────────────── */
   // 队列的三个回调要用到 client / toast / refresh，但队列本身必须**只创建一次**
   // （重建等于把还欠着的删除丢掉）。所以回调从这个 ref 里现取。
-  const latest = useRef({ client, toast, refresh });
-  latest.current = { client, toast, refresh };
+  const revealTask = (task: TaskSummary) => {
+    setHiddenIds((ids) => {
+      const next = new Set(ids);
+      next.delete(task.id);
+      return next;
+    });
+    restoreTaskToCache(client, task);
+  };
+  const latest = useRef({ client, toast, refresh, revealTask });
+  latest.current = { client, toast, refresh, revealTask };
 
   const queueRef = useRef<DeleteQueue<TaskSummary> | null>(null);
   if (queueRef.current === null) {
@@ -264,11 +279,11 @@ export function WorkbenchPage() {
           .catch((error: unknown) => {
             // 服务端没删成，屏幕上却已经没有那一行了——必须放回去，
             // 否则用户以为删掉了，刷新之后它又出现。
-            restoreTaskToCache(latest.current.client, task);
+            latest.current.revealTask(task);
             latest.current.toast.error("删除没有成功", describeError(error));
           });
       },
-      restore: (task) => restoreTaskToCache(latest.current.client, task),
+      restore: (task) => latest.current.revealTask(task),
     });
   }
 
@@ -324,6 +339,7 @@ export function WorkbenchPage() {
   const onDelete = useCallback(
     async (task: TaskSummary) => {
       focusAfterDelete(task.id);
+      setHiddenIds((ids) => new Set([...ids, task.id]));
       // 先从缓存里拿掉：确认已经点过了，界面没有理由再等一个来回。
       const removed = removeTaskFromCache(client, task.id) ?? task;
       queueRef.current?.schedule(task.id, removed);
@@ -376,6 +392,7 @@ export function WorkbenchPage() {
       <main className={styles.main}>
         <div className={styles.wrap}>
           <Composer
+            onSubmitting={setSubmittingTask}
             capacity={capacityQuery.data}
             onCreated={onCreated}
             handleRef={composerRef}

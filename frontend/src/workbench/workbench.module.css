@@ -563,7 +563,7 @@
    操作会被读成两次移动（先滑药丸、后滑列表）。而 FLIP 那一段在 JS 里
    （useFlip.ts 的 DURATION_MS = 200），读不到 CSS 变量；--dur-fast 现在是
    220ms，且它是全站共用的 token，为了这一处去改会波及其它页面。所以两边各写
-   一个 200 并互相点名，由 test_high_frequency_motion_is_at_most_the_fast_step
+   一个 180 并互相点名，由 test_high_frequency_motion_is_at_most_the_fast_step
    钉住「两个数必须相等且 ≤200」。 */
 .segThumb {
   position: absolute;
@@ -574,8 +574,8 @@
   background: var(--brand-accent);
   pointer-events: none;
   transition:
-    transform 200ms var(--ease-standard),
-    width 200ms var(--ease-standard);
+    transform 180ms var(--ease-standard),
+    width 180ms var(--ease-standard);
 }
 
 /* 首帧不要让滑块从 0 滑过来。 */
@@ -1490,15 +1490,21 @@ button.emptyCard:focus-visible {
    挪出 .field 的话，桌面端那枚嵌在字段里的药丸就没了，而那是这一屏现有的
    视觉，不该被一次窄屏适配顺手改掉。 */
 @media (max-width: 480px) {
+  .composer { padding-inline: calc(var(--space-4) - 2px); }
   .composerRow {
     position: relative;
     gap: var(--space-3);
   }
 
-  /* 药丸不在字段里了，右侧留白回到和左侧一样。 */
+  /* 窄屏省掉装饰图标，把留白放进 input，边框内全部是编辑命中区。 */
   .field {
-    padding-right: var(--space-4);
+    padding: 0;
   }
+
+  .fieldIcon { display: none; }
+  .field input { padding-inline: var(--space-4); }
+  .blockNotice { flex-direction: column; align-items: stretch; }
+  .blockNoticeActions { justify-content: flex-start; }
 
   .attach {
     position: absolute;

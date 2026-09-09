@@ -27,6 +27,7 @@ import { MoreIcon, OpenIcon, RenameIcon, RetryIcon, TrashIcon } from "../design/
 import { needsReupload, platformOf } from "./platform";
 import { RollingNumber } from "./RollingNumber";
 import { StatusTile } from "./StatusTile";
+import { isSubmittingTask } from "./optimisticView";
 import styles from "./workbench.module.css";
 
 const STATUS_TEXT: Record<TaskSummary["status"], string> = {
@@ -122,6 +123,14 @@ export function TaskRow({
     "--p": task.status === "processing" ? progress / 100 : task.status === "success" ? 1 : 0,
     "--wb-tween": `${tweenMs}ms`,
   } as CSSProperties;
+
+  // 临时行没有服务端 id，确认前不提供详情、删除等真实任务操作。
+  if (isSubmittingTask(task)) return (
+    <li className={styles.task} data-task-id={task.id} data-testid="task-row" aria-busy="true">
+      <StatusTile shape={platform.shape} platformName={platform.name} />
+      <div className={styles.taskBody} role="status">{task.title}</div>
+    </li>
+  );
 
   return (
     <li

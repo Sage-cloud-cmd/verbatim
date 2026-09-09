@@ -4,6 +4,7 @@ import { useMemo, useRef } from "react";
 import { Skeleton } from "../components/Skeleton";
 import { cx } from "../lib/cx";
 import type { TaskSummary } from "../api/tasks";
+import { isSubmittingTask } from "./optimisticView";
 import { EmptyState } from "./EmptyState";
 import { Segmented } from "./Segmented";
 import { TaskRow } from "./TaskRow";
@@ -87,7 +88,7 @@ export function TaskList({
   }, [tasks]);
 
   const visible = useMemo(
-    () => (tasks ?? []).filter((task) => filter === "all" || groupOf(task) === filter),
+    () => (tasks ?? []).filter((task) => isSubmittingTask(task) || filter === "all" || groupOf(task) === filter),
     [tasks, filter],
   );
 

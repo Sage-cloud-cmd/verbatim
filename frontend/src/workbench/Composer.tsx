@@ -23,7 +23,7 @@ import { useAsyncAction } from "../hooks/useAsyncAction";
 import { useEnterSubmit } from "../hooks/useEnterSubmit";
 import { cx } from "../lib/cx";
 import { DUPLICATE_TASK_ACTION, DUPLICATE_TASK_TITLE, submitUrl } from "../api/tasks";
-import type { CapacitySnapshot, CreatedKind } from "./useTasks";
+import type { CapacitySnapshot, CreatedKind, TaskSummary } from "./useTasks";
 import { insertTaskAtTop, optimisticTask } from "./useTasks";
 import { intakeBlockReason } from "./capacity";
 import { useUpload } from "./useUpload";
@@ -48,6 +48,8 @@ export interface ComposerHandle {
 }
 
 export interface ComposerProps {
+  /** 请求发出就显示占位；成功或失败时清除，由响应决定最终任务身份。 */
+  onSubmitting: (task: TaskSummary | null) => void;
   capacity: CapacitySnapshot | undefined;
   onCreated: (taskId: string, kind?: CreatedKind) => void;
   /** 页面持有的句柄；挂载后由这里填上。 */
@@ -62,6 +64,7 @@ export interface ComposerProps {
 }
 
 export function Composer({
+  onSubmitting,
   capacity,
   onCreated,
   handleRef,
@@ -108,9 +111,22 @@ export function Composer({
 
   const submit = useAsyncAction(
     async () => {
-      const result = await submitUrl(value.trim());
-      setValue("");
-      return result;
+      onSubmitting(optimisticTask({
+        // 非安全上下文（局域网 http 访问）下 randomUUID 是 undefined，
+        // 兜底与 api/detail.ts 的 newTranslationGeneration 保持一致。
+        id: `local-submit:${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`,
+        title: "正在提交 B 站链接…",
+        source_type: "bilibili",
+        stage: "等待服务器确认",
+      }));
+      try {
+        const result = await submitUrl(value.trim());
+        setValue("");
+        return result;
+      } finally {
+        // 只撤掉本次占位；失败不能回滚整份列表，期间可能已有轮询更新。
+        onSubmitting(null);
+      }
     },
     {
       onSuccess: (result) => {

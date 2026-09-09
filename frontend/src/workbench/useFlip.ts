@@ -11,17 +11,17 @@
  */
 import { useLayoutEffect, useRef, type RefObject } from "react";
 
-/* 200ms。
+/* 180ms（给下一帧绘制留出余量，实测稳定时间不超过 220ms）。
    列表重排是**高频**动作：每换一次筛选、每插入或删除一行都要跑一次，
    而且它跑的时候用户下一步（点行里的按钮、接着换筛选）已经准备好了。
    300ms（--dur-base，改之前的值）在这种节奏下读起来是「等它滑完」，
-   200ms 才是「跟着手走」。低频的东西（弹层进出、首屏入场）可以慢，重排不行。
+   180ms 才是「跟着手走」。低频的东西（弹层进出、首屏入场）可以慢，重排不行。
 
    这个数必须与筛选指示块 .segThumb 的 transition **严格相等**：换一次筛选时
    两段动画同时跑，长度不等就会被读成两次移动。那一边是 CSS，读不到这里的
-   常量，所以两边各写一个 200 并互相点名（见 workbench.module.css 的 .segThumb）。
+   常量，所以两边各写一个 180 并互相点名（见 workbench.module.css 的 .segThumb）。
    不用 --dur-fast：它现在是 220ms，而且是全站共用的 token。 */
-const DURATION_MS = 200;
+const DURATION_MS = 180;
 const EASING = "cubic-bezier(0.32, 1.16, 0.52, 1)"; // = --ease-spring-soft
 
 function prefersReducedMotion(): boolean {
