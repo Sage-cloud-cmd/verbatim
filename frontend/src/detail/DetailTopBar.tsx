@@ -28,6 +28,7 @@ import {
 import { useToast } from "../components/Toast";
 import { StatusBadge } from "../components/StatusBadge";
 import { Skeleton } from "../components/Skeleton";
+import { AiSettingsDialog } from "../dialogs/AiSettingsDialog";
 import { BrandMark } from "../brand/BrandMark";
 import { useTheme, type ThemePreference } from "../design/theme";
 import { useAsyncAction } from "../hooks/useAsyncAction";
@@ -73,6 +74,8 @@ const THEME_LABEL: Record<ThemePreference, string> = {
 };
 
 export interface DetailTopBarProps {
+  aiSettingsOpen: boolean;
+  onAISettingsChange: (open: boolean) => void;
   task: TaskDetail | undefined;
   loading: boolean;
   user: CurrentUser | undefined;
@@ -86,6 +89,8 @@ export interface DetailTopBarProps {
 }
 
 export function DetailTopBar({
+  aiSettingsOpen,
+  onAISettingsChange,
   task,
   loading,
   user,
@@ -98,6 +103,7 @@ export function DetailTopBar({
 }: DetailTopBarProps) {
   const { preference, setPreference } = useTheme();
   const [renaming, setRenaming] = useState(false);
+  const accountRef = useRef<HTMLButtonElement | null>(null);
   const renameTriggerRef = useRef<HTMLButtonElement | null>(null);
   const exportable = canUseContent(task);
 
@@ -377,7 +383,7 @@ export function DetailTopBar({
           <DropdownMenu
             align="end"
             trigger={
-              <button type="button" className={styles.avatarButton} aria-label="账号与外观">
+              <button ref={accountRef} type="button" className={styles.avatarButton} aria-label="账号与外观">
                 <span className={styles.avatar} aria-hidden="true">
                   {initial}
                 </span>
@@ -386,6 +392,7 @@ export function DetailTopBar({
             }
           >
             <DropdownMenuLabel>{user?.email ?? "已登录"}</DropdownMenuLabel>
+            <DropdownMenuItem onSelect={() => onAISettingsChange(true)}>AI 设置</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuLabel>外观 · {THEME_LABEL[preference]}</DropdownMenuLabel>
             <DropdownMenuRadioGroup
@@ -432,6 +439,10 @@ export function DetailTopBar({
         {exportAction.pending ? "正在导出，请稍候" : ""}
         {obsidianAction.pending ? "正在存入 Obsidian，请稍候" : ""}
       </span>
+      <AiSettingsDialog open={aiSettingsOpen} user={user} onOpenChange={(open) => {
+        onAISettingsChange(open);
+        if (!open) requestAnimationFrame(() => accountRef.current?.focus());
+      }} />
     </header>
   );
 }

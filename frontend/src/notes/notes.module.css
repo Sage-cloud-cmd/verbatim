@@ -423,3 +423,7 @@
     transition: none;
   }
 }
+
+@media (pointer: coarse) {
+  .body button { min-height: 44px; min-width: 44px; }
+}

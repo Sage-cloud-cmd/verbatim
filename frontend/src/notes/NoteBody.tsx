@@ -15,6 +15,7 @@
  */
 import { Fragment, type ReactNode } from "react";
 
+import { Button } from "../components/Button";
 import { Timestamp } from "../detail/Timestamp";
 import { formatTimecode } from "../detail/format";
 import { parseBlocks, type Block, type InlineToken } from "../chat/markdown";
@@ -124,10 +125,23 @@ function renderBlock(block: Block, key: string): ReactNode {
   }
 }
 
-export function NoteBody({ markdown }: { markdown: string }) {
+export function NoteBody({ markdown, onFollowUp }: { markdown: string; onFollowUp?: (text: string) => void }) {
   const blocks = parseBlocks(markdown);
   if (blocks.length === 0) {
     return <p className={styles.bodyParagraph}>（这份笔记是空的，重新生成即可）</p>;
   }
-  return <div className={styles.body}>{blocks.map((block, index) => renderBlock(block, `b${index}`))}</div>;
+  return (
+    <div className={styles.body}>
+      {blocks.map((block, index) => (
+        <Fragment key={index}>
+          {renderBlock(block, `b${index}`)}
+          {onFollowUp && block.kind !== "heading" ? (
+            <Button size="sm" onClick={(event) => onFollowUp(event.currentTarget.previousElementSibling?.textContent || markdown)}>
+              追问这一点
+            </Button>
+          ) : null}
+        </Fragment>
+      ))}
+    </div>
+  );
 }

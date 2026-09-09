@@ -8,7 +8,7 @@
  *          T5 AI 问答（见 ../chat/）、T6 思维导图（见 ../mindmap/）已接入，
  *          右栏三个 tab 全部是真面板，页面上不再有跳回旧详情页的分支。
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "../components/Button";
@@ -19,6 +19,11 @@ import { cx } from "../lib/cx";
 import { ChatIcon, MindmapIcon, NoteIcon } from "../design/icons";
 import { AskPanel } from "../chat/AskPanel";
 import { MindmapPanel } from "../mindmap/MindmapPanel";
+import { RetainedPanel } from "../notes/RetainedPanel";
+import { useSummary } from "../notes/useSummary";
+import { hasPersonalAIConfig } from "../api/ai";
+import { NO_AI_NOTICE, readRightTab, rightTabKey } from "../notes/workspaceState";
+import aiStyles from "../notes/workspace.module.css";
 import { NotesPanel } from "../notes/NotesPanel";
 import { collapsedNow, reduceCollapse, type CollapseAction } from "../player/collapse";
 import { readRate, writeRate } from "../player/rate";
@@ -60,12 +65,46 @@ export function DetailPage() {
   const [user, setUser] = useState<CurrentUser | undefined>(undefined);
   const [identityResolved, setIdentityResolved] = useState(false);
   const [leftTab, setLeftTab] = useState<string>("transcript");
-  const [rightTab, setRightTab] = useState<string>("notes");
+  const [rightTab, setRightTabState] = useState<string>("notes");
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
+  const [, refreshAI] = useState(0);
+  const [followUp, setFollowUp] = useState<{ text: string; token: number } | null>(null);
+  const [notesUnread, setNotesUnread] = useState(false);
+  const mapHost = useRef<HTMLDivElement | null>(null);
+  const setRightTab = useCallback((next: string) => {
+    setRightTabState(readRightTab(next));
+    if (next === "notes") setNotesUnread(false);
+    if (!identityResolved) return;
+    try { localStorage.setItem(rightTabKey(user?.id, taskId), readRightTab(next)); } catch { /* 存储不可用 */ }
+  }, [identityResolved, user?.id, taskId]);
+  useEffect(() => {
+    if (!identityResolved) return;
+    try { setRightTabState(readRightTab(localStorage.getItem(rightTabKey(user?.id, taskId)))); } catch { /* 默认笔记 */ }
+  }, [identityResolved, user?.id, taskId]);
+  const openAI = useCallback(() => setAiSettingsOpen(true), []);
+  const askAbout = useCallback((text: string) => {
+    setFollowUp((current) => ({ text: `请结合视频解释这一点：${text}`, token: (current?.token ?? 0) + 1 }));
+    setRightTab("ask");
+  }, [setRightTab]);
   const [mobilePane, setMobilePane] = useState<MobilePane>("transcript");
 
   const query = useDetailTask(taskId);
   const task = query.data;
   const health = useHealth();
+  const summary = useSummary(task, user, openAI);
+  const activeTabRef = useRef(rightTab);
+  activeTabRef.current = rightTab;
+  useEffect(() => {
+    if (summary.completionVersion > 0 && activeTabRef.current !== "notes") setNotesUnread(true);
+  }, [summary.completionVersion]);
+  useEffect(() => {
+    const refresh = () => { refreshAI((n) => n + 1); void health.refetch(); };
+    window.addEventListener("pageshow", refresh);
+    window.addEventListener("storage", refresh);
+    return () => { window.removeEventListener("pageshow", refresh); window.removeEventListener("storage", refresh); };
+  }, [health.refetch]);
+  const noAI = health.data?.shared_ai?.enabled === false && !hasPersonalAIConfig(user);
+
   useRefreshOnVisible(taskId);
 
   useEffect(() => {
@@ -219,6 +258,8 @@ export function DetailPage() {
     >
       <div className={styles.page}>
         <DetailTopBar
+          aiSettingsOpen={aiSettingsOpen}
+          onAISettingsChange={(open) => { setAiSettingsOpen(open); refreshAI((n) => n + 1); void health.refetch(); }}
           task={task}
           loading={query.isPending}
           user={user}
@@ -269,33 +310,33 @@ export function DetailPage() {
               <PanelHead title="AI 工作区">
                 <PanelTabs
                   label="AI 工作区"
-                  options={RIGHT_TABS}
+                  options={RIGHT_TABS.map((tab) => tab.value === "notes" && notesUnread ? { ...tab, label: "AI 笔记 · 已完成" } : tab)}
                   value={rightTab}
                   onChange={setRightTab}
                 />
               </PanelHead>
-              {query.isPending || !task ? (
-                <PanelBody busy>
-                  <AsideSkeleton />
-                </PanelBody>
-              ) : rightTab === "notes" ? (
-                // T4：AI 笔记。生成（同步 / 后台任务 + 进度）、失败重试、
-                // 编辑与两把乐观锁、本地提纲的如实说明，全部在这一块里。
-                <PanelBody>
-                  <NotesPanel task={task} user={user} />
-                </PanelBody>
-              ) : rightTab === "ask" ? (
-                // T5：AI 问答与对话线程。整块自带三段式版面（线程条 / 对话 / 输入框），
-                // 高度取满 panelBody，于是只有中间的对话区滚动。
-                <PanelBody>
-                  <AskPanel task={task} user={user} />
-                </PanelBody>
-              ) : (
-                // T6：思维导图。它要占满整块并自己管滚动与手势（画布不能跟着
-                // panelBody 一起滚），所以**不套** PanelBody；空态/禁用态那两屏
-                // 由面板自己套回去。
-                <MindmapPanel task={task} onBeforeSeek={revealForMindmap} />
-              )}
+              {noAI ? <div className={aiStyles.notice} role="status" data-testid="ai-unavailable">
+                {NO_AI_NOTICE} <Button size="sm" onClick={openAI}>去配置 AI</Button>
+              </div> : null}
+              {query.isPending || !task ? <PanelBody busy><AsideSkeleton /></PanelBody> : <>
+                <RetainedPanel active={rightTab === "notes"} name="notes">
+                  <PanelBody><NotesPanel task={task} summary={summary} active={rightTab === "notes"} onFollowUp={askAbout} /></PanelBody>
+                </RetainedPanel>
+                <RetainedPanel active={rightTab === "ask"} name="ask">
+                  <PanelBody><AskPanel task={task} user={user} followUp={followUp} onOpenAI={openAI} active={rightTab === "ask"} /></PanelBody>
+                </RetainedPanel>
+                <RetainedPanel active={rightTab === "mindmap"} name="mindmap">
+                  <div ref={mapHost} className={aiStyles.mapHost}>
+                  <Button size="sm" onClick={() => {
+                    const selected = mapHost.current?.querySelector('[data-node-id][data-selected="true"] h3')
+                      ?? mapHost.current?.querySelector('[data-node-id] h3');
+                    askAbout(selected?.textContent || task.title);
+                  }}>追问这一点</Button>
+                  <MindmapPanel task={task} onBeforeSeek={revealForMindmap} />
+                  </div>
+                </RetainedPanel>
+              </>}
+
             </Panel>
           }
         />

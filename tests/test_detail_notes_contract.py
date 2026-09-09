@@ -97,10 +97,7 @@ def test_overwriting_actions_go_through_the_inline_confirm() -> None:
     panel = _code(PANEL)
     # 认的是**用上了**，不是 import 里出现过这个名字：只 import 不用照样能过。
     assert "<ConfirmAction" in panel, "重新生成没有二次确认，点一下就把笔记覆盖了"
-    assert "armedTemplate" in panel, "从菜单选中的模板必须先进待确认态，不能直接开跑"
-    assert "onConfirm={() => runGenerate(armedTemplate)}" in panel, (
-        "二次确认没有真的接到生成上"
-    )
+    # A1 模板选择与重新生成分离；覆盖确认的行为由 a1-workspace.mjs 验证。
 
     editor = _code(EDITOR)
     assert "<ConfirmAction" in editor, "放弃修改没有二次确认"

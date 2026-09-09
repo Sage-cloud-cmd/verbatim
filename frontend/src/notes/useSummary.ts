@@ -48,7 +48,7 @@ export function useSummaryJob(taskId: string, enabled: boolean) {
     queryKey: summaryJobKey(taskId),
     queryFn: ({ signal }) => fetchSummaryJob(taskId, signal),
     enabled: Boolean(taskId) && enabled,
-    staleTime: 0,
+    staleTime: 1000,
     // 后台任务的真相在服务端，一次网络抖动不代表它停了：失败也接着拍。
     retry: 1,
     refetchInterval: (query) =>
@@ -59,6 +59,7 @@ export function useSummaryJob(taskId: string, enabled: boolean) {
 
 export interface UseSummaryResult {
   job: SummaryJob | null;
+  completionVersion: number;
   /** 一次 `POST /summary` 正在飞。 */
   generating: boolean;
   /** 刚吃过 429，按钮此刻按不动（剩余秒数由界面自己不必显示，写在提示里）。 */
@@ -77,6 +78,7 @@ export interface UseSummaryResult {
 export function useSummary(
   task: TaskDetail | undefined,
   user: CurrentUser | undefined,
+  onOpenAI?: () => void,
 ): UseSummaryResult {
   const taskId = task?.id ?? "";
   const client = useQueryClient();
@@ -85,6 +87,7 @@ export function useSummary(
   const jobQuery = useSummaryJob(taskId, task?.status === "success");
   const job = jobQuery.data?.job ?? null;
 
+  const [completionVersion, setCompletionVersion] = useState(0);
   const [cooling, setCooling] = useState(false);
   const [conflict, setConflict] = useState(false);
 
@@ -110,6 +113,7 @@ export function useSummary(
     // 首次挂载时看到的落定状态是「上一次的结果」，不该再弹一次提示。
     if (first) return;
     if (job.status === "success") {
+      setCompletionVersion((n) => n + 1);
       invalidateTask(client, taskId);
       toast.success("AI 笔记已生成", "长视频是分段分析后综合的，时间戳都可以点");
     }
@@ -152,6 +156,7 @@ export function useSummary(
           );
           return;
         }
+        setCompletionVersion((n) => n + 1);
         if (result.summary_mode === "local_fallback") {
           toast.info("已生成本地提纲", "本站没有可用的 AI，先给你一份确定性的结构提纲");
           return;
@@ -161,10 +166,12 @@ export function useSummary(
       onError: (error) => {
         const status = error instanceof ApiError ? error.status : 0;
         if (status === 429) setCooling(true);
-        toast.error(
-          status === 429 ? "生成任务排满了" : "笔记没有生成",
-          error instanceof Error ? error.message : "请稍后重试",
-        );
+        toast.show({
+          title: status === 429 ? "生成任务排满了" : "笔记没有生成",
+          description: (error instanceof Error ? error.message : "请稍后重试").replace(/返回首页[^）]*查看原因/g, "打开 AI 设置检查连接"),
+          variant: "error",
+          ...(onOpenAI ? { action: { label: "打开 AI 设置", onClick: onOpenAI } } : {}),
+        });
       },
     },
   );
@@ -230,6 +237,7 @@ export function useSummary(
 
   return {
     job,
+    completionVersion,
     generating: generateAction.pending,
     cooling,
     generate,

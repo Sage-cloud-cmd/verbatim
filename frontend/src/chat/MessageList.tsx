@@ -18,6 +18,8 @@
  */
 import { forwardRef, type ReactNode } from "react";
 
+import { waitingMessage } from "./request";
+import { Button } from "../components/Button";
 import { Skeleton, SkeletonText } from "../components/Skeleton";
 import { cx } from "../lib/cx";
 import type { ChatMessage } from "../api/detail";
@@ -39,6 +41,9 @@ export interface MessageListProps {
   loading: boolean;
   /** 本次会话里以「转录检索」而非 AI 回答的消息 id。服务端不持久化这个状态。 */
   localModeIds: ReadonlySet<string>;
+  fallbackReasons: Record<string, string>;
+  onOpenAI: () => void;
+  elapsed: number;
   /** 只读线程里追问按钮不可点——点了也发不出去。 */
   readOnly: boolean;
   disabled: boolean;
@@ -54,6 +59,9 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
     pendingQuestion,
     loading,
     localModeIds,
+    fallbackReasons,
+    onOpenAI,
+    elapsed,
     readOnly,
     disabled,
     onSuggest,
@@ -107,6 +115,8 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
         <Turn
           key={message.id ?? `m${index}`}
           message={message}
+          fallbackReason={message.id ? fallbackReasons[message.id] : undefined}
+          onOpenAI={onOpenAI}
           localMode={Boolean(message.id && localModeIds.has(message.id))}
           allowFollowups={!readOnly && !disabled}
           onSuggest={onSuggest}
@@ -121,7 +131,7 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
           <article className={cx(styles.turn, styles.turnAssistant)} data-pending="true">
             <div className={styles.answerHead}>
               <span className={styles.answerWho}>AI 回答</span>
-              <span className={styles.answerMode}>正在阅读整条视频…</span>
+              <span className={styles.answerMode}>已用 {elapsed} 秒</span>
             </div>
             <div className={cx(styles.answer, styles.answerPending)}>
               <span className={styles.dots} aria-hidden="true">
@@ -129,7 +139,7 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
                 <i data-motion="essential" />
                 <i data-motion="essential" />
               </span>
-              正在梳理结论、证据和下一步问题…
+              {waitingMessage(elapsed)}
             </div>
           </article>
         </>
@@ -141,11 +151,15 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
 function Turn({
   message,
   localMode,
+  fallbackReason,
+  onOpenAI,
   allowFollowups,
   onSuggest,
 }: {
   message: ChatMessage;
   localMode: boolean;
+  fallbackReason: string | undefined;
+  onOpenAI: () => void;
   allowFollowups: boolean;
   onSuggest: (question: string) => void;
 }) {
@@ -166,6 +180,10 @@ function Turn({
           {localMode ? "转录检索 · 本次未用上 AI" : "基于视频转录"}
         </span>
       </div>
+      {localMode ? <div className={styles.fallbackReason}>
+        <span>{fallbackReason || "AI 暂不可用，已使用转录检索"}</span>
+        <Button size="sm" onClick={onOpenAI}>去配置 AI</Button>
+      </div> : null}
       <div className={styles.answer}>
         <AnswerBody text={message.content} />
       </div>

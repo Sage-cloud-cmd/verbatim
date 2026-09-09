@@ -20,18 +20,10 @@
 不带前缀直接访问 /v1/chat/completions、/v1/models 也可以，等价于 /ok/...，
 方便用 curl 直接戳着玩。
 
-【重要限制——已知限制，不是这个 mock 的 bug】
-VideoTranscriber 后端（videotranscriber/web/application.py 的
-`_host_points_internal`，以及 admin.py 里共享 AI 配置的同一道检查）会拒绝任何
-指向本机 / 内网的 AI 接口地址（BYOK 的 x-ai-base-url 头和站长的共享 AI 配置都
-过这道闸）。所以把这个 mock 的地址（http://127.0.0.1:8812/...）填进产品的
-「AI 设置」或站长后台的「共享 AI」，会在填的那一步就被 400 拒绝，走不到真正
-发请求这一步——这是故意的 SSRF 防护，这个 mock 服务改不了、也不该改。
-这个 mock 目前只能：
-  1. 被 curl / 测试脚本直接调用，验证 OpenAI 兼容格式本身对不对；
-  2. 如果以后要验证"前端怎么展示 AI 报错/超时"，得改造成不经过
-     `_host_points_internal` 判定为内网的地址（比如通过某个公网可达的
-     反向代理转发到这台机器），这个改造本次没有做。
+隔离浏览器验收使用 http://lvh.me:8812/v1（公共 DNS 指向本机）。当前后端只
+检查主机名字面量，127.0.0.1 会被拒；不修改防护逻辑，也不要使用真实密钥。
+/dNNNN/v1/chat/completions 可指定延迟毫秒（最多 60000），用于同步/后台生成
+和取消等待的真实链路验证；笔记与问答返回各自可被产品解析的固定内容。
 """
 from __future__ import annotations
 
@@ -44,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MOCK_MODEL = "mock-gpt"
 
-MODE_PATTERN = re.compile(r"^/(ok|e401|e404|e429|slow)(?=/)")
+MODE_PATTERN = re.compile(r"^/(ok|e401|e404|e429|slow|d[0-9]+)(?=/)")
 
 ERROR_BODY = {
     "e401": {
@@ -82,6 +74,16 @@ def _chat_completion_body(request_payload: dict) -> dict:
             last_user = str(msg.get("content") or "")
             break
     reply = f"（mock_ai 固定回复）已收到 {len(messages)} 条消息，最后一条 user 内容前 40 字：{last_user[:40]!r}"
+    system = str(messages[0].get("content") or "") if messages else ""
+    stamps = re.findall(r"\[(\d{1,2}:\d{2}(?::\d{2})?)\]", last_user)
+    stamps = list(dict.fromkeys(stamps)) or ["00:00", "00:05", "00:10"]
+    selected = [stamps[0], stamps[len(stamps) // 2], stamps[-1]]
+    if "学习老师" in system:
+        reply = json.dumps({"answer": f"根据转录，先明确目标，再用证据检验方案，最后记录取舍。[{selected[0]}]", "followups": ["这些证据支持什么结论？"]}, ensure_ascii=False)
+    elif "视频内容分析员" in system or "笔记" in system or "总结" in system:
+        reply = "# 验证笔记\n\n## 内容总结\n这份隔离验证笔记将材料整理为问题、证据和行动三个层次。先确认讨论的目标与适用范围，接着比较不同方案的成本和收益，最后给出可以检验的行动。阅读时应把结论与原始证据对应起来，避免把一次观察误当成普遍规律。\n\n## 关键观点\n"
+        for i, stamp in enumerate(selected):
+            reply += f"\n### 观点 {i + 1}\n- 先区分事实和推断，再回到原始材料检查依据。明确目标后才能判断方法是否合适，记录边界有助于在后续实践中修正结论。[{stamp}]\n"
     now = int(time.time())
     prompt_tokens = sum(len(str(m.get("content") or "")) for m in messages) // 4 or 1
     completion_tokens = max(1, len(reply) // 4)
@@ -133,6 +135,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle(self, method: str) -> None:
         mode, rest = _split_mode(self.path)
+
+        if re.fullmatch(r"d[0-9]+", mode):
+            time.sleep(min(int(mode[1:]), 60000) / 1000)
+            mode = "ok"
 
         if mode == "slow":
             time.sleep(SLOW_SECONDS)

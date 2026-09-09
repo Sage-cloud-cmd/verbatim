@@ -1,0 +1,13 @@
+.tabPanel { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.tabPanel[hidden] {
+  display: flex; position: fixed; left: -100000px; top: 0;
+  width: var(--retained-width, 600px); height: var(--retained-height, 600px);
+  visibility: hidden; pointer-events: none;
+}
+.mapHost { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.notice { padding: var(--space-3); font-size: var(--fs-meta); border-bottom: var(--line-width) solid var(--line-default); }
+
+.mapHost > button { align-self: flex-start; margin: var(--space-2) var(--space-3); }
+@media (pointer: coarse) {
+  .mapHost > button, .notice button { min-height: 44px; }
+}

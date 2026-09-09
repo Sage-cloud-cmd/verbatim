@@ -502,6 +502,10 @@ def _api_request_uncounted(system: str, user: str, ai_config: dict[str, str] | N
                 return _streamed_chat_content(response, total_timeout)
             response_payload = json.loads(response.read())
         return _content_text(response_payload["choices"][0]["message"]["content"]).strip()
+    # ⚠ 下面这几条消息的措辞被 _question_fallback_reason 按子串匹配，用来给问答降级
+    #   分类出「可行动的原因」。改文案就要同步改那边，否则会静默退回泛化的兜底文案：
+    #   pytest 不会红（那边的用例注入的是自己的字符串），只有浏览器探针
+    #   scripts/ux-harness/probes/a1-workspace.mjs 走真实 401/429 时才看得出来。
     except (TimeoutError, socket.timeout) as exc:  # Python 3.9 的 socket.timeout 还不是 TimeoutError,必须双写
         if stream:
             raise AIServiceError(f"AI API 连续 {int(timeout)} 秒没有返回数据，本次已停止") from exc
@@ -960,6 +964,26 @@ def _question_payload(raw: str, question: str) -> tuple[str, list[str]]:
     ]
 
 
+def _question_fallback_reason(error: AIServiceError) -> str:
+    """只返回可行动的分类，不把上游地址、响应或凭据拼进新字段。
+
+    按子串匹配 `_api_request` 抛出的消息（见那里的 ⚠ 注释）。匹配不上不是故障，
+    会落到最后一条兜底文案，只是丢掉了具体指路。
+    """
+    message = str(error)
+    if "未配置" in message:
+        return "尚未配置 AI，请打开 AI 设置"
+    if "HTTP 401" in message or "HTTP 403" in message:
+        return "AI 身份验证失败，请检查 AI 设置中的密钥"
+    if "HTTP 429" in message:
+        return "AI 请求已限流，请稍后重试或检查 AI 配置"
+    if "HTTP 404" in message:
+        return "AI 接口地址或模型不可用，请检查 AI 设置"
+    if "超时" in message or "没有返回数据" in message:
+        return "AI 响应超时，请稍后重试或检查连接"
+    return "AI 服务暂不可用，请检查 AI 设置并测试连接"
+
+
 def answer_question(question: str, segments: list[dict[str, Any]], ai_config: dict[str, str] | None = None,
                     history: list[dict[str, str]] | None = None, focus: dict[str, Any] | None = None) -> dict[str, Any]:
     question = " ".join(question.split())
@@ -1006,7 +1030,8 @@ def answer_question(question: str, segments: list[dict[str, Any]], ai_config: di
             "你想继续追查视频里的反例，还是把结论转成行动步骤？",
         ]
         return {"answer": answer, "followups": followups, "citations": [float(item["start"]) for item in matches],
-                "mode": "local", "notice": f"{exc}；已使用本地检索回答"}
+                "mode": "local", "notice": f"{exc}；已使用本地检索回答",
+                "fallback_reason": _question_fallback_reason(exc)}
 
 
 # 目标语言白名单:代码 -> 写进 prompt 的语言名。前端菜单与这份表一一对应。

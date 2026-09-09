@@ -27,13 +27,15 @@ import styles from "./chat.module.css";
 /** 服务端 QuestionInput 的上限。 */
 export const QUESTION_MAX = 4000;
 const COUNTER_FROM = 3600;
-const MAX_ROWS_PX = 168;
+const MAX_ROWS = 4;
 
 export interface ComposerProps {
   value: string;
   onChange: (next: string) => void;
   onSubmit: () => void;
   pending: boolean;
+  onCancel: () => void;
+  active: boolean;
   /** 不能提问的原因。非空即禁用，并原样展示给用户。 */
   disabledReason: string | null;
   /** 提问后要把焦点还回来的次数标记，变化即重新聚焦。 */
@@ -45,6 +47,8 @@ export function Composer({
   onChange,
   onSubmit,
   pending,
+  onCancel,
+  active,
   disabledReason,
   focusToken,
 }: ComposerProps) {
@@ -60,13 +64,16 @@ export function Composer({
     const node = ref.current;
     if (!node) return;
     node.style.height = "auto";
-    node.style.height = `${Math.min(node.scrollHeight, MAX_ROWS_PX)}px`;
-  }, [value]);
+    const style = getComputedStyle(node);
+    const maxHeight = parseFloat(style.lineHeight) * MAX_ROWS
+      + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    node.style.height = `${Math.min(node.scrollHeight, maxHeight)}px`;
+  }, [value, active]);
 
   // 回答落地后把焦点还给输入框：连续追问是主路径，不该每次都用鼠标点回来。
   useEffect(() => {
-    if (focusToken > 0 && !disabled) ref.current?.focus();
-  }, [focusToken, disabled]);
+    if (active && focusToken > 0 && !disabled) ref.current?.focus();
+  }, [focusToken, disabled, active]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // Shift+Enter 是换行，交给浏览器默认行为，不进 useEnterSubmit 的提交分支。
@@ -102,6 +109,7 @@ export function Composer({
           <span className={styles.composerHint}>
             {value.length >= COUNTER_FROM ? `还能输入 ${remaining} 字` : "Enter 发送 · Shift+Enter 换行"}
           </span>
+          {pending ? <Button size="sm" onClick={onCancel}>取消等待</Button> : null}
           <Button
             size="sm"
             variant="primary"

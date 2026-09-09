@@ -30,16 +30,11 @@ import {
   DropdownMenu,
   DropdownMenuLabel,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
 } from "../components/DropdownMenu";
 import { useAsyncAction } from "../hooks/useAsyncAction";
-import { hasPersonalAIConfig } from "../api/ai";
 import type { TaskDetail } from "../api/detail";
-import type { CurrentUser } from "../api/session";
 import { canUseContent, statusExplanation } from "../detail/format";
-import { useHealth } from "../detail/useDetailTask";
 import { ChevronDownIcon, RenameIcon, RetryIcon, SparkIcon } from "../design/icons";
 import { cx } from "../lib/cx";
 import { NoteBody } from "./NoteBody";
@@ -53,23 +48,31 @@ import {
   NOTE_TEMPLATES,
   type NoteTemplate,
 } from "./notesState";
-import { useSummary } from "./useSummary";
+import { type UseSummaryResult } from "./useSummary";
 import styles from "./notes.module.css";
 
 export interface NotesPanelProps {
   task: TaskDetail;
-  user: CurrentUser | undefined;
+  summary: UseSummaryResult;
+  active: boolean;
+  onFollowUp: (text: string) => void;
 }
 
-export function NotesPanel({ task, user }: NotesPanelProps) {
-  const health = useHealth();
-  const summary = useSummary(task, user);
+export function NotesPanel({ task, summary, active, onFollowUp }: NotesPanelProps) {
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
+  const focusedVersion = useRef(0);
+  useEffect(() => {
+    if (!active || summary.completionVersion <= focusedVersion.current || !task.summary_md) return;
+    const frame = requestAnimationFrame(() => {
+      if (!titleRef.current) return;
+      titleRef.current.focus({ preventScroll: true });
+      focusedVersion.current = summary.completionVersion;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, summary.completionVersion, task.summary_md]);
 
   const [template, setTemplate] = useState<NoteTemplate>("general");
   const [editing, setEditing] = useState(false);
-  /** 从「重新生成」菜单里选中、等待二次确认的那个模板。 */
-  const [armedTemplate, setArmedTemplate] = useState<NoteTemplate | null>(null);
-
   const view = deriveNotesView(task, summary.job, {
     generating: summary.generating,
     editing,
@@ -105,18 +108,9 @@ export function NotesPanel({ task, user }: NotesPanelProps) {
   }, [task.summary_md]);
 
   const usable = canUseContent(task);
-  /**
-   * 这次生成大概率拿不到 AI：本站没开共享 AI，用户也没填自己的 key。
-   * 服务端此时不会报错，而是**静默返回一份本地确定性提纲**。事先说一句，
-   * 比事后让人纳闷「这就是 AI 写的？」要好。注意这不拦路——本地提纲也有用。
-   */
-  const localOnly =
-    health.data?.shared_ai?.enabled === false && !hasPersonalAIConfig(user);
-
   const generate = summary.generate;
   const runGenerate = useCallback(
     (next: NoteTemplate) => {
-      setArmedTemplate(null);
       setEditing(false);
       setTemplate(next);
       generate(next);
@@ -246,11 +240,6 @@ export function NotesPanel({ task, user }: NotesPanelProps) {
             ? "转录已修改，之前的笔记已失效，重新生成即可。"
             : `AI 会通读这 ${segmentCount} 句转录，写成带时间戳的结构化笔记。`}
         </p>
-        {localOnly ? (
-          <p className={styles.hintLine} role="status">
-            本站没有可用的 AI，这次会给你一份确定性的本地提纲。
-          </p>
-        ) : null}
         <div className={styles.actions}>
           <Button
             variant="primary"
@@ -289,7 +278,7 @@ export function NotesPanel({ task, user }: NotesPanelProps) {
   /* ── ready / local_fallback：同一副版面，前者多一条通告条。 ───────────── */
   return (
     <article className={styles.panel}>
-      <h3 className={styles.noteTitle}>{heading || task.title}</h3>
+      <h3 ref={titleRef} tabIndex={-1} className={styles.noteTitle}>{heading || task.title}</h3>
       <p className={cx(styles.noteMeta, "mono")}>
         依据 {segmentCount} 句转录生成 · 全文 {task.summary_md.length} 字
       </p>
@@ -321,7 +310,7 @@ export function NotesPanel({ task, user }: NotesPanelProps) {
         </p>
       ) : null}
 
-      <NoteBody markdown={body} />
+      <NoteBody markdown={body} onFollowUp={onFollowUp} />
 
       <div className={styles.divider} aria-hidden="true" />
       <div className={styles.actions}>
@@ -331,40 +320,14 @@ export function NotesPanel({ task, user }: NotesPanelProps) {
         <Button size="sm" loading={copy.pending} onClick={() => void copy.run()}>
           复制
         </Button>
-        {armedTemplate ? (
-          // 重新生成会覆盖手动编辑过的内容，所以从菜单里选完还要再确认一次。
-          // 原生 confirm 在这一页是被禁的（审计 C），这里用内联二次确认。
-          <ConfirmAction
-            label={`用${templateLabel(armedTemplate)}重新生成`}
-            confirmLabel="确认覆盖当前笔记？"
-            size="sm"
-            autoArm
-            onDisarm={() => setArmedTemplate(null)}
-            onConfirm={() => runGenerate(armedTemplate)}
-          />
-        ) : (
-          <DropdownMenu
-            align="end"
-            trigger={
-              <Button size="sm" disabled={summary.cooling}>
-                重新生成
-                <ChevronDownIcon size={12} />
-              </Button>
-            }
-          >
-            <DropdownMenuLabel>换一个模板重写</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {NOTE_TEMPLATES.map((item) => (
-              <DropdownMenuItem
-                key={item.value}
-                onSelect={() => setArmedTemplate(item.value)}
-              >
-                {item.label}
-                <span className={styles.menuHint}>{item.hint}</span>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenu>
-        )}
+        <ConfirmAction
+          label="重新生成"
+          confirmLabel="确认覆盖当前笔记？"
+          size="sm"
+          disabled={summary.cooling}
+          onConfirm={() => runGenerate(template)}
+        />
+        <TemplateMenu value={template} onChange={setTemplate} />
       </div>
     </article>
   );
@@ -382,8 +345,7 @@ function StateHead({ title }: { title: string }) {
 
 /**
  * 模板选择器。三个模板是**互斥的一个选择**，所以是 radio 组而不是三颗按钮：
- * 读屏软件会念出「已选中」，键盘方向键也能走。选完不关菜单——用户常常要
- * 看一眼三条说明再决定。
+ * 读屏软件会念出「已选中」，键盘方向键也能走。选定后关闭，避免多一次点击。
  */
 function TemplateMenu({
   value,
@@ -404,17 +366,14 @@ function TemplateMenu({
     >
       <DropdownMenuLabel>总结模板</DropdownMenuLabel>
       <DropdownMenuSeparator />
-      <DropdownMenuRadioGroup
-        value={value}
-        onValueChange={(next) => onChange(next as NoteTemplate)}
-      >
+
         {NOTE_TEMPLATES.map((item) => (
-          <DropdownMenuRadioItem key={item.value} value={item.value}>
+          <DropdownMenuItem key={item.value} onSelect={() => onChange(item.value)}>
             {item.label}
             <span className={styles.menuHint}>{item.hint}</span>
-          </DropdownMenuRadioItem>
+          </DropdownMenuItem>
         ))}
-      </DropdownMenuRadioGroup>
+
     </DropdownMenu>
   );
 }

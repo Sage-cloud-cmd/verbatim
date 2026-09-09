@@ -25,11 +25,13 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { askWithSignal } from "./request";
+import { useToast } from "../components/Toast";
 import { Button } from "../components/Button";
 import { useAsyncAction } from "../hooks/useAsyncAction";
 import { ApiError } from "../api/client";
 import { aiHeaders } from "../api/ai";
-import { askQuestion, type ChatMessage, type TaskDetail } from "../api/detail";
+import { type ChatMessage, type TaskDetail } from "../api/detail";
 import type { CurrentUser } from "../api/session";
 import { canUseContent, statusExplanation } from "../detail/format";
 import { Composer } from "./Composer";
@@ -44,10 +46,18 @@ const NO_LOCAL_MODE: ReadonlySet<string> = new Set<string>();
 export interface AskPanelProps {
   task: TaskDetail;
   user: CurrentUser | undefined;
+  onOpenAI: () => void;
+  active: boolean;
+  followUp: { text: string; token: number } | null;
 }
 
-export function AskPanel({ task, user }: AskPanelProps) {
+export function AskPanel({ task, user, onOpenAI, followUp, active }: AskPanelProps) {
   const taskId = task.id;
+  const toast = useToast();
+  const controllerRef = useRef<AbortController | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [fallbackReasons, setFallbackReasons] = useState<Record<string, string>>({});
+  useEffect(() => () => controllerRef.current?.abort(), []);
   const canAsk = canUseContent(task);
 
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -56,6 +66,19 @@ export function AskPanel({ task, user }: AskPanelProps) {
   const [focusToken, setFocusToken] = useState(0);
   /** 服务端不持久化 `mode`，所以「这条是转录检索」只能记在本次会话里。 */
   const [localModeIds, setLocalModeIds] = useState<ReadonlySet<string>>(NO_LOCAL_MODE);
+
+  useEffect(() => {
+    if (!followUp) return;
+    setDraft(followUp.text);
+    setFocusToken((n) => n + 1);
+  }, [followUp]);
+  useEffect(() => {
+    if (!pendingQuestion) return;
+    const start = Date.now();
+    setElapsed(0);
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 250);
+    return () => window.clearInterval(timer);
+  }, [pendingQuestion]);
 
   const threads = useChatThreads(taskId, canAsk);
   const thread = useChatThread(taskId, threadId);
@@ -87,17 +110,20 @@ export function AskPanel({ task, user }: AskPanelProps) {
       setPendingQuestion(question);
       setDraft("");
       try {
-        const result = await askQuestion(
-          taskId,
-          { question, threadId: currentThread },
-          aiHeaders(user),
-        );
+        const controller = new AbortController();
+        controllerRef.current = controller;
+        const result = await askWithSignal(taskId, question, currentThread, aiHeaders(user), controller.signal);
+        // 取消以后即使服务端已经落库，也不把迟到的响应灌回当前草稿。
+        if (controller.signal.aborted) return;
         cache.commitTurn(result);
         // 隐式建线程：响应里的 thread.id 才是这条线程的真身份。
         setThreadId(result.thread.id);
         if (result.mode === "local" && result.assistant_message.id) {
           const id = result.assistant_message.id;
           setLocalModeIds((current) => new Set(current).add(id));
+          setFallbackReasons((current) => ({ ...current, [id]: result.fallback_reason || "AI 暂不可用，已使用转录检索" }));
+          toast.show({ title: "已使用转录检索", description: result.fallback_reason,
+            variant: "info", action: { label: "打开 AI 设置", onClick: onOpenAI } });
         }
         setPendingQuestion(null);
         setFocusToken((token) => token + 1);
@@ -106,7 +132,10 @@ export function AskPanel({ task, user }: AskPanelProps) {
         // 问题本身还给输入框——让用户重打一遍是最容易被原谅、也最不该犯的错。
         setPendingQuestion(null);
         setDraft(question);
+        if (controllerRef.current?.signal.aborted) return;
         throw error;
+      } finally {
+        controllerRef.current = null;
       }
     },
     {
@@ -169,6 +198,9 @@ export function AskPanel({ task, user }: AskPanelProps) {
         pendingQuestion={pendingQuestion}
         loading={thread.isPending && Boolean(threadId)}
         localModeIds={localModeIds}
+        fallbackReasons={fallbackReasons}
+        onOpenAI={onOpenAI}
+        elapsed={elapsed}
         readOnly={readOnly}
         disabled={!canAsk || ask.pending}
         onSuggest={suggest}
@@ -207,6 +239,8 @@ export function AskPanel({ task, user }: AskPanelProps) {
           pending={ask.pending}
           disabledReason={disabledReason}
           focusToken={focusToken}
+          active={active}
+          onCancel={() => controllerRef.current?.abort()}
         />
       )}
     </div>

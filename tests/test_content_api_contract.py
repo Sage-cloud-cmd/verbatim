@@ -225,3 +225,22 @@ def test_slow_summary_cannot_write_after_owner_is_disabled(matrix, monkeypatch):
         assert storage.get_task(task_id)["summary_md"] == "# 原摘要"
     finally:
         storage.update_user_status(owner["id"], "approved", approved_by=owner["id"])
+
+@pytest.mark.parametrize(("failure", "reason"), [
+    ("未配置 AI API", "尚未配置 AI，请打开 AI 设置"),
+    ("AI API 返回 HTTP 401", "AI 身份验证失败，请检查 AI 设置中的密钥"),
+    ("AI API 返回 HTTP 429", "AI 请求已限流，请稍后重试或检查 AI 配置"),
+    ("AI API 返回 HTTP 404", "AI 接口地址或模型不可用，请检查 AI 设置"),
+    ("AI API 超时", "AI 响应超时，请稍后重试或检查连接"),
+    ("私有上游错误详情", "AI 服务暂不可用，请检查 AI 设置并测试连接"),
+])
+def test_question_fallback_exposes_actionable_reason_without_raw_upstream(matrix, monkeypatch, failure, reason):
+    from videotranscriber.services import content
+    def fail(*args, **kwargs):
+        raise AIServiceError(failure)
+    monkeypatch.setattr(content, "_api_request", fail)
+    owner = matrix[0]
+    with _client(owner["email"]) as client:
+        response = client.post(f"/api/tasks/{owner['id']}-success/questions", json={"question": "什么证据？"})
+    assert response.status_code == 200
+    assert (response.json()["mode"], response.json()["fallback_reason"]) == ("local", reason)

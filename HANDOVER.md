@@ -523,3 +523,68 @@ CDP_PORT=9222 UX_BASE=http://127.0.0.1:8815 UX_OUT=/tmp/vt-d-0908-review/out/rec
 ```bash
 CDP_PORT=9222 UX_OUT=/tmp/vt-w-0909/out/review node scripts/ux-harness/probes/w-workbench.mjs
 ```
+
+### A1 批 · 2026-09-08
+
+**结论**：§8.3 四组完成，拆分为下表 **17/17 个验收点达标**；改了 **22 个文件**（含 7 个新增文件及本交接记录）。从 `6583548` 开始，未提交、未构建；没有修改 `mindmap/**`、SSE、播放器、转录、工作台、登录或后台页面。
+
+证据根目录为 `/tmp/vt-a1-0908/`。下表路径相对该目录；`out/verified/results.json` 为恢复突变后的十组完整实测。最后只把 NoteBody 多余的 DOM 包裹改成 Fragment，以保留原有标题间距，受影响的 state / polish / mobile 已再次通过，记录为 `out/reading-final/checks.json`；最终阅读截图为 `out/reading-final/reading.png`。原始行为对照在 `out/before.json`、`out/before.png`。
+
+| 项（§3.3 / §8.3） | 原值 / 原行为 | 实测 | 目标 | 达标 | 证据 |
+|---|---|---|---|---|---|
+| 三个 tab 互切整块卸载：问答草稿 | 切回草稿为空；常驻隐藏面板 0 个 | 草稿逐字保留；对话滚动 **220→220px** | 草稿、滚动不丢 | ✓ | `out/reading-final/checks.json` state |
+| 三个 tab 互切整块卸载：笔记编辑与阅读 | 切走丢未保存输入 | 未保存标记保留、textarea 为同一 DOM；阅读 **180→180px**、编辑 **140→140px** | 编辑、滚动不丢 | ✓ | 同上 state |
+| 三个 tab 互切整块卸载：导图状态 | 缩放、折叠、密度、视角重置 | 切换前后均 titles / 全部展开；transform 均 `translate(35.5px, -32.75px) scale(0.5)` | 全部保留 | ✓ | 同上 mapBefore / mapAfter；`out/reading-final/state.png` |
+| 正在同步生成切走显示空态、可重复生成 | 会发两次 AI 调用 | 来回切仍为“正在生成笔记”；可用生成按钮 **0**；真实 POST `/summary` **1 次** | 不掉生成态、不重复 | ✓ | `out/verified/results.json` sync；`sync.png` |
+| rightTab 持久化 | 重载回默认笔记 | 重载仍选中思维导图；键按 `user:{id}`，无身份按 `task:{id}` | 沿用 preferences 分区约定 | ✓ | state.persisted；`frontend/tests/ai-workspace.test.ts` |
+| 后台生成完成时不在笔记 tab 没有提示 | 切走后轮询/提示随面板消失 | 210 句长转录真实 202 分段生成；停留问答收到 toast + “已完成”角标；POST **1**、job 续查 **2**；正文回源可读 | 页面层轮询、toast、角标 | ✓ | `out/verified/results.json` background；`background.png` |
+| AI 出错是死胡同：问答 | 401/429 均静默回落 | 401 显示身份验证失败，429 显示限流；角标旁原因 + 去配置 AI；toast 带打开 AI 设置，点击打开弹窗 | 有原因、有出路 | ✓ | `out/verified/results.json` fallback；`fallback.png` |
+| AI 出错是死胡同：详情入口与返回刷新 | 无 AI 设置入口；返回可能读旧配置 | 账号菜单打开设置；笔记 429 toast 动作打开设置；工作台保存后 history.back 回详情，无 AI 提示消失；另验证 pageshow persisted 事件重读 | 就地配置、返回刷新 | ✓ | settings / noteError；`settings-back.png`、`note-error.png` |
+| 无 AI 时三处提示统一 | 文案不一、问答未提示 | 三 tab 均显示同一句“尚未配置 AI：笔记与导图使用本地提纲，问答使用转录检索”；未配置真实问答返回可行动原因 | 一致说明、可配置 | ✓ | settings.notices / unconfigured；`no-ai.png` |
+| 笔记/导图“追问这一点”直达 | 无入口 | 笔记段落及选中导图节点“主题 2”各自预填，切到问答且输入框取得焦点 | draft + setRightTab("ask") | ✓ | `out/reading-final/results.json` polish；`checks.json` polish |
+| 重新生成步骤与模板菜单 | 3 步路径 | 主按钮内联确认；选择学习笔记菜单自动关、请求 **0**；确认前 **0**，确认后按 `template=study` 发出请求 | 同当前模板直接确认、换模板独立 | ✓ | `out/verified/results.json` regenerate / polish；`regenerate.png` |
+| 生成完成后焦点 | 停在 body | 同步完成和后台完成切回后均聚焦笔记 h3“验证笔记” | 聚焦笔记标题 | ✓ | sync.focus / background.focus / regenerate.focus |
+| useSummaryJob 每次挂载重拉 | staleTime 0 | staleTime **1000ms**；四次快速切 tab，额外 job 请求 **0** | 1000ms，避免互切重拉 | ✓ | regenerate.tabJobCalls；`notes/useSummary.ts` |
+| 笔记时间戳胶囊 | 触屏 32px | 375×812 / coarse，16 个胶囊均 **67.796875×44px** | ≥44px | ✓ | `out/reading-final/checks.json` mobile.stamps |
+| 375 问答 composer 与输入高度 | 无 sticky、固定上限 | sticky / bottom **0px**；六行输入高度 **84px = 4×21px**；发送右边界335、底边808.03125；横向溢出 **0** | 贴底、最多4行、无溢出 | ✓ | 同上 mobile.geometry；`mobile.png` |
+| ＋新对话 | 36px | **44px** | ≥44px | ✓ | 同上 newHeight |
+| 问答等待秒数、阶段与 AbortSignal | 14 秒纯等待、无法取消 | 0/4/10秒分别显示读取/等待/较长等待；取消 **62ms** 移除占位并恢复问题，等待上游迟到响应后草稿仍保留 | 可理解等待、可取消 | ✓ | `out/verified/results.json` cancel；`cancel.png`；请求层 AbortSignal 测试 |
+
+**改了什么**：
+
+- `detail/DetailPage.tsx`、`notes/RetainedPanel.tsx`、`workspace.module.css`、`workspaceState.ts`：三面板常驻、页级生成与轮询、完成角标、分区 tab 偏好、统一无 AI 提示和追问跳转。隐藏面板同时使用 hidden / inert / aria-hidden，并保留最近尺寸；单纯 display:none 会触发画布的 0×0 ResizeObserver，实测会把视角移走，因此使用离屏且不可交互的隐藏布局。
+- `notes/useSummary.ts`、`NotesPanel.tsx`：页级数据 hook、1000ms 新鲜期、完成版本计数与标题焦点；重新生成内联确认，模板选择独立且自动收起；错误 toast 提供设置动作。
+- `notes/NoteBody.tsx`、`notes.module.css`：段落追问、触屏时间戳 44px；用 Fragment 保留正文原来的标题间距。
+- `detail/DetailTopBar.tsx`：复用既有 AiSettingsDialog，接入账号菜单，关闭后返回菜单按钮焦点；页面监听 pageshow/storage 重读配置。
+- `chat/AskPanel.tsx`、`request.ts`、`MessageList.tsx`、`Composer.tsx`、`chat.module.css`：降级原因与设置入口、草稿预填、分阶段已用秒数、可取消 JSON 请求、375 输入区与44px新对话。未接 SSE。
+- `videotranscriber/services/content.py`：只为问答降级响应增加 `fallback_reason` 分类（未配置、鉴权、限流、地址/模型、超时、其他）；新字段不拼接原始上游详情。路由已有透传，不需修改。
+- `frontend/tests/ai-workspace.test.ts`、`tests/test_content_api_contract.py`：新增请求/状态纯逻辑和真实 HTTP 路由契约测试；`tests/test_detail_notes_contract.py` 移除两条绑定旧 armedTemplate 实现的断言，以浏览器确认前/后请求代替。
+- `scripts/ux-harness/mock_ai.py`、`probes/a1-seed.py`、`probes/a1-workspace.mjs`：可解析的合成 AI 回复、延迟前缀、只允许临时目录的短/长笔记及8轮对话夹具、十组可复跑探针（硬性要求 CDP_PORT=9222，finally 释放自有上下文）。`HANDOVER.md` 仅追加本节。
+
+**新增/改动的测试与突变**：
+
+- 新增 Node 3 组：账号/任务分区与非法 tab 回落；0/4/10秒阶段文案；question/thread 参数、同一 AbortSignal、取消后 Promise 拒绝。对应 **10 个突变**（错分区、有效/非法 tab、三个阶段、问题/线程、断开 signal、吞掉 AbortError）全部变红，已恢复。
+- 新增后端 6 个参数化 HTTP 场景：返回200、本地模式、六类精确且不泄露原错误的 reason。**8 个突变**（六种错误映射、错误 mode、让降级变成400）全部变红，已恢复。上述18项日志为 `out/mutations/results.json` 和同目录各日志。
+- 浏览器 **4 个突变**：隐藏即卸载导致状态丢失；总用general忽略所选study；跳过覆盖确认；追问后仍留在笔记 tab。全部被探针抓住，console均空、页面数均4→4；见 `out/browser-mutations/results.json`。恢复后十组完整复跑全绿；末尾 DOM 间距修正后受影响三组再次全绿。
+- 既有笔记契约曾因旧 `runGenerate(armedTemplate)` 源码断言失败（949通过、1失败）；该旧实现要求与A1独立模板菜单相冲突，已删除这两条源码实现断言，保留其他原契约。内联确认是否阻止请求、确认后是否使用所选模板由上面的真实链路和反向突变验证，没有换成新变量名的字符串测试。
+
+**自查四件套**：`npm run typecheck` 两份 tsconfig 均通过（0错误）；pytest **950 passed**（4条既有弃用警告）；前端 Node **353/353**；扩展 Node **21/21**。日志：`out/tsc-final.log`、`out/pytest-verified.log`、`out/frontend-final.log`、`out/extension-final.log`。探针 `node --check`、Python AST 语法检查、`git diff --check` 通过。未运行 Vite build。
+
+**测量边界与探针伪影**：
+
+- 全部浏览器驱动显式 `CDP_PORT=9222`；每次导航确认 visibilityState=visible，截图移开鼠标。完整复跑 `console_errors()=[]`，页面数 **4→4**；最后受影响三组复核仍为空、4→4。
+- AI 通过设置 UI 保存 `http://lvh.me:8812/{ok|e401|e429|dNNNN}/v1`，经8815→8814→8812真实请求，未截获伪造 AI API 响应，也未改 SSRF 校验。密钥仅为隔离假值，没读用户配置。
+- 保存设置的 toast 会遮发送按钮；探针先关闭通知再点击。触屏后只用 tap；异步追问等待 draft 与焦点真正落定再取值。对话首次加载的 smooth scroll 需先稳定，不能把仍在滚动的220px当成切换前基准。隐藏面板正文用 textContent 取值，不能用 visibility:hidden 下的 innerText 判空。
+- “工作台设置后后退”是实际 history.back；pageshow 缓存恢复分支另用 `PageTransitionEvent('pageshow', {persisted:true})` 注入验证。**未声称这次 Vite dev 的后退实际命中了 Chrome bfcache**。
+- 取消验证的是客户端 AbortSignal 与界面退出等待；没有声称上游计算或服务端写入也会被撤销。真实转录执行、生产服务、SSE及导图自身的可读性/进度/交互改造均不在本轮。
+
+**没做到的**：§8.3 无遗留验收点；真实 bfcache 命中未观测，已验证对应 pageshow 处理和实际返回配置刷新。§8.4 的 SSE、mindmap/** 完整留到下一轮。构建和提交按要求交给 Claude。
+
+**环境**：隔离目录 `/tmp/vt-a1-0908`，后端8814（PID10656）、源码预览8815（10328）、mock8812（10600）、独立 transcription worker（10660）均已关闭，确认端口不再监听、进程已退出。前一个Web进程10323已在同步后端改动时关闭；本轮同时启动了更新后的Web和独立worker，代码副本与工作区后端一致。用户Chrome9222保留，8765未请求、未重启、未改动。数据、脚本和证据留存供复跑，不包含真实用户数据或AI凭据。
+
+复跑：更新 `/tmp/vt-a1-0908/repo/videotranscriber/services/content.py` 为当前工作区版本；分别启动该目录 `serve.sh`、`dev.mjs`、仓库 `scripts/ux-harness/mock_ai.py --port 8812`。若后端有改动，Web与worker分别重启；worker在临时repo目录下以 `VIDEO_TRANSCRIBER_DATA_DIR=/tmp/vt-a1-0908/data` 运行 `-m videotranscriber.jobs.transcription_worker`。使用主仓库虚拟环境运行种子，然后从工作区根执行（不要运行 sync.sh）：
+
+```bash
+/Users/adong/Documents/ToolsPackage/VideoTranscriber/.venv/bin/python scripts/ux-harness/probes/a1-seed.py --harness /tmp/vt-a1-0908
+CDP_PORT=9222 UX_OUT=/tmp/vt-a1-0908/out/review node scripts/ux-harness/probes/a1-workspace.mjs
+```
