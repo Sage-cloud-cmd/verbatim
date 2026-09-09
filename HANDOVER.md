@@ -283,20 +283,36 @@ Claude 复跑结果，与 Codex 自述完全一致：tsc 0 错、pytest 944 通�
 
 **边界不变**：只动 `detail/**`、`transcript/**`、`player/**` 及其测试；不提交、不跑 `npx vite build`；改完把第 2 轮的结果**追加**到 §9，不要覆盖第 1 轮的记录。
 
-### 8.2 W 批：工作台浏览器验证【当前派发】
+### 8.2 W 批：工作台浏览器验证【已完成】
 
-D 批已于 2026-09-09 以 `4613fd3` 落地（17/17 达标，Claude 复跑并统一构建提交），不再阻塞。
+D 批 `4613fd3`（17/17）、W 批 `6583548`（15/15）都已由 Claude 复跑验收并统一构建提交。§3.2 表实际是 **15 行**，此前写「16 项」是把表头算进去了。
 
-**目标**：§3.2 表 16 项，做法同上。
-**可以改的文件**：`frontend/src/workbench/**`、`frontend/src/api/tasks.ts`，及其测试。
-**不要碰**：`detail/**`、`transcript/**`、`player/**`、`notes/**`、`chat/**`、`mindmap/**`。
-**用得上的探针**：`probes/j1-*.mjs`。
+Claude 在验收 W 批时补了一处：`Composer.tsx` 里新加的 `crypto.randomUUID()` 没有兜底，而非安全上下文（局域网 http 访问）下它是 `undefined`，会让「开始转录」直接抛错。仓库里另外两个调用点（`api/detail.ts`、`extension/popup.js`）都有兜底，已按同样写法补上。**新代码用平台 API 前先在仓库里搜一遍既有写法**。
 
-### 8.3 A 批：AI 工作区【阻塞中，别开】
+### 8.3 A1 批：AI 工作区的状态与出路【当前派发】
 
-范围与清单见 §3.3。D 批已落地（`4613fd3`），文件冲突解除；但 A 批要动的 `detail/DetailPage.tsx` 与 W 批不重叠，所以排在 W 批之后派发，一次只跑一批以便逐批验收。
+§3.3 那张清单太大，拆成两轮。**本轮只做第 1、2、3、6 组，不碰第 4 组（SSE 流式）和第 5 组（思维导图）。**
 
-另：思维导图那几项要先重写丢失的 `scripts/ux-harness/probes/seed_mindmap.py`（`seed.py` 现在缺它只会打印提示并跳过）。
+**可以改的文件**：`frontend/src/notes/**`、`frontend/src/chat/**`、`frontend/src/detail/DetailPage.tsx`、`frontend/src/detail/DetailTopBar.tsx`，后端 `videotranscriber/api/routes/content.py` 与 `videotranscriber/services/content.py`（只为第 3 组的 `fallback_reason` 字段），及其测试。
+
+**不要碰**：`frontend/src/mindmap/**`（第 5 组，下一轮）、`transcript/**`、`player/**`、`workbench/**`、`auth/**`、`admin/**`。问答的 SSE 流式**留到下一轮**，这一轮只做占位气泡的已用秒数、分阶段文案和 `AbortSignal` 取消。
+
+**验收标准**（每条都要浏览器读数或截图，照 §9 的格式写回）：
+
+1. **三个 tab 互切不再丢东西**：问答草稿、未保存的笔记编辑、导图的缩放/折叠/密度、各自的滚动位置，切走再回来全部还在；正在生成的笔记切走再回来不显示「还没有笔记」、也不能再点一次生成（现在会发两次 AI 调用）。改法见 §3.3 第 1 条：三面板常驻挂载 + `hidden`，生成态提到页面层或 mutation 缓存，`rightTab` 按 `preferences.ts` 的分区键规范持久化。
+2. **后台生成完成时不在笔记 tab 也有提示**：`useSummaryJob` 的轮询提到 `DetailPage` 层，完成 toast 由页面层发，tab 上加「已完成」角标。
+3. **AI 出错不再是死胡同**：后端问答响应加 `fallback_reason`，前端在「转录检索」角标旁展示原因并给「去配置 AI」；`AiSettingsDialog` 挂到 `DetailTopBar` 的账号菜单；toast 带「打开 AI 设置」动作；配置完从工作台后退回详情页时监听 `pageshow` 重读配置。
+4. **§3.3 第 6 组里与本轮范围重叠的那些**：无 AI 时三处提示统一（问答现在什么都不说）；笔记/导图到问答的「追问这一点」直达（预填 draft + `setRightTab("ask")`）；「重新生成」从 3 步压到 1 步（主按钮直接同模板 + 内联确认，换模板放 `⌄`）；模板菜单选完自动关；生成完成后焦点从 body 移到笔记标题；`useSummaryJob` 每次挂载都重拉改为 `staleTime` 1000ms；笔记时间戳胶囊 32px → 触屏 44px；问答 composer 在 375 下 `position: sticky; bottom: 0`、textarea 自动增高上限 4 行；「＋新对话」36px → 44px。
+
+**AI 链路怎么通**：`scripts/ux-harness/mock_ai.py` 起在 8812，支持 `/ok`、`/e401`、`/e404`、`/e429`、`/slow`、`/dNNNN/`（延迟毫秒）前缀。后端拒绝内网 AI 地址但只看主机名字面量，所以「AI 设置」里填 **`http://lvh.me:8812/v1`**（公共 DNS 指向 127.0.0.1）就能走真实链路。
+
+**边界不变**：不提交、不跑 `npx vite build`；改后端要记得 Web 与 worker 是两个进程；结果追加到 §9，不覆盖前三轮记录；8765 不碰。
+
+### 8.4 A2 批：问答流式 + 思维导图【A1 落地后】
+
+第 4 组（`POST /api/tasks/{id}/questions` 加 SSE 流式，`services/content.py` 对上游已有 `_stream`，前端逐字渲染并保留非流式 JSON 回退）和第 5 组（思维导图六项）。
+
+**开工前必须先重写丢失的 `scripts/ux-harness/probes/seed_mindmap.py`**——`seed.py` 现在缺它只打印提示并跳过，没有导图种子数据就没法验证第 5 组。
 
 ## 9. 执行回写区（Codex 填，Claude 读）
 
