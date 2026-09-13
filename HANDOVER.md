@@ -318,6 +318,20 @@ A1 已由 Claude 复跑验收并统一构建提交（`ad5e525`，17/17）。Clau
 
 **开工前必须先重写丢失的 `scripts/ux-harness/probes/seed_mindmap.py`**——`seed.py` 现在缺它只打印提示并跳过，没有导图种子数据就没法验证第 5 组。
 
+### 8.5 A2 最后一轮：补完验收【当前派发】
+
+2026-09-12：共享 Chrome 不是卡死，是**进程已经不在了**（隔了几天，多半被重启带走）。已用干净 profile 重起，现在是 Chrome 153、监听 9222。这不是上下文泄漏，`cdp.mjs` 的回收仍然有效。
+
+Claude 已复跑四套并确认与你自述一致：tsc 0 错、pytest 954、前端 node 359、扩展 node 21。SSE 两端的实现也看过，没有要返工的地方。所以这一轮只剩：
+
+1. **整轮浏览器复验**（你自己列的十几组，跑完确认 `console_errors()` 为空、页面数前后一致）。
+2. **两项还没做的浏览器突变检查**。
+3. **补一条断连回收的验收**（Claude 复查时新增）：SSE 生成到一半让客户端断开，确认
+   (a) 这一轮问答**没有**被写进对话（`complete()` 里 `cancelled.is_set()` 那道闸真的拦住了）；
+   (b) 断开之后**紧接着再问一次能正常回答**——`asyncio.to_thread` 起的生产者线程会一直卡在 urllib 的读上直到超时，线程池被占满就会表现为「后面的问答全都排队等着」。这一条是这次 SSE 改动引入的新失败模式，现有测试覆盖不到。
+
+做完照 §9 格式追加，**不要覆盖前四轮记录**。规矩不变：`CDP_PORT=9222`；不提交、不跑 `npx vite build`；改后端记得 Web 与 worker 是两个进程；8765 不碰。
+
 ## 9. 执行回写区（Codex 填，Claude 读）
 
 每批做完，在这里加一节，Claude 会照着这里复跑验收。格式：
@@ -592,3 +606,67 @@ CDP_PORT=9222 UX_OUT=/tmp/vt-w-0909/out/review node scripts/ux-harness/probes/w-
 /Users/adong/Documents/ToolsPackage/VideoTranscriber/.venv/bin/python scripts/ux-harness/probes/a1-seed.py --harness /tmp/vt-a1-0908
 CDP_PORT=9222 UX_OUT=/tmp/vt-a1-0908/out/review node scripts/ux-harness/probes/a1-workspace.mjs
 ```
+
+### A2 批 · 2026-09-08（实现已落地，最终整轮复验阻塞，暂不能整批验收）
+
+**结论**：§8.4 的 SSE 与导图六项均已实现，七项目标已有分项浏览器证据；**最终恢复代码后的整轮复跑未完成，不能写成最终 7/7 验收通过**。改动共 **28 个文件**（含 4 个新增文件与本记录），起点为 `45655fa`（A1 实现 `ad5e525` 之后的派发文档提交）。未提交、未构建，未触碰8765。
+
+证据根目录 `/tmp/vt-a2-0908/`。下面只引用对应分项真正通过的记录。`out/verified/` 是最后中断的整轮，**不是验收全绿记录**：stream、cancel 通过，compatibility 出现漏点发送的探针伪影，随后 Chrome 失去响应；没有最终 results.json。新的稳定点击探针及无连字符任务 id 已写好，等待恢复9222后重跑。
+
+| 项（§3.3 第4、5组） | 原值 / 原行为 | 分项实测 | 目标 | 达标状态 | 证据 |
+|---|---|---|---|---|---|
+| 问答 SSE 流式，保留非流式 JSON 回退 | 等完整回答后一次显示 | 首段 **416ms**，完整 **1818ms**，同一次 POST **1**，多个递增文本样本；正文不泄露 JSON answer/followups 结构。上游 JSON、401、429、断流均走真实隔离链路；取消后草稿保留 | 真实增量、完整结果才提交、JSON兼容 | 分项 ✓；整轮待复验 | `out/first/results.json` stream / compatibility；`out/progress/results.json` cancel；旧后端返回JSON的同请求回退另由Node测试覆盖 |
+| 默认50%缩放标题只有7px | 50%、7px（原表） | 30 / 206节点均初始 **85%**，原始字号14px，呈现字号 **11.9px**；横向页面溢出0 | 下限≥85%，初始取根与第一层边界 | 分项 ✓ | `out/map-clean/results.json` map.sizes；`seed-mm-rich.png` / `seed-mm-big.png` |
+| 单击卡片不seek | 单击只选中 | 视频 **50→0.291364s**；拖动35×25px后仍50s；折叠按钮点击后仍50s | 整卡seek，拖动/按钮区除外 | 分项 ✓；对应浏览器突变重测待做 | 同上 map.seek / afterDrag / afterButton |
+| 节点保存无完成反馈 | 无完成提示 | 保存后出现“已保存”，**1650ms**后已移除；样式淡出周期1500ms | 工具条提示，1.5s淡出 | 分项 ✓；对应浏览器突变重测待做 | 同上 map.saved / cleared；`out/map-clean/saved.png` |
+| 后台进度倒退，阶段与步数打架 | 219→11px；未确认就显示同步生成阶段 | 真实202后台生成，15次活动job查询；注入同job **65%/2步→2%/0步**旧响应后，显示不回退。可见样本 **2→77% / 10.328125→398.078125px**，之后显示完成正文。请求未返回时只显示“正在准备生成笔记” | 百分比/已完成步数单调，阶段不退回旧响应；不冒认同步 | 行为分项 ✓；最后两处说明文案尚待截图复验 | `out/progress/results.json` progress.trace；最终成功即100%另有纯逻辑测试 |
+| 手机控件随scale缩到6px | 原表约6px | 375×812 coarse，连续10次缩小后仍 **100%**；77个节点按钮最小 **44×44px**，opacity均可见 | 缩放后实际热区≥44px且文字可读 | 分项 ✓ | `out/mobile-clean/results.json`；`mobile.png` |
+| 画布吞掉73%纵向滑动 | 外层62vh画布造成容器滚动 | 带无AI提示的375×812：画布 top **604.6875**、bottom **790**、高 **185.3125px**；页面高812，横溢出0 | 画布填满剩余视口，无外层滚动需求 | 分项 ✓ | 同上 mobile.values |
+
+**改了什么**：
+
+- `scripts/ux-harness/probes/seed_mindmap.py`（开工先重写）、`scripts/ux-harness/seed.py`：补回仅能写入/tmp隔离目录的导图种子；30/206节点与600句长转录任务、720秒合成灰色视频。最终id为 `seedmmrich` / `seedmmbig` / `seedmmempty`，每个任务独立媒体副本。种子加载前校验storage.DATA_DIR，拒绝已导入真实storage的进程。
+- `videotranscriber/services/content.py`：把上游delta边读边交给问答回调；只解析answer字符串的完整前缀，处理跨包Unicode与转义，不显示原始JSON。缺少结束标记、最终JSON残缺时回落转录检索，不保存半截原文。已先读 `_api_request` except 与 `_question_fallback_reason` docstring，并同步补齐这两处对新错误raise点的引用；401/429原文案不变。
+- `videotranscriber/api/routes/content.py`：在原questions接口通过Accept协商SSE，保留原JSON路径；delta / done / error事件、有界队列与客户端取消标记，完整结果通过原有revision/owner/thread校验后再原子落库。配置校验仍在流开始之前，保留ValueError→400契约。
+- `frontend/src/chat/stream.ts`、`request.ts`、`AskPanel.tsx`、`MessageList.tsx`：消费真实增量、任意UTF-8/帧边界、结束即释放reader；同一个响应回退JSON，不再发第二次POST。临时气泡只显示部分正文，done后接入原有缓存提交；断流/409/取消清除临时回答并保留问题。
+- `frontend/src/mindmap/mindmapLayout.ts`、`MindmapPanel.tsx`、`MindmapCard.tsx`、`useMindmap.ts`、`mindmap.module.css`、`detail/DetailPage.tsx`：初始85%与根/第一层边界；整卡seek且排除按钮/编辑/拖动；保存成功版本触发1500ms提示；触屏缩放最低100%以保持44px控件与文字；按激活面板的可见剩余空间定高，隐藏面板不参与测量。
+- `frontend/src/notes/notesState.ts`、`useSummary.ts`、`NotesPanel.tsx`：同job保留最大进度/完成步数，新job重置，旧轮询阶段不倒灌；等待POST响应时用requesting状态，不假装同步生成。最后又将说明改为“共Y步，包含分段分析和最终综合”和“已完成X/Y步”，因为Y本来就包含最终综合；这两处文案已过类型/笔记契约检查，Chrome阻塞后未补截图。
+- 对应测试：`frontend/tests/question-stream.test.ts`（新增）、`mindmap-layout.test.ts`、`notes-state.test.ts`、`tests/test_content_api_contract.py`、`test_summary_exports.py`。另收窄 `test_detail_mindmap_contract.py` 对所有opacity:0的一刀切禁令（合法的保存提示需要淡出），删除 `test_workbench_dialogs_contract.py` 只检查git diff中不得有任何api改动的过宽测试（本轮合法修改既有SSE路由）；没有换成新变量名的源码字符串测试。
+- `scripts/ux-harness/mock_ai.py`、`probes/a2-workspace.mjs`（新增）、`probes/a1-workspace.mjs`：真实增量与JSON/401/429/断流mock，A2六组探针及cardSeek/savedFeedback两个独立复验入口；A1探针只同步准备状态文案。浏览器驱动硬性要求CDP_PORT=9222，正常退出释放自有context并核查其ID已不在Chrome中。`HANDOVER.md`只追加本节。
+
+**新增/改动的测试与突变**：
+
+- 前端：逐字节UTF-8/CRLF帧累计中文与emoji；缺done断流502、error保留409；同一次POST的JSON回退/Accept/AbortSignal；done后立即cancel并release reader；同job百分比/步数/阶段保持、新job重新开始、success=100；85%根居中与触屏缩放下限/焦点稳定。
+- 后端：answer前缀安全解码、忽略非answer结构；上游数据在DONE前实时发出、截断流拒绝；残缺JSON最终替换成转录检索；真实HTTP的SSE顺序与完整消息保存；生成中修改真实segments导致SSE error409、对话不落库。
+- 上述纯逻辑/HTTP契约共 **25个突变全部变红并已恢复**：增量为空、错误UTF-8、丢完整结果、吞EOF/409、破坏JSON兼容/Accept/Signal/reader释放、五种进度退化、可读/触屏下限、前缀解码/错误泄漏、上游delta与EOF、残缺JSON、错误SSE头/空delta/错存回答/绕过revision。见 `out/mutations/results.json` 与对应日志。
+- 浏览器反向验证：不传增量回调、取消触屏缩放下限、恢复62vh画布，**3项有效变红并恢复**。另两项“卡片不seek”“无保存提示”虽然进程失败，但失败发生在不相关探针步骤，**不计为有效突变**；已在 `out/browser-mutations/results.json` 标 `valid_mutation_evidence:false`，需用新增cardSeek/savedFeedback分组重测。不要引用 `out/browser-mutation-run.log` 的初始True汇总作为5/5结论。
+
+**自查四件套**：类型检查两份tsconfig均0错误；pytest **954 passed**（4条既有弃用警告）；前端Node **359/359**；扩展Node **21/21**。日志 `out/tsc-verified.log`、`out/pytest-verified.log`、`out/frontend-verified.log`、`out/extension-verified.log`。最后两处进度说明文案修改后，再检查类型与相关笔记契约 **27 passed**：`out/tsc-last.log`、`out/notes-last.log`。探针node --check、种子/mock/seed的Python AST、git diff --check通过。没有运行Vite build。
+
+**测量边界、失效证据与排障**：
+
+- 全部驱动命令显式CDP_PORT=9222；正常结束各分项console为空，自有context确实释放。共享Chrome还有其他上下文，总页面数受外部活动影响，故以自有context ID回收核查为准，不能仅凭总数变化判断泄漏。
+- 所有AI配置来自合成账号设置UI，`http://lvh.me:8812/{ok|json|e401|e429|drop|d200}/v1`，链路8815→8814→8812，未改SSRF规则、未读取真实AI凭据。唯一故障注入是后台job的第2/3次轮询响应，底层POST/实际分段生成仍是真的；目的就是验证乱序/回退显示。
+- 取消验证了UI退出等待和草稿保留，服务端在观察到取消后阻止后续写入；不承诺上游阻塞读取立即终止，也不承诺撤销已经提交的写入。
+- 最初媒体共享路径导致重复seed误删，已改独立副本；后又定位到生产孤儿清理把带连字符的seed任务id截成seed，故最终改为无连字符id。没有修改生产清理实现。最终用真实sweep函数清理人工老化20分钟的3个媒体文件，全部仍存在：`out/seed-cleanup-check.json`；早期媒体404不计产品seek失败。
+- 早期“反向放大热区”虽接近44px但文字随14%缩小，截图判不合格，已弃用；最终是100%触屏下限，`out/mobile-clean/mobile.png`才是有效图。隐藏AI栏的0高/0宽不计有效移动端测量；先真实切到AI栏再量。
+- 最后整轮发现CDP工具scrollIntoView后立即取坐标，遇smooth scroll/布局变化会漏点发送或错点保存。新探针先等坐标连续稳定，回退用例核查每次确有一次POST；旧失败没有为它误改业务代码。
+- 最后Chrome9222 HTTP连续3/5/10秒超时，已有CDP调用悬挂；监听主进程PID69012，CPU约103%，sample保留 `out/chrome-sample.txt`。释放修饰键及对该PID发送Esc未恢复。**未把未经证实的原因归为context泄漏或产品导图问题**；未重启共享Chrome、未关闭未知页面，已请求允许重启专用9222以继续。
+
+**没做到的 / 接续顺序**：
+
+1. 恢复9222后，先复跑新种子与完整A2六组，要求所有组pass、console空、自有context释放。当前最后一轮卡在共享Chrome，不能作为最终验收。
+2. 用cardSeek、savedFeedback各做一次正常基线，再分别把整卡onSelect的jump改false、setSaved(true)改false做反向验证，要求对应数值失败；恢复后重跑相关组。其他25个单元/HTTP突变与3个浏览器突变已有有效结果，不必无故重跑全套。
+3. 补最后“共Y步含综合 / 已完成X/Y步”的浏览器截图。最终确认后只更新本A2小节的待验状态；不要覆盖D/W/A1历史。§3.4的七项视觉取舍未动。
+
+**环境与复跑**：临时数据、720秒合成视频、日志与运行脚本均在 `/tmp/vt-a2-0908`；Web与worker历次后端修改均分别重启，最终运行副本与工作区后端一致。当前收尾进程状态见本节末尾。8765从未请求、重启或改动；没有真实转录执行/生产验收声明。
+
+启动 `/tmp/vt-a2-0908/serve.sh`、`dev.mjs` 和仓库mock8812；worker在临时repo内以临时DATA_DIR执行 `-m videotranscriber.jobs.transcription_worker`。不要运行会构建的sync.sh。后端如果再改，分别同步并重启Web与worker，然后：
+
+```bash
+/Users/adong/Documents/ToolsPackage/VideoTranscriber/.venv/bin/python scripts/ux-harness/probes/seed_mindmap.py --harness /tmp/vt-a2-0908
+CDP_PORT=9222 UX_OUT=/tmp/vt-a2-0908/out/review node scripts/ux-harness/probes/a2-workspace.mjs
+CDP_PORT=9222 UX_OUT=/tmp/vt-a2-0908/out/review-targeted node scripts/ux-harness/probes/a2-workspace.mjs cardSeek savedFeedback
+```
+
+收尾：已停止本轮mock8812（18537）、Web8814（21726）、dev8815（17578）、worker（21731）和挂起探针（21743）。Chrome主进程69012保留；最后挂起探针因CDP不可用无法确认其context已释放，不能声称最后一轮页面数恢复。恢复/重启专用Chrome后再继续复验。此前正常退出的探针回收记录仍有效。
