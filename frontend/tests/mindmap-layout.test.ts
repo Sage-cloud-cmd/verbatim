@@ -288,22 +288,26 @@ test("焦点缩放：焦点指向的那个世界点缩放前后不动（滚轮�
   assert.equal(zoomAt({ scale: MAX_SCALE, x: 0, y: 0 }, 4, focal).scale, MAX_SCALE);
 });
 
-test("第一眼有可读下限：放得下就看全，放不下就退到下限并把根摆中间", () => {
+test("第一眼只看根与第一层，缩放不低于85%并把根摆中间", () => {
   const host = { width: 700, height: 600 };
   const root = { x: 900, y: 400, width: 240, height: 120 };
 
   // 小图：本来就放得下，第一眼与「适合画布」完全一致。
   const small = { width: 600, height: 400 };
-  assert.deepEqual(initialViewport(small, host, root), fitViewport(small, host));
+  assert.deepEqual(initialViewport(small, host, root), { scale: 1, x: host.width / 2 - root.x - root.width / 2, y: host.height / 2 - root.y - root.height / 2 });
 
   // 大图：适合画布会缩到看不清，第一眼退到下限并把根居中。
   const big = { width: 4200, height: 2600 };
   assert.ok(fitViewport(big, host).scale < READABLE_MIN_SCALE);
   const first = initialViewport(big, host, root);
-  assert.equal(first.scale, READABLE_MIN_SCALE);
+  assert.equal(first.scale, 0.85);
   assert.equal(first.x + (root.x + root.width / 2) * first.scale, host.width / 2);
   assert.equal(first.y + (root.y + root.height / 2) * first.scale, host.height / 2);
 
   // 没有根（空图）时退回「适合画布」，不产生 NaN。
   assert.deepEqual(initialViewport(big, host, undefined), fitViewport(big, host));
+});
+
+test('触屏按44px控件设100%最小缩放，继续缩小不会平移焦点', () => {
+  assert.deepEqual(zoomAt({ scale: 1, x: 10, y: 20 }, .2, { x: 100, y: 100 }, 1), { scale: 1, x: 10, y: 20 });
 });

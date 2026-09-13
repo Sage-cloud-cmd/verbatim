@@ -51,9 +51,11 @@ import styles from "./mindmap.module.css";
 const DRAG_THRESHOLD = 4;
 /** 服务端 dx/dy 的取值范围（api/schemas.py）。超出直接 422，所以在本地就夹住。 */
 const OFFSET_LIMIT = 50000;
+const touchMinimumScale = () => window.matchMedia("(pointer: coarse)").matches ? 1 : undefined;
 
 export interface MindmapPanelProps {
   task: TaskDetail;
+  active?: boolean;
   /**
    * 跳时间之前要做的事：单栏下切回左栏、把折叠的播放器露出来。
    * 旧实现叫 `revealVideoForTimestampJump`——从知识图跳时间时不能只让音频
@@ -62,9 +64,16 @@ export interface MindmapPanelProps {
   onBeforeSeek?: (() => void) | undefined;
 }
 
-export function MindmapPanel({ task, onBeforeSeek }: MindmapPanelProps) {
+export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanelProps) {
   const map = useMindmap(task);
   const { seek } = usePlayback();
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    if (!map.savedVersion) return;
+    setSaved(true);
+    const timer = setTimeout(() => setSaved(false), 1500);
+    return () => clearTimeout(timer);
+  }, [map.savedVersion]);
 
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [density, setDensity] = useState<MindmapDensity>("full");
@@ -121,6 +130,7 @@ export function MindmapPanel({ task, onBeforeSeek }: MindmapPanelProps) {
   const applyViewport = useCallback(() => {
     const { x, y, scale } = viewportRef.current;
     const stage = stageRef.current;
+    if (stage) stage.style.setProperty("--map-scale", String(scale));
     if (stage) stage.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
     const label = zoomLabelRef.current;
     if (label) label.textContent = `${Math.round(scale * 100)}%`;
@@ -136,12 +146,14 @@ export function MindmapPanel({ task, onBeforeSeek }: MindmapPanelProps) {
     const current = layoutRef.current;
     if (!host || !current?.width) return;
     const box = { width: host.clientWidth, height: host.clientHeight };
-    viewportRef.current = initial
-      ? initialViewport(current, box, current.nodes[0])
+    const firstLayer = current.nodes.filter((node) => node.id === "root" || tree.nodes.find((item) => item.id === node.id)?.parent === "root");
+    const overview = { width: Math.max(...firstLayer.map((node) => node.x + node.width)) - Math.min(...firstLayer.map((node) => node.x)), height: Math.max(...firstLayer.map((node) => node.y + node.height)) - Math.min(...firstLayer.map((node) => node.y)) };
+    viewportRef.current = initial || touchMinimumScale()
+      ? initialViewport(overview, box, current.nodes[0], touchMinimumScale())
       : fitViewport(current, box);
     adjustedRef.current = false;
     applyViewport();
-  }, [applyViewport]);
+  }, [applyViewport, tree.nodes]);
 
   const zoomBy = useCallback(
     (factor: number) => {
@@ -150,12 +162,28 @@ export function MindmapPanel({ task, onBeforeSeek }: MindmapPanelProps) {
       viewportRef.current = zoomAt(viewportRef.current, factor, {
         x: host.clientWidth / 2,
         y: host.clientHeight / 2,
-      });
+      }, touchMinimumScale());
       adjustedRef.current = true;
       applyViewport();
     },
     [applyViewport],
   );
+
+  // 手机画布占从面板当前位置到视口底部的剩余高度，不另造62vh的外层滚动。
+  useLayoutEffect(() => {
+    const root = hostRef.current?.parentElement;
+    if (!root || !active || fullscreen) return;
+    const measure = () => {
+      if (root.closest("[hidden]")) return;
+      root.style.setProperty("--map-available", `${Math.max(0, window.innerHeight - root.getBoundingClientRect().top - 18)}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    const panel = root.parentElement?.parentElement?.parentElement;
+    if (panel) observer.observe(panel);
+    window.addEventListener("resize", measure);
+    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
+  }, [active, fullscreen, view.view]);
 
   /* ── 测量：卡片先渲染，再把真实尺寸送回来 ──────────────────────────── */
   const visibleKey = useMemo(() => visible.map((node) => node.id).join(","), [visible]);
@@ -252,7 +280,7 @@ export function MindmapPanel({ task, onBeforeSeek }: MindmapPanelProps) {
       viewportRef.current = zoomAt(viewportRef.current, Math.exp(-event.deltaY * 0.0012), {
         x: event.clientX - rect.left,
         y: event.clientY - rect.top,
-      });
+      }, touchMinimumScale());
       adjustedRef.current = true;
       applyViewport();
     };
@@ -308,7 +336,7 @@ export function MindmapPanel({ task, onBeforeSeek }: MindmapPanelProps) {
         if (!a || !b) return;
         const distance = Math.hypot(a.x - b.x, a.y - b.y) || 1;
         const focal = localPoint((a.x + b.x) / 2, (a.y + b.y) / 2);
-        const zoomed = zoomAt(pinch.viewport, distance / pinch.distance, pinch.focal);
+        const zoomed = zoomAt(pinch.viewport, distance / pinch.distance, pinch.focal, touchMinimumScale());
         viewportRef.current = {
           scale: zoomed.scale,
           x: zoomed.x + (focal.x - pinch.focal.x),
@@ -557,7 +585,7 @@ export function MindmapPanel({ task, onBeforeSeek }: MindmapPanelProps) {
           {/* 「正在保存」放在这一行、且**不占额外的行**：它是一句来了又走的话，
               放进下面的提示区会让画布高度一变再变，每变一次就重新适配一次视角。 */}
           <span className={styles.saving} role="status">
-            {map.saving ? "保存中…" : ""}
+            {map.saving ? "保存中…" : saved && map.notice?.tone !== "error" ? <span key={map.savedVersion} className={styles.saved}>已保存</span> : ""}
           </span>
         </p>
         <div className={styles.toolbarSpacer} />

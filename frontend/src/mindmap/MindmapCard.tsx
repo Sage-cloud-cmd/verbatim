@@ -76,10 +76,10 @@ function CardImpl({
       onClick={(event) => {
         if (editing) return;
         if ((event.target as HTMLElement).closest("button,input,textarea,a")) return;
-        onSelect(node, false);
+        onSelect(node, true);
       }}
       onKeyDown={(event) => {
-        if (editing) return;
+        if (editing || (event.target as HTMLElement).closest("button,input,textarea,a")) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           onSelect(node, true);

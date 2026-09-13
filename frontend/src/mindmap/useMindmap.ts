@@ -68,6 +68,7 @@ export interface UseMindmapResult {
   usage: OverlayUsage;
   positions: ReadonlyMap<string, OverlayPosition>;
   saving: boolean;
+  savedVersion: number;
   notice: MindmapNotice | null;
   dismissNotice: () => void;
   refresh: () => void;
@@ -115,6 +116,7 @@ export function useMindmap(task: TaskDetail | undefined): UseMindmapResult {
     positions: serverOverlay.positions,
   }));
   const [notice, setNotice] = useState<MindmapNotice | null>(null);
+  const [savedVersion, setSavedVersion] = useState(0);
   const [queue, setQueue] = useState<SaveQueue>(IDLE_QUEUE);
 
   const draftRef = useRef<{ id: string; label: string; text: string } | null>(null);
@@ -216,6 +218,7 @@ export function useMindmap(task: TaskDetail | undefined): UseMindmapResult {
     queueRef.current = step.queue;
     setQueue(step.queue);
     if (step.send) send.current(step.send);
+    else if (outcome === "ok") setSavedVersion((n) => n + 1);
   };
 
   const enqueue = useCallback(
@@ -322,6 +325,7 @@ export function useMindmap(task: TaskDetail | undefined): UseMindmapResult {
     usage,
     positions: local.positions,
     saving: Boolean(queue.inFlight || queue.pending),
+    savedVersion,
     notice,
     dismissNotice,
     refresh,

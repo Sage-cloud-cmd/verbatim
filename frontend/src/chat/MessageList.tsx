@@ -44,6 +44,7 @@ export interface MessageListProps {
   fallbackReasons: Record<string, string>;
   onOpenAI: () => void;
   elapsed: number;
+  partialAnswer: string;
   /** 只读线程里追问按钮不可点——点了也发不出去。 */
   readOnly: boolean;
   disabled: boolean;
@@ -62,6 +63,7 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
     fallbackReasons,
     onOpenAI,
     elapsed,
+    partialAnswer,
     readOnly,
     disabled,
     onSuggest,
@@ -139,7 +141,7 @@ export const MessageList = forwardRef<HTMLDivElement, MessageListProps>(function
                 <i data-motion="essential" />
                 <i data-motion="essential" />
               </span>
-              {waitingMessage(elapsed)}
+              {partialAnswer ? <AnswerBody text={partialAnswer} /> : waitingMessage(elapsed)}
             </div>
           </article>
         </>

@@ -670,3 +670,60 @@ CDP_PORT=9222 UX_OUT=/tmp/vt-a2-0908/out/review-targeted node scripts/ux-harness
 ```
 
 收尾：已停止本轮mock8812（18537）、Web8814（21726）、dev8815（17578）、worker（21731）和挂起探针（21743）。Chrome主进程69012保留；最后挂起探针因CDP不可用无法确认其context已释放，不能声称最后一轮页面数恢复。恢复/重启专用Chrome后再继续复验。此前正常退出的探针回收记录仍有效。
+
+### A2 收尾 · 2026-09-12（§8.5 三项完成）
+
+**结论**：本轮派发 **3/3 完成**：恢复代码后的整轮浏览器 **9/9 组通过**，两项指定浏览器突变 **2/2 有效变红并恢复**，新增断连验收的“不落库 / 立即再问”两项均通过。A2 原有七项目标全部完成复验，可以交给 Claude 做最终构建与提交。本轮仅继续修改 **2 个文件**：`scripts/ux-harness/probes/a2-workspace.mjs` 与本交接记录；产品代码、SSE两端实现、`cdp.mjs` 都没有返工。前四轮记录逐字保留。
+
+证据根目录 `/tmp/vt-a2-0912/`。**本轮最终整轮证据是 `out/verified/results.json`**，九组为 stream / compatibility / cancel / disconnect / cardSeek / savedFeedback / map / progress / mobile；兼容组包含JSON、401、429、上游断流四个场景，map组包含两种规模、点击/拖动/按钮与保存反馈。每组均pass:true，console为空，页面数 **4→4**，自有context已释放。之后仅为补运行中说明截图扩充探针截图条件，受影响progress组再次通过，见 `out/progress-final/results.json`。
+
+| 项 | 原值 / 上轮遗留 | 本轮最终实测 | 目标 | 达标 | 证据（相对证据根目录） |
+|---|---|---|---|---|---|
+| 问答SSE与JSON兼容 | 完整整轮复验待补 | 首段 **626ms**、完整 **2100ms**、POST **1**；多段递增正文；上游JSON、401、429、断流各场景通过 | 逐步显示、完整结果提交、兼容回退 | ✓ | `out/verified/results.json` stream / compatibility；`stream.png`、`compatibility.png` |
+| 取消等待 | 上轮已有分项证据，整轮待补 | 等到增量出现再取消，退出等待并恢复原问题；迟到响应未覆盖草稿 | 取消后草稿保留 | ✓ | 同上 cancel |
+| 默认缩放与可读性 | 原表50% / 7px | 30 / 206节点均 **85%**；字号14px，呈现11.9px；横向页面溢出0 | ≥85%，首屏取根与第一层 | ✓ | 同上 map.sizes；`seedmmrich.png`、`seedmmbig.png` |
+| 整卡seek及排除区域 | 整卡不seek；对应突变尚未有效完成 | **50→0.297508s**；拖动后仍50s；折叠按钮后仍50s | 整卡跳转，拖动/按钮不误跳 | ✓ | 同上 map / cardSeek；突变证据见下表 |
+| 保存完成反馈 | 上轮对应突变无效 | 保存提示出现，等待 **1650ms** 后移除；独立savedFeedback与整合map两组均通过 | “已保存”1500ms淡出 | ✓ | 同上 savedFeedback / map；`saved.png` |
+| 后台进度与步数说明 | 原表219→11px；最后两处文案截图待补 | 真正202生成，15次活动job查询；故意注入65%/2步→2%/0步旧响应，显示不倒退。采样 **2→77% / 10.328125→398.078125px** 后显示完成正文。“共5步，包含分段分析和最终综合”“已完成4/5步”已实拍 | 进度/已完成步数不退；不冒认同步；文案一致 | ✓ | 同上 progress.trace；`out/progress-final/progress-active.png` |
+| 触屏控件 | 原表随缩放缩到约6px | 375×812，连续10次缩小后 **100%**；77个节点按钮最小 **44×44px**、均非透明 | 实际控件≥44px且字可读 | ✓ | `out/verified/results.json` mobile；`mobile.png` |
+| 画布剩余视口 | 原表画布吞掉73%纵向滑动 | 画布top **519.1875px**、bottom **794px**、高 **274.8125px**；页面高812、横向溢出0 | 无外层滚动需求 | ✓ | 同上 mobile |
+| §8.5新增：断连不落库 | 未覆盖 | 流式正文已经出现时取消；随后服务端消息数 **10→12**，只增加下一问的一问一答。被取消问题计数 **0**，下一问题计数 **1**；另直接读隔离数据库核对一致 | 断开的回合不保存 | ✓ | 同上 disconnect；`out/disconnect-db.json` |
+| §8.5新增：紧接着再问与线程回收 | 未覆盖生产者占用 | 下一问首段 **603ms**、完成 **2029ms**。取消回合生产者共运行 **717.410ms** 即退出，比下一问生产者启动早 **251.822ms**；下一问生产者运行1732.400ms。观测到的 **10次生产者启动 / 10次结束，最终活动数0** | 下一问正常完成，生产者不残留占用线程 | ✓ | 同上 disconnect；`out/producers.jsonl`、`out/producer-summary.json`；`disconnect.png` |
+
+计时包含探针稳定定位点击的等待，并非精确的服务器首字节时延；线程时间来自隔离Web内实际执行函数的开始/结束，不是靠UI消失推断线程已退出。断连这组在正常持续输出的真实HTTP mock上验证，不据此声称任意上游永久静默时也能即时中断阻塞读取。
+
+**两项指定浏览器突变**：
+
+| 行为 | 正常基线 | 临时破坏 | 精确失败证据 | 恢复后 |
+|---|---|---|---|---|
+| 整卡seek | cardSeek读到0.293755s | 只把卡片click的 `onSelect(node, true)` 改为false | **seek=50、pass=false**，不是后续保存/导航报错 | 完整整轮cardSeek与map均通过 |
+| 保存提示 | seen=true、cleared=true | 只把 `setSaved(true)` 改为false | **seen=false、cleared=true、pass=false**，不是无关步骤异常 | 完整整轮savedFeedback与map均通过 |
+
+两项均进程非零、console空、页面4→4、自有context回收成功；逐字恢复原文件后才进行最终整轮。结果为 `out/mutations/results.json`，分项日志在 `out/mutations/card-seek/` 与 `saved-feedback/`。正常基线在 `out/targeted/results.json` 的前两组；其中第三组当时受代理解析问题影响失败，不作为断连达标证据。断连有效预验为 `out/disconnect-valid/results.json`，最终以完整整轮为准。
+
+**改了什么 / 新增与改动的测试**：
+
+- `probes/a2-workspace.mjs`：新增disconnect组，使用真实UI发问、看到部分回答后取消、立即发下一问，再通过服务端对话API核对两轮的持久化结果；失败判据包含无增量、迟迟不完成、取消问题被保存、新问缺失或多存消息。最终退出还强制检查页面数前后一致。保存设置后改为等待通知自然消失，避免“判断通知还在→等待点击坐标稳定→通知已自动消失”的探针竞争；后台运行中截图不再限定必须恰为65%，因为重新生成可能复用分段缓存直接到77%。
+- `HANDOVER.md`：只追加本节。两项暂时性产品突变均恢复，未新增产品逻辑测试或重跑已经由Claude确认的套件。新增断连验收是浏览器行为与独立数据库、线程寿命观测的交叉验证。
+- 临时 `/tmp/vt-a2-0912/trace_web.py`：观测 `asyncio.to_thread` 中实际函数执行的start/end，不改线程池容量、不改超时、不替换SSE数据，不在仓库产品代码中插监控接口。日志只含序号、时间、活动数。
+
+**自查四件套**：沿用本轮开始前Claude已复跑确认的 **tsc 0错 / pytest954 / 前端359 / 扩展21**；本轮未改产品源码与这些单测，因此没有无新疑点地重复四套，不把它们写成本轮重跑成绩。当前修改过的mjs已通过 `node --check`，`git diff --check`通过；隔离服务两份content.py与工作区逐字一致。
+
+**环境与测量边界**：
+
+- 第0步：沙箱内连接9222失败，经获准的本机网络访问后返回 **Chrome/153.0.8010.36**。没有排查、修改或重启Chrome与 `cdp.mjs`。旧 `/tmp/vt-a2-0908` 已不存在，本轮在新目录重建隔离服务、合成账号和视频；不依赖已丢失的旧证据。
+- 当前系统把 `lvh.me` 解析为 **198.18.0.199**，系统代理也接管了该请求。只在临时Web进程中将指定 `lvh.me` 解析到127.0.0.1，并为lvh.me / localhost / 127.0.0.1设置NO_PROXY；未改系统代理、hosts或生产SSRF实现。浏览器AI设置仍填 `http://lvh.me:8812/.../v1`，mock收到真实HTTP请求。修改这一临时启动环境时，Web与独立worker分别重启。
+- 初次完整探针的通知点击竞争和前两次未打通mock的断连失败日志保留，但均不计为产品失败或最终通过。最终整轮没有这些问题。
+- 进度65%→2%的故障只作用于两次浏览器GET job响应，底层POST、后台分析与最终正文仍走真实隔离链路。补拍时重用分析缓存，进度到77%后也未被旧响应拉回；证据 `out/progress-final/results.json`。
+- 仅验证开发源码预览和合成数据。未运行Vite build，未提交，未接触8765；构建与提交仍交给Claude。所有浏览器驱动命令都显式CDP_PORT=9222。
+
+**没做到的**：§8.5没有剩余验收项；§3.4的视觉取舍仍不在本轮范围。临时进程最终清理状态见下文。
+
+**复跑**：保留 `/tmp/vt-a2-0912/serve.sh`、`trace_web.py`、`dev.mjs` 与数据/证据。启动该Web、8815 dev预览、仓库mock8812，以及以临时DATA_DIR运行的独立worker；不要运行sync.sh或任何build。然后：
+
+```bash
+/Users/adong/Documents/ToolsPackage/VideoTranscriber/.venv/bin/python scripts/ux-harness/probes/seed_mindmap.py --harness /tmp/vt-a2-0912
+CDP_PORT=9222 UX_OUT=/tmp/vt-a2-0912/out/review node scripts/ux-harness/probes/a2-workspace.mjs stream compatibility cancel disconnect cardSeek savedFeedback map progress mobile
+```
+
+收尾确认：8812 mock（66888）、8814 Web（67698）、8815 dev（66874）、独立worker（67703）均已停止，端口无监听、进程已退出。关闭前隔离health为true，Chrome页面数4。保留用户提供的9222 Chrome，所有自有context均已回收；8765未触碰。数据、复跑启动脚本与证据保留，单次突变驱动及报告拼接临时文件已清理。

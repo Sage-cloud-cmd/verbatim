@@ -306,22 +306,23 @@ export function fitViewport(
  * 缩到 17% 才放得下，那一屏上没有一个字能读——用户拿到的是一张缩略图，
  * 还得先自己放大一遍。所以第一眼有一个可读下限：
  *
- *   · 整张图本来就放得下（fit ≥ 下限）→ 就用「适合画布」，一眼看全；
- *   · 放不下 → 退到可读下限，把**根节点**摆到视口中间。根是这棵树的入口，
+ *   · 首屏仅用根与第一层的范围估算比例；
+ *   · 放不下 → 退到85%可读下限，把**根节点**摆到视口中间。根是这棵树的入口，
  *     从它开始往外看，比从某个角落开始有意义。
  *
  * 「适合画布」按钮仍然给的是真正的全图，两者各司其职。
  */
-export const READABLE_MIN_SCALE = 0.5;
+export const READABLE_MIN_SCALE = 0.85;
 
 export function initialViewport(
   world: { width: number; height: number },
   host: { width: number; height: number },
   root: { x: number; y: number; width: number; height: number } | undefined,
+  minimumScale = READABLE_MIN_SCALE,
 ): Viewport {
   const fitted = fitViewport(world, host);
-  if (!root || fitted.scale >= READABLE_MIN_SCALE) return fitted;
-  const scale = READABLE_MIN_SCALE;
+  if (!root) return fitted;
+  const scale = Math.max(minimumScale, fitted.scale);
   return {
     scale,
     x: host.width / 2 - (root.x + root.width / 2) * scale,
@@ -337,8 +338,9 @@ export function zoomAt(
   viewport: Viewport,
   factor: number,
   focal: { x: number; y: number },
+  minimumScale = MIN_SCALE,
 ): Viewport {
-  const next = clampScale(viewport.scale * factor);
+  const next = Math.max(minimumScale, clampScale(viewport.scale * factor));
   const worldX = (focal.x - viewport.x) / viewport.scale;
   const worldY = (focal.y - viewport.y) / viewport.scale;
   return { scale: next, x: focal.x - worldX * next, y: focal.y - worldY * next };

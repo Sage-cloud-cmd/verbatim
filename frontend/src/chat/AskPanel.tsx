@@ -55,6 +55,7 @@ export function AskPanel({ task, user, onOpenAI, followUp, active }: AskPanelPro
   const taskId = task.id;
   const toast = useToast();
   const controllerRef = useRef<AbortController | null>(null);
+  const [partialAnswer, setPartialAnswer] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const [fallbackReasons, setFallbackReasons] = useState<Record<string, string>>({});
   useEffect(() => () => controllerRef.current?.abort(), []);
@@ -107,12 +108,13 @@ export function AskPanel({ task, user, onOpenAI, followUp, active }: AskPanelPro
       const question = raw.trim();
       if (!question) return;
       const currentThread = threadIdRef.current;
+      setPartialAnswer("");
       setPendingQuestion(question);
       setDraft("");
       try {
         const controller = new AbortController();
         controllerRef.current = controller;
-        const result = await askWithSignal(taskId, question, currentThread, aiHeaders(user), controller.signal);
+        const result = await askWithSignal(taskId, question, currentThread, aiHeaders(user), controller.signal, setPartialAnswer);
         // 取消以后即使服务端已经落库，也不把迟到的响应灌回当前草稿。
         if (controller.signal.aborted) return;
         cache.commitTurn(result);
@@ -125,11 +127,13 @@ export function AskPanel({ task, user, onOpenAI, followUp, active }: AskPanelPro
           toast.show({ title: "已使用转录检索", description: result.fallback_reason,
             variant: "info", action: { label: "打开 AI 设置", onClick: onOpenAI } });
         }
+        setPartialAnswer("");
         setPendingQuestion(null);
         setFocusToken((token) => token + 1);
       } catch (error) {
         // 乐观回滚：这一问一答服务端没落库，界面上就不该留下痕迹。
         // 问题本身还给输入框——让用户重打一遍是最容易被原谅、也最不该犯的错。
+        setPartialAnswer("");
         setPendingQuestion(null);
         setDraft(question);
         if (controllerRef.current?.signal.aborted) return;
@@ -171,7 +175,7 @@ export function AskPanel({ task, user, onOpenAI, followUp, active }: AskPanelPro
     if (!node) return;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     node.scrollTo({ top: node.scrollHeight, behavior: reduced ? "auto" : "smooth" });
-  }, [messages.length, pendingQuestion, threadId]);
+  }, [messages.length, pendingQuestion, threadId, partialAnswer]);
 
   const disabledReason = useMemo(() => {
     if (!canAsk) return statusExplanation(task);
@@ -201,6 +205,7 @@ export function AskPanel({ task, user, onOpenAI, followUp, active }: AskPanelPro
         fallbackReasons={fallbackReasons}
         onOpenAI={onOpenAI}
         elapsed={elapsed}
+        partialAnswer={partialAnswer}
         readOnly={readOnly}
         disabled={!canAsk || ask.pending}
         onSuggest={suggest}

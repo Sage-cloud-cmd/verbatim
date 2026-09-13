@@ -34,7 +34,7 @@ import {
 } from "../api/detail";
 import type { CurrentUser } from "../api/session";
 import { invalidateTask, patchTask, taskKey } from "../detail/useDetailTask";
-import { isJobActive, type NoteTemplate } from "./notesState";
+import { advanceSummaryProgress, isJobActive, type NoteTemplate } from "./notesState";
 
 /** 与契约层注释里写死的节拍一致。 */
 export const SUMMARY_POLL_INTERVAL_MS = 1500;
@@ -85,7 +85,9 @@ export function useSummary(
   const toast = useToast();
 
   const jobQuery = useSummaryJob(taskId, task?.status === "success");
-  const job = jobQuery.data?.job ?? null;
+  const displayedJob = useRef<SummaryJob | null>(null);
+  const job = advanceSummaryProgress(displayedJob.current, jobQuery.data?.job ?? null);
+  displayedJob.current = job;
 
   const [completionVersion, setCompletionVersion] = useState(0);
   const [cooling, setCooling] = useState(false);

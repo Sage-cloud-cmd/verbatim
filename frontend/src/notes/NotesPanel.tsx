@@ -156,19 +156,11 @@ export function NotesPanel({ task, summary, active, onFollowUp }: NotesPanelProp
     );
   }
 
-  if (view === "generating_sync") {
+  if (view === "requesting") {
     return (
-      <div className={styles.panel}>
-        <StateHead title="正在生成笔记" />
-        <p className={styles.lead}>
-          正在把 {segmentCount} 句转录读成一份 {templateLabel(template)}笔记。
-        </p>
-        <div className={styles.progressCard} role="status">
-          <span className={styles.progressStage}>综合整段转录</span>
-          <span className={styles.progressTrack} aria-hidden="true">
-            <span className={cx(styles.progressFill, styles.progressPulse)} />
-          </span>
-        </div>
+      <div className={styles.panel} role="status">
+        <StateHead title="正在准备生成笔记" />
+        <p className={styles.lead}>正在确认生成方式；较长的视频会转入后台分段分析。</p>
       </div>
     );
   }
@@ -182,7 +174,7 @@ export function NotesPanel({ task, summary, active, onFollowUp }: NotesPanelProp
       <div className={styles.panel}>
         <StateHead title="正在后台生成" />
         <p className={styles.lead}>
-          视频较长，服务端把转录分成 {total || "若干"} 步分析后再综合。
+          后台生成共 {total || "若干"} 步，包含分段分析和最终综合。
           这一页会自己更新，可以先去看别的。
         </p>
         <div className={styles.progressCard}>
@@ -198,7 +190,7 @@ export function NotesPanel({ task, summary, active, onFollowUp }: NotesPanelProp
             <span className={styles.progressFill} style={{ width: `${percent}%` }} />
           </span>
           <span className={cx(styles.progressMeta, "mono")}>
-            {done}/{total || "?"} 步 · {percent}%
+            已完成 {done}/{total || "?"} 步 · {percent}%
           </span>
         </div>
       </div>

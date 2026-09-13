@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import queue
 import hashlib
 import re
 import threading
@@ -11,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from videotranscriber.api.schemas import (
     QuestionInput,
@@ -509,48 +512,106 @@ def build_content_router(d: ContentRouteDependencies) -> APIRouter:
         )
         try:
             config = d.client_ai_config(request) or d.shared_ai_config()
-            answer_args = {
-                "ai_config": config,
-                **({"history": history, "focus": focus} if history or focus else {}),
-            }
-            output = d.answer_question(payload.question, item["segments"], **answer_args)
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
-        followups = [
-            str(value)[:240] for value in output.get("followups", []) if str(value).strip()
-        ][:2]
-        citations = output.get("citations", [])
-        if not isinstance(citations, list):
-            citations = []
-        turn = d.append_chat_turn(
-            thread_id=thread["id"] if thread else None,
-            task_id=task_id,
-            owner_id=owner,
-            title=payload.question[:36],
-            user_content=payload.question,
-            assistant_content=output["answer"],
-            user_citations=[payload.focus_time] if payload.focus_time is not None else [],
-            citations=citations,
-            followups=followups,
-            expected_content_revision=revision,
-            retention_hours=d.user_retention_hours(request.state.user),
-        )
-        errors = {
-            "owner_inactive": (403, "账号已不可用，本次问答未保存"),
-            "task_missing": (409, "字幕已被修改，本次回答基于旧内容，未保存；请重新提问"),
-            "task_stale": (409, "字幕已被修改，本次回答基于旧内容，未保存；请重新提问"),
-            "thread_missing": (409, "对话已在其他页面删除，本次问答未保存；请新建对话后重试"),
-            "thread_stale": (409, "这段对话基于旧字幕，已转为只读；请新建对话后继续提问"),
-        }
-        if turn["status"] in errors:
-            raise HTTPException(*errors[turn["status"]])
-        return {
-            **output,
-            "followups": followups,
-            "citations": citations,
-            "thread": _thread_public(turn["thread"], revision),
-            "user_message": turn["user_message"],
-            "assistant_message": turn["assistant_message"],
-        }
+
+        def complete(on_delta=None, cancelled=None):
+            try:
+                answer_args = {
+                    "ai_config": config,
+                    **({"history": history, "focus": focus} if history or focus else {}),
+                }
+                output = d.answer_question(payload.question, item["segments"], **answer_args, **({"on_delta": on_delta} if on_delta else {}))
+                if cancelled is not None and cancelled.is_set():
+                    raise InterruptedError("client disconnected")
+            except ValueError as error:
+                raise HTTPException(400, str(error)) from error
+            followups = [
+                str(value)[:240] for value in output.get("followups", []) if str(value).strip()
+            ][:2]
+            citations = output.get("citations", [])
+            if not isinstance(citations, list):
+                citations = []
+            turn = d.append_chat_turn(
+                thread_id=thread["id"] if thread else None,
+                task_id=task_id,
+                owner_id=owner,
+                title=payload.question[:36],
+                user_content=payload.question,
+                assistant_content=output["answer"],
+                user_citations=[payload.focus_time] if payload.focus_time is not None else [],
+                citations=citations,
+                followups=followups,
+                expected_content_revision=revision,
+                retention_hours=d.user_retention_hours(request.state.user),
+            )
+            errors = {
+                "owner_inactive": (403, "账号已不可用，本次问答未保存"),
+                "task_missing": (409, "字幕已被修改，本次回答基于旧内容，未保存；请重新提问"),
+                "task_stale": (409, "字幕已被修改，本次回答基于旧内容，未保存；请重新提问"),
+                "thread_missing": (409, "对话已在其他页面删除，本次问答未保存；请新建对话后重试"),
+                "thread_stale": (409, "这段对话基于旧字幕，已转为只读；请新建对话后继续提问"),
+            }
+            if turn["status"] in errors:
+                raise HTTPException(*errors[turn["status"]])
+            return {
+                **output,
+                "followups": followups,
+                "citations": citations,
+                "thread": _thread_public(turn["thread"], revision),
+                "user_message": turn["user_message"],
+                "assistant_message": turn["assistant_message"],
+            }
+
+        if "text/event-stream" not in request.headers.get("accept", ""):
+            return complete()
+
+        async def events():
+            cancelled = threading.Event()
+            pending = queue.Queue(maxsize=32)
+
+            def emit(kind, value):
+                while not cancelled.is_set():
+                    try:
+                        pending.put((kind, value), timeout=0.1)
+                        return
+                    except queue.Full:
+                        continue
+                raise InterruptedError("client disconnected")
+
+            def produce():
+                try:
+                    result = complete(lambda text: emit("delta", {"text": text}) if text else None, cancelled)
+                    emit("done", result)
+                except InterruptedError:
+                    pass
+                except HTTPException as error:
+                    emit("error", {"status": error.status_code, "detail": error.detail})
+                except Exception:
+                    if not cancelled.is_set():
+                        emit("error", {"status": 500, "detail": "回答未完成，请重试；本次未保存"})
+
+            work = asyncio.create_task(asyncio.to_thread(produce))
+            try:
+                yield ": connected\n\n"
+                while not cancelled.is_set():
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        kind, value = pending.get_nowait()
+                    except queue.Empty:
+                        await asyncio.sleep(0.025)
+                        continue
+                    yield f"event: {kind}\ndata: {json.dumps(value, ensure_ascii=True)}\n\n"
+                    if kind in {"done", "error"}:
+                        break
+            finally:
+                cancelled.set()
+                # urllib may still be in its bounded read; don't hold up disconnect handling.
+                work.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+
+        return StreamingResponse(events(), media_type="text/event-stream", headers={
+            "Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+        })
 
     return router

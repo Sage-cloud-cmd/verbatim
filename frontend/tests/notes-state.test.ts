@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  advanceSummaryProgress,
   deriveNotesView,
   isJobActive,
   jobPercent,
@@ -125,12 +126,12 @@ test("后台任务优先于本地 pending：202 之后本地 pending 会先落�
 test("同步生成中：没有后台任务时才显示同步态", () => {
   assert.equal(
     deriveNotesView(task(), null, { generating: true, editing: false }),
-    "generating_sync",
+    "requesting",
   );
   // 已经落定的后台任务不该把同步生成挡住（用户正在发起新的一次）。
   assert.equal(
     deriveNotesView(task(), job({ status: "failed" }), { generating: true, editing: false }),
-    "generating_sync",
+    "requesting",
   );
 });
 
@@ -244,4 +245,14 @@ test("标题前的空行不影响判定", () => {
   const { heading, body } = splitNoteHeading("\n\n# 标题\n正文");
   assert.equal(heading, "标题");
   assert.equal(body.trim(), "正文");
+});
+
+
+test("同一job的进度与步数不倒退，新job不继承旧百分比", () => {
+  const before = job({ id: "a", progress: 65, completed_steps: 3, total_steps: 5, stage: "第3步" });
+  const behind = job({ id: "a", progress: 2, completed_steps: 1, total_steps: 5, stage: "第1步" });
+  const next = advanceSummaryProgress(before, behind)!;
+  assert.deepEqual([next.progress, next.completed_steps, next.stage], [65, 3, "第3步"]);
+  assert.equal(advanceSummaryProgress(before, job({ id: "b", progress: 2 }))!.progress, 2);
+  assert.equal(advanceSummaryProgress(before, job({ id: "a", status: "success", progress: 96 }))!.progress, 100);
 });

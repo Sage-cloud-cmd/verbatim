@@ -36,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MOCK_MODEL = "mock-gpt"
 
-MODE_PATTERN = re.compile(r"^/(ok|e401|e404|e429|slow|d[0-9]+)(?=/)")
+MODE_PATTERN = re.compile(r"^/(ok|json|drop|e401|e404|e429|slow|d[0-9]+)(?=/)")
 
 ERROR_BODY = {
     "e401": {
@@ -160,7 +160,26 @@ class Handler(BaseHTTPRequestHandler):
             except json.JSONDecodeError:
                 self._write_json(400, {"error": {"message": "invalid JSON body (mock)", "type": "invalid_request_error"}})
                 return
-            self._write_json(200, _chat_completion_body(payload))
+            result = _chat_completion_body(payload)
+            if payload.get("stream") and mode != "json":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                reply = result["choices"][0]["message"]["content"]
+                try:
+                    for index in range(0, len(reply), 3):
+                        if mode == "drop" and index > len(reply) // 2:
+                            return
+                        delta = {"choices": [{"delta": {"content": reply[index:index+3]}}]}
+                        self.wfile.write(("data: " + json.dumps(delta, ensure_ascii=False) + "\n\n").encode())
+                        self.wfile.flush()
+                        time.sleep(0.06)
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            else:
+                self._write_json(200, result)
             return
         if path_only.endswith("/models") and method == "GET":
             self._write_json(200, _models_body())

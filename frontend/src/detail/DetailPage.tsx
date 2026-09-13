@@ -332,7 +332,7 @@ export function DetailPage() {
                       ?? mapHost.current?.querySelector('[data-node-id] h3');
                     askAbout(selected?.textContent || task.title);
                   }}>追问这一点</Button>
-                  <MindmapPanel task={task} onBeforeSeek={revealForMindmap} />
+                  <MindmapPanel active={rightTab === "mindmap"} task={task} onBeforeSeek={revealForMindmap} />
                   </div>
                 </RetainedPanel>
               </>}

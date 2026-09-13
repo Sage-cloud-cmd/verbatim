@@ -276,10 +276,8 @@ def main() -> None:
     print(f"邀请码 2（{invite_view_2['label']}）: {invite_code_2}")
     print("=" * 60)
 
-    # 思维导图（T6）验证专用的三条任务，见 seed_mindmap.py 的说明。
-    # 抢救这套环境时 seed_mindmap.py 没被一起带出来（原会话临时目录已清空）。
-    # 缺它只影响思维导图相关的验证，基础账号与任务种子在上面已经写完，
-    # 所以这里降级为提示，不让整个 seed 失败。要验证导图时按需重写这个模块。
+    # A2 导图专用夹具放在 probes/；复制到临时harness后同样可以被找到。
+    sys.path.insert(0, str(HARNESS_DIR / "probes"))
     try:
         import seed_mindmap
     except ModuleNotFoundError:

@@ -21,8 +21,8 @@ export type NotesView =
   | "editing"
   /** 后台任务（长视频）排队或运行中，界面显示进度卡。 */
   | "generating_background"
-  /** 同步生成中（短内容，一次请求就出结果）。 */
-  | "generating_sync"
+  /** 生成请求尚未返回，暂时不知道会同步完成还是进入后台。 */
+  | "requesting"
   /** 后台任务失败，且手上没有任何笔记可看。 */
   | "job_failed"
   /** 有笔记，但它是「AI 没配置/没成功」时的本地确定性提纲。 */
@@ -66,7 +66,7 @@ export function isJobActive(job: SummaryJob | null | undefined): boolean {
  *   2. `editing` 次之 —— 用户手上有未保存的文字。此刻后台就算跑完了，
  *      也**不许**把编辑器换掉（那等于替他丢弃输入）。界面另有一条提示负责说
  *      「有新版本」，但决定权在他。
- *   3. `generating_background` 高于 `generating_sync` —— 202 之后本地的
+ *   3. `generating_background` 高于 `requesting` —— 202 之后本地的
  *      `pending` 会先落回 false，而任务还在服务端跑。以后台任务为准，
  *      刷新页面也能接上（服务端是唯一真相）。
  *   4. `job_failed` 只在**手上没有笔记**时独占整块 —— 有旧笔记时，
@@ -87,7 +87,7 @@ export function deriveNotesView(
 
   if (pending.editing && summary) return "editing";
   if (isJobActive(job)) return "generating_background";
-  if (pending.generating) return "generating_sync";
+  if (pending.generating) return "requesting";
   if (job?.status === "failed" && !summary) return "job_failed";
   if (!summary) return "empty";
   return task.summary_mode === "local_fallback" ? "local_fallback" : "ready";
@@ -106,6 +106,18 @@ export function jobPercent(job: SummaryJob | null | undefined): number {
   const value = Number(job.progress);
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+/** 同一后台任务的进度与步数只前进；新任务重新从它自己的起点开始。 */
+export function advanceSummaryProgress(previous: SummaryJob | null, next: SummaryJob | null): SummaryJob | null {
+  if (!next || !previous || previous.id !== next.id) return next;
+  return {
+    ...next,
+    progress: Math.max(jobPercent(previous), jobPercent(next)),
+    completed_steps: Math.max(previous.completed_steps, next.completed_steps),
+    total_steps: Math.max(previous.total_steps, next.total_steps),
+    stage: next.completed_steps < previous.completed_steps && isJobActive(next) ? previous.stage : next.stage,
+  };
 }
 
 /**
