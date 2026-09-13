@@ -1,0 +1,20 @@
+.spinner {
+  display: inline-block;
+  flex: none;
+  color: currentColor;
+  animation: spin 0.8s linear infinite;
+}
+
+.track {
+  opacity: 0.25;
+}
+
+.head {
+  opacity: 1;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

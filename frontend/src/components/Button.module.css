@@ -1,0 +1,239 @@
+/* 按钮是全站最关键的控件：所有状态都必须在这一个文件里定义完，
+   任何页面都不准再手写一套按钮状态机（老代码「个别按钮好用」正是因为
+   有人单独手写了状态机，而共享基类只有 hover/active/opacity 三件事）。
+
+   新粗野语言下按钮的三件套：
+     1. 2px 描边（--line-width）——控件的 3:1 由它承担，不由填充色承担；
+     2. 硬投影（4px 无模糊）——它同时是「这颗按钮浮在纸上」的唯一线索；
+     3. 位移式按下——hover 抬 1px、按下压 3px 并把投影收到 1px。
+        投影收短与位移量相加正好抵消，所以按钮看起来是**压到纸面上**，
+        而不是整体往右下滑走。 */
+
+.button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  font-family: inherit;
+  font-weight: var(--fw-strong);
+  letter-spacing: var(--tr-body);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+/* ── 尺寸：最小点击区 ≥ 32px；粗指针（触屏）下抬到 ≥ 44px ───────────── */
+.sm {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  font-size: var(--fs-support);
+  border-radius: var(--radius-control-sm);
+}
+
+.md {
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  font-size: var(--fs-body);
+}
+
+.lg {
+  min-height: 48px;
+  padding: 0 var(--space-5);
+  font-size: var(--fs-subject);
+  font-weight: var(--fw-bold);
+}
+
+@media (pointer: coarse) {
+  .sm {
+    min-height: 44px;
+    padding: 0 var(--space-4);
+  }
+
+  .md,
+  .lg {
+    min-height: 44px;
+  }
+}
+
+.iconOnly.sm {
+  width: 32px;
+  padding: 0;
+}
+
+.iconOnly.md {
+  width: 40px;
+  padding: 0;
+}
+
+.iconOnly.lg {
+  width: 48px;
+  padding: 0;
+}
+
+@media (pointer: coarse) {
+  .iconOnly.sm,
+  .iconOnly.md,
+  .iconOnly.lg {
+    width: 44px;
+  }
+}
+
+.fullWidth {
+  width: 100%;
+}
+
+/* ── 变体 ──────────────────────────────────────────────────────────── */
+/* 主按钮 = 品牌黄实填充 + 墨字 + 墨线。
+   --brand-accent 与 --brand-on-accent **两个主题同值**，所以这里没有、
+   也不需要任何 [data-theme] 分支——这正是上一版要靠 --surface-action
+   兜的那件事，现在由 token 本身是主题无关的来保证。
+   描边用 --brand-on-accent 而不是 --line-default：暗色下 --line-default
+   是奶油色，压在黄底上只有 1.19:1，那条边等于没画。墨线对黄 13.20:1。 */
+.primary {
+  background: var(--brand-accent);
+  color: var(--brand-on-accent);
+  border-color: var(--brand-on-accent);
+  box-shadow: var(--shadow-control);
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--brand-accent-hover);
+}
+
+.primary:active:not(:disabled) {
+  background: var(--brand-accent-active);
+}
+
+.secondary {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  border-color: var(--line-default);
+  box-shadow: var(--shadow-control);
+}
+
+.secondary:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.secondary:active:not(:disabled) {
+  background: var(--surface-active);
+}
+
+/* ghost：这套语言里唯一「静止时没有边、也没有影」的按钮。
+   它承担的是密集工具条里的次要动作，若也给一圈墨线 + 硬投影，
+   一屏十几颗按钮会把版面切成马赛克。
+   代价是静止时只有文字可读，所以文字用 --text-primary（满墨，
+   不是上一版的 --text-secondary），hover 时立刻补上面与 2px 墨线，
+   按下再压一层 --surface-quiet ——它是半透明的，铺在卡片、浮层和
+   转录中那一行的暖色底上都能拉开，固定色值在其中任何一处都会撞色。
+   ghost 不做位移：没有投影可收，位移会变成「无缘无故滑了一下」。 */
+.ghost {
+  background: transparent;
+  color: var(--text-primary);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--line-default);
+}
+
+.ghost:active:not(:disabled) {
+  background: var(--surface-quiet);
+}
+
+.danger {
+  background: var(--brand-danger);
+  color: var(--brand-on-danger);
+  border-color: var(--brand-on-accent);
+  box-shadow: var(--shadow-control);
+}
+
+.danger:hover:not(:disabled) {
+  background: var(--brand-danger-hover);
+}
+
+.danger:active:not(:disabled) {
+  background: var(--brand-danger-active);
+}
+
+/* ── 交互状态：位移与投影 ───────────────────────────────────────────── */
+/* hover 抬起 1px、投影从 4px 长到 6px；按下压到 +3px、投影收到 1px。 */
+.primary:hover:not(:disabled),
+.secondary:hover:not(:disabled),
+.danger:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.primary:active:not(:disabled),
+.secondary:active:not(:disabled),
+.danger:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+/* 焦点环叠在硬投影之上：黄环在里、实色外圈在外，硬投影仍然露在右下。
+   顺序不能反——box-shadow 先写的画在上层，投影写在前面会把黄环盖掉一角。 */
+.button:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+.ghost:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+
+.danger:focus-visible {
+  box-shadow: var(--shadow-focus-danger), var(--shadow-control);
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+/* 禁用：灰实填充 + 发丝边 + 没有投影。
+   「没有投影」是这套语言里最强的禁用信号——可用的按钮全都浮着。 */
+.button:disabled:not([data-loading="true"]) {
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
+  color: var(--text-disabled);
+}
+
+/* loading：仍是 disabled，但保留变体配色——把它变灰会让用户以为操作被拒绝。
+   投影同样收掉（上面的 .button:disabled 已经做了），于是「正在做事」
+   和「浮着等你点」在静态截图上也分得开。 */
+.button[data-loading="true"] {
+  cursor: wait;
+}
+
+/* 文案在 loading 期间保持占位，避免按钮宽度跳动导致鼠标脱离目标。 */
+.label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.button[data-loading="true"] .label {
+  opacity: 0.75;
+}
+
+.spinnerSlot {
+  display: inline-flex;
+  align-items: center;
+}

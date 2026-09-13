@@ -1,0 +1,1208 @@
+/* ===========================================================================
+ * 转录详情页 · 视觉实现
+ *
+ * 与工作台同一套语言：柔和材质、tokens.css 的颜色、4px 间距阶梯、6 级字阶。
+ * 这里一个色值都不写死，暗色靠 token 自动成立。
+ *
+ * 字号纪律（本次重建的核心收益之一）：
+ *   老 detail.css 在 8px–12.5px 之间挤了 9 个字号（8 / 9 / 9.5 / 10.5 / 11 /
+ *   11.5 / 12 / 12.5），其中 9 / 9.5 / 10.5 三档肉眼几乎无差别却承担不同语义，
+ *   8–9px 已经低于可读下限。本文件**只允许**出现 --fs-display / --fs-title /
+ *   --fs-subject / --fs-body / --fs-support / --fs-meta 六支 token，
+ *   任何字面量 px 字号都视为违规（有测试守着）。
+ *
+ * 点击区纪律：所有可点控件 ≥24×24；粗指针（触屏）下抬到 44×44。
+ *   老实现有 5 类控件低于 24px（.mm-fold 21、.segment-tools 约 19），
+ *   而且没有任何一处用 pointer:coarse 放大热区。
+ *
+ * 层级阶梯沿用 tokens.css 抬头的备案：顶栏 50 / 弹层 1000 / 菜单 1100 / Toast 2000。
+ *
+ * ── 材质（T3 起与工作台同一套：新粗野 / neo-brutalist）───────────────────
+ *   1. 2px 墨线（--line-width / --line-default）是卡片与控件的外边界，
+ *      UI 元素的 3:1 由它承担，不由填充色承担；卡片**内部**的分隔线才用
+ *      --line-width-thin + --line-subtle。本文件里不允许再出现字面量 1px 边框。
+ *   2. 硬投影零模糊：卡片 --shadow-card（6px）、控件 --shadow-control（4px）。
+ *      「浮着」= 点一下就发生事情，所以输入框、徽章、骨架都没有投影。
+ *   3. 位移式按下：hover 抬 (-1,-1) 且影子长到 6px，按下压 (3,3) 且影子收到 1px。
+ *      带这套反馈的元素必须在 DOM 上写 data-press="lift"——
+ *      global.css 在 prefers-reduced-motion 下靠它把位移整个取消。
+ *   4. 色是配给制：饱和填充只出现在导出（主操作）、选中的 tab、正在播放的
+ *      时间戳、状态徽章上。阅读区永远是奶油 + 墨。
+ *   5. 落在饱和填充上的字与描边一律 --text-on-accent：暗色下 --line-default
+ *      是奶油，压在黄底上只有 1.19:1，那圈边等于没画。
+ * =========================================================================== */
+
+.page {
+  --detail-topbar-h: 72px;
+  --detail-left-pane: 43%;
+  --detail-gutter: var(--space-4);
+
+  min-height: 100vh;
+  min-height: 100dvh;
+  /* 高度必须**钉死**，光给 min-height 不行。
+     「两栏各自滚动」的前提是工作区拿得到一个确定的高度；只有 min-height 时
+     flex 容器会被内容撑开，于是 620 句转录把整个文档撑到两万像素，页面整体
+     滚动——顶栏滚走、两栏各自记住的阅读位置全部失效、移动端 pane 切换也失去
+     参照。T1/T2 期间左栏放的是「即将上线」占位，内容太短，看不出来；
+     T3a 第一次往里放长内容就暴露了。 */
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--surface-canvas);
+  display: flex;
+  flex-direction: column;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ── 顶栏：全页唯一的全局控制区 ──────────────────────────────────────── */
+/* 粗野语言里没有毛玻璃：顶栏是一张实色的纸（与工作台同一支 --surface-raised），
+   靠底下那条 2px 墨线和页底分开。原来这里有
+   `background: var(--surface-veil)` + `backdrop-filter: saturate(180%) blur(20px)`，
+   已随材质一起删掉——tokens.css 里 --surface-veil 那一支的注释也这么要求。 */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--surface-raised);
+  border-bottom: var(--line-width) solid var(--line-default);
+}
+
+/* 高度必须与工作台顶栏**逐像素相同**（72px 含底下那条 2px 墨线）。
+   两页共用同一个壳，顶栏高一档矮一档，来回切换时整页内容会跳一下。
+   算法与工作台一致：可用高度 = 72 − 2（墨线），内容盒 border-box。
+   实测：标题行 32 + 4 + 副标题行 26 = 62，加上下 4px 内边距正好 70。
+   副标题在窄窗口下换行时这一行会自己长高（min-height 不封顶），
+   那 4px 内边距就是为那种情况留的呼吸。
+   原来这里是 min-height:72 + 8px 上下内边距 → 实测 80px，比工作台高 8px。 */
+.topbarMain {
+  min-height: calc(var(--detail-topbar-h) - var(--line-width));
+  padding: var(--space-1) var(--space-5);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* 图标按钮：静止**没有边也没有影**的那一支（题目旁边的重命名铅笔走它）。
+   与 components/Button 的 ghost 同一条理由——一行里只有一颗小图标，
+   给它一圈墨线和硬投影会让标题旁边多出一个跟标题抢注意力的小方块。
+   代价是静止时只有图标可读，所以图标用满墨的 --text-primary 而不是次要色。 */
+.iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 var(--space-1);
+  border: var(--line-width) solid transparent;
+  border-radius: var(--radius-control-sm);
+  background: none;
+  color: var(--text-primary);
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
+}
+
+.iconButton:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--line-default);
+}
+
+.iconButton:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.iconButton:disabled {
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+
+/* 顶栏上那一排「站得住」的控件：返回、专注、分享、导出。
+   奶油面 + 2px 墨线 + 4px 硬投影，按下时压进纸里——与工作台的 .rowButton
+   逐条一致（两页的同一类控件必须是同一副长相，否则用户要学两次）。
+   它们都在 DOM 上写 data-press="lift"：降低动效时 global.css 靠它取消位移。 */
+.back,
+.actionButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+/* 返回是纯图标，收成正方形。 */
+.back {
+  width: 36px;
+  padding: 0;
+  flex: none;
+}
+
+.back:hover,
+.actionButton:hover:not(:disabled) {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.back:active,
+.actionButton:active:not(:disabled) {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+/* 焦点环画在硬投影之前（先写的在上层），黄环完整、投影仍露在右下。 */
+.back:focus-visible,
+.actionButton:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+/* 专注模式开着 = 这颗按钮此刻是「选中」的，走与选中 tab 同一套：
+   品牌黄实填充 + 墨线 + 墨字。描边不能用 --line-default（暗色下是奶油，
+   压在黄底上只有 1.19:1）。 */
+.actionButton[aria-pressed="true"] {
+  border-color: var(--text-on-accent);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+}
+
+.actionButton[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--brand-accent-hover);
+}
+
+/* 按下时也留在黄色系里。少了这一条，通用的 :active 面色（奶油）会赢
+   （0,3,0 > 0,2,0），于是「专注开着」的那一颗一按就闪成灰白再弹回黄。 */
+.actionButton[aria-pressed="true"]:active:not(:disabled) {
+  background: var(--brand-accent-active);
+}
+
+.actionButton:disabled {
+  cursor: not-allowed;
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
+  color: var(--text-disabled);
+  box-shadow: none;
+  transform: none;
+}
+
+/* 导出是这一页唯一的主操作，走品牌黄实填充（与工作台的「开始转录」同一支）。 */
+.primaryAction,
+.primaryAction[aria-pressed="false"] {
+  border-color: var(--text-on-accent);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+}
+
+.primaryAction:hover:not(:disabled) {
+  background: var(--brand-accent-hover);
+}
+
+.primaryAction:active:not(:disabled) {
+  background: var(--brand-accent-active);
+}
+
+.actionLabel {
+  white-space: nowrap;
+}
+
+/* 品牌标记：墨色实填充的小方块 + 墨线 + 4px 硬投影，与工作台顶栏同一副长相
+   （面色 --surface-action 亮色墨 / 暗色奶油，前景 --text-on-action）。 */
+.brandMark {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-action);
+  color: var(--text-on-action);
+  box-shadow: var(--shadow-control);
+}
+
+.titleZone {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* 标题是这一页的主角，走 --fs-title（20px）+ --fw-title（700）+ 收紧字距。
+   上一版用的是 --fs-subject（16px），和面板头的小标题同一档，
+   于是「这一页在讲哪条任务」和「这一块叫什么」看起来一样重。 */
+.title {
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-title);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 副标题整行走等宽（DOM 上同时挂着 global.css 的 .mono）：里面全是数字与
+   枚举——时长、句数、来源，等宽让它们在标题下排成一条稳定的基线。
+   色从三级抬到二级：它现在是页底奶油上的一行小字，二级色 10.44:1。 */
+.meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-secondary);
+}
+
+.metaDot {
+  color: var(--text-tertiary);
+}
+
+.metaNote {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbarActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.avatarButton {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  cursor: pointer;
+}
+
+.avatarButton:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* 头像与工作台顶栏同款：凹陷面 + 2px 墨线的方块，不是彩色圆形。 */
+.avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-bold);
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+
+.avatarButton:hover .avatar {
+  background: var(--surface-hover);
+}
+
+.chevron {
+  color: var(--text-tertiary);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.avatarButton[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+/* ── 行内重命名 ──────────────────────────────────────────────────────── */
+.renameZone {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.renameForm {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* 输入框静止**没有投影**：这套语言里「浮着」= 点一下就发生事情，
+   而输入框要的是「可以往里写」。边仍然是 2px 墨线。 */
+.renameInput {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font-size: var(--fs-body);
+}
+
+.renameInput:focus-visible {
+  outline: none;
+  border-color: var(--brand-primary);
+  box-shadow: var(--shadow-focus);
+}
+
+.renameInput[aria-invalid="true"] {
+  border-color: var(--line-danger);
+}
+
+.ghostButton {
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.ghostButton:hover:not(:disabled) {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.ghostButton:active:not(:disabled) {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.ghostButton:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+.ghostButton:disabled {
+  color: var(--text-disabled);
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
+
+.renameError {
+  font-size: var(--fs-meta);
+  color: var(--text-danger);
+}
+
+/* ── 单栏切换：只在 ≤820px 出现，且仍然属于顶栏 ──────────────────────── */
+.paneSwitch {
+  display: none;
+  gap: var(--space-1);
+  padding: 0 var(--space-4) var(--space-2);
+}
+
+/* 两枚描边药丸，选中那一枚是黄色实填充——与面板头里的 tab 同一副长相，
+   因为它们做的是同一件事（在两块内容之间二选一）。 */
+.paneSwitchButton {
+  flex: 1;
+  min-height: 36px;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+/* hover 与 tab 同一套：只换面色，不抬起（药丸这一族在两页上都不做 hover 位移）。
+   原来这两颗一条 :hover 规则都没有，指针停上去毫无反应。 */
+.paneSwitchButton:hover {
+  background: var(--surface-hover);
+}
+
+.paneSwitchButton:active {
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.paneSwitchButton[aria-pressed="true"] {
+  border-color: var(--text-on-accent);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+  box-shadow: var(--shadow-control);
+}
+
+.paneSwitchButton[aria-pressed="true"]:hover {
+  background: var(--brand-accent-hover);
+}
+
+/* 与 .tab 同一处修正：[aria-pressed="true"] 的 4px 影盖掉了 :active 的 1px 影，
+   降低动效下选中的那一枚按下毫无反应。 */
+.paneSwitchButton[aria-pressed="true"]:active {
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.paneSwitchButton:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.paneSwitchButton[aria-pressed="true"]:focus-visible {
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+/* ── 工作区 ──────────────────────────────────────────────────────────── */
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(320px, var(--detail-left-pane)) 16px minmax(380px, 1fr);
+  gap: 0;
+  padding: var(--detail-gutter);
+  transition: grid-template-columns var(--dur-base) var(--ease-spring-soft);
+}
+
+/* ⚠ 拖分栏期间必须**关掉这条过渡**。
+   它是给专注模式那次一步到位的收起用的（300ms 弹性曲线），而拖拽是每一帧
+   都在改 grid-template-columns：过渡会让每一帧都追一个 300ms 的动画，于是
+   列宽永远落在指针后面。实测（审计 U2）：拖 120px 时左栏与指针差 52px，
+   松手之后还要再自己走 200ms 才停——用户的原话是「不跟手、还回弹」。
+   类名由 Workspace.tsx 在 pointerdown/up 上加减，与手柄显形用的是同一个。 */
+:global(body.vt-resizing) .workspace {
+  transition: none;
+}
+
+/* 专注模式：左栏与手柄一起收到 0。刻意不用 display:none——
+   播放器 iframe 必须留在文档里，否则展开时要重新起播。 */
+.workspace[data-focus="true"] {
+  grid-template-columns: 0 0 minmax(0, 1fr);
+}
+
+.workspace[data-focus="true"] .paneLeft {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 栏本身是滚动容器，所以卡片的 6px 硬投影必须有地方落：
+   右边由 scrollbar-gutter 预留的 11px 顺带解决，下边得自己补 8px——
+   否则最后一张卡片的影子会被这一栏的 overflow 削掉一条（实测卡片底
+   884px、栏的可视底也是 884px，影子整条不见）。 */
+.pane {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-bottom: var(--space-2);
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.paneRight {
+  padding-left: var(--space-1);
+}
+
+/* 分栏手柄：视觉上是一条细线，命中区必须 ≥24px 宽。
+   列本身 16px，再用一层透明的 ::before 向两侧各探出 4px 补足 24px——
+   这样版面不会因为「为了好点」而白白让出一大条空隙。
+   探出的部分压在两侧面板的圆角边框上，那里没有可点内容。 */
+.divider {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+
+/* 把手静息时**完全不画**。
+
+   拖分栏是一天可能用一次的动作，却要在版面正中常驻一个视觉元素——
+   画成整条竖线就是一根滚不动的滚动条，缩成短棒也仍然是一根悬在空处的
+   小灰棍，两版用户都直说难看。真正的问题不是画得不够好，是它根本不该
+   一直在那里：指针移进这条缝时光标已经变成 col-resize，那才是「这里能拖」
+   的第一手提示，抓手只需要在此刻淡入做个确认。
+
+   键盘用户不受影响：:focus-visible 同样让它显形，且用焦点色。 */
+.divider::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 4px;
+  height: 48px;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+  opacity: 0;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out);
+}
+
+.divider:hover::after {
+  opacity: 1;
+}
+
+.divider:focus-visible {
+  outline: none;
+}
+
+.divider:focus-visible::after {
+  opacity: 1;
+  background: var(--line-focus);
+}
+
+/* 拖拽中与聚焦同款。指针快速划出这条缝时 :hover 会瞬间断掉，手柄跟着
+   闪一下，所以拖拽期间由 body 上的类名接管显形，并关掉过渡。
+   类名由 Workspace.tsx 在 pointerdown/up 上加减。 */
+:global(body.vt-resizing) .divider::after {
+  opacity: 1;
+  background: var(--line-focus);
+  transition: none;
+}
+
+.workspace[data-focus="true"] .divider {
+  pointer-events: none;
+  opacity: 0;
+}
+
+/* ── 面板 ────────────────────────────────────────────────────────────── */
+/* 每一块内容是一张独立的纸：2px 墨线 + 6px 硬投影。
+   卡片不做 hover 抬起——这套语言里会动的只有控件，页面本身是钉住的。 */
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.transcriptPanel,
+.asidePanel {
+  flex: 1;
+}
+
+/* ⚠ 这里曾经有 `container-type: inline-size`：转录面板做成尺寸容器，
+   面板头那一行工具按容器宽度分五档降级。现在那一行**只有一种形态**
+   （见 transcript/transcript.module.css 的说明），容器查询一条不剩，
+   容器声明也就跟着撤了——留着它等于给下一个人一句「这里可以按宽度改形态」
+   的邀请，而那正是这次要修掉的东西。
+   注意 container-type 不是免费的：它会给这棵子树开启尺寸容器化。 */
+
+/* 面板头与正文之间是**卡片内部**的分界，但它分的是「控件」与「内容」两种
+   东西，不是同类内容之间的一道缝，所以走 2px 墨线而不是发丝线——
+   目标稿里这条线和卡片外框一样重。 */
+.panelHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 56px;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--line-width) solid var(--line-default);
+  background: var(--surface-raised);
+}
+
+.panelIcon {
+  display: inline-flex;
+  color: var(--text-tertiary);
+}
+
+.panelTitle {
+  font-size: var(--fs-subject);
+  line-height: var(--lh-subject);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-bold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.panelHeadSpacer {
+  flex: 1;
+  min-width: var(--space-2);
+}
+
+.panelBody {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  padding: var(--space-5);
+}
+
+/* ── 面板内 tab 组 ───────────────────────────────────────────────────── */
+/* 一排描边药丸，没有底下那层凹陷的分段槽——槽是柔和语言里用来表达
+   「这几枚是一组」的，粗野语言里这件事由 2px 墨线自己说清楚。 */
+.tabs {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  /* 32：与工作台的筛选药丸 .seg、以及同一行里的工具按钮同高。
+     原来是 30，于是同一种药丸在两页上差 2px，面板头里也比旁边的工具矮一档。 */
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.tab:hover {
+  background: var(--surface-hover);
+}
+
+.tab:active {
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+/* 选中那一枚：品牌黄实填充 + 4px 硬投影，于是整排里只有它浮起来。
+   描边与文字改用 --text-on-accent（墨）——暗色下 --line-default 是奶油，
+   压在黄底上只有 1.19:1，那圈边等于没画。 */
+.tab[aria-selected="true"] {
+  border-color: var(--text-on-accent);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+  box-shadow: var(--shadow-control);
+}
+
+.tab[aria-selected="true"]:hover {
+  background: var(--brand-accent-hover);
+}
+
+/* 选中那一枚按下去也要有反馈。[aria-selected="true"] 的 box-shadow（0,2,0）
+   写在 .tab:active（同为 0,2,0）之后，把压下的 1px 影整个盖掉了——
+   带动效时它只是「滑走 3px 但影子没收」，降低动效下则是**按下毫无反应**。 */
+.tab[aria-selected="true"]:active {
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.tab:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.tab[aria-selected="true"]:focus-visible {
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+/* ⚠ 这里曾经有一条 `@container (max-width: 420px)`：极窄左栏下把 tab 的
+   左右内边距从 12px 压到 5px。它和面板头那五档降级是同一个毛病——拖分栏时
+   tab 会在某个宽度上突然缩一下。tab 现在恒定 12px 内边距，容器真的放不下时
+   由 .headTabs 自己横向滚（见 transcript.module.css）。 */
+
+/* ── 时间戳：全站唯一的「跳到某一刻」外观 ────────────────────────────── */
+.timestamp {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: var(--fw-bold);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.timestamp:hover {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control);
+}
+
+.timestamp:active {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.timestamp:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* 正在播放的那一刻：品牌黄实填充。这是阅读区里**唯一**允许出现的饱和色，
+   全篇同时最多有一个（播放位置只有一个），所以配给制守得住。
+   描边与文字用 --text-on-accent，理由同 tab。
+
+   第二条选择器是**同一副长相的第二个入口**，不是第二套长相：
+   转录里段落起始时间戳的 active 不写在它自己身上——播放跟随高亮由
+   useHighlight 直接写 DOM（React 全程不参与，见 transcript/useHighlight.ts），
+   它认识的是段落节点 `[data-para]`，不认识段落里那颗按钮的哈希类名。
+   所以这里从段落的状态往下选一格，而不是让转录模块再抄一份黄色填充。 */
+.timestamp[data-active="true"],
+[data-para][data-active="true"] .timestamp {
+  border-color: var(--text-on-accent);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+}
+
+.timestamp[data-active="true"]:hover,
+[data-para][data-active="true"] .timestamp:hover {
+  background: var(--brand-accent-hover);
+}
+
+.timestampCompact {
+  gap: var(--space-1);
+  padding: 0 6px;
+  vertical-align: baseline;
+}
+
+/* 等宽栈由 global.css 的 .mono 工具类给（DOM 上同时挂着两个类），
+   这里只管字距——跳动的秒数不该把后面的文字推来推去。 */
+.timestampCode {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+.timestampText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 播放器区域 ───────────────────────────────────────────────────────
+   T1 在这里放过一套占位样式（.playerPanel / .playerStage / .playerPending* /
+   .playerDeepLink*）。T2 把播放器整块搬进 player/player.module.css 之后，
+   这七个类在 frontend/src 里**一处都没有再被引用**（`styles.player*` 零命中），
+   于是它们变成了一份「改了不生效」的假样式——T3 一并删掉。
+   画面、接缝、深链那一行现在只有 player.module.css 一个出处。 */
+
+/* 这里曾经是「即将上线」占位（.comingSoon*，一整套：黄色药丸标签、56×3 短墨杠、
+   去旧版详情页的链接、半透明骨架预览）。右栏最后一个占位随思维导图接入删掉了，
+   那 8 条规则也就没有任何选择器再引用——留着就是一份「改了不生效」的假样式。
+   那道 56×3 的短墨杠仍然在用，出处改成各面板自己的 .rule
+   （notes.module.css / mindmap.module.css，两处同尺寸）。 */
+
+/* ── 骨架屏 ──────────────────────────────────────────────────────────── */
+.skeletonBody {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.skeletonBlock {
+  display: grid;
+  gap: var(--space-2);
+}
+
+/* ── 打不开任务 ──────────────────────────────────────────────────────── */
+.fatalPage {
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+}
+
+.fatal {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 46ch;
+  padding: var(--space-7);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+  text-align: center;
+  justify-items: center;
+}
+
+.fatalTitle {
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  font-weight: var(--fw-title);
+}
+
+.fatalMessage {
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+.fatalActions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* ── 触屏：热区抬到 44px，且不依赖 hover ─────────────────────────────── */
+@media (pointer: coarse) {
+  /* ── 触屏上不该被长按选中的东西 ────────────────────────────────────
+     触屏没有 hover，「按住」是它唯一的犹豫动作：手指停在标题或某一句话上
+     半秒，系统就会弹出选择手柄和「拷贝 / 查询」菜单，把这一次点击吃掉。
+     标题是一行装饰性的文字（要改名有专门的按钮），句子是一个按钮
+     （role="button"），两者都不该进选择。
+     ⚠ **段落正文本身保持可选**：整段复制是这一页的真实用途，
+       段落工具条上那颗「复制本段」只是其中一条路，不是唯一一条。 */
+  .title,
+  .meta {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .iconButton,
+  .back,
+  .actionButton,
+  .ghostButton,
+  .avatarButton,
+  .paneSwitchButton {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .back {
+    width: 44px;
+  }
+
+  .avatar {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* 本文件抬头承诺的是「粗指针下 ≥44×44」，这里一直写的是 40——
+     375×812 实测 62×40，是这一页粗指针下唯一没到 44 的一类控件。 */
+  .tab {
+    min-height: 44px;
+    padding: 0 var(--space-4);
+  }
+
+  /* 本文件抬头承诺的是「粗指针下 ≥44×44」，之前这里写的是 36——T1 期间时间戳
+     只出现在播放器旁边，没被当回事；T3a 之后它是转录里每一段的主入口，
+     实测 375px 下 61×36，低于移动端 44 的承诺。 */
+  .timestamp {
+    min-height: 44px;
+    padding: 0 var(--space-3);
+  }
+
+  /* 行内密度不跟着抬：它嵌在正文行里（笔记的 [mm:ss]、字幕行前缀），
+     属于 WCAG 2.5.8 的 inline 豁免项——命中区受正文行高约束。
+     抬到 44 会把一行字撑成一块砖。仍然守住 32px。 */
+  .timestampCompact {
+    min-height: 32px;
+  }
+
+  /* 分栏手柄在触屏上没有意义（单栏布局），直接隐藏而不是留一条点不中的线。 */
+  .divider {
+    display: none;
+  }
+}
+
+/* ── ≤820px：单栏 ────────────────────────────────────────────────────── */
+@media (max-width: 820px) {
+  .page {
+    --detail-gutter: var(--space-3);
+  }
+
+  .topbarMain {
+    padding-inline: var(--space-3);
+    gap: var(--space-2);
+  }
+
+  .brandMark {
+    display: none;
+  }
+
+  .actionLabel {
+    display: none;
+  }
+
+  .actionButton {
+    padding: 0 var(--space-2);
+  }
+
+  .paneSwitch {
+    display: flex;
+  }
+
+  /* ── 顶栏在窄屏上只占一排半（本次改造）──────────────────────────────
+     375×812 实测顶栏 188px = 23% 视口，而它是粘性的：读一整篇长转录的全过程
+     里，屏幕最上面近四分之一始终写着任务名、状态、来源和两颗切栏按钮。
+     正文真正可读的只剩 230px（28%）。
+
+     三步压缩，合计省下约 90px：
+       1. 标题与元信息**并成一排**（原来是上下两行）——元信息只有
+          「已完成 · 本地文件 · 12 分钟 · 600 句」，它是标题的注脚，不是第二条内容。
+       2. 顶栏的纵向内边距收窄。
+       3. 往下滚时元信息与切栏一起收起（见 [data-compact]）。 */
+  .topbarMain {
+    padding-block: var(--space-2);
+  }
+
+  .titleZone {
+    display: flex;
+    flex-direction: row;
+    align-items: baseline;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .titleRow {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .title {
+    /* 一排里标题必须能被省略号截断，否则元信息会被挤没。 */
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .meta {
+    flex-wrap: nowrap;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  /* 往下滚：元信息与切栏收起，只留返回 + 标题 + 操作。往上滚立刻还原。
+     刻意**不**整条藏掉：切栏那两颗按钮是单栏下去 AI 工作区的主入口，
+     藏掉会让人找不到（左右滑手势是补充，不是替代）。 */
+  .topbar[data-compact="true"] .meta,
+  .topbar[data-compact="true"] .paneSwitch {
+    display: none;
+  }
+
+  .workspace {
+    display: block;
+    padding: var(--detail-gutter);
+    overflow: hidden auto;
+    /* 左右滑切栏（Workspace.tsx 的 onTouchStart/End）。
+       pan-y 明说「横向手势不归浏览器管」——竖向滚动一个像素都不受影响，
+       而思维导图画布自己声明的 touch-action: none 优先级更高，不受这条影响。 */
+    touch-action: pan-y;
+  }
+
+  .pane {
+    overflow: visible;
+    height: auto;
+  }
+
+  .paneRight {
+    padding-left: 0;
+  }
+
+  .divider {
+    display: none;
+  }
+
+  .workspace[data-pane="transcript"] .paneRight,
+  .workspace[data-pane="aside"] .paneLeft {
+    display: none;
+  }
+
+  /* 单栏下专注模式等价于「只看 AI」，左栏本来就藏着，不必再收一次。 */
+  .workspace[data-focus="true"] .paneLeft {
+    display: none;
+  }
+
+  .playerStage {
+    max-height: 34vh;
+  }
+
+  /* 转录面板头在单栏下拆成两排：第一排整行给 tab，第二排给工具。
+     两栏时这一行放得下「三颗 tab + 五颗工具」（375px 实测需要 503px，
+     单栏可用 347px），塞在一排的结果是 tab 条被压成 46px 的横向滚动缝，
+     三颗 tab 一颗都露不全。
+
+     ⚠ 这条只按**视口**断，不按容器断：面板头「任何面板宽度下都是同一种形态」
+     那条不变量说的是拖分栏（连续变化的容器宽度），它一条都没动——两栏版面里
+     容器 340→1100px 扫过去仍然只有一种形态。单栏是另一种版面，不是同一种
+     版面被拖窄。所以这里没有、也不许有 @container。
+
+     ⚠ 断行由这一条 flex-wrap 打开，具体怎么排在 transcript/transcript.module.css
+     的同名断点里（.headTabs / .headSpacer / .headTools）。两处要一起改。
+     右栏「AI 工作区」头是另一回事，见下面单独一条——它是「标题 + tab」，
+     曾经以为放得下，375px 实测并不放得下，见下条注释。 */
+  .transcriptPanel .panelHead {
+    flex-wrap: wrap;
+  }
+
+  /* AI 工作区面板头（PanelHead 通用组件：标题 + 撑开的空白 + PanelTabs）
+     也拆成两排：标题独占第一排，三颗 tab 整行占满第二排。
+
+     之前以为这个头是「标题 + tab」，两个东西比「三颗 tab + 五颗工具」轻，
+     单栏下放得下，所以没给它开 flex-wrap。375px 实测并不是：面板头内容区
+     只有 323px（347 减去左右各 12px 内边距），标题「AI 工作区」占 67px，
+     三颗 tab（粗指针下每颗 44px 高、左右 16px 内边距）整条要 302px——
+     67 + 8 间隙 + 8 最小空白 + 8 间隙 + 302 = 393px，比 323px 多出 70px。
+     结果是面板头整体横向溢出 58px，「思维导图」那颗 tab 被卡片右边框
+     从中间切断，点不到。
+
+     拆法与转录面板头同一个原则：不按容器断、只按视口断（理由见上一条，
+     不重复）。这里不需要再手动摆一遍 headTabs/headSpacer/headTools 那一套
+     ——PanelHead 只有三个直接子节点（标题、空白、PanelTabs 的 .tabs），
+     flex-wrap: wrap 本身就会把「标题 + 空白」放不下的下一个整体（.tabs，
+     302px）挤到下一行，不需要额外的 flex-basis 强制换行。 */
+  .asidePanel .panelHead {
+    flex-wrap: wrap;
+  }
+
+  /* 空白撑开是「同一排里把 tab 推到最右」用的。换行之后它和 tab 不再同排，
+     留着只会在第一排标题后面占一段看不见的空当——同样的理由，转录面板头
+     换行时也撤掉了它自己那份（headSpacer）。 */
+  .asidePanel .panelHead .panelHeadSpacer {
+    display: none;
+  }
+
+  /* 第二排整行给 tab：用掉可用的 323px 而不是从左边贴着标题的起点起停在
+     302px——三颗药丸横向分布更松，也和转录面板头「整行给 tab」的第二排
+     读起来是同一件事。 */
+  .asidePanel .panelHead .tabs {
+    flex: 1 0 100%;
+  }
+}
+
+/* ── ≤620px：顶栏换行成两排 ─────────────────────────────────────────────
+   窄屏上「返回 + 标题 + 三个操作」挤在一行时，标题区被压到 140px 左右，
+   元信息会一个字一个字地竖着断行、并钻到按钮底下（375px 实测）。
+   改成：第一排放返回与操作，第二排整行给标题与元信息。 */
+@media (max-width: 620px) {
+  /* ⚠ 这里曾经把顶栏拆成两排（第一排返回 + 操作，第二排标题 + 元信息）。
+     那是在「标题与元信息各占一行」的前提下做的——两者并成一排之后，
+     再拆两排就是白白多占 44px，而 375px 下一排放得下：
+     返回 44 + 标题（可省略号截断）+ 三颗图标按钮 + 头像。
+     所以这条 wrap 撤掉，只保留窄屏该有的那几处收窄。 */
+  .topbarMain {
+    row-gap: var(--space-2);
+  }
+
+  /* 说明文字在窄屏隐藏，它前面那个分隔点也要一起走，否则行尾多一个孤零零的「·」。 */
+  .metaNote,
+  .metaDotTrailing {
+    display: none;
+  }
+
+  .panelBody {
+    padding: var(--space-3);
+  }
+}
+
+/* ── ≤359px：AI 工作区 tab 图标让位 ────────────────────────────────────
+   上面 ≤820px 那条 wrap 规则把 AI 笔记 / 问 AI / 思维导图三颗 tab 从
+   「贴着标题挤在一排」搬到「独占第二排」，375px 实测第二排 0 溢出。
+   但第二排本身的可用宽度（视口 − 页面外边距 − 卡片边框 − 面板头内边距）
+   在 320px 上只剩 268px，三颗 tab 整行的最小宽度是 302px（44px 触屏
+   热区、左右各 16px 内边距，「思维导图」四个字最宽的一颗）——320px 实测
+   头仍然横向溢出 22px，比两排之前的 113px 好，但没有归零。
+
+   三颗图标本身是 aria-hidden 的纯装饰，文字已经说清楚是哪一类。去掉
+   它们省下 3×18px（14px 图标 + 与文字的 4px 间隙），320px 实测归零。
+   359 是留了几像素余量的整数分界（精确临界在 354px 左右），不影响
+   375 及以上——那些宽度上图标依旧在，一px 不用动。 */
+@media (max-width: 359px) {
+  .asidePanel .panelHead .tab svg {
+    display: none;
+  }
+}
+
+/* 拖分栏时不要让文字被选中，也不要让指针在别的元素上变形。 */
+:global(body.vt-resizing) {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* 拖画面高度（播放器接缝）时同理，只是方向换成上下。 */
+:global(body.vt-resizing-row) {
+  cursor: row-resize;
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace {
+    transition: none;
+  }
+}

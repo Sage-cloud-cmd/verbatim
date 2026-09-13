@@ -55,10 +55,19 @@ def test_background_uses_new_audio_import_endpoint_and_never_uses_old_download_s
     assert not (ROOT / "platform_downloader.py").exists()
 
 
-def test_home_routes_douyin_share_text_through_extension_bridge():
-    home = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+def test_the_douyin_bridge_and_its_boundary_are_stated_where_users_can_see_them():
+    """抖音只能走扩展桥，而这条边界必须写在用户看得见的地方。
+
+    旧工作台（static/app.js，已删除）从输入框直接起桥，边界那句话写在首页上。
+    新工作台不再从输入框起桥（服务端不抓抖音，输入框当场给理由，见
+    tests/test_douyin_input_contract.py），桥的三条消息仍然由扩展负责；
+    边界说明搬进了「浏览器扩展」弹窗。
+    """
     pair = (EXTENSION / "pair.js").read_text(encoding="utf-8")
-    assert "createBrowserPlatformTask('douyin', requestedURL)" in home
+    boundary = (ROOT / "frontend/src/dialogs/extensionState.ts").read_text(encoding="utf-8")
+    dialog = (ROOT / "frontend/src/dialogs/ExtensionDialog.tsx").read_text(encoding="utf-8")
     assert "VT_DOUYIN_START" in pair and "VT_DOUYIN_RESULT" in pair
     assert "VT_DOUYIN_ATTENTION" in pair
-    assert "不下载视频，也不读取或上传 Cookie" in home
+    assert "扩展不读取或上传 Cookie，也不下载视频画面。" in boundary
+    # 那句话真的被渲染出来，不是躺在常量里没人用。
+    assert "BOUNDARY_NOTE" in dialog

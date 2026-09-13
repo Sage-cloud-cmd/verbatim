@@ -1,0 +1,649 @@
+/* ===========================================================================
+ * 思维导图 · 视觉实现
+ *
+ * 纪律（与 detail / transcript / notes / chat 逐条相同，有契约测试守着）：
+ *   1. 字号只从 6 级字阶取（--fs-display/title/subject/body/support/meta），
+ *      一个字面量 px 字号都不许有；
+ *   2. 可点控件命中区 ≥24×24，粗指针（触屏）下 ≥44×44；
+ *   3. 没有任何东西靠 :hover 才显形——「编辑」用 display 切换 + :focus-within，
+ *      触屏下常驻（opacity:0 + hover 在触屏上等于永远点不到，审计 D1）；
+ *   4. 2px 墨线是卡片与控件的外边界；卡片内部的分隔才用发丝线；
+ *   5. 饱和填充是配给制：整张图上只有**根节点**与**选中态的角标**是黄的。
+ *      节点角标是灰底墨字，连线是墨线——一屏四十张卡片全上色等于没有重点。
+ *
+ * 选中态刻意不改边框宽度，用 inset 阴影画一圈内描边：卡片高度是布局的输入，
+ * 边框一变粗整棵树就要重排一次，点一下节点整张图跳一下。
+ * =========================================================================== */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ── 工具条 ──────────────────────────────────────────────────────────── */
+/* 与 detail.module.css 的 .panelHead 同一副材质：右栏面板头那一行已经被
+   三个 tab 占满，导图自己的控件另起一排，仍然贴在内容正上方。 */
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--line-width) solid var(--line-default);
+  background: var(--surface-raised);
+}
+
+.count {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-tertiary);
+}
+
+.countNumber {
+  font-size: var(--fs-subject);
+  line-height: var(--lh-subject);
+  font-weight: var(--fw-black);
+  color: var(--text-primary);
+}
+
+.countDetail {
+  color: var(--text-tertiary);
+}
+
+/* 保存状态。宽度固定：它是一句会来会走的话，让它挤动旁边的字就等于每次保存
+   都把工具条重排一次。 */
+.saving {
+  min-width: 5em;
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+
+.toolbarSpacer {
+  flex: 1;
+  min-width: var(--space-2);
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  min-width: 32px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-control);
+  color: var(--text-primary);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.tool:hover:not(:disabled) {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.tool:active:not(:disabled) {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.tool:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+.tool:disabled {
+  color: var(--text-disabled);
+  background: var(--surface-disabled);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.tool[aria-pressed="true"] {
+  background: var(--brand-accent);
+  border-color: var(--text-on-accent);
+  color: var(--text-on-accent);
+}
+
+.zoom {
+  min-width: 6ch;
+  text-align: center;
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+}
+
+/* 密度是一个二选一，所以是一组连体分段而不是两颗独立按钮。 */
+.segmented {
+  display: inline-flex;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control-sm);
+  box-shadow: var(--shadow-control);
+  overflow: hidden;
+}
+
+.segment {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border: none;
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+
+.segment + .segment {
+  border-inline-start: var(--line-width) solid var(--line-default);
+}
+
+.segment:hover {
+  background: var(--surface-hover);
+}
+
+.segment[aria-pressed="true"] {
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+}
+
+.segment:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* ── 提示行 ──────────────────────────────────────────────────────────── */
+.notices {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--line-width-thin) solid var(--line-subtle);
+  background: var(--surface-canvas-alt);
+}
+
+.hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-secondary);
+}
+
+.hintWarn,
+.hintNotice[data-tone="error"] {
+  color: var(--text-danger);
+  font-weight: var(--fw-medium);
+}
+
+.inlineLink {
+  min-height: 24px;
+  padding: 0 var(--space-1);
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.inlineLink:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+  border-radius: var(--radius-chip);
+}
+
+/* ── 画布 ────────────────────────────────────────────────────────────── */
+/* touch-action: none 是这一块的关键：没有它，触屏上单指拖动会被浏览器
+   当成页面滚动，双指会变成页面缩放，导图自己一帧也收不到。 */
+.canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-canvas-alt);
+  background-image: radial-gradient(var(--line-subtle) 1px, transparent 1px);
+  background-size: 24px 24px;
+  touch-action: none;
+  cursor: grab;
+}
+
+.canvas:active {
+  cursor: grabbing;
+}
+
+.stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.links {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.link {
+  fill: none;
+  stroke: var(--line-default);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.cards {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* ── 卡片 ────────────────────────────────────────────────────────────── */
+.card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  inline-size: 244px;
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-control);
+  cursor: grab;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out);
+}
+
+.stage[data-density="titles"] .card {
+  inline-size: 188px;
+}
+
+.card:hover {
+  background: var(--surface-raised-hover);
+}
+
+.card:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+/* 选中：内描边加粗 + 角标转黄。整卡不变黄——一屏里同时有根节点是黄的，
+   两个黄块会让人以为它们是同一类东西。 */
+.card[data-selected="true"] {
+  box-shadow: inset 0 0 0 var(--line-width) var(--line-default), var(--shadow-control-hover);
+}
+
+.card[data-dragging="true"] {
+  cursor: grabbing;
+  box-shadow: var(--shadow-card);
+}
+
+/* 根节点是整张图唯一的黄色实填充。落在饱和填充上的文字与描边一律走
+   --text-on-accent（暗色下的 --line-default 是奶油，压在黄底上只有 1.19:1）。 */
+.card[data-type="root"] {
+  background: var(--brand-accent);
+  border-color: var(--text-on-accent);
+  color: var(--text-on-accent);
+}
+
+.card[data-type="root"]:hover {
+  background: var(--brand-accent-hover);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* 角标：灰底墨字。它说的是「这是哪一类要点」，是分类不是状态，
+   所以不占用状态色，也不上饱和色。 */
+.kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  border: var(--line-width-thin) solid var(--line-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.card[data-selected="true"] .kind {
+  background: var(--brand-accent);
+  border-color: var(--text-on-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+}
+
+.card[data-type="root"] .kind {
+  background: var(--surface-raised);
+  border-color: var(--text-on-accent);
+  color: var(--text-primary);
+}
+
+.fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  min-width: 24px;
+  margin-inline-start: auto;
+  padding: 0 var(--space-1);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-chip);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+  cursor: pointer;
+}
+
+.fold:hover {
+  background: var(--surface-hover);
+}
+
+.fold:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.card[data-type="root"] .fold {
+  border-color: var(--text-on-accent);
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-bold);
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.cardText {
+  margin: 0;
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.card[data-type="root"] .cardText {
+  color: var(--text-on-accent);
+}
+
+.cardFoot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.timeSlot {
+  display: inline-flex;
+}
+
+/* 「编辑」平时不占位（display: none），指针悬停、键盘走进这张卡、或者它是
+   当前选中项时才出现。**不是** opacity:0 —— 那种写法在触屏上永远点不到，
+   契约测试也禁掉了它。粗指针下则一律常驻。 */
+.edit {
+  display: none;
+  align-items: center;
+  min-height: 24px;
+  margin-inline-start: auto;
+  padding: 0 var(--space-2);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-chip);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+
+.card:hover .edit,
+.card:focus-within .edit,
+.card[data-selected="true"] .edit {
+  display: inline-flex;
+}
+
+.edit:hover {
+  background: var(--surface-hover);
+}
+
+.edit:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* ── 就地编辑 ────────────────────────────────────────────────────────── */
+.editor {
+  display: grid;
+  gap: var(--space-1);
+  cursor: auto;
+}
+
+.editorLabel {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: var(--fw-medium);
+  color: var(--text-tertiary);
+}
+
+.editorInput,
+.editorArea {
+  width: 100%;
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-support);
+}
+
+.editorArea {
+  min-height: 72px;
+  resize: vertical;
+  line-height: var(--lh-support);
+}
+
+.editorInput:focus-visible,
+.editorArea:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.editorCount {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+
+.editorActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.editorPrimary,
+.editorGhost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control-sm);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+  cursor: pointer;
+}
+
+.editorPrimary {
+  background: var(--brand-accent);
+  border-color: var(--text-on-accent);
+  color: var(--text-on-accent);
+  box-shadow: var(--shadow-control);
+}
+
+.editorGhost {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-weight: var(--fw-medium);
+}
+
+.editorPrimary:focus-visible,
+.editorGhost:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.editorHint {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+
+/* ── 全屏 ────────────────────────────────────────────────────────────── */
+/* z-index 1000 是全站层级阶梯里「Dialog 遮罩与内容」那一档（tokens.css 备案）。
+   用 portal 挂到 body 上，免得右栏那层 overflow: hidden 把它裁掉。 */
+.fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-canvas);
+}
+
+.root[data-fullscreen="true"] {
+  flex: 1;
+  min-height: 0;
+}
+
+/* ── 空 / 禁用 ───────────────────────────────────────────────────────── */
+.state {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 62ch;
+}
+
+.stateTitle {
+  margin: 0;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-black);
+  color: var(--text-primary);
+}
+
+/* 与 notes.module.css 的 .rule 同尺寸（56×3）：两块内容在同一栏里上下脚替换
+   出现（切 tab），长度一变就能看出来。 */
+.rule {
+  width: 56px;
+  height: 3px;
+  background: var(--line-default);
+}
+
+.stateText {
+  margin: 0;
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+/* 单栏工作区已有确定的剩余高度，画布只占剩余区域，避免手势困在外层滚动中。 */
+@media (max-width: 820px) {
+  .root:not([data-fullscreen="true"]) { height: var(--map-available); flex: none; }
+  .root:not([data-fullscreen="true"]) .canvas { flex: 1; height: auto; min-height: 0; }
+}
+
+/* ── 触屏 ────────────────────────────────────────────────────────────── */
+@media (pointer: coarse) {
+  .tool,
+  .segment,
+  .editorPrimary,
+  .editorGhost,
+  .inlineLink {
+    min-height: 44px;
+  }
+
+  .tool {
+    min-width: 44px;
+  }
+
+  .fold,
+  .edit {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  /* 手指没有 hover。「编辑」在触屏上一律常驻，否则永远点不到。 */
+  .edit {
+    display: inline-flex;
+  }
+
+  .card {
+    inline-size: 268px;
+  }
+}
+
+/* ── 降低动效 ────────────────────────────────────────────────────────── */
+/* 卡片与连线本来就不做 transform 过渡（拖动要跟手），这里把仅剩的颜色与
+   投影过渡也归零：降低动效要的是「一次性到位」。 */
+@media (prefers-reduced-motion: reduce) {
+  .tool,
+  .segment,
+  .card {
+    transition: none;
+  }
+}
+
+/* 触屏以44px原始控件为基准，视口缩放下限100%，不用放大热区却缩小文字。 */
+@media (pointer: coarse) {
+  .card button, .editorInput, .editorArea { min-width: 44px; min-height: 44px; }
+}
+.saved { font-size: var(--fs-meta); animation: saved-feedback 1.5s linear forwards; }
+@keyframes saved-feedback { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }

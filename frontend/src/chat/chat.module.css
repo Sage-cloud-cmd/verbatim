@@ -1,0 +1,704 @@
+/* ===========================================================================
+ * AI 问答（T5）
+ *
+ * 字号只从 6 级字阶取（--fs-body / --fs-support / --fs-meta）。老实现的问答区
+ * 在 9.5–12.5px 之间挤了 5 个字号：starter-prompts 11.5、ask-send 11.5、
+ * ask textarea 12.5、followup-label 9.5、teacher-followups 10.5——其中 9.5 和
+ * 10.5 肉眼几乎无差别却承担不同语义，而且低于可读下限。这里全部收敛到三档。
+ *
+ * 间距只走 4px 阶梯（--space-*）。所有可点控件命中区 ≥32px（Button sm），
+ * 粗指针下 ≥44px；没有任何一个控件靠 :hover 才显形。
+ *
+ * ── 材质（T3 起与全站同一套：新粗野）─────────────────────────────────────
+ *   2px 墨线是控件与气泡的边界；硬投影零模糊，且**只给能点的东西**——
+ *   问答气泡、只读提示、内联错误都是「读的」，一律没有投影。
+ *   配给制：这一块里唯一的饱和填充是用户自己那句提问的气泡（品牌黄），
+ *   它同时是「谁在说」的第二重线索（另一重是靠右对齐）。
+ * =========================================================================== */
+
+/* 面板整体：三段式（线程条 / 可滚动的对话 / 输入区）。
+   高度取满父级 .panelBody 的内容盒，于是只有中间那段滚动，
+   线程条和输入框始终贴边——聊天界面里输入框跟着内容滚走是最常见的失手。 */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  height: 100%;
+  min-height: 0;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── 线程条 ──────────────────────────────────────────────────────────── */
+.threadBar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.threadRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.threadTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.threadTrigger:hover {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.threadTrigger:active {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.threadTrigger:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+.threadTriggerText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.threadRounds {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.threadActions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* 「新对话」与它右边的 ⋯ 是同一行上的两颗同级按钮，长相必须一致：
+   2px 墨线、静止无投影、hover 才抬起。它在 DOM 上是 Button 的 ghost 变体
+   （那一支静止连边都没有），所以这里把边补回来；选择器写成两级，
+   稳压 Button.module.css 的 .ghost，不依赖两个模块在产物里的先后顺序。 */
+.threadActions .threadAction {
+  min-height: 44px;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.threadActions .threadAction:hover:not(:disabled) {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control);
+}
+
+.threadActions .threadAction:active:not(:disabled) {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.threadActions .threadAction:disabled {
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
+  color: var(--text-disabled);
+  box-shadow: none;
+  transform: none;
+}
+
+.threadMore {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+/* 与转录面板头的工具按钮同款：静止**没有硬投影**，hover 才抬起。 */
+.threadMore:hover:not(:disabled) {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control);
+}
+
+.threadMore:active:not(:disabled) {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.threadMore:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.threadMore:disabled {
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
+  color: var(--text-disabled);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+/* 线程多起来之后菜单不该长过屏幕。Radix 的键盘导航在滚动容器里照常工作。 */
+.threadMenuScroll {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.threadNote {
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.threadNoteWarn {
+  color: var(--text-brand);
+}
+
+/* ── 对话正文 ────────────────────────────────────────────────────────── */
+.log {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  overflow: hidden auto;
+  padding: var(--space-1) var(--space-1) var(--space-2);
+  scroll-behavior: smooth;
+}
+
+.log:focus-visible {
+  outline: none;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-focus);
+}
+
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* 提问靠右、回答通栏：这一处不对称是刻意的，它让「谁在说」不必靠读文字判断。 */
+.turnUser {
+  align-items: flex-end;
+}
+
+.question {
+  max-width: min(92%, 44ch);
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-width) solid var(--text-on-accent);
+  border-radius: var(--radius-card);
+  border-end-end-radius: var(--radius-chip);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.answerHead {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.answerWho {
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-strong);
+}
+
+.answerMode {
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+}
+
+/* 退化成转录检索时必须一眼能看出来——它不是 AI 回答，不能长得一模一样。 */
+.answerModeFallback {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  border: var(--line-width) solid var(--text-on-accent);
+  border-radius: var(--radius-pill);
+  background: var(--state-processing);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+}
+
+.answer {
+  min-width: 0;
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  border-start-start-radius: var(--radius-chip);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  overflow-wrap: anywhere;
+}
+
+.answerPending {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-tertiary);
+}
+
+.answerParagraph + .answerParagraph,
+.answerParagraph + .answerList,
+.answerList + .answerParagraph,
+.answerParagraph + .answerQuote,
+.answerQuote + .answerParagraph {
+  margin-top: var(--space-2);
+}
+
+.answerHeading {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-strong);
+  color: var(--text-primary);
+}
+
+.answerHeading:first-child {
+  margin-top: 0;
+}
+
+.answerList {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}
+
+.answerList li + li {
+  margin-top: var(--space-1);
+}
+
+.answerQuote {
+  margin: var(--space-2) 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: var(--line-width) solid var(--line-default);
+  color: var(--text-secondary);
+}
+
+.inlineCode {
+  padding: 0 4px;
+  border: var(--line-width-thin) solid var(--line-subtle);
+  border-radius: var(--radius-chip);
+  background: var(--surface-sunken);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92em;
+}
+
+/* 正在等待回答的三点。它是「还在跑」的唯一线索，标为 essential
+   以豁免 global.css 的降低动效一刀切（豁免后放慢，不是照常闪）。 */
+.dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  animation: chat-dot 1.2s var(--ease-standard) infinite;
+}
+
+.dots i:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.dots i:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes chat-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .log {
+    scroll-behavior: auto;
+  }
+}
+
+/* ── 追问建议 ────────────────────────────────────────────────────────── */
+.followups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.followupLabel {
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+}
+
+.followup,
+.starter {
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  font-weight: var(--fw-medium);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+/* 一屏里可能同时站着五六颗建议，所以静止**没有硬投影**——
+   与转录面板头那一排同一条理由。hover 才抬起。 */
+.followup:hover:not(:disabled),
+.starter:hover:not(:disabled) {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control);
+}
+
+.followup:active:not(:disabled),
+.starter:active:not(:disabled) {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.followup:focus-visible,
+.starter:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.followup:disabled,
+.starter:disabled {
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
+  color: var(--text-disabled);
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
+
+/* ── 空态 ────────────────────────────────────────────────────────────── */
+.welcome {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-2);
+}
+
+.welcomeKicker {
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.welcomeTitle {
+  font-size: var(--fs-subject);
+  line-height: var(--lh-subject);
+  font-weight: var(--fw-subject);
+  color: var(--text-primary);
+}
+
+.welcomeDetail {
+  color: var(--text-secondary);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+}
+
+.starters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.loadingTurns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.inlineError {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-width) solid var(--line-danger);
+  border-radius: var(--radius-control);
+  background: var(--brand-danger-soft);
+  color: var(--brand-on-danger-soft);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+}
+
+/* ── 只读提示 ────────────────────────────────────────────────────────── */
+.readOnly {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-sunken);
+}
+
+.readOnlyTitle {
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-strong);
+}
+
+.readOnlyDetail {
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+/* ── 输入区 ──────────────────────────────────────────────────────────── */
+.composer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.composerNote {
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.composerBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-2);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-sunken);
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+
+/* 输入框静止**没有投影**，聚焦时也不长影子——补的是黄色焦点环。 */
+.composerBox:focus-within {
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-focus);
+}
+
+.composerBoxDisabled {
+  background: var(--surface-disabled);
+}
+
+.composerInput {
+  width: 100%;
+  max-height: 168px;
+  min-height: 24px;
+  border: 0;
+  padding: 0;
+  resize: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  overflow-y: auto;
+}
+
+.composerInput:focus-visible {
+  outline: none;
+}
+
+.composerInput::placeholder {
+  color: var(--text-secondary);
+}
+
+.composerInput:disabled {
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+
+.composerFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.composerHint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+}
+
+/* 粗指针（触屏）：命中区抬到 44。
+   实测 375px 下这四类控件都是 32——高于 WCAG 2.5.8 的 24 下限，但低于本项目
+   对移动端的 44 承诺。Button 组件自己会抬，这里抬的是没走 Button 的那几个。
+   答案里的时间戳走 `.timestampCompact`（detail.module.css），它按 WCAG 的
+   inline 豁免停在 32，理由写在那一处，这里不重复抬——抬了会把一行字撑成一块砖。 */
+@media (pointer: coarse) {
+  .threadTrigger,
+  .followup,
+  .starter {
+    min-height: 44px;
+  }
+
+  .threadMore {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .composerInput {
+    min-height: 44px;
+  }
+}
+
+/* ≤620px：线程条上的按钮只留图标，快捷键提示让位给发送按钮。
+   注意这是「换一种呈现」，不是「藏起来」——按钮本身始终可见可点。 */
+@media (max-width: 620px) {
+  .wideOnly {
+    display: none;
+  }
+
+  .composerHint {
+    font-size: var(--fs-meta);
+    flex: 1;
+  }
+
+  .question {
+    max-width: 100%;
+  }
+}
+
+/* ── 回答里的表格 ────────────────────────────────────────────────────────
+ * 表格主要住在 AI 笔记那一侧（notes/notes.module.css 有它自己那份，密度更松），
+ * 但解析层是共用的，回答里出现表格时也必须是一张真表而不是一堆竖线。
+ * 外框 2px 墨线、内部发丝线：与全站「卡片外边界 2px、卡片内部分隔 1px」一致。
+ * 宽表在自己的容器里横向滚动——对话区本身永远不许出现横向滚动条。 */
+.answerTableWrap {
+  margin: var(--space-2) 0;
+  max-width: 100%;
+  overflow-x: auto;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-chip);
+}
+
+.answerTable {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: var(--fs-support);
+}
+
+.answerTable th,
+.answerTable td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: var(--line-width-thin) solid var(--line-subtle);
+  border-inline-end: var(--line-width-thin) solid var(--line-subtle);
+  text-align: start;
+  vertical-align: top;
+}
+
+.answerTable th {
+  background: var(--surface-sunken);
+  font-weight: var(--fw-bold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.answerTable tr:last-child td {
+  border-bottom: none;
+}
+
+.answerTable th:last-child,
+.answerTable td:last-child {
+  border-inline-end: none;
+}
+
+.fallbackReason { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--fs-meta); padding-block: var(--space-2); }
+@media (max-width: 820px) {
+  .composer { position: sticky; bottom: 0; z-index: 2; background: var(--surface-raised); }
+  .composerFoot { flex-wrap: wrap; }
+}

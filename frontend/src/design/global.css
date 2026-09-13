@@ -1,0 +1,201 @@
+/* ===========================================================================
+ * 全局基线：重置、排版默认值、降低动效。
+ * 只做「所有页面都成立」的事，任何组件专属样式都归各自的 CSS Module。
+ * =========================================================================== */
+
+@import "./tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* 用户改过浏览器默认字号时不要覆盖它；页面自身用 token 控制字阶。 */
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  /* 双写而不是 @supports：不认 dvh 的浏览器只会丢掉第二行，认的会用它。
+     移动端地址栏收起/展开时 100vh 是一个**不变的最大值**，页面底部会被
+     浏览器 UI 压掉一截；100dvh 跟着实际可视高度走。软键盘同理——配合各页
+     HTML 的 interactive-widget=resizes-content，键盘弹出时视口会真的缩小。 */
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro SC", "SF Pro Text", "PingFang SC",
+    "HarmonyOS Sans SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--tr-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+figure {
+  margin: 0;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+a {
+  color: var(--text-brand);
+  text-underline-offset: 0.18em;
+}
+
+/* ── 点按高亮：全站关掉 ────────────────────────────────────────────────
+   移动端 WebKit / Chromium 会在 touchend 时给可点元素刷一层半透明蓝方块。
+   它是**系统色**，既不认这套语言的黄色焦点环，也不认卡片的圆角——在
+   2px 墨线的粗野版面上，那一闪就是一块跟谁都不搭的蓝。真正的按下反馈
+   本站自己给（Button 的 4px→1px 投影位移、行的 hover 底色），不需要它。
+
+   Button.module.css 里原本单独写过一条，但站上能点的东西远不止 <Button>：
+   tab、菜单项、<summary>、任务行里的链接、表单控件全都会闪。既然是「全站
+   都成立」的事，就归这里，组件里那条留着也无害（同值）。 */
+a,
+button,
+[role="button"],
+[role="tab"],
+[role="menuitem"],
+input,
+textarea,
+select,
+summary,
+label {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 兜底焦点环。自己定义了 box-shadow 焦点态的组件会用 --shadow-focus
+   （3px 品牌黄 + 2px 墨外圈）把这条覆盖掉；两者都是「黄环 + 实色外圈」，
+   长相一致。刻意保留 outline 而不是全站改用 box-shadow：Dialog 之类
+   有 overflow 裁剪的容器里，box-shadow 会被裁掉，outline 不会。 */
+:focus-visible {
+  outline: var(--line-width) solid var(--line-focus);
+  outline-offset: 2px;
+}
+
+/* ── .mono：时间戳、计数、时长 ──────────────────────────────────────────
+   等宽栈刻意不做成 token：token 类别是封闭的 14 类，没有 font 类别，
+   为一支字体栈开一个新类别不值得。也刻意不引 Web 字体——站点自建在国内，
+   任何 Google Fonts / 字体文件都会变成一次跨境阻塞请求。
+   tabular-nums 是这个类真正的目的：跳动的秒数不会把后面的文字推来推去。 */
+.mono {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 切主题的那一瞬间：把所有过渡整块关掉 ───────────────────────────────
+   全站的 transition 列表都只列一部分属性（`background-color, transform` 这类），
+   于是手动切主题时 `color` 瞬间翻面、`background-color` 还在 220ms 的过渡里
+   往对面爬。实测切换后 +2ms 的一帧里前景与背景**同色**，对比度 1.0——
+   字在屏幕上消失了两百毫秒。
+
+   刻意做成一条全局规则而不是去补每一处 transition 列表：补列表要求以后每条
+   新写的过渡都记得带上 color，那是靠自觉维持的规则，迟早会漏一处。
+   主题切换本来就是一次离散换装，没有中间态可言。
+   标记由 design/theme.ts 的 applyThemePreference 打上，两帧后自动摘掉。 */
+[data-theme-switching] *,
+[data-theme-switching] *::before,
+[data-theme-switching] *::after {
+  transition: none !important;
+}
+
+/* Dialog 打开期间锁滚动。
+   老代码有两个锁滚动类名在 CSS 里根本没有对应规则（写了 class 但没生效）；
+   这里的规则由 Radix 的 body 样式配合，仅作兜底。 */
+body[data-scroll-locked] {
+  overflow: hidden;
+}
+
+/* ── 降低动效 ───────────────────────────────────────────────────────────
+   一刀切禁用会连「正在加载」这类必要反馈一起干掉，所以豁免
+   [data-motion="essential"]（Spinner、处理中状态图标）。 */
+@media (prefers-reduced-motion: reduce) {
+  *:not([data-motion="essential"]),
+  *:not([data-motion="essential"])::before,
+  *:not([data-motion="essential"])::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    /* 延迟也要归零。只压时长的话，带 stagger 的入场（工作台任务行是
+       `animation-delay: calc(var(--i) * 45ms)` + `fill-mode: backwards`）会让
+       第 N 行在 N×45ms 里一直停在关键帧的起始态——opacity:0、还带着 -6px 偏移。
+       屏幕上没有位移，但内容变成一格一格弹出来，六行就要 225ms 才到齐。
+       降低动效要的是「一次性到位」，不是「不动地慢慢来」。 */
+    animation-delay: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* 必要指示器保留旋转，但放慢到不刺激的速度。 */
+  [data-motion="essential"] {
+    animation-duration: 1.6s !important;
+  }
+}
+
+/* ── 降低动效下的按下反馈 ───────────────────────────────────────────────
+   把 transition-duration 压到 0.01ms 只是让位移**瞬间**发生，位移本身还在：
+   粗野语言的按下是 translate(3px,3px) + 收短投影，瞬移比缓动更晃眼。
+   所以这里把位移整个取消，只留颜色与投影的变化——反馈仍然存在，
+   但屏幕上没有任何东西移动。组件用 [data-press] 声明自己有按压位移。 */
+@media (prefers-reduced-motion: reduce) {
+  [data-press="lift"]:hover,
+  [data-press="lift"]:active,
+  [data-press="lift"]:focus-visible {
+    transform: none !important;
+  }
+}
+
+/* prefers-contrast: more 刻意**不写**任何规则。
+   这套语言的静态态已经是 2px 纯墨描边 + ≥4.5:1 的文字，没有可加的东西；
+   写一个「更粗的边」只会让高对比用户拿到一套没人验证过的版面。
+   （实测：more 与 no-preference 下可见元素数、2px 描边数、投影种类完全相同。）*/
+
+/* ── forced-colors（Windows 高对比）─────────────────────────────────────
+   与 prefers-contrast 相反，这里**必须**写一条。系统会把 box-shadow 直接丢成
+   none（实测：工作台 16 处硬投影、详情页 11 处，全部归零），而卡片和控件的
+   边界本来就由真实的 2px `border` 承担，所以版面本身完好——唯独**焦点环**
+   全站是 `outline: none; box-shadow: var(--shadow-focus)` 这一套，
+   于是高对比模式下键盘用户看不到自己在哪（实测 outline-style:none、
+   box-shadow:none，一点提示都没有）。
+   这里用系统的 Highlight 色补回一条真 outline。!important 是必要的：
+   各组件的 `.x:focus-visible { outline: none }` 特异度都高于 `:focus-visible`。
+   整块只在 forced-colors 下生效，不影响任何常规渲染。 */
+@media (forced-colors: active) {
+  *:focus-visible {
+    outline: 3px solid Highlight !important;
+    outline-offset: 2px;
+  }
+}
+
+/* ── 滚动条 ─────────────────────────────────────────────────────────────
+   macOS 默认是覆盖式滚动条，滑一下就消失；但只要用户接了鼠标，或在
+   系统设置里选了「始终显示滚动条」，Chrome 就会画出一条常驻的经典滚动条。
+   这一页两栏各自滚动，那条经典滚动条正好落在版面中间，读起来像一根
+   莫名其妙的竖线——和分栏手柄挤在一起，谁是谁都分不出来。
+
+   只用标准属性把它压细、换成本页的线色。刻意不写 ::-webkit-scrollbar：
+   那一族选择器会把覆盖式滚动条变成常驻的，等于替所有人做了一个
+   他们没要的决定。 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-default) transparent;
+}

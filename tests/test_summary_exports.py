@@ -283,3 +283,31 @@ def test_empty_and_unknown_exports_rejected() -> None:
         export_content({"segments": []}, "txt")
     with pytest.raises(ValueError, match="不支持"):
         export_content({"segments": SEGMENTS}, "pdf")
+
+
+def test_stream_answer_prefix_handles_split_escapes_without_json_or_reasoning():
+    assert se._question_answer_prefix('{"answer":"第一行\\n\\u4f') == '第一行\n'
+    assert se._question_answer_prefix('{"answer":"第一行\\n\\u4f60","followups":["隐藏"]}') == '第一行\n你'
+    assert se._question_answer_prefix('{"reasoning_content":"隐藏"') == ''
+
+
+def test_upstream_delta_arrives_before_done_and_truncation_is_rejected():
+    import io
+    parts = []
+    raw = b'data: {"choices":[{"delta":{"content":"one"}}]}\n\ndata: {"choices":[{"delta":{"content":"two"}}]}\n\ndata: [DONE]\n'
+    stream = io.BytesIO(raw)
+    se._streamed_chat_content(stream, 30, lambda text: parts.append((text, stream.tell() < len(raw))))
+    assert parts == [('one', True), ('onetwo', True)]
+    with pytest.raises(AIServiceError, match='流式连接中断'):
+        se._streamed_chat_content(io.BytesIO(raw.split(b'data: [DONE]')[0]), 30, lambda _: None)
+
+
+def test_incomplete_question_json_replaces_partial_with_local_fallback(monkeypatch):
+    def incomplete(*args, **kwargs):
+        kwargs['on_delta']('{"answer":"未完成')
+        return '{"answer":"未完成'
+    monkeypatch.setattr(se, '_api_request', incomplete)
+    partial = []
+    result = answer_question('证据', SEGMENTS, on_delta=partial.append)
+    assert partial == ['未完成']
+    assert result['mode'] == 'local' and '未完成' not in result['answer']

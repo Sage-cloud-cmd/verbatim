@@ -1,0 +1,29 @@
+.wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+/* 撤防倒计时：一条会走完的细线，让用户知道「不点就会自动取消」，
+   而不是傻等一个没有反馈的状态。 */
+.countdown {
+  position: absolute;
+  left: var(--space-2);
+  right: var(--space-2);
+  bottom: 5px;
+  height: 3px;
+  background: currentColor;
+  opacity: 0.55;
+  transform-origin: left center;
+  animation: drain linear forwards;
+  animation-duration: var(--confirm-timeout, 4000ms);
+  pointer-events: none;
+}
+
+@keyframes drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}

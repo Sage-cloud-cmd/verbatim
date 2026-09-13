@@ -1,0 +1,205 @@
+/* 弹层层级：遮罩与内容 1000（Toast 是 2000，必须盖在它上面）。
+   进出场用 CSS @keyframes 而不是 motion：Radix 的 Presence 会等
+   animationend 再卸载节点，不需要 forceMount + AnimatePresence 那一套。
+   时长与曲线仍读 tokens，和 motion.ts 里的 JS 侧数值保持一致。 */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  /* 实心遮罩，没有模糊：这套语言里不存在毛玻璃材质。 */
+  background: var(--surface-scrim);
+  animation: overlayIn var(--dur-base) var(--ease-out);
+}
+
+.overlay[data-state="closed"] {
+  animation: overlayOut var(--dur-fast) var(--ease-in);
+}
+
+.content {
+  /* 入场时长：组件级参数，按 token 规范留在模块里（同 --dialog-width）。
+     刻意不复用 --dur-base(300ms)：那支 token 还管 FLIP 重排与遮罩淡入，
+     动它会连带改掉别处。弹窗是全站最高频的一层——⌘K 搜索、五个头像菜单
+     弹窗、详情页的每个确认都走它，而它是**挡在用户和下一步之间**的动效：
+     300ms 起手时已经能感到「等了一下才能打字」。200ms 仍看得见落位方向，
+     但不再排队。曲线不动，保持原来的 out 型回弹。 */
+  --dialog-in-dur: 200ms;
+
+  position: fixed;
+  z-index: 1000;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--dialog-width, 520px), calc(100vw - var(--space-6)));
+  max-height: calc(100vh - var(--space-8));
+  /* 软键盘弹出时 100vh 不变，弹窗会被键盘从下面吃掉一截（表单类弹窗的
+     「保存」正好在最底下）。dvh 跟着可视高度走，配合 HTML 上的
+     interactive-widget=resizes-content 才真的生效。 */
+  max-height: calc(100dvh - var(--space-8));
+  padding: var(--space-6);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-panel);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-card);
+  transform: translate(-50%, -50%);
+  animation: contentIn var(--dialog-in-dur) var(--ease-spring);
+}
+
+.content[data-state="closed"] {
+  animation: contentOut var(--dur-fast) var(--ease-in);
+}
+
+.content:focus {
+  outline: none;
+}
+
+.sm {
+  --dialog-width: 400px;
+}
+
+.md {
+  --dialog-width: 520px;
+}
+
+.lg {
+  --dialog-width: 720px;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-size: var(--fs-title);
+  font-weight: var(--fw-title); /* 现在是 700：粗野语言的标题要压得住那条 2px 墨线 */
+  line-height: var(--lh-title);
+  letter-spacing: var(--tr-title);
+  color: var(--text-primary);
+}
+
+.description {
+  margin-top: var(--space-2);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+.close {
+  position: relative; /* 触屏下 ::before 的定位上下文，见下方 coarse 分支。 */
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: -4px -4px 0 0;
+  padding: 0;
+  /* 透明的 2px 边而不是 border: 0——hover 补边时不会把周围挤开 1px。 */
+  border: var(--line-width) solid transparent;
+  border-radius: var(--radius-control-sm);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+
+.close:hover {
+  background: var(--surface-hover);
+  border-color: var(--line-default);
+}
+
+.close:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* 粗指针（触屏）：命中区抬到 44×44，视觉尺寸仍是 32×32——这是全站唯一一颗
+   「四周都有别的内容贴着」的关闭键（标题在左、内容在下、遮罩边缘在右上），
+   真的把宽高改成 44 会在桌面同款的 sm/md/lg 弹窗里都往标题挤 12px。
+   用 ::before 在视觉盒外扩单独撑起命中区，看不见、不参与布局，与
+   player.module.css 的 .seam::before、Toast 的 .close（那里直接改
+   width/height，因为它周围没有贴邻内容）是同一件事的两种写法，按各自
+   约束选的做法不同。
+
+   inset 是踩过坑的：.close 有 border: 2px solid transparent
+   （--line-width）且全局 box-sizing: border-box，绝对定位子元素的 inset
+   相对的是 padding 边，不是视觉盒（border-box）的边——padding-box 只有
+   32 - 2*2 = 28px。写成 inset: -6px 时算出来是「看着像」32+6+6=44，
+   实际命中盒是 28+6+6=40，浏览器验证时被抓到。要用 inset 撑到 44，
+   必须按 padding-box 算：28 + 8 + 8 = 44，也就是 inset: -8px（等价于
+   calc(-6px - var(--line-width))，这里 --line-width 恒为 2px，直接
+   写死更直白）。 */
+@media (pointer: coarse) {
+  .close::before {
+    content: "";
+    position: absolute;
+    inset: -8px;
+  }
+}
+
+.bodyArea {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--text-secondary);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+
+@keyframes overlayIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes overlayOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes contentIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 10px)) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes contentOut {
+  from {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 6px)) scale(0.97);
+  }
+}

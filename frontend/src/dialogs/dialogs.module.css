@@ -1,0 +1,661 @@
+/* ===========================================================================
+ * 工作台的五个设置弹窗 —— 共用一份样式表
+ *
+ * 为什么是一份而不是五份：这五个弹窗的内容形状高度重合（一列表单 / 一行状态 /
+ * 一排动作 / 一块说明），拆成五个 module 就是把同一段「2px 墨线 + 硬投影 +
+ * 12px 说明字」抄五遍，第一次改动之后它们就开始各长各的。站长后台
+ * （admin.module.css，7 个组件共用一份）已经是这个做法，这里保持一致。
+ *
+ * 材质与全站同一套（见 design/tokens.css 抬头）：
+ *   1. 2px 墨线是控件与分区的边界，UI 的 3:1 由它承担，不由填充色承担；
+ *   2. 硬投影零模糊 —— 控件 --shadow-control（4px）、块 --shadow-card（6px）；
+ *   3. 色是配给制：这五个弹窗允许上饱和色的只有「状态角标」与主按钮，
+ *      其余全是奶油 + 墨。落在饱和填充上的字与描边一律 --text-on-accent。
+ *
+ * 窄屏：Dialog 自己已经是 `min(--dialog-width, 100vw - 24px)`，375px 下是 351px
+ * 的居中卡片，不需要再补一套全屏 / 贴底形态（那会与站内其他弹窗长成两种东西）。
+ * 这里只负责让**内部**的行在窄屏折行，一处横向滚动都不留。
+ * =========================================================================== */
+
+/* ── 通用骨架 ─────────────────────────────────────────────────────────── */
+
+.stack {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.tight {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* 说明段。它承担「这个功能到底会发生什么」，不是装饰，所以用二级文字色
+   而不是最淡的那一支。 */
+.note {
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+.noteQuiet {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-tertiary);
+}
+
+/* 一行状态。三种语气共用同一个盒子，只换文字色与左侧那条 3px 的墨/色竖线：
+   位置固定，读屏与视觉都不必去别处找「刚才那次操作怎么样了」。 */
+.status {
+  min-height: 24px;
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-sunken);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.statusOk {
+  background: var(--brand-soft);
+  color: var(--brand-on-soft);
+}
+
+.statusError {
+  border-color: var(--line-danger);
+  background: var(--brand-danger-soft);
+  color: var(--brand-on-danger-soft);
+}
+
+/* 行内错误（字段旁边那一条）。与 Field 自己的 error 语气一致。 */
+.inlineError {
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-danger);
+  word-break: break-word;
+}
+
+/* 动作条。左边是破坏性/次要动作，右边是主动作；窄屏折行，不横滑。 */
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.actionsEnd {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* 「实际请求：…」这一行。等宽 + 可断行：地址长得很，断不了就会把弹窗撑宽。 */
+.preview {
+  min-height: 16px;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-tertiary);
+  word-break: break-all;
+}
+
+/* 密码框右侧的眼睛。放在 Field 的 trailing 槽里，与输入区不重叠。 */
+.eye {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.eye:hover {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.eye:active {
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.eye:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* 「用扩展直接导入」这类跳到另一个弹窗的入口。是按钮不是链接：它不导航。 */
+.linkButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+
+.linkButton:focus-visible {
+  outline: var(--line-width) solid var(--line-focus);
+  outline-offset: 2px;
+}
+
+/* ── A. AI 设置 ───────────────────────────────────────────────────────── */
+
+/* 站长分支：这一页对他不适用，说清楚并给出真正该去的地方。 */
+.adminNote {
+  padding: var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--brand-soft);
+  color: var(--brand-on-soft);
+  box-shadow: var(--shadow-card);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+}
+
+.adminNote a {
+  color: inherit;
+  font-weight: var(--fw-medium);
+}
+
+/* ── B. 数据与空间 ────────────────────────────────────────────────────── */
+
+.total {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+.totalLabel {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-tertiary);
+}
+
+.totalValue {
+  font-size: var(--fs-display);
+  line-height: var(--lh-display);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-title);
+  color: var(--text-primary);
+}
+
+.totalCounts {
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+.breakdown {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.breakdownItem {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+}
+
+.breakdownTerm {
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-tertiary);
+}
+
+.breakdownValue {
+  margin: 0;
+  font-size: var(--fs-subject);
+  line-height: var(--lh-subject);
+  font-weight: var(--fw-medium);
+  color: var(--text-primary);
+}
+
+.fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  font-weight: var(--fw-medium);
+  color: var(--text-primary);
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+/* 单选是一整块可点的卡片，不是一个 14px 的小圆点加一段字。
+   选中态靠**描边加粗的黄面**表达，不是靠一个颜色更深的圆点。 */
+.choice {
+  display: grid;
+  gap: var(--space-1);
+  min-height: 44px;
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-control);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.choice:hover {
+  background: var(--surface-hover);
+}
+
+.choiceOn {
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+  border-color: var(--text-on-accent);
+}
+
+.choiceOn:hover {
+  background: var(--brand-accent-hover);
+}
+
+.choice input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.choice:has(input:focus-visible) {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.choiceTitle {
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  font-weight: var(--fw-medium);
+}
+
+.choiceNote {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  opacity: 0.85;
+}
+
+/* ── C. 扩展连接 ──────────────────────────────────────────────────────── */
+
+/* 状态条：一枚饱和角标（薄荷 / 黄 / 灰）+ 一句话。角标是这五个弹窗里
+   唯一允许上饱和色的地方之一，所以它的字与描边一律 --text-on-accent。 */
+.stateRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+/* 角标的几何与字。**颜色一律写在三个变体块里**，与填充同处一条规则：
+   --text-on-accent 是两个主题同值的墨，只有压在饱和填充上才成立。 */
+.stateBadge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-chip);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.statePaired {
+  background: var(--state-success);
+  border: var(--line-width) solid var(--text-on-accent);
+  color: var(--text-on-accent);
+}
+
+.statePresent {
+  background: var(--brand-accent);
+  border: var(--line-width) solid var(--text-on-accent);
+  color: var(--text-on-accent);
+}
+
+.stateAbsent {
+  background: var(--state-pending);
+  border: var(--line-width) solid var(--text-on-accent);
+  color: var(--text-on-accent);
+}
+
+.steps {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+.steps strong {
+  display: block;
+  color: var(--text-primary);
+}
+
+.steps code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: var(--fs-meta);
+  padding: 0 var(--space-1);
+  border: var(--line-width-thin) solid var(--line-subtle);
+  border-radius: var(--radius-chip);
+  background: var(--surface-sunken);
+  word-break: break-all;
+}
+
+/* 令牌揭示框。**只有用户显式点了「手动生成令牌」才会出现**，
+   而且必须自己能断行 —— 令牌很长，撑宽弹窗会连带把整页推出横向滚动。 */
+.tokenBox {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-danger);
+  border-radius: var(--radius-control);
+  background: var(--brand-danger-soft);
+  color: var(--brand-on-danger-soft);
+}
+
+.tokenValue {
+  padding: var(--space-2);
+  border: var(--line-width-thin) solid var(--line-subtle);
+  border-radius: var(--radius-chip);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  word-break: break-all;
+  user-select: all;
+}
+
+.tokenWarn {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: var(--fw-medium);
+}
+
+.details {
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+
+.summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  color: var(--text-primary);
+  cursor: pointer;
+  list-style: none;
+}
+
+.summary::-webkit-details-marker {
+  display: none;
+}
+
+.summary:focus-visible {
+  outline: var(--line-width) solid var(--line-focus);
+  outline-offset: -2px;
+}
+
+.detailsBody {
+  display: grid;
+  gap: var(--space-3);
+  padding: 0 var(--space-3) var(--space-3);
+  border-top: var(--line-width-thin) solid var(--line-subtle);
+}
+
+/* 可拖到书签栏的那条链接。做成一枚看得出「能抓起来」的实体牌面。 */
+.bookmarklet {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--brand-soft);
+  color: var(--brand-on-soft);
+  box-shadow: var(--shadow-control);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+  cursor: grab;
+}
+
+/* ── D. 录音 ──────────────────────────────────────────────────────────── */
+
+.recordBox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  padding: var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+.orb {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
+}
+
+/* 录制中：珊瑚实填充 + 墨色图标，配一个缓慢的呼吸。
+   动效标成 essential —— 它是「正在录音」唯一的持续反馈，降低动效下要留着。 */
+.orbLive {
+  background: var(--state-failed);
+  color: var(--text-on-accent);
+  border-color: var(--text-on-accent);
+  animation: breathe 1.8s var(--ease-standard) infinite;
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.recordMeta {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.recordTitle {
+  font-size: var(--fs-subject);
+  line-height: var(--lh-subject);
+  font-weight: var(--fw-medium);
+  color: var(--text-primary);
+}
+
+.clock {
+  font-size: var(--fs-display);
+  line-height: var(--lh-display);
+  font-weight: var(--fw-title);
+  color: var(--text-primary);
+}
+
+/* 上传进度：与工作台那条同一个做法（描边槽 + 黄色实心填充）。 */
+.progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  font-size: var(--fs-support);
+  color: var(--text-secondary);
+}
+
+.progressName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progressTrack {
+  flex: none;
+  width: 120px;
+  height: 12px;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  overflow: hidden;
+}
+
+.progressFill {
+  height: 100%;
+  width: calc(var(--p, 0) * 100%);
+  background: var(--brand-accent);
+  transition: width var(--dur-fast) var(--ease-standard);
+}
+
+/* ── E. 粘贴字幕 ──────────────────────────────────────────────────────── */
+
+.parseHint {
+  min-height: 20px;
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+.parseHintOk {
+  color: var(--text-primary);
+  font-weight: var(--fw-medium);
+}
+
+/* 字幕文本域。桌面上 8 行刚好能看出一段字幕的结构；375px 上 8 行会把整个
+   弹窗吃光（实测文本域一个人占掉 200px，下面的提示与按钮被挤到滚动区外）。
+   这里按视口收一档，并且给一个上限，避免长文本把弹窗撑得只能滚。 */
+.subtitleArea textarea {
+  min-height: 160px;
+  max-height: 40vh;
+}
+
+@media (max-width: 520px) {
+  .subtitleArea textarea {
+    min-height: 104px;
+    max-height: 26vh;
+  }
+}
+
+/* ── 窄屏 ─────────────────────────────────────────────────────────────── */
+
+@media (max-width: 520px) {
+  /* 两列的地方全部收成一列。这一段刻意用视口媒体查询而不是 @container：
+     同一个弹窗在不同容器里变形，正是详情页契约里禁掉的东西。 */
+  .breakdown,
+  .choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .actionsEnd {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .progressTrack {
+    width: 100%;
+  }
+}
+
+/* ── 触屏 ─────────────────────────────────────────────────────────────── */
+
+@media (pointer: coarse) {
+  .eye {
+    width: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .linkButton {
+    min-height: 44px;
+  }
+
+  .summary {
+    min-height: 44px;
+  }
+
+  .bookmarklet {
+    min-height: 44px;
+  }
+}

@@ -109,3 +109,80 @@ def test_endpoint_rejects_subdir_escape(client, monkeypatch, tmp_path):
     _create_success_task()
     response = client.post("/api/tasks/obs1/obsidian")
     assert response.status_code == 409  # 穿越目录被拒,视同未配置
+
+
+# ── /api/health 的 obsidian_configured 开关 ────────────────────────────────
+#
+# 「存入 Obsidian」这一项出不出现，前后端都只看这个布尔（新详情页
+# frontend/src/detail/DetailPage.tsx）。
+# 它曾经根本没被返回，于是入口永远隐藏。
+#
+# 它**不能**放进 storage.capabilities()：videotranscriber/api/routes/system.py
+# 里有 `dependencies_ok = all(caps.values())`，多一个 False 会把
+# transcription_dependencies_ready 和 /api/health 的 ok 一起打成 false。
+# 下面三条把「显示/隐藏」和「不许污染健康状态」分别钉住。
+
+ALL_DEPENDENCIES_READY = {"ffmpeg": True, "ffprobe": True, "whisper": True}
+
+
+def test_health_reports_obsidian_configured_false_without_vault(client, monkeypatch):
+    monkeypatch.delenv("OBSIDIAN_VAULT_DIR", raising=False)
+    payload = client.get("/api/health").json()
+    assert payload["capabilities"]["obsidian_configured"] is False
+
+
+def test_health_reports_obsidian_configured_true_with_vault(client, monkeypatch, tmp_path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    monkeypatch.setenv("OBSIDIAN_VAULT_DIR", str(vault))
+    payload = client.get("/api/health").json()
+    assert payload["capabilities"]["obsidian_configured"] is True
+
+
+def test_health_reports_obsidian_unconfigured_when_subdir_escapes_the_vault(
+    client, monkeypatch, tmp_path
+):
+    """穿越目录会被 POST 端点拒绝（409），菜单项也就不该出现。"""
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    monkeypatch.setenv("OBSIDIAN_VAULT_DIR", str(vault))
+    monkeypatch.setenv("OBSIDIAN_NOTES_SUBDIR", "../outside")
+    payload = client.get("/api/health").json()
+    assert payload["capabilities"]["obsidian_configured"] is False
+
+
+def test_missing_obsidian_vault_does_not_poison_dependency_health(client, monkeypatch):
+    """没配 Obsidian 是绝大多数部署的常态，不允许因此报告「转录依赖没装好」。"""
+    monkeypatch.setattr(app_module, "capabilities", lambda: dict(ALL_DEPENDENCIES_READY))
+    monkeypatch.delenv("OBSIDIAN_VAULT_DIR", raising=False)
+    payload = client.get("/api/health").json()
+
+    assert payload["capabilities"]["obsidian_configured"] is False
+    assert payload["transcription_dependencies_ready"] is True
+    # ok 只取决于转录依赖 + 存储 + worker，与 Obsidian 无关。
+    assert payload["ok"] == (
+        payload["transcription_dependencies_ready"]
+        and all(payload["storage"].values())
+        and payload["worker"]["ok"]
+    )
+    # 三项转录依赖仍然逐字保留，没有被这次扩展挤掉。
+    assert {key: payload["capabilities"][key] for key in ALL_DEPENDENCIES_READY} == (
+        ALL_DEPENDENCIES_READY
+    )
+
+
+def test_configured_obsidian_vault_never_leaks_its_path(client, monkeypatch, tmp_path):
+    """前端只需要「能不能存」。库路径是本机隐私，一个字符都不该出现在响应里。"""
+    vault = tmp_path / "vt-secret-vault"
+    vault.mkdir()
+    monkeypatch.setenv("OBSIDIAN_VAULT_DIR", str(vault))
+    monkeypatch.setenv("OBSIDIAN_NOTES_SUBDIR", "notes")
+
+    response = client.get("/api/health")
+    body = response.text
+    assert response.json()["capabilities"]["obsidian_configured"] is True
+    assert str(vault) not in body
+    assert vault.name not in body
+    assert "notes" not in body
+    # 值必须是布尔而不是路径字符串——JSON 里 true 与 "/Users/..." 都是「真」。
+    assert isinstance(response.json()["capabilities"]["obsidian_configured"], bool)

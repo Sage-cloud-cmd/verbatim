@@ -1,0 +1,225 @@
+/* Toast 是全站唯一的结果反馈通道。
+   z-index 2000 是硬性要求：必须高于 Dialog(1000) 和弹出菜单(1100)。
+   老代码的 toast 层级低于弹层，被弹层盖住看不见，于是有人又写了第二套 toast。
+
+   ⚠ 位置固定在**右下角**，不允许改回右上角。原因是右上角在每一个页面、
+   每一个断点上都归 sticky 顶栏的操作簇所有：
+     · 详情页 = 专注 / 分享 / 导出 / 头像
+     · 工作台 = 搜索 / 头像
+   而这些操作恰恰是最常触发 toast 的按钮。点完「导出」，toast 就落在刚才那颗
+   按钮上、也落在鼠标底下，于是同时踩两个坑：按钮被盖住点不到，卡片自身的
+   「悬停暂停倒计时」还会把计时器无限期挂起。
+   「按顶栏高度下移」不选，因为顶栏高度不是一个常数：详情页 ≤820px 多一排
+   分栏切换、≤620px 标题再换一行，Toast 要想让开就得随时知道另一个页面的
+   排版，这种耦合迟早失效。右下角与页面结构无关，而且 ≤640px 本来就已经是
+   右下角——统一之后反而少了一处「桌面与移动不一样」的分叉。 */
+.viewport {
+  position: fixed;
+  z-index: 2000;
+  bottom: var(--space-4);
+  right: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  width: min(380px, calc(100vw - var(--space-8)));
+  /* 容器不吃事件，只有卡片本身可点，避免整块透明区域挡住页面。 */
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .viewport {
+    left: var(--space-4);
+    right: var(--space-4);
+    width: auto;
+    align-items: stretch;
+  }
+}
+
+.toast {
+  pointer-events: auto;
+  position: relative;
+  /* 左侧色带靠 ::before 画在**边框以内**并被圆角裁掉。
+     刻意不用 border-left-color：那样色带会替换掉左边那条 2px 墨线，
+     卡片就变成「三面有边、一面是色」，四个角也接不上。 */
+  overflow: hidden;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-3) var(--space-3) calc(var(--space-3) + 6px);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-card);
+}
+
+/* 结果类通知（成功 / 失败）多一条 6px 色带；提醒与说明类不给——
+   色是配给制，四种通知全都染色就等于没染。 */
+.success::before,
+.error::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+}
+
+.success::before {
+  background: var(--state-success);
+}
+
+.error::before {
+  background: var(--state-failed);
+}
+
+.icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: var(--radius-pill);
+}
+
+/* 图标底盘与状态徽章同一套做法：平涂状态色 + 墨符号。 */
+.success .icon {
+  background: var(--state-success);
+  color: var(--text-on-accent);
+}
+
+.error .icon {
+  background: var(--state-failed);
+  color: var(--text-on-accent);
+}
+
+.warning .icon {
+  background: var(--state-pending);
+  color: var(--text-on-accent);
+}
+
+.info .icon {
+  background: var(--brand-accent);
+  color: var(--brand-on-accent);
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-strong);
+  line-height: var(--lh-body);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.description {
+  margin-top: 2px;
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* 结果通知后面那一颗次级动作（「打开任务」「撤销」）。
+   刻意不复用 <Button>：Button 的最小尺寸是给版面里的操作定的，放进一张
+   380px 宽的卡片会把标题挤成两行；这里要的是一颗贴着文案的小按钮，
+   但描边、圆角、按下位移仍然照抄同一套语言，不另起一种材质。
+   位置在 .body 里、描述文字下面——不是右侧与关闭键并排：并排的话拇指
+   要在 8px 内区分「执行」和「关掉」，点错的代价还不对称。 */
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  margin-top: var(--space-2);
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-strong);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.action:hover {
+  background: var(--surface-hover);
+}
+
+.action:active {
+  transform: translate(1px, 1px);
+}
+
+.action:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.close {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: var(--line-width) solid transparent;
+  border-radius: var(--radius-control-sm);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+
+.close:hover {
+  background: var(--surface-hover);
+  border-color: var(--line-default);
+}
+
+.close:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* 触屏：抬到 44px，和 Button / DropdownMenu 的同名分支一致。
+   缺了这一条时，一屏上别的控件都被 pointer:coarse 抬到了 44，
+   只有这颗关闭键停在 32×32 —— 它偏偏浮在页面右下角、离拇指最近，
+   而且盖在内容上，点不中的代价是 toast 一直挡着下面的东西。 */
+@media (pointer: coarse) {
+  .close {
+    width: 44px;
+    height: 44px;
+  }
+
+  /* 动作按钮同样抬到 44：它是这张卡片上唯一「点错就白点了」的控件。 */
+  .action {
+    min-height: 44px;
+    padding: 0 var(--space-4);
+  }
+
+  /* 触屏上把整个 viewport 抬离拇指区。
+     实测（375×812，详情页）：右下角的 toast 正好压在 y 724–796 那一排
+     时间戳按钮上——手指要点的东西被一张「告诉你刚才点成功了」的卡片盖住，
+     而且卡片自己还带悬停暂停，越想点越不消失。88px ≈ 一条 44px 触控行
+     加一格间距，让开最底下那一排，桌面端（细指针）不受影响。 */
+  .viewport {
+    bottom: 88px;
+  }
+}

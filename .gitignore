@@ -3,6 +3,9 @@
 .env.local
 .claude/settings.local.json
 
+# ── 前端依赖（本地构建产物 static/app/ 入库，依赖本身不入库）──
+node_modules/
+
 # ── Python ──
 __pycache__/
 *.py[cod]
@@ -25,7 +28,7 @@ plan_video_transcriber_stage1_backup_*/
 verification_artifacts/
 
 # ── 开发过程产物（设计评审截图约 23M，非产品资产）──
-# 注意：产品实际引用的图在 static/assets/，不在这里
+# 注意：产品引用的图现在打包进 static/app/assets/（Vite 产物，必须入库），不在这里
 artifacts/
 dist/
 archive/

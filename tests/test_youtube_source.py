@@ -117,6 +117,24 @@ def test_popup_accepts_pasted_platform_links_without_clipboard_permission():
     assert "clipboardRead" not in manifest
 
 
+def test_popup_current_video_action_switches_from_transcribe_to_view():
+    """同一个视频已经转过了，弹窗的主操作要从「转录」变成「查看任务」。
+
+    这条规则原先由旧「数据与空间」弹窗的契约测试
+    （`tests/test_storage_ui_contract.py`）顺带守着，那份文件因为在模块顶层
+    读旧首页而整体作废；规则只与扩展弹窗有关，所以搬到这里。
+    """
+    popup = (ROOT / "extension" / "popup.js").read_text(encoding="utf-8")
+    assert "转录当前视频" in popup
+    assert "`查看 ${label} 任务`" in popup
+    assert "VT_TASK_LOOKUP" in popup
+    assert "VT_TASK_STATUS" in popup
+    # 分段任务没有全部完成时不给详情页入口：点进去只会看到半篇转录。
+    assert "全部完成后才可进入详情页" in popup
+    assert "resultTask && resultTask.status === 'success'" in popup
+    assert "section.hidden = true" in popup
+
+
 def test_options_request_only_the_configured_workbench_origin():
     options = (ROOT / "extension" / "options.js").read_text(encoding="utf-8")
     assert "const origin = `${base}/*`" in options

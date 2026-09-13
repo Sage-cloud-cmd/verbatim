@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -14,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from videotranscriber.domain.media_limits import (
@@ -39,7 +42,8 @@ from videotranscriber.infrastructure.runtime import (
 from videotranscriber.infrastructure import storage as storage_repository
 from videotranscriber.integrations.platform_urls import classify_platform_url, extract_platform_url, platform_source_key
 from videotranscriber.repositories.accounts import (
-    cleanup_expired_audit, ensure_admin, get_user, peek_invite, set_user_retention_days,
+    adopt_orphan_tasks, cleanup_expired_audit, ensure_admin, find_usable_admin, get_user,
+    peek_invite, set_user_retention_days,
 )
 from videotranscriber.repositories import accounts as accounts_repository
 from videotranscriber.repositories import settings as settings_repository
@@ -71,6 +75,8 @@ from videotranscriber.services.transcript_import import normalize_segments, pars
 from videotranscriber.services.translations import normalize_target_lang, translate_segments
 from videotranscriber.web.static_site import STATIC_DIR, asset_url, mount_static, router as static_site_router
 
+LOGGER = logging.getLogger("videotranscriber.web")
+
 VERSION = "0.25.5"
 CLEANUP_INTERVAL_SECONDS = max(1.0, float(os.getenv("VIDEO_TRANSCRIBER_CLEANUP_INTERVAL_SECONDS", "3600")))
 QUEUE_LIMIT = max(1, int(os.getenv("VIDEO_TRANSCRIBER_QUEUE_LIMIT", "10")))
@@ -94,6 +100,11 @@ SUMMARY_TEMPLATES = {"general", "meeting", "study"}
 AUTH_COOKIE = "vt_session"
 _AUTH_EXEMPT = {
     "/api/health", "/api/login", "/api/register", "/login", "/favicon.ico",
+    # /next/* 现在只是通往正式地址的 302 兼容跳转,但这条豁免必须留着:
+    # 中间件跑在路由之前,不豁免的话匿名访问 /next/login 会先被弹到
+    # /login?next=/next/login,登录后再跳一次,凭空多一跳。其余 /next/* 一律
+    # 走下面的登录判定,和同名正式路由保持完全一致的鉴权语义。
+    "/next/login",
     "/api/tasks/url", "/api/tasks/lookup", "/api/tasks/status", "/api/tasks/transcript-import",
     "/api/tasks/douyin-audio-import", "/api/tasks/xiaoe-audio-import",
 }
@@ -154,6 +165,11 @@ def _cookie_secure(request: Request) -> bool:
 
 def _task_id_from_path(path: str) -> str | None:
     parts = [part for part in path.split("/") if part]
+    # /next/tasks/<id> 与 /tasks/<id> 指向同一个任务,归属校验不能因为多了一层前缀就漏掉。
+    # 即便 /next/tasks/<id> 已经只是一条 302,这里也不能删:中间件在重定向之前
+    # 执行,剥掉这段就等于给了一个绕过归属校验的 /next/ 前缀。
+    if parts[:1] == ["next"]:
+        parts = parts[1:]
     if len(parts) >= 2 and parts[0] == "tasks":
         return parts[1]
     if len(parts) >= 3 and parts[:2] == ["api", "tasks"] and parts[2] not in {
@@ -161,6 +177,25 @@ def _task_id_from_path(path: str) -> str | None:
     }:
         return parts[2]
     return None
+
+
+def _canonical_next(path: str) -> str:
+    """匿名重定向里 `next=` 的落点：把 /next 前缀映射成它对应的正式地址。
+
+    /next/* 已经退成 302 兼容跳转（旧邮件、旧书签还指着它）。原样把
+    `/next/tasks/<id>` 塞进 `next=`，用户登录后会先落到 /next/tasks/<id>，
+    再被 302 送去 /tasks/<id> —— 白白多一跳，而且中途那一次跳转在地址栏里
+    一闪而过，看起来像是页面自己弹了一下。
+
+    这里只改**重定向的落点**。/next/* 本身不进 _AUTH_EXEMPT：它必须继续
+    走完整的鉴权与归属校验（见 _task_id_from_path 与 /next/admin 那道站长门），
+    否则 /next/ 就成了一个绕过校验的前缀。
+    """
+    if path == "/next":
+        return "/"
+    if path.startswith("/next/"):
+        return path[len("/next") :]
+    return path
 
 
 def _public_user(user: dict) -> dict:
@@ -178,7 +213,9 @@ async def auth_middleware(request: Request, call_next):
     if not user:
         if path.startswith("/api/"):
             return JSONResponse({"detail": "需要登录"}, status_code=401)
-        return RedirectResponse(f"/login?next={urllib.parse.quote(path)}", status_code=302)
+        return RedirectResponse(
+            f"/login?next={urllib.parse.quote(_canonical_next(path))}", status_code=302
+        )
     request.state.user = user
     if user["status"] != "approved":
         return JSONResponse({"detail": "账号尚未获准使用"}, status_code=403)
@@ -191,7 +228,9 @@ async def auth_middleware(request: Request, call_next):
         return JSONResponse({"detail": "需要管理员权限"}, status_code=403)
     # The console shell itself must be gated too.  Without this a非 admin could open /admin
     # and see an empty scaffold whose every request then fails with 403.
-    if path == "/admin" and user["role"] != "admin":
+    # /next/admin 同样列在这里:它虽然只是一条 302,但中间件先于路由执行,
+    # 少了它就等于开了一个绕过站长门的前缀。
+    if path in {"/admin", "/next/admin"} and user["role"] != "admin":
         return RedirectResponse("/", status_code=302)
     task_id = _task_id_from_path(path)
     if task_id and not get_task(task_id, owner_id=user["id"]):
@@ -199,6 +238,40 @@ async def auth_middleware(request: Request, call_next):
             return JSONResponse({"detail": "任务不存在"}, status_code=404)
         return RedirectResponse("/", status_code=302)
     return await call_next(request)
+
+
+# ── gzip:文本产物压,媒体流不压 ────────────────────────────────────────
+# 首屏是 Vite 产物(HTML + 一堆 JS/CSS),压不压差一个数量级:实测首屏传输
+# 551KB → 172KB。minimum_size=1024 是因为本站几乎所有 JSON 响应都在 1KB 以下,
+# 压它们只换来一个 gzip 头和一次 CPU。
+#
+# ⚠ 必须自己排除媒体,不能指望中间件替你判断:starlette 0.49 的 GZipMiddleware
+# 只按 Accept-Encoding 决定压不压,Content-Type 那一侧只排除 text/event-stream
+# (DEFAULT_EXCLUDED_CONTENT_TYPES),video/* 与 audio/* 一样会被压。落到
+# /api/tasks/{id}/media 这条 FileResponse 上有两个后果:
+#   1. 已经是压缩容器的 mp4/m4a 再压一遍,只烧 CPU,体积几乎不变;
+#   2. 更要命的是 Range —— FileResponse 分块发,走的是中间件的流式分支,
+#      Content-Length 会被删掉、补上 Content-Encoding: gzip。播放器拿 206 +
+#      Content-Range 去拼字节区间,再叠一层内容编码,拖动进度条就会错位。
+# 所以这里按「路径是媒体」或「请求带 Range」两条件直接绕过压缩。
+_MEDIA_PATH_RE = re.compile(r"^/api/tasks/[^/]+/media/?$")
+
+
+class SelectiveGZipMiddleware(GZipMiddleware):
+    """GZipMiddleware,但媒体流与任何 Range 请求原样放行(理由见上方注释)。"""
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            has_range = any(name == b"range" for name, _ in scope.get("headers") or ())
+            if has_range or _MEDIA_PATH_RE.match(scope.get("path", "")):
+                await self.app(scope, receive, send)
+                return
+        await super().__call__(scope, receive, send)
+
+
+# 放在 auth_middleware **之后**注册,于是 gzip 是最外层:鉴权照常在里面跑,
+# 压缩只是对最终响应体再包一层,两者互不影响顺序。
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
 
 
 app.include_router(build_auth_router(AuthRouteDependencies(
@@ -321,6 +394,22 @@ def ensure_intake_capacity(owner_id: str | None = None) -> None:
         raise HTTPException(507, str(exc)) from exc
 
 
+def _disk_has_headroom() -> bool:
+    """磁盘水位这一道闸现在还放不放行。
+
+    `ensure_intake_capacity` 里磁盘和队列是同一道闸的三个条件,但队列满会在提交前
+    就把按钮禁用,磁盘满却只能等提交后回 507——同样是「提交不了」,两种表现不一致。
+    这里把同一个判定以布尔形式暴露给 `/api/capacity`,让前端能用同一道闸挡住。
+
+    ⚠ 只回布尔值。剩余字节数、分区名、DATA_DIR 的绝对路径都不跨出这个函数。
+    """
+    try:
+        ensure_disk_capacity(DATA_DIR)
+    except MediaLimitError:
+        return False
+    return True
+
+
 def _raise_write_conflict(owner_id: str, detail: str) -> None:
     owner = get_user(owner_id)
     if not owner or owner.get("status") != "approved":
@@ -365,13 +454,100 @@ def stop_cleanup_worker() -> None:
     _cleanup_thread = None
 
 
+ADMIN_EMAIL_FALLBACK = "admin@localhost"
+
+
+def _admin_email_source(admin_email: str, *, from_env: bool) -> str:
+    """把「这个邮箱是哪来的」说清楚:是环境变量写错了,还是压根没配走了默认回退。"""
+    if from_env:
+        return f"环境变量 VIDEO_TRANSCRIBER_ADMIN_EMAIL={admin_email!r} 不是一个能用来登录的邮箱"
+    return (
+        f"没有设置 VIDEO_TRANSCRIBER_ADMIN_EMAIL,回退到了默认值 {ADMIN_EMAIL_FALLBACK!r},"
+        "而这个默认值本身就不是一个能用来登录的邮箱"
+    )
+
+
+def _bootstrap_admin(admin_email: str, admin_password: str, *, from_env: bool) -> None:
+    """按环境变量确保站长账号存在。
+
+    邮箱不合法(或压根没配、回退到了 `admin@localhost`)时分两种情况,**判据是库里
+    有没有一个真的能登进去的站长账号**:
+
+    * 库里没有 —— 这是全新部署。放行只会建出一个「建得成、永远登不进」的废账号
+      (登录路径的 `normalize_email` 要求域名带点号,`admin@localhost` 永远匹配不
+      上),用户在页面上只看得到「邮箱或密码不正确」。这里**拒绝启动**,一行都不建。
+    * 库里已经有 —— 这是一个已经在正常服务、站长也登得进去的老实例。它从来没用到
+      过这个环境变量,不该因为它重启不起来。降级成一条**足够醒目**的警告,照常启动。
+
+    降级只是「不建新号」,不是「少做事」:``ensure_admin`` 的另一项职责——把
+    ``owner_id IS NULL`` 的历史任务认领到站长名下——在降级分支里照常执行。
+    """
+    try:
+        auth.normalize_email(admin_email)
+    except ValueError as exc:
+        existing = find_usable_admin()
+        source = _admin_email_source(admin_email, from_env=from_env)
+        if existing is None:
+            raise RuntimeError(
+                f"站长账号无法创建,已拒绝启动。{source}。{exc} "
+                "请把 VIDEO_TRANSCRIBER_ADMIN_EMAIL 改成一个真实可用的邮箱后重启。"
+            ) from exc
+        LOGGER.warning(
+            "【站长账号配置需要修复,服务已照常启动】%s。"
+            "本次启动沿用数据库里已有的站长账号 %s:没有创建新账号,也没有改动任何账号的密码。"
+            "请尽快把 .env 里的 VIDEO_TRANSCRIBER_ADMIN_EMAIL 改成你本人正在使用的真实邮箱"
+            "(域名必须带点号;admin@localhost、admin@server 这类地址建得出账号却永远登不进去,"
+            "配置模板里留的占位邮箱同样进不去,不要照抄),"
+            "改完重启服务。提醒:换到一台还没有这个数据库的新机器时,同样的配置会直接启动失败。",
+            source,
+            existing["email"],
+        )
+        # 降级的是「建号」,不是 ensure_admin 的全部职责:无主任务照样要认领。
+        adopt_orphan_tasks(existing["id"])
+        return
+
+    try:
+        ensure_admin(admin_email, auth.hash_password(admin_password))
+    except ValueError as exc:
+        # 邮箱本身已经过校验,走到这里说明是别的冲突(例如该邮箱已被普通用户占用)。
+        # 这类冲突不在降级范围内:它是操作者**明确写了**一个用不了的邮箱,继续保持 fail-closed。
+        raise RuntimeError(
+            f"站长账号无法创建,已拒绝启动。环境变量 VIDEO_TRANSCRIBER_ADMIN_EMAIL={admin_email!r}。{exc} "
+            "请把 VIDEO_TRANSCRIBER_ADMIN_EMAIL 改成一个真实可用的邮箱后重启。"
+        ) from exc
+
+
+def _warn_unreachable_accounts() -> None:
+    """只读体检:数据库里若还留着登不进去的历史账号,启动时说清楚,但**不动它们**。
+
+    这些账号是在修复之前建出来的(建号不校验、登录校验)。删号会连带删掉名下的任务、
+    媒体和导出文件,那是用户的数据,处置方式必须由用户决定;这里只负责让他知道。
+    """
+    try:
+        stale = auth.unreachable_accounts()
+    except Exception:  # noqa: BLE001 - 体检失败绝不能拖垮启动
+        return
+    if not stale:
+        return
+    LOGGER.warning(
+        "检测到 %d 个永远登不进去的历史账号(邮箱未经规范化就入库):%s。"
+        "现已不会再产生这类账号。存量数据未做任何改动,请自行决定是删除还是保留;"
+        "需要新的可登录账号时,用一个合法邮箱重新创建。",
+        len(stale),
+        "、".join(stale),
+    )
+
+
 @app.on_event("startup")
 def startup() -> None:
     init_db()
-    admin_email = os.getenv("VIDEO_TRANSCRIBER_ADMIN_EMAIL", "admin@localhost").strip()
+    # 设成空串等于没设:再往下报「环境变量写错了」会指着回退值 admin@localhost 说是用户填的。
+    configured_email = (os.getenv("VIDEO_TRANSCRIBER_ADMIN_EMAIL") or "").strip()
+    admin_email = configured_email or ADMIN_EMAIL_FALLBACK
     admin_password = os.getenv("VIDEO_TRANSCRIBER_ADMIN_PASSWORD", "").strip() or os.getenv("VIDEO_TRANSCRIBER_PASSWORD", "").strip()
     if admin_password:
-        ensure_admin(admin_email, auth.hash_password(admin_password))
+        _bootstrap_admin(admin_email, admin_password, from_env=bool(configured_email))
+    _warn_unreachable_accounts()
     run_cleanup_once()
     start_cleanup_worker()
 
@@ -446,6 +622,10 @@ app.include_router(
             # operations monkeypatches remain effective after controller extraction.
             queue_task=lambda *args, **kwargs: storage_repository.queue_task(*args, **kwargs),
             upload_dir=UPLOAD_DIR,
+            count_active_tasks=lambda *args, **kwargs: storage_repository.count_active_tasks(*args, **kwargs),
+            queue_limit=QUEUE_LIMIT,
+            per_user_active_limit=TRANSCRIBE_ACTIVE_LIMIT_PER_USER,
+            disk_has_headroom=lambda: _disk_has_headroom(),
         )
     )
 )
@@ -461,6 +641,8 @@ app.include_router(
             expected_workers=_expected_workers,
             worker_health=_worker_health,
             shared_ai_config=_shared_ai_config,
+            # 折算成布尔后再交出去：健康检查只需要「能不能存」，不需要知道存到哪里。
+            obsidian_configured=lambda: _obsidian_target_dir() is not None,
             version=VERSION,
         )
     )

@@ -1,0 +1,232 @@
+.page {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: var(--space-7) var(--space-5) var(--space-10);
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  /* 顶栏层级 50：在页面内容之上，在所有弹层之下。 */
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  margin: calc(var(--space-7) * -1) calc(var(--space-5) * -1) var(--space-7);
+  padding: var(--space-3) var(--space-5);
+  /* 实色顶栏 + 一条 2px 墨线。粗野语言里没有毛玻璃。 */
+  background: var(--surface-veil);
+  border-bottom: var(--line-width) solid var(--line-default);
+}
+
+.brand {
+  font-size: var(--fs-subject);
+  font-weight: var(--fw-subject);
+  letter-spacing: var(--tr-subject);
+}
+
+.brandNote {
+  margin-top: 2px;
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+
+.themeSwitch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+}
+
+.themeOption {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid transparent;
+  border-radius: var(--radius-control-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+
+@media (pointer: coarse) {
+  .themeOption {
+    min-height: 44px;
+  }
+}
+
+/* 选中的分段：黄实填充 + 墨字 + 墨线，与主按钮同一套。 */
+.themeOption[aria-pressed="true"] {
+  background: var(--brand-accent);
+  color: var(--brand-on-accent);
+  border-color: var(--brand-on-accent);
+}
+
+.hero {
+  margin-bottom: var(--space-8);
+}
+
+.display {
+  font-size: var(--fs-display);
+  font-weight: var(--fw-display);
+  line-height: var(--lh-display);
+  letter-spacing: var(--tr-display);
+}
+
+.lede {
+  margin-top: var(--space-3);
+  max-width: 62ch;
+  color: var(--text-secondary);
+}
+
+.section {
+  margin-bottom: var(--space-8);
+  padding: var(--space-6);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+.sectionTitle {
+  font-size: var(--fs-title);
+  font-weight: var(--fw-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--tr-title);
+}
+
+.sectionNote {
+  margin: var(--space-2) 0 var(--space-5);
+  max-width: 68ch;
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+.subhead {
+  margin: var(--space-5) 0 var(--space-3);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.stack {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-3);
+}
+
+.swatch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-canvas);
+}
+
+.chip {
+  height: 44px;
+  border-radius: var(--radius-chip);
+  border: var(--line-width) solid var(--line-default);
+}
+
+/* 等宽栈由 global.css 的 .mono 工具类提供，这里不再各写一份。 */
+.swatchName {
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.typeRow {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+  border-bottom: var(--line-width-thin) dashed var(--line-subtle);
+}
+
+.typeMeta {
+  flex: none;
+  width: 168px;
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+
+.spaceBar {
+  height: 16px;
+  border-radius: var(--radius-pill);
+  background: var(--brand-accent);
+  border: var(--line-width) solid var(--brand-on-accent);
+}
+
+.shadowBox {
+  height: 72px;
+  margin-bottom: var(--space-2);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+}
+
+.readout {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-chip);
+  background: var(--surface-sunken);
+  font-size: var(--fs-support);
+  color: var(--text-primary);
+}
+
+.card {
+  padding: var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-canvas);
+}
+
+.motionItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-canvas);
+  box-shadow: var(--shadow-control);
+}
+
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-4);
+}
+
+.dark {
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+}

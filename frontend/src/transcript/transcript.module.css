@@ -1,0 +1,1039 @@
+/* ===========================================================================
+ * 转录正文 · 视觉实现
+ *
+ * 与详情页骨架同一套语言：tokens.css 的颜色、4px 间距阶梯、6 级字阶。
+ * 这里一个色值都不写死，亮/暗/跟随系统三态靠 token 自动成立。
+ *
+ * 三条纪律（有测试守着）：
+ *   1. 字号只取 --fs-* 六支 token。老 detail.css 的转录区用了 9.5 / 10.5 / 12 /
+ *      13 / 13.5 五档，其中 9.5px（段落工具条）和 10.5px（展开段落）低于可读下限。
+ *      正文取 --fs-body（14px），高于本次重建定下的 13px 底线。
+ *   2. 命中区 ≥24×24，粗指针下 ≥44×44。
+ *   3. **不许有任何东西靠 hover 才显形**。老实现的「复制本段」是 opacity:0 +
+ *      :hover（审计 D1），触屏上永久不可见不可点——而作者在思维导图里已经
+ *      修对过同一个问题，只是漏了这一处。段落工具条现在由**状态属性**驱动
+ *      （data-active = 正在播这一段 / data-cursor = 光标或最后点中的那一段），
+ *      切换的是 display 不是 opacity，四种指针一视同仁：手指点一句话就等于
+ *      把光标放进那一段，工具条随即出现。见 .tools 那一段的说明。
+ *
+ * ── 材质（T3 与工作台、详情页骨架同一套：新粗野）─────────────────────────
+ *   阅读内核是**一整块奶油纸**：段落之间只有留白，没有边框、没有分隔线、
+ *   没有整段染色。这一区里唯一允许出现的饱和色是「正在播放的那一枚时间戳」
+ *   （品牌黄实填充），全篇同时最多一个。
+ *   控件（面板头工具、段落动作、章节卡、编辑器）走 2px 墨线；
+ *   段落工具与面板头工具**静止没有硬投影**——一行里五颗按钮各带一块影子会
+ *   把版面切成马赛克，投影留给 hover 时的抬起。
+ * =========================================================================== */
+
+.document {
+  display: grid;
+  /* ⚠ 这一行不是排版偏好，是**回流的正确性**。
+     隐式的 auto 轨道会取「所有段落 min-content 贡献的最大值」当轨道下限；
+     而段落用了 content-visibility: auto（见 .paragraph），被跳过时它的
+     行内轴尺寸来自 contain-intrinsic-size 记住的**上一次真实宽度**。
+     用户把分栏由宽拖窄时，左栏宽度是通过 --detail-left-pane 这个自定义属性变的，
+     那些被跳过的段落不会重新布局，于是它们把陈旧的旧宽度继续报给轨道：
+     实测 1440×900 下 58% → 32%，面板内容宽 434px，轨道却被撑到 447.83px，
+     滚动容器横向溢出 30px，正文右侧被裁掉——而窗口缩放路径不会（那条路上
+     段落会重新布局）。
+     minmax(0, 1fr) 把轨道下限钉死为 0：列宽只由容器决定，永远不由内容决定。
+     这也是这一列本来就该表达的意思——它是「面板有多宽」，不是「最宽的那段有多宽」。
+     ⚠ 不要改成 contain-intrinsic-size: none …：实测那样更糟（轨道 556.44px，
+     溢出 138px），而且行内轴不再做尺寸容器化，性能也一起丢了。 */
+  grid-template-columns: minmax(0, 1fr);
+  /* 段落之间只有留白。上一版靠 .paragraph + .paragraph 的一条发丝线分隔，
+     那是柔和语言的做法；这里读的是一整篇文章，线只会把它切成表格。
+     8px 的 gap 加上段落自己上下各 8px 的内边距 = 视觉上 24px 的段间距。 */
+  gap: var(--space-2);
+}
+
+/* 操作说明仍然是**渲染出来的文本**，不是 title 属性（审计 E3：title 在触屏上
+   不存在），只是不再占版面：它是 aria-describedby="transcript-keys" 的落点，
+   看得见的那一份在面板头的键盘按钮提示里，并且按平台能力增减。
+   与 .srOnly 共用同一段实现，见文件末尾。 */
+
+/* ── 段落 ────────────────────────────────────────────────────────────── */
+.paragraph {
+  --playback-progress: 0;
+
+  position: relative;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  column-gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  scroll-margin: var(--space-6) 0;
+  transition: background var(--dur-fast) var(--ease-out);
+
+  /* 长转录（数千句）的渲染成本几乎全在「不在视野里的那几千行」上。
+     content-visibility 把它们的布局与绘制交给浏览器按需做，而 DOM 仍然完整
+     ——所以 Cmd+F 页内查找、querySelector、focus()、整页复制全都照常工作。
+     这比手写虚拟滚动安全：虚拟滚动会让上面四件事一起坏掉。
+     contain-intrinsic-size 的 auto 关键字让浏览器记住上次的真实高度，
+     滚动条不会随着滚动来回跳。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 132px;
+}
+
+.paragraph:hover {
+  background: var(--surface-hover);
+}
+
+/* 播放位置是一条竖轨：轨道本身表示「这一段正在播」，填充高度是段内进度。
+   老实现把进度画成整行底色的渐变，长段落里几乎看不出变化。 */
+.paragraph::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: var(--space-2);
+  bottom: var(--space-2);
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  /* 竖轨本身不是控件，不描边——它是一条量尺。 */
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.paragraph:hover::before {
+  background: var(--line-default);
+}
+
+/* 正在播的那一段**不整段染色**：阅读区是一整块奶油纸，一段染色就等于在
+   文章中间插进一块色板。「现在播到这里」由三件事共同说清楚，一件都不少：
+   左缘这条竖轨（已播部分是墨、未播是淡黄）、那一枚变黄的时间戳、
+   以及句子级的高亮。上一版还额外铺了一层 --surface-selected 的整段淡黄，
+   在 1440×900 下那一块就占掉视口约 12% 的饱和面积。 */
+.paragraph[data-active="true"]::before {
+  background: linear-gradient(
+    to bottom,
+    var(--brand-primary) calc(var(--playback-progress) * 100%),
+    var(--brand-soft) 0
+  );
+}
+
+.paragraphTime {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: start;
+  justify-self: start;
+}
+
+/* ── 正文与句子 ──────────────────────────────────────────────────────── */
+.text {
+  grid-column: 2;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-body);
+  line-height: 1.85;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 折叠：只留 6 行。
+ *
+ * ⚠ 刻意**不用** `-webkit-line-clamp`（老实现用的就是它）。
+ * 它是 2009 年那版 flexbox 的遗留特性，各家浏览器正在把它迁到标准的
+ * `line-clamp` / `continue: discard` 上，迁移期的行为不一致：同一份样式，
+ * Chrome 148 实测盒高 155px（正好 6 行、末行带省略号），Chrome 152 实测
+ * `display` 的使用值变成 flow-root、盒高报 96px 却照样画出 7 行，
+ * 于是相邻段落在视觉上叠在一起——真实浏览器截图里一眼就能看到。
+ * 一个「按浏览器版本决定要不要塌陷」的折叠不能上线。
+ *
+ * 换成 max-height + 渐隐遮罩：行为完全确定（6 × 行高），跨浏览器一致，
+ * 而且「下缘化开」比「中间某行末尾一个省略号」更能说明「下面还有」。
+ */
+.paragraph[data-collapsed="true"] .text {
+  max-height: calc(1.85em * 6);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 74%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 74%, transparent 100%);
+}
+
+.sentence {
+  border-radius: var(--radius-chip);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: pointer;
+  /* 把行高里的空白吃满。
+   *
+   * 行高 1.85 意味着每一行有约 46% 是行距，而 <span> 的行内盒只有字的高度：
+   * 那些行距**看起来是这句话的一部分，点下去却什么都不是**。实测（审计 N）
+   * 按 6×3px 网格取样，57% 的点落空，其中最大一块正是这些空白。
+   *
+   * 行内元素的 padding-block **不改变行盒高度**（CSS 2.1 §10.8.1），所以这条
+   * 既不会把段落撑高、也不会改变分行——它只是把命中区和高亮底色补到本来就
+   * 属于这一行的那片空白上。0.42em × 2 ≈ 12.6px，正好补满 1.85 行高里
+   * 字面之外的部分（15px 字号：28 − 15 ≈ 13）。
+   *
+   * 配合 box-decoration-break: clone，跨行的句子每一行都各自补一次。 */
+  padding-block: 0.42em;
+}
+
+.sentence:hover {
+  background: var(--brand-soft);
+  color: var(--brand-on-soft);
+}
+
+/* 按压态：**pointer-down 就给反馈**，不等 click、更不等播放器回报位置。
+   实测（审计 D）从 pointerdown 到 seeking 是 37ms、到画面真的动是 41ms，
+   而这中间屏幕上什么都没发生——一句话点下去、手指还没抬起来，
+   用户已经在怀疑「是不是没点中」。
+   ⚠ 不写 transition：按压反馈必须是这一帧就到位的，加过渡等于又晚 150ms。 */
+.sentence:active {
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+}
+
+.sentence:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* 播放跟随高亮。由 useHighlight 直接写属性，React 不参与——
+   所以这条规则是「播放位置」的唯一视觉出口。
+   ⚠ 不能给 font-weight 加过渡，也不该给它加：变粗会改变文字宽度，
+   跟随时每一句都重排一次行，读者会看到整段字在抖。 */
+.sentence[data-active="true"] {
+  background: var(--brand-soft-hover);
+  color: var(--brand-on-soft);
+  font-weight: var(--fw-medium);
+}
+
+/* 正在播的这一句被按下：仍然给按压色，否则「点正在播的那一句重听」
+   是这一页上唯一没有按压反馈的点击。 */
+.sentence[data-active="true"]:active {
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+}
+
+/* ── 译文行 ───────────────────────────────────────────────────────────
+   一条 2px 墨线的左缘 + 一枚写着语种的小片，**没有底色**。
+   上一版给它铺了一块 --surface-sunken：在一整块奶油纸上，那是每隔一段就
+   插进来的一条灰带，读中文正文的人会被它一次次打断。左缘那条线足够说明
+   「这一块从属于上面那一段」，而语种小片说明它是什么。 */
+.translation {
+  grid-column: 2;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: var(--space-3) 0 0;
+  padding-left: var(--space-3);
+  border-left: var(--line-width) solid var(--line-default);
+}
+
+/* 语种小片：等宽（DOM 上挂着 .mono）、描边、不填色——它是标签不是状态，
+   这一区里唯一有资格上饱和色的只有「正在播的那一枚时间戳」。 */
+.translationTag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+  text-transform: uppercase;
+}
+
+.translationText {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ── 段落工具条 ──────────────────────────────────────────────────────────
+   「编辑这句 / 复制本段」**只长在此刻这一段上**，其余段落一个像素都不占。
+   上一版是全篇每段都挂着一排 62% 不透明度的小按钮：120 段就是 240 颗按钮
+   常驻在正文右侧，阅读区被切成一格一格的表单。
+   
+   显隐由两条状态驱动，**没有一条是 :hover**：
+     [data-cursor]  React 写的「光标 / 最后点中的那一段」——手指点一句话就会
+                    让那一句取得焦点，于是触屏、鼠标、键盘走的是同一条路径
+     :focus-within  键盘 Tab 进来的那一瞬间（此时 React 的 cursor 也会跟上，
+                    这一条是保险，让首帧就出现而不是等一次提交）
+   切 display 而不是切 opacity：opacity:0 的东西仍然占位、仍然能被点到，
+   那正是审计 D1 那条缺陷的形状。
+
+   ⚠ 刻意**不**把「正在播这一段」（[data-active]）也算进来，尽管那一段确实是
+   「活的」。两个理由：
+     1. 屏幕上会同时出现两组按钮（实测：播到 p9、光标还在 p0 时可见 2 组），
+        而其中播放那一组是**残的**——「编辑这句」只在光标所在的段落里渲染
+        （见 Paragraph.tsx 的 owned），于是同一副工具条在两段里长得不一样。
+     2. 阅读时播放位置是一直往下走的，跟着它滑动的一小条按钮正是这次要从
+        阅读区里赶走的东西。「正在播到这里」已经有三重表达：左缘竖轨、
+        变黄的时间戳、句子级高亮，不缺这一条。
+   用户点一下正在播的那一句，光标就落到那一段，工具条随即出现——需要它的时候
+   它一定在。 */
+/* ⚠ **绝对定位，不进正文流。**
+ *
+ * 上一版是 `grid-column: 2` + `display: none → flex`：工具条一出现就在正文里
+ * 多占一行。实测（审计 O）点一句话之后，**它下面每一段都往下走 44px**——
+ * 用户想「连着点两三句听一段」，第二下点的位置上已经换成了另一句。
+ * 这是这一页最贵的一次版面位移：它发生在最高频的动作上。
+ *
+ * 改成浮在段落的右下角：整条工具条脱离正文流，点句造成的位移是 **0px**。
+ * 落点选右下而不是右上，因为一段的**最后一行几乎总是短的**（参差不齐的右边缘），
+ * 而第一行总是排满的——压在右上必定盖住正在读的字。
+ * 半个身位挂到段落框外（translateY(50%)），落在段间那 8px 留白上。
+ *
+ * 显隐仍由两条状态驱动，**没有一条是 :hover**（审计 D1：老实现是 opacity:0 +
+ * :hover，触屏上永久点不到）：
+ *   [data-cursor]  React 写的「光标 / 最后点中的那一段」
+ *   :focus-within  键盘 Tab 进来的那一瞬间
+ * 切的仍然是 display：不在这一段上时它既不占位也点不到。
+ *
+ * ⚠ 刻意**不**把「正在播这一段」（[data-active]）也算进来。理由与上一版相同：
+ * 屏幕上会同时出现两组按钮，而播放那一组是残的（「编辑这句」只在光标所在的
+ * 段落里渲染）；而且跟着播放位置一路下滑的一小条按钮，正是这次要从阅读区里
+ * 赶走的东西。 */
+.tools {
+  position: absolute;
+  right: var(--space-2);
+  bottom: 0;
+  transform: translateY(50%);
+  z-index: 2;
+  display: none;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  /* 浮在文字上，必须是不透明的，否则下面那行字会透出来变成噪点。 */
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-control);
+}
+
+.paragraph[data-cursor="true"] .tools,
+.paragraph:focus-within .tools {
+  display: flex;
+}
+
+/* 描边药丸，静止**没有硬投影**——它们贴在正文里，一段两颗影子会把
+   阅读区读成一张表单。投影留给 hover 时的抬起（Button 自己的 lift）。 */
+.toolPill {
+  border-radius: var(--radius-pill);
+  box-shadow: none;
+  font-weight: var(--fw-medium);
+}
+
+/* secondary 自带位移（-1,-1 / 3,3），这里只改投影：静止收掉、hover 长到 4px
+   （不是 6px——静止没有影子时直接长到 6px 会跳）、按下收回 1px。
+   ⚠ 按下那一条必须自己写：它与 Button 的 .secondary:active 同为三级特异度，
+   而本文件在产物里排在 Button.module.css 之后，不写就会被这里的 :hover 压住，
+   按下时影子停在 4px（真实浏览器实测到过）。 */
+.toolPill:hover:not(:disabled) {
+  box-shadow: var(--shadow-control);
+}
+
+.toolPill:active:not(:disabled) {
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.toolPill:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+
+/* ── 行内编辑器 ──────────────────────────────────────────────────────── */
+.editor {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-canvas-alt);
+}
+
+.editorHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+}
+
+.editorLabel {
+  font-weight: var(--fw-medium);
+}
+
+.editorCount {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.editorInput {
+  width: 100%;
+  min-height: 96px;
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  resize: vertical;
+}
+
+.editorInput:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.editorInput[aria-invalid="true"] {
+  border-color: var(--line-danger);
+}
+
+/* 冲突提示：不是一条红字，是一条**带出路的**说明。
+   审计 AD 记的那条缺陷不在文案上，在于旧版只给了一句「请刷新后重试」——
+   而刷新会丢掉正在写的字。所以这里必须同时出现「已经替你载入了新版本」
+   和一颗「用我的内容再试」。 */
+.editorConflict {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+
+.editorConflictText {
+  flex: 1 1 24ch;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.editorError {
+  color: var(--text-danger);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.editorActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* 级联失效必须在**按下保存之前**就说清楚：它是用户没要求过的副作用。 */
+.editorHint {
+  flex: 1 1 18ch;
+  min-width: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+}
+
+.editorButtons {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* 只为拿到「放弃修改？」那颗按钮的引用而存在，不参与排版。 */
+.discardSlot {
+  display: contents;
+}
+
+/* ── 字幕逐条 ────────────────────────────────────────────────────────── */
+.subtitles {
+  display: grid;
+  gap: var(--space-1);
+  list-style: none;
+}
+
+.subtitleRow {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  column-gap: var(--space-3);
+  align-items: start;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+}
+
+/* 逐句表是**表**不是文章：这里一行一条，发丝线是它该有的分隔
+   （卡片内部的同类内容之间才用 --line-width-thin）。 */
+.subtitleRow + .subtitleRow {
+  border-top: var(--line-width-thin) solid var(--line-subtle);
+  border-radius: 0;
+}
+
+.subtitleRow:hover {
+  background: var(--surface-hover);
+}
+
+.subtitleTime {
+  justify-self: start;
+}
+
+.subtitleText {
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  overflow-wrap: anywhere;
+}
+
+/* ── 章节 ────────────────────────────────────────────────────────────── */
+.chapters {
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+}
+
+.chapter {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-control);
+}
+
+.chapterSummary {
+  color: var(--text-secondary);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  overflow-wrap: anywhere;
+}
+
+/* ── 空态 ────────────────────────────────────────────────────────────── */
+.empty {
+  max-width: 46ch;
+  margin: var(--space-8) auto;
+  color: var(--text-secondary);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  text-align: center;
+}
+
+/* ── 触屏：热区抬到 44px，工具条恒定可见 ─────────────────────────────── */
+@media (pointer: coarse) {
+  /* 句子是按钮（role="button"）。触屏上按住它半秒会弹出系统的文本选择手柄，
+     把这一次「点句跳转」吃掉——这是触屏上最常见的一次误触。
+     ⚠ 段落 `<p>` 本身**不**加这条：整段选中复制是这一页的真实用途。
+     两者不冲突：user-select 在子元素上关掉，父元素的选择依然可以从别处起手。 */
+  .sentence {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .paragraph {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-2);
+  }
+
+  .paragraphTime,
+  .text,
+  .translation,
+  .tools {
+    grid-column: 1;
+  }
+
+  /* 触屏没有 hover，但这里不需要「恒定可见」那条补丁了：工具条的显隐由
+     data-cursor / data-active 驱动，手指点一句话就会让那一句取得焦点，
+     React 随即把 data-cursor 写到这一段上——与鼠标、键盘走的是同一条路。
+     恒定可见反而是错的：单栏下 120 段各挂两颗按钮，正文会被按钮挤没。 */
+
+  .text {
+    /* 手指点句子时，行高就是命中区高度。1.85×14 ≈ 26px，触屏抬到 ≈ 30px。 */
+    line-height: 2.1;
+  }
+
+  .subtitleRow {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+
+  /* 本文件抬头承诺的是「这一行上没有一个控件低于 32px，粗指针下 44px」，
+     而搜索框一直是 32px——它是这一行上唯一不由 Button 渲染的控件，
+     Button 自己那条 `@media (pointer: coarse) .sm { min-height: 44px }`
+     管不到它（375×812 实测 32px，旁边五颗按钮都是 44）。
+     顺带一个好处：单栏搜索态里它和按钮同高，面板头两态高度就一样了。 */
+  .searchField {
+    min-height: 44px;
+  }
+}
+
+/* ── ≤620px：时间戳单独一行，正文占满宽度 ───────────────────────────── */
+@media (max-width: 620px) {
+  .paragraph {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-2);
+    padding-inline: var(--space-2);
+  }
+
+  .paragraphTime,
+  .text,
+  .translation,
+  .tools {
+    grid-column: 1;
+  }
+
+  .tools {
+    margin-left: 0;
+  }
+
+  .subtitleRow {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .paragraph,
+  .paragraph::before,
+  .sentence,
+  .tools {
+    transition: none;
+  }
+}
+
+/* ===========================================================================
+ * T3b · 面板头里的工具（搜索 / 翻译 / 智能分段）与命中标记
+ *
+ * 两条纪律延续上面那三条：
+ *   4. 这一行上没有一个控件低于 32px（Button size="sm"），粗指针下 44px。
+ *      老实现这一行里的 ‹ › 漏斗 ✗ 是 23×23（审计 G），手指点不中。
+ *   5. 命中标记与播放跟随高亮**必须一眼分得开**。两者都发生在同一段文字上：
+ *      播放高亮是「柔和底色 + 字重加粗」，命中是「柔和底色 + 品牌色下划线」，
+ *      当前那一处再加一圈描边。刻意不给命中改字重——一边按 Enter 一边让文字
+ *      变粗会让整段重排，读者眼里就是「字在跳」。
+ * =========================================================================== */
+
+.panelRoot {
+  display: block;
+  min-width: 0;
+}
+
+/* 面板级的搜索态。它长在面板根节点上，因为要影响的是**面板头里的兄弟节点**
+   （把 tab 收起来给搜索框让位），工具自己够不到它们。 */
+.searchOpen {
+  /* 只作状态标记，规则写在文件末尾的 .searchOpen .headTabs。 */
+  isolation: auto;
+}
+
+/* ── 面板头里的两块 ─────────────────────────────────────────────────────
+   顺序：tab · 弹性空隙 · 工具。句数已经搬到顶栏副标题里（见 TranscriptPanel）。
+
+   工具那一组是 flex:none —— 它任何宽度下都是同一排图标，宽度是定值。
+   tab 这一组则是**可收缩**的那一个：容器窄到放不下时它自己横向滚，
+   而不是像上一版那样按阈值把标签一档档扔掉。差别是「连续」与「离散」：
+   拖分栏时容器宽度是连续变化的，凡是按阈值切换的形态都会在拖动中途「啪」
+   地跳一下，那正是用户说的「不跟手」。滚动条藏掉：这条缝只有 3 个 tab，
+   点一下浏览器会自己把它滚进视野。 */
+.headTabs {
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* overflow 会裁掉子元素的 box-shadow，而 tab 的焦点环正是 5px 的
+     box-shadow（3px 黄 + 2px 墨）——实测三颗 tab 的焦点环几乎被这条
+     滚动容器裁光（黄环像素 14 / 57 / 30，肉眼看不出焦点在哪）。
+     裁剪发生在**内边距盒**上，所以给 6px 内边距把环让出来，再用等量负外边距
+     抵消，版面一个像素都不动，横向滚动照常。 */
+  padding: 6px;
+  margin: -6px;
+}
+
+.headTabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* 「回到播放处」。只在让位期间出现，所以它不参与「这一行只有一种形态」那条
+   不变量——它与译文显隐按钮同一类：**内容/状态驱动的出现**，与容器多宽无关。
+   文字不省成图标：这是一个用户此刻并不预期存在的控件，一枚图标说不清它做什么。 */
+.backToPlaying {
+  flex: none;
+  white-space: nowrap;
+}
+
+.headSpacer {
+  flex: 1 1 var(--space-2);
+  min-width: var(--space-1);
+}
+
+/* ── 面板头里的工具组 ──────────────────────────────────────────────────
+   刻意不叫 .tools：那个名字已经被段落里的「复制本段 / 编辑这句」工具条占了，
+   同名会让两处样式互相污染（CSS Modules 只哈希类名，不区分用途）。 */
+.headTools {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* 搜索态：整条让给搜索框与命中导航。高度两态相同，所以切换时面板头不跳。
+
+   ⚠ 这是这一行**唯一**的形态切换，而它由用户按下搜索键触发，不是版面按宽度
+   替他决定的——上一版只在容器 ≤600px 时才藏 tab，于是同一个动作在宽窗口和
+   窄窗口里给出两种结果。现在任何宽度都藏，见下面的 .searchOpen .headTabs。 */
+.headTools[data-mode="search"] {
+  flex: 1 1 auto;
+}
+
+.headTools[data-mode="search"] .searchField {
+  flex: 1 1 80px;
+}
+
+/* ── ≤820px（单栏版面）：这一行拆成两排 ────────────────────────────────
+ *
+ * 375px 实测：一排要 503px（三颗 tab 214 + 五颗工具 257 + 间隙 8 + 内边距 24），
+ * 面板头只有 347px。差额全落在**可收缩的那一个**身上，于是 tab 条被压成
+ * 58px（可视内容 46px）的横向滚动缝：三颗 tab 一颗都露不全，「正文」也只
+ * 露出 46/62px。横向滚动是给「放不下一点点」准备的，不是给「少了 156px」的。
+ *
+ * 拆法：第一排整行给 tab（三颗全露、不滚），第二排给工具，右对齐。
+ * 工具靠右是为了跨断点时它们**只上下动、不左右动**——两栏时它们也贴着
+ * 面板右内边距。tab 与工具各自贴住版心的一左一右两条边，和这套语言里
+ * 「框 + 钉在角上的内容」是同一件事。
+ *
+ * ⚠ 三条纪律，一条都没松：
+ *   · 只按**视口**断，不按容器断。面板头「任何面板宽度下只有一种形态」说的是
+ *     拖分栏——那是连续变化的容器宽度，凡按阈值切形态都会在拖动中途「啪」地
+ *     跳一下。两栏版面里容器 340→1100px 扫过去仍然只有一种形态（已实测）。
+ *     单栏是另一种版面，不是同一种版面被拖窄。所以这里没有、也不许有 @container。
+ *   · 搜索态照旧「任何宽度都藏 tab」（见文件末尾 .searchOpen .headTabs）——
+ *     那条规则一个字都没动，单栏也不例外。让位的是 tab 这一排本身：
+ *     第一排从 tab 换成整行的搜索框，第二排从工具换成搜索导航，
+ *     两排都还在，头高不变（375px 实测两态都是 114px）。
+ *   · 粗指针下每颗控件仍是 44px（tab 与工具的 44 都来自各自的 pointer: coarse
+ *     分支，这里一个尺寸都不改，只改这一行怎么排）。
+ *
+ * ⚠ 断行开关写在 detail/detail.module.css 的同名断点里：那里给
+ *   `.transcriptPanel .panelHead` 开 flex-wrap。面板头那个元素归 Panels.tsx 管，
+ *   类名在那张表里，这张表够不着它。两处要一起改。
+ */
+@media (max-width: 820px) {
+  /* 整行独占，于是工具一定被挤到第二排；同时撤掉横向滚动——它此刻没有存在
+     理由了（一排放得下三颗），留着只会让手指在正文上滑动时误滚这条缝。
+     滚动没了，焦点环也不再被裁，那 6px 内边距 / -6px 外边距的补偿一并撤掉：
+     留着会让这条 strip 的盒子比看到的高 12px，量什么都要先减一遍。 */
+  .headTabs {
+    flex: 0 0 100%;
+    overflow-x: visible;
+    padding: 0;
+    margin: 0;
+  }
+
+  /* 弹性空隙是「同一排里把工具推到右边」用的。分成两排之后它没有推的对象，
+     留着只会在第一排尾巴上占一个看不见的格子，还会让断行位置变得要算。 */
+  .headSpacer {
+    display: none;
+  }
+
+  .headTools {
+    flex: 1 0 100%;
+    justify-content: flex-end;
+  }
+
+  /* 搜索态同样拆两排：输入框整行在上，退出 / 计数 / ‹ › / 漏斗 / 清空在下。
+     不拆的话输入框会被同一排上的六个控件挤成 43px（375px 实测），
+     输入「索引」两个字只看得见后一个——那不是「窄」，是**看不见自己打了什么**。
+     拆开之后它有 323px。
+
+     两排之后浏览态与搜索态的头高一样（375px 实测都是 114px），
+     于是按下搜索时正文一个像素都不动——这是拆开的第二个理由。
+
+     order 只动搜索框这一件：它在 DOM 里排在退出键后面，视觉上要在最上面。
+     其余控件维持 DOM 顺序，Tab 序与视觉序只在「退出键」这一颗上错开一格。 */
+  .headTools[data-mode="search"] {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+
+  .headTools[data-mode="search"] .searchField {
+    order: -1;
+    flex: 1 0 100%;
+  }
+}
+
+/* ── 搜索输入 ────────────────────────────────────────────────────────── */
+.searchField {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+}
+
+/* 输入框静止没有投影（「浮着」= 点一下就发生事情，而这里要的是往里写）。 */
+.searchField:focus-within {
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-focus);
+}
+
+.searchInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--fs-support);
+}
+
+.searchInput::placeholder {
+  color: var(--text-tertiary);
+}
+
+.searchCount {
+  flex: none;
+  min-width: 5ch;
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* 「一处都没找到」是一个结果，不是一个错误——用次要色说，不用红色喊。 */
+.searchCount[data-none="true"] {
+  color: var(--text-tertiary);
+}
+
+/* ── 翻译分组 ────────────────────────────────────────────────────────── */
+.split {
+  display: flex;
+  align-items: center;
+}
+
+.splitMain {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.splitMore {
+  margin-left: calc(var(--line-width) * -1);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+/* 目标语言直接印在按钮上：不用悬停看 title 也知道点下去会翻成什么。
+   老实现的 #translate-badge 是同一个用意。
+   翻译进行中时同一格里装的是 `12/80`——同一个位置、同一种长相，
+   所以「开始 → 进行中」的切换只换内容，不换这一行的结构。
+   任何宽度下它都在：它是状态，不是标签。 */
+/* 角标不再自己带一块淡黄填充：它长在一颗已经有 2px 墨线的按钮**里面**，
+   再套一层色块就是「框里有框」。现在它只是那颗按钮上的一段等宽粗体字，
+   颜色继承按钮（配给制：这一行上不该出现第二种饱和色）。 */
+.langBadge {
+  display: inline-flex;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+  line-height: 1.4;
+}
+
+/* 「当前已是 AI 语义分段」「此刻有一条搜索开着」「只看命中」。老实现是按钮角上
+   一个 6px 的小圆点，颜色是唯一的区分手段——色盲用户看不出来。
+   现在由按钮自己的选中态承担：**面色 + 描边 + 文字色**一起变（不只靠色相），
+   而且按钮的 aria-label 明确写着当前状态。走的是与选中 tab 同一支品牌黄，
+   描边用 --text-on-accent：暗色下 --line-default 是奶油，压在黄底上 1.19:1。 */
+.headTools .tool[data-on="true"],
+.headTools .tool[data-on="true"]:hover:not(:disabled) {
+  border-color: var(--text-on-accent);
+  background: var(--brand-accent);
+  color: var(--text-on-accent);
+  box-shadow: var(--shadow-control);
+}
+
+/* ── 面板头里的工具按钮 ────────────────────────────────────────────────
+   全部是图标按钮，**任何容器宽度下都一样宽**。这一行没有一条容器查询，
+   也不该再长出来：宽度连续、形态离散，一挂钩就是「拖着拖着它自己变了」。
+
+   材质上它们与页面上别处的按钮差一件事：**静止没有硬投影**。
+   这一格里并排站着五颗 32px 的方按钮（🔍 / 🌐中▾ / 👁 / ⋯），
+   每颗各带一块 4px 的实心影子时，面板头会被读成一排交错的黑块，
+   而它们全都是次要动作。所以投影留给 hover 的抬起——按下去的那套反馈
+   （位移 + 收影）一件不少，静止时这一行只有五个干净的方框。
+   选择器写成两级（.headTools .tool）是为了稳压 Button 自己那一支变体样式，
+   不依赖两个 CSS Module 在产物里的先后顺序。 */
+.tool {
+  flex: none;
+}
+
+.headTools .tool,
+.headTools .splitMain,
+.headTools .splitMore {
+  border: var(--line-width) solid var(--line-default);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+/* 与顶栏那一排控件同一档圆角（Button size="sm" 自带的是更小的 8px，
+   这一行紧挨着顶栏，两处圆角不一样会被读成两种控件）。
+   ⚠ 翻译那一组是拼在一起的两颗，相接的两个角必须保持方的——所以这条
+   只给单独站着的那几颗，拼接那一组在下面单独写（写成 shorthand 会把
+   .splitMain / .splitMore 的直角覆盖掉，两颗按钮之间会多出一道月牙）。 */
+.headTools .tool {
+  border-radius: var(--radius-control);
+}
+
+.headTools .splitMain {
+  border-radius: var(--radius-control) 0 0 var(--radius-control);
+}
+
+.headTools .splitMore {
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+}
+
+/* 抬起与压下的位移量与全站一致（-1,-1 / 3,3）：静止无影不代表按下也没反馈，
+   只是这一行的「浮起来」从常驻改成了指针来的时候才发生。
+   Button 组件的 ghost 变体本身不做位移（它连影子都没有），所以这里要自己写；
+   data-press="lift" 由 Button 统一写在 DOM 上，降低动效时 global.css 取消位移。 */
+.headTools .tool:hover:not(:disabled),
+.headTools .splitMain:hover:not(:disabled),
+.headTools .splitMore:hover:not(:disabled) {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control);
+}
+
+.headTools .tool:active:not(:disabled),
+.headTools .splitMain:active:not(:disabled),
+.headTools .splitMore:active:not(:disabled) {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.headTools .tool:focus-visible,
+.headTools .splitMain:focus-visible,
+.headTools .splitMore:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+
+.headTools .tool:disabled,
+.headTools .splitMain:disabled,
+.headTools .splitMore:disabled {
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
+  color: var(--text-disabled);
+  box-shadow: none;
+}
+
+/* ⋯ 菜单里的快捷键区。菜单自己有 4px 的内边距，这里只补左右对齐用的那点。 */
+.keysBlock {
+  padding: var(--space-1) var(--space-3) var(--space-2);
+  color: var(--text-secondary);
+}
+
+/* 两列表。它既出现在 ⋯ 菜单里（浅底深字），也可能被别处放进气泡（深底浅字），
+   所以按键片只能用 currentColor 调出来，不能挑一支固定的表面色。 */
+.keys {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.keysCombo {
+  white-space: nowrap;
+}
+
+.keys kbd {
+  display: inline-block;
+  min-width: 24px;
+  padding: 1px var(--space-1);
+  border: var(--line-width-thin) solid color-mix(in srgb, currentColor 44%, transparent);
+  border-radius: var(--radius-chip);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+  line-height: 1.4;
+  text-align: center;
+}
+
+.srOnly,
+.keyHint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── 命中标记 ────────────────────────────────────────────────────────── */
+.panelRoot mark[data-hit] {
+  border-radius: 3px;
+  background: var(--brand-soft);
+  /* 下划线是命中与播放高亮的区分点：后者只有底色。 */
+  box-shadow: inset 0 calc(var(--line-width) * -1) 0 var(--brand-primary);
+  color: var(--brand-on-soft);
+  /* 字重不变：一边按 Enter 一边让文字变粗会让整段重排。 */
+  font-weight: inherit;
+}
+
+.panelRoot mark[data-hit][data-current] {
+  background: var(--brand-soft-hover);
+  box-shadow:
+    inset 0 calc(var(--line-width) * -1) 0 var(--brand-primary),
+    0 0 0 2px var(--surface-raised),
+    0 0 0 4px var(--line-focus);
+}
+
+/* ── 仅显示命中段落 ──────────────────────────────────────────────────── */
+/* 用 :has() 按「这一行里有没有 <mark>」来隐藏，于是「哪些段落命中了」这件事
+   完全不必再推一遍给上百个 memo 段落当 prop。
+   :has() 不被支持的浏览器上这个按钮只是不起作用，搜索本身照常可用。 */
+.panelRoot[data-filter-hits="true"] .paragraph:not(:has(mark[data-hit])),
+.panelRoot[data-filter-hits="true"] .subtitleRow:not(:has(mark[data-hit])),
+.panelRoot[data-filter-hits="true"] .chapter:not(:has(mark[data-hit])) {
+  display: none;
+}
+
+/* ── 搜索态：tab 让位给搜索框 ────────────────────────────────────────
+   任何宽度都让。搜索是用户自己按下去的一次表态，把 tab 换成搜索框是这次表态
+   的直接结果；一关搜索，tab 立刻回来。上一版把它锁在 `@container (max-width:
+   600px)` 里，于是宽窗口下按搜索得到的是「tab 与搜索框挤在一起」，窄窗口下
+   得到的是「tab 消失」——同一个键，两种结果。 */
+.searchOpen .headTabs {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .searchField {
+    transition: none;
+  }
+}

@@ -40,6 +40,8 @@ cd ~/video-transcriber
 ## 第 2.5 步:先设置站长账号（再运行 setup）
 
 `setup.sh` 会拒绝使用样例邮箱或样例密码启动服务，避免首次启动时意外创建一个可猜到的站长账号。
+判断的是域名：`example.com`/`example.net`/`example.org` 以及 `.example`/`.test`/`.invalid`/`.localhost`
+结尾的地址都被 RFC 永久保留给文档举例、注册不到，填了必然是模板没改，一律拒绝。
 
 ```bash
 cp deploy/env.example .env
@@ -111,7 +113,7 @@ bash deploy/setup.sh
 
 | 变量 | 值 | 为什么 |
 |---|---|---|
-| `VIDEO_TRANSCRIBER_ADMIN_EMAIL` | 你的邮箱 | 站长账号,登录后从侧栏进「站长后台」 |
+| `VIDEO_TRANSCRIBER_ADMIN_EMAIL` | 你的邮箱(域名必须带点号) | 站长账号,登录后从侧栏进「站长后台」。`admin@localhost` 这类地址建得出账号却永远登不进去 |
 | `VIDEO_TRANSCRIBER_ADMIN_PASSWORD` | 一个只有你知道的强密码 | 首次启动会据此创建站长账号 |
 | `VIDEO_TRANSCRIBER_TRUSTED_PROXY` | `1` | 上了 Caddy 之后,登录限流必须按真实客户端 IP 计数,否则所有人共用一个桶 |
 

@@ -1,0 +1,50 @@
+/* 骨架刻意**不描边、不投影**：它不是控件，只是「这里等会儿会有东西」。
+   给它一圈 2px 墨线会让一屏加载态看起来比加载完还热闹。 */
+.skeleton {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-sunken);
+  border-radius: var(--radius-chip);
+}
+
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--surface-raised) 45%,
+    var(--surface-raised) 55%,
+    transparent 100%
+  );
+  animation: sweep 1.4s var(--ease-standard) infinite;
+}
+
+.text {
+  border-radius: var(--radius-chip);
+}
+
+.block {
+  border-radius: var(--radius-card);
+}
+
+.circle {
+  border-radius: var(--radius-pill);
+}
+
+.group {
+  display: grid;
+  gap: var(--space-2);
+}
+
+@keyframes sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* 降低动效下扫光会被 global.css 压成 0.01ms，
+   等于停在最左侧的透明位置——视觉上就是一块静态底色，正是想要的效果。 */

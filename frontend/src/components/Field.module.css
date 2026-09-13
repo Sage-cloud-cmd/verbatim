@@ -1,0 +1,138 @@
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.labelRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.label {
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+.required {
+  margin-left: 2px;
+  color: var(--text-danger);
+}
+
+.optional {
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+
+/* 输入框静止时**没有投影**：这套语言里「浮着」等于「可以点一下就发生事情」，
+   而输入框要的是「可以往里写」。它靠 2px 墨线 + 卡片面站住，
+   聚焦时才补上黄色焦点环。 */
+.control {
+  width: 100%;
+  min-height: 40px;
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  box-shadow: none;
+  transition:
+    border-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard);
+}
+
+@media (pointer: coarse) {
+  .control {
+    min-height: 44px;
+    /* iOS 在字号 < 16px 的输入框聚焦时会强制放大整页。 */
+    font-size: var(--fs-subject);
+  }
+}
+
+.control::placeholder {
+  color: var(--text-tertiary);
+}
+
+/* 墨线已经到顶，hover 不靠加深线色，改用极淡的静面提示「这里可写」。 */
+.control:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.control:focus {
+  outline: none;
+  border-color: var(--line-focus);
+  box-shadow: var(--shadow-focus);
+}
+
+.control:disabled {
+  background: var(--surface-disabled);
+  border-color: var(--line-subtle);
+  color: var(--text-disabled);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.invalid,
+.invalid:hover:not(:disabled) {
+  border-color: var(--line-danger);
+}
+
+.invalid:focus {
+  border-color: var(--line-danger);
+  box-shadow: var(--shadow-focus-danger);
+}
+
+/* 控件 + 尾随控件同处一行。stretch 让尾随按钮与输入框等高：两者一旦不等高，
+   那圈 2px 墨线就会在同一行里出现两个不同的高度，看起来像没对齐。 */
+.controlRow {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.controlRow > .control {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.textarea {
+  min-height: 96px;
+  resize: vertical;
+  line-height: var(--lh-body);
+}
+
+.footer {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--space-4);
+}
+
+.hint {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-tertiary);
+}
+
+.error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-danger);
+}
+
+.errorIcon {
+  flex: none;
+}

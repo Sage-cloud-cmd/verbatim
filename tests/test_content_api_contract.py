@@ -225,3 +225,50 @@ def test_slow_summary_cannot_write_after_owner_is_disabled(matrix, monkeypatch):
         assert storage.get_task(task_id)["summary_md"] == "# 原摘要"
     finally:
         storage.update_user_status(owner["id"], "approved", approved_by=owner["id"])
+
+@pytest.mark.parametrize(("failure", "reason"), [
+    ("未配置 AI API", "尚未配置 AI，请打开 AI 设置"),
+    ("AI API 返回 HTTP 401", "AI 身份验证失败，请检查 AI 设置中的密钥"),
+    ("AI API 返回 HTTP 429", "AI 请求已限流，请稍后重试或检查 AI 配置"),
+    ("AI API 返回 HTTP 404", "AI 接口地址或模型不可用，请检查 AI 设置"),
+    ("AI API 超时", "AI 响应超时，请稍后重试或检查连接"),
+    ("私有上游错误详情", "AI 服务暂不可用，请检查 AI 设置并测试连接"),
+])
+def test_question_fallback_exposes_actionable_reason_without_raw_upstream(matrix, monkeypatch, failure, reason):
+    from videotranscriber.services import content
+    def fail(*args, **kwargs):
+        raise AIServiceError(failure)
+    monkeypatch.setattr(content, "_api_request", fail)
+    owner = matrix[0]
+    with _client(owner["email"]) as client:
+        response = client.post(f"/api/tasks/{owner['id']}-success/questions", json={"question": "什么证据？"})
+    assert response.status_code == 200
+    assert (response.json()["mode"], response.json()["fallback_reason"]) == ("local", reason)
+
+
+@pytest.mark.parametrize('change_revision', [False, True])
+def test_question_sse_emits_partial_but_only_commits_valid_final(matrix, monkeypatch, change_revision):
+    import json
+    from videotranscriber.services import content
+    owner = matrix[0]
+    task_id = f"{owner['id']}-success"
+    def answer(system, user, config=None, on_delta=None):
+        assert on_delta is not None
+        on_delta('{"answer":"部分')
+        if change_revision:
+            task = storage.get_task(task_id)
+            storage.update_task(task_id, segments=task['segments'] + [{'start': 2, 'end': 3, 'text': '新增内容'}])
+        return '{"answer":"部分与完整答案","followups":["追问"]}'
+    monkeypatch.setattr(content, '_api_request', answer)
+    with _client(owner['email']) as client:
+        response = client.post(f'/api/tasks/{task_id}/questions', json={'question':'验证流式'}, headers={'Accept':'text/event-stream'})
+        messages = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith('data: ')]
+        threads = client.get(f'/api/tasks/{task_id}/conversations').json()['items']
+    assert response.headers['content-type'].startswith('text/event-stream')
+    assert messages[0] == {'text':'部分'}
+    if change_revision:
+        assert messages[-1]['status'] == 409
+        assert threads == []
+    else:
+        assert messages[-1]['assistant_message']['content'] == '部分与完整答案'
+        assert len(threads) == 1

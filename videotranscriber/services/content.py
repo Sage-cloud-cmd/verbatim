@@ -133,7 +133,7 @@ def link_timestamps(markdown: str, item: dict[str, Any]) -> str:
     )
 
 
-# ---- 阅读分段 v3:类 Knuth–Plass 全局最优断段(与前端 detail.js groupSegments 逻辑镜像) ----
+# ---- 阅读分段 v3:类 Knuth–Plass 全局最优断段(与前端 frontend/src/transcript/grouping.ts 逻辑镜像) ----
 _PARA_TARGET_SECONDS = 45.0   # 理想段长(参考站实测均值≈54s,我们取稍紧的 45s)
 _PARA_TARGET_WEIGHT = 320.0   # 理想阅读量(中文字符=1,拉丁单词=2,防中英混排误切)
 _PARA_HARD_SECONDS = 95.0
@@ -418,10 +418,11 @@ def _content_text(value: Any) -> str:
     return ""
 
 
-def _streamed_chat_content(response: Any, total_timeout: float) -> str:
+def _streamed_chat_content(response: Any, total_timeout: float, on_delta: Callable[[str], None] | None = None) -> str:
     """Read OpenAI-compatible SSE without persisting reasoning or provider metadata."""
     started = time.monotonic()
     parts: list[str] = []
+    finished = False
     while True:
         if time.monotonic() - started > total_timeout:
             raise AIServiceError(f"AI API 总耗时超过 {int(total_timeout)} 秒，本次已停止")
@@ -433,6 +434,7 @@ def _streamed_chat_content(response: Any, total_timeout: float) -> str:
             continue
         data = line[5:].strip()
         if data == "[DONE]":
+            finished = True
             break
         try:
             payload = json.loads(data)
@@ -445,15 +447,22 @@ def _streamed_chat_content(response: Any, total_timeout: float) -> str:
         except (KeyError, IndexError, TypeError):
             # Some reasoning models emit usage/heartbeat events without choices.
             continue
+        if isinstance(choice, dict) and choice.get("finish_reason"):
+            finished = True
         delta = choice.get("delta") if isinstance(choice, dict) else None
         message = choice.get("message") if isinstance(choice, dict) else None
         piece = _content_text((delta or {}).get("content")) or _content_text((message or {}).get("content"))
         if piece:
             parts.append(piece)
+            if on_delta:
+                on_delta("".join(parts))
+    if on_delta and not finished:
+        raise AIServiceError("AI API 流式连接中断，本次回答未完成")
     return "".join(parts).strip()
 
 
-def _api_request(system: str, user: str, ai_config: dict[str, str] | None = None) -> str:
+def _api_request(system: str, user: str, ai_config: dict[str, str] | None = None,
+                 on_delta: Callable[[str], None] | None = None) -> str:
     """Time every provider round trip, then delegate.
 
     The wrapper exists so the log covers *all* call sites (notes, paragraphs, questions,
@@ -461,7 +470,7 @@ def _api_request(system: str, user: str, ai_config: dict[str, str] | None = None
     """
     started = time.monotonic()
     try:
-        result = _api_request_uncounted(system, user, ai_config)
+        result = _api_request_uncounted(system, user, ai_config, **({"on_delta": on_delta} if on_delta else {}))
     except Exception:
         _record_call(_timing_label.get(), time.monotonic() - started, len(system) + len(user), 0, False)
         raise
@@ -469,7 +478,8 @@ def _api_request(system: str, user: str, ai_config: dict[str, str] | None = None
     return result
 
 
-def _api_request_uncounted(system: str, user: str, ai_config: dict[str, str] | None = None) -> str:
+def _api_request_uncounted(system: str, user: str, ai_config: dict[str, str] | None = None,
+                           on_delta: Callable[[str], None] | None = None) -> str:
     """调用 OpenAI 兼容接口。ai_config 为使用者自带配置(BYOK),缺省回落到服务器环境变量。
 
     自带 key 只在本次请求内存中使用:不落库、不写日志、异常信息不含凭据。
@@ -499,9 +509,14 @@ def _api_request_uncounted(system: str, user: str, ai_config: dict[str, str] | N
             headers = getattr(response, "headers", None)
             content_type = str(headers.get("content-type") or "").lower() if headers is not None else ""
             if stream and "text/event-stream" in content_type:
-                return _streamed_chat_content(response, total_timeout)
+                return _streamed_chat_content(response, total_timeout, on_delta)
             response_payload = json.loads(response.read())
         return _content_text(response_payload["choices"][0]["message"]["content"]).strip()
+    # ⚠ 下面这几条消息的措辞被 _question_fallback_reason 按子串匹配，用来给问答降级
+    #   分类出「可行动的原因」。改文案就要同步改那边，否则会静默退回泛化的兜底文案：
+    #   pytest 不会红（那边的用例注入的是自己的字符串），只有浏览器探针
+    #   scripts/ux-harness/probes/a1-workspace.mjs 走真实 401/429 时才看得出来。
+    #   A2 流式中断/格式不完整目前归到该函数的通用服务不可用分支；细分时同步两处。
     except (TimeoutError, socket.timeout) as exc:  # Python 3.9 的 socket.timeout 还不是 TimeoutError,必须双写
         if stream:
             raise AIServiceError(f"AI API 连续 {int(timeout)} 秒没有返回数据，本次已停止") from exc
@@ -960,8 +975,57 @@ def _question_payload(raw: str, question: str) -> tuple[str, list[str]]:
     ]
 
 
+def _question_fallback_reason(error: AIServiceError) -> str:
+    """只返回可行动的分类，不把上游地址、响应或凭据拼进新字段。
+
+    按子串匹配 `_api_request` 抛出的消息（见那里的 ⚠ 注释）。匹配不上不是故障，
+    会落到最后一条兜底文案，只是丢掉了具体指路。
+    A2 流式中断/格式不完整有意使用通用服务不可用提示；若细分，
+    同步更新 _streamed_chat_content / answer_question 的抛出点及 _api_request 的交叉注释。
+    """
+    message = str(error)
+    if "未配置" in message:
+        return "尚未配置 AI，请打开 AI 设置"
+    if "HTTP 401" in message or "HTTP 403" in message:
+        return "AI 身份验证失败，请检查 AI 设置中的密钥"
+    if "HTTP 429" in message:
+        return "AI 请求已限流，请稍后重试或检查 AI 配置"
+    if "HTTP 404" in message:
+        return "AI 接口地址或模型不可用，请检查 AI 设置"
+    if "超时" in message or "没有返回数据" in message:
+        return "AI 响应超时，请稍后重试或检查连接"
+    return "AI 服务暂不可用，请检查 AI 设置并测试连接"
+
+
+def _question_answer_prefix(raw: str) -> str:
+    """Decode only the complete JSON string prefix of answer, including split escapes."""
+    match = re.search(r'"answer"\s*:\s*"', raw)
+    if not match:
+        return ""
+    value = raw[match.end():]
+    end = 0
+    while end < len(value):
+        char = value[end]
+        if char == '"':
+            break
+        if char == "\\":
+            size = 6 if value[end + 1:end + 2] == 'u' else 2
+            if end + size > len(value):
+                break
+            end += size
+        else:
+            end += 1
+    try:
+        result = json.loads('"' + value[:end] + '"')
+        # A high surrogate at a chunk boundary must wait for its low surrogate.
+        return result[:-1] if result and 0xD800 <= ord(result[-1]) <= 0xDBFF else result
+    except (ValueError, json.JSONDecodeError):
+        return ""
+
+
 def answer_question(question: str, segments: list[dict[str, Any]], ai_config: dict[str, str] | None = None,
-                    history: list[dict[str, str]] | None = None, focus: dict[str, Any] | None = None) -> dict[str, Any]:
+                    history: list[dict[str, str]] | None = None, focus: dict[str, Any] | None = None,
+                    on_delta: Callable[[str], None] | None = None) -> dict[str, Any]:
     question = " ".join(question.split())
     clean = _clean_segments(segments)
     if not question:
@@ -985,9 +1049,16 @@ def answer_question(question: str, segments: list[dict[str, Any]], ai_config: di
     )
     user = f"转录：\n{transcript}\n\n最近对话：\n{history_text or '这是本次对话的第一个问题。'}{focus_text}\n\n学习者的新问题：{question}"
     try:
-        raw = _api_request(system, user, ai_config)
+        config = {**(ai_config or {}), "_stream": "1"} if on_delta else ai_config
+        kwargs = {"on_delta": lambda raw: on_delta(_question_answer_prefix(raw))} if on_delta else {}
+        raw = _api_request(system, user, config, **kwargs)
         if not raw:
             raise AIServiceError("AI API 返回空内容")
+        if on_delta and raw.lstrip().startswith("{"):
+            try:
+                json.loads(raw)
+            except (ValueError, json.JSONDecodeError) as exc:
+                raise AIServiceError("AI API 流式回答格式不完整，本次已使用转录检索") from exc
         answer, followups = _question_payload(raw, question)
         if not answer:
             raise AIServiceError("AI API 返回空内容")
@@ -1006,7 +1077,8 @@ def answer_question(question: str, segments: list[dict[str, Any]], ai_config: di
             "你想继续追查视频里的反例，还是把结论转成行动步骤？",
         ]
         return {"answer": answer, "followups": followups, "citations": [float(item["start"]) for item in matches],
-                "mode": "local", "notice": f"{exc}；已使用本地检索回答"}
+                "mode": "local", "notice": f"{exc}；已使用本地检索回答",
+                "fallback_reason": _question_fallback_reason(exc)}
 
 
 # 目标语言白名单:代码 -> 写进 prompt 的语言名。前端菜单与这份表一一对应。

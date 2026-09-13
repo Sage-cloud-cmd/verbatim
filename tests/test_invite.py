@@ -234,34 +234,44 @@ def test_permanent_invite_is_allowed(console):
 # ---- 前端契约 ----
 
 def test_login_page_handles_the_invite_landing():
+    """邀请落地页的三件事:读 `invite` 参数、直接落在注册态、把码带进注册请求。
+
+    这三条原先钉的是旧登录页(static/login.html + login.js,已删除),
+    现在钉新登录页的源码 —— 规则没变,实现换了地方。
+    """
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    html = (root / "static/login.html").read_text(encoding="utf-8")
-    script = (root / "static/login.js").read_text(encoding="utf-8")
+    state = (root / "frontend/src/auth/authState.ts").read_text(encoding="utf-8")
+    page = (root / "frontend/src/auth/LoginPage.tsx").read_text(encoding="utf-8")
 
-    assert 'id="invite-banner"' in html and 'id="account-foot-text"' in html
-    assert "params.get('invite')" in script
+    assert 'params.get("invite")' in state
     # 带码进来直接落在注册页,而不是让人先点一下「注册申请」。
-    assert "inviteCode ? 'register'" in script
-    assert "payload.invite = inviteCode" in script
+    assert "const mode: AuthMode = invite\n    ? \"register\"" in state
+    assert "register(email.trim(), password, invite)" in page
     # 服务端已建会话时直接进工作台。
-    assert "body.redirect" in script and "location.href = body.redirect" in script
+    assert "result.redirect" in page
 
 
 def test_admin_console_exposes_invite_management():
+    """站长后台的邀请码:签发、撤销、以及前端自己拼的邀请链接。
+
+    这三条原先钉的是旧后台(static/admin.html + admin.js,已删除),
+    现在钉新后台的源码。撤销仍然是行内二次确认(ConfirmAction),不是原生弹窗
+    —— 「不许原生弹窗」由 tests/test_admin_next_contract.py 全局守着。
+    """
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    html = (root / "static/admin.html").read_text(encoding="utf-8")
-    script = (root / "static/admin.js").read_text(encoding="utf-8")
+    api = (root / "frontend/src/api/admin.ts").read_text(encoding="utf-8")
+    state = (root / "frontend/src/admin/adminState.ts").read_text(encoding="utf-8")
+    section = (root / "frontend/src/admin/AccessSection.tsx").read_text(encoding="utf-8")
 
-    for hook in ('id="invite-label"', 'id="invite-uses"', 'id="invite-ttl"',
-                 'id="create-invite"', 'id="invite-list"', 'id="invite-reveal"', 'id="copy-invite"'):
-        assert hook in html, hook
-    assert "/api/admin/invites" in script
-    assert "'invite.create': '创建邀请链接'" in script and "'invite.revoke': '撤销邀请链接'" in script
-    # 撤销是破坏性操作,沿用后台既有的行内二次确认,不用浏览器原生弹窗。
-    assert "再次点击确认" in script and "window.confirm" not in script
+    assert '"/api/admin/invites"' in api
+    assert "export function revokeInvite" in api
+    assert '"invite.create": "创建邀请码"' in state and '"invite.revoke": "撤销邀请码"' in state
     # 链接由前端用 location.origin 拼,后端不需要知道对外域名。
-    assert "/login?invite=" in script
+    assert "`${origin}/login?invite=${encodeURIComponent(code)}`" in state
+    assert "inviteLink(window.location.origin" in section
+    # 撤销是破坏性操作,走共用的行内二次确认组件。
+    assert "ConfirmAction" in section

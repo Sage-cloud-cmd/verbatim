@@ -7,20 +7,18 @@ import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 
+# 邮箱规范化的实现在 videotranscriber/domain/email.py。登录、注册和站长引导
+# (infrastructure/storage.ensure_admin) 必须共用同一份规则,否则会建出「账号在、
+# 密码对、就是登不进去」的废账号。这里原样转出,调用方仍然写 auth.normalize_email。
+from videotranscriber.domain.email import (  # noqa: F401  (normalize_email 为转出)
+    INVALID_EMAIL_HINT,
+    is_reachable_email,
+    normalize_email,
+)
 from videotranscriber.infrastructure import storage
 
 PASSWORD_ITERATIONS = 310_000
 SESSION_DAYS = 7
-
-
-def normalize_email(email: str) -> str:
-    value = email.strip().lower()
-    if not value or "@" not in value or len(value) > 254:
-        raise ValueError("请输入有效邮箱")
-    local, domain = value.rsplit("@", 1)
-    if not local or not domain or "." not in domain:
-        raise ValueError("请输入有效邮箱")
-    return value
 
 
 def validate_password(password: str) -> None:
@@ -104,6 +102,23 @@ def change_password(user_id: str, current_password: str, new_password: str) -> N
         raise ValueError("当前密码错误")
     storage.set_user_password(user_id, hash_password(new_password), must_change=False)
     storage.revoke_user_sessions(user_id)
+
+
+def unreachable_accounts() -> list[str]:
+    """只读体检:列出**已经存在、但永远登不进去**的账号邮箱。
+
+    登录查库用的是 `normalize_email` 之后的形式,所以凡是存进去时没走规范化的行
+    (域名无点号、带大写、带空白)都查不到。这些行是历史遗留:`ensure_admin` 过去
+    直接把 `VIDEO_TRANSCRIBER_ADMIN_EMAIL` 原样建号,默认值又恰好是 `admin@localhost`。
+
+    **只报告,不动数据。** 账号连同它名下的任务、导出文件都是用户的东西,删掉还是
+    改邮箱只能由用户决定;这里自作主张地「修一下」等于替用户处置数据。
+    """
+    return [
+        email
+        for email in (str(user.get("email") or "") for user in storage.list_users())
+        if not is_reachable_email(email)
+    ]
 
 
 def reset_password(user_id: str) -> str:

@@ -1,0 +1,1090 @@
+/* ===========================================================================
+ * /admin —— 站长后台 · 视觉实现（新粗野 / neo-brutalist）
+ *
+ * 材质与工作台、详情页、登录页**同一套**，这里不发明第四种：
+ *   1. 2px 墨线（--line-width / --line-default）是卡片与控件的外边界，
+ *      UI 元素的 3:1 由它承担，不由填充色承担；
+ *   2. 硬投影，零模糊 —— 卡片 --shadow-card（6px）、控件 --shadow-control（4px）；
+ *   3. 位移式按下 —— hover 抬 (-1,-1)、按下压 (3,3)。会位移的元素必须在 DOM 上
+ *      写 data-press="lift"，global.css 在 prefers-reduced-motion 下靠它取消位移。
+ *
+ * 色是配给制。这一页允许上饱和色的地方只有三处：
+ *   · 选中的分区药丸与主按钮（品牌黄）
+ *   · 账号状态徽章（紫 / 薄荷 / 珊瑚 / 灰，与任务状态徽章同一套语义色）
+ *   · 「磁盘不足」这类告警角标（珊瑚）
+ * 别的一切都是奶油 + 墨。落在饱和填充上的字与描边一律 --text-on-accent ——
+ * 暗色下 --line-default 是奶油，压在黄 / 紫 / 薄荷 / 珊瑚上只有 1.19–2.38:1。
+ *
+ * 数字（字节、计数、时间）一律挂 global.css 的 .mono 工具类：
+ * 后台是一屏要对账的数字，等宽 + tabular-nums 让它们变化时不互相推。
+ * =========================================================================== */
+
+.page {
+  /* 与工作台同宽（1120px），同一条视觉基线。 */
+  --ad-max: 1120px;
+  --ad-topbar-h: 72px;
+
+  min-height: 100vh;
+  min-height: 100dvh; /* 见 global.css 的同名双写说明 */
+  background: var(--surface-canvas);
+}
+
+/* ── 顶栏 ─────────────────────────────────────────────────────────────── */
+
+.topbar {
+  position: sticky;
+  top: 0;
+  /* 层级阶梯见 tokens.css 抬头：顶栏 = 50。 */
+  z-index: 50;
+  min-height: var(--ad-topbar-h);
+  padding: var(--space-3) var(--space-6);
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  background: var(--surface-raised);
+  border-bottom: var(--line-width) solid var(--line-default);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* 36×36 墨面方块，与工作台 / 详情页 / 登录页的品牌牌面逐条一致。 */
+.brandMark {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-action);
+  color: var(--text-on-action);
+  box-shadow: var(--shadow-control);
+}
+
+.brandName {
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-title);
+  white-space: nowrap;
+}
+
+/* 顶栏右侧的两颗动作（返回工作台 + 账号）是一组，靠 margin-left: auto 顶到右端。
+   刻意用「一个会整组折行的容器」而不是原来那个 flex:1 的占位条 + 两个平级子项：
+   平级时 flex-wrap 折的是最后一个，于是 ≤400px（顶栏一行放不下 376px 内容）
+   「返回工作台」留在第一行右端、头像单独掉到第二行**左端**，读起来像品牌旁边
+   多出一个并列元素。包成一组之后它们只会一起折行、折下去仍然靠右，
+   而且断点由内容宽度自己决定，不必再钉一个会随字体宽度失效的像素值。 */
+.topbarActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-left: auto;
+}
+
+/* 「返回工作台」是一次**跳转**，必须是真链接（中键、复制链接、读屏的 link
+   角色都靠它），所以几何与面色在这里写一遍，而不是借用只渲染 <button> 的
+   components/Button —— 与详情页 .primaryAction、登录页 .action 同一个取舍。 */
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.backLink:hover {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.backLink:active {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.backLink:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+.avatarButton {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.avatarButton:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-bold);
+  transition: background-color var(--dur-instant) var(--ease-standard);
+}
+
+.avatarButton:hover .avatar {
+  background: var(--surface-hover);
+}
+
+/* 菜单开合的箭头也是 150ms：它必须和菜单一起到位，慢一档就会看见箭头
+   还在转、菜单已经开好了。 */
+.chevron {
+  color: var(--text-tertiary);
+  transition: transform var(--dur-instant) var(--ease-out);
+}
+
+.avatarButton[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+/* ── 主区 ─────────────────────────────────────────────────────────────── */
+
+.main {
+  padding: var(--space-6) var(--space-6) var(--space-10);
+}
+
+.wrap {
+  max-width: var(--ad-max);
+  margin: 0 auto;
+}
+
+/* ── 分区药丸 ─────────────────────────────────────────────────────────
+   与登录页的两枚药丸同一副长相（描边 + 4px 硬投影，选中是黄色实填充）。
+   刻意**不**复用工作台的 Segmented：那一支必须给每个选项配一个计数，
+   而这里只有「账号管理」有数（待审核），其余四个挂上「0」纯属噪声。 */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-6);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 38px;
+  padding: 0 var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-strong);
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--shadow-control);
+  /* 颜色过渡走 --dur-instant(150ms) 而不是全站默认的 --dur-fast(220ms)：
+     分区是**高频**切换（站长在五个分区之间来回跳），220ms 的换色在连点时
+     会叠在一起，看起来像页面跟不上手。位移仍然用 --dur-press，那是按压反馈，
+     和这条无关。 */
+  transition:
+    background-color var(--dur-instant) var(--ease-standard),
+    color var(--dur-instant) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.tab:hover {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.tab:active {
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.tab:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+/* 选中态：品牌黄实填充。描边与文字走 --text-on-accent（墨，两个主题同值）。 */
+.tabActive,
+.tabActive:hover {
+  background: var(--brand-accent);
+  border-color: var(--text-on-accent);
+  color: var(--text-on-accent);
+}
+
+.tabActive:hover {
+  background: var(--brand-accent-hover);
+}
+
+/* 待审核计数：珊瑚实填充 + 墨字 + 墨线，与「有事要你处理」同一支色。 */
+.tabBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 var(--space-1);
+  border: var(--line-width-thin) solid var(--text-on-accent);
+  border-radius: var(--radius-pill);
+  background: var(--state-failed);
+  color: var(--text-on-accent);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+  font-style: normal;
+}
+
+/* ── 通用区块 ─────────────────────────────────────────────────────────── */
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-4);
+}
+
+.sectionTitle {
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-title);
+}
+
+/* 删除一个账号之后整行都没了，焦点还给分区标题（同样是 tabIndex={-1}）。 */
+.sectionTitle:focus-visible {
+  outline: none;
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-focus);
+}
+
+.sectionNote {
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+.grow {
+  flex: 1;
+}
+
+/* 一张纸：2px 墨线 + 14px 圆角 + 6px 硬投影。卡片不做 hover 抬起。 */
+.card {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+.cardTitle {
+  font-size: var(--fs-subject);
+  line-height: var(--lh-subject);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-subject);
+}
+
+.empty {
+  padding: var(--space-5);
+  border: var(--line-width) dashed var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-canvas-alt);
+  color: var(--text-secondary);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+}
+
+.stack {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* ── 运行概览 ─────────────────────────────────────────────────────────── */
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.metric {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  padding: var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+.metricLabel {
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+/* 大数字。字阶只到 --fs-display（28px），不为了「更大」再开一级。 */
+.metricValue {
+  font-size: var(--fs-display);
+  line-height: var(--lh-display);
+  letter-spacing: var(--tr-display);
+  font-weight: var(--fw-display);
+  color: var(--text-primary);
+}
+
+.metricUnit {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-body);
+  color: var(--text-secondary);
+}
+
+.metricNote {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-tertiary);
+}
+
+/* 告警角标：珊瑚实填充 + 墨线 + 墨字，与失败徽章同一支色。 */
+.alertBadge {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border: var(--line-width) solid var(--text-on-accent);
+  border-radius: var(--radius-chip);
+  background: var(--state-failed);
+  color: var(--text-on-accent);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+.factKey {
+  color: var(--text-tertiary);
+}
+
+.factValue {
+  color: var(--text-primary);
+  font-weight: var(--fw-strong);
+}
+
+/* 心跳异常用满墨加粗 + 一句话，而不是再上一层红：这一页已经有两处珊瑚了。 */
+.factWarn {
+  color: var(--text-danger);
+  font-weight: var(--fw-bold);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-chip);
+  background: var(--surface-sunken);
+  color: var(--text-primary);
+  font-size: var(--fs-meta);
+}
+
+.chip b {
+  font-weight: var(--fw-bold);
+}
+
+/* ── 账号筛选 ─────────────────────────────────────────────────────────── */
+
+.filters {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-4);
+}
+
+/* 筛选药丸比分区药丸小一档（32px），并且没有静止投影：
+   它是一组次级筛选，不该和分区切换抢同一份视觉重量。 */
+.filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  /* 同上：筛选也是连着点的，150ms。 */
+  transition:
+    background-color var(--dur-instant) var(--ease-standard),
+    color var(--dur-instant) var(--ease-standard);
+}
+
+.filter:hover {
+  background: var(--surface-hover);
+}
+
+.filter:active {
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.filter:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.filterActive,
+.filterActive:hover {
+  background: var(--brand-accent);
+  border-color: var(--text-on-accent);
+  color: var(--text-on-accent);
+  font-weight: var(--fw-bold);
+  box-shadow: var(--shadow-control);
+}
+
+.filterActive:hover {
+  background: var(--brand-accent-hover);
+}
+
+.filterActive:active {
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.filterActive:focus-visible {
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+.filter em {
+  font-style: normal;
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+
+/* 计数跟着药丸的前景走：这一块自己没有饱和填充，不许直接写墨色——
+   一旦有人把 .filterActive 的黄底去掉，这里会跟着变，而不是留一行看不见的字。 */
+.filterActive em {
+  color: inherit;
+}
+
+/* 搜索框：长得像输入框，就按输入框的规矩来——静止**没有**投影。 */
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 220px;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+}
+
+.search:focus-within {
+  box-shadow: var(--shadow-focus);
+}
+
+.searchInput {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font-size: var(--fs-support);
+}
+
+.searchInput:focus-visible {
+  outline: none;
+}
+
+/* ── 账号行 ───────────────────────────────────────────────────────────── */
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* 每一行是一张独立的纸，与工作台任务行逐条一致。 */
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+.rowBody {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.email {
+  font-size: var(--fs-subject);
+  line-height: var(--lh-subject);
+  letter-spacing: var(--tr-tight);
+  font-weight: var(--fw-title);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+/* 写操作做完之后焦点落在邮箱这一行（tabIndex={-1}，见 UserRow 的 anchorRef）。
+   它不进 Tab 序列，但键盘用户必须**看得见**焦点去了哪，否则和掉回 <body>
+   一样让人失去位置。鼠标点击不会命中 :focus-visible，所以这圈线只有
+   键盘路径看得到。 */
+.email:focus-visible {
+  outline: none;
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-focus);
+}
+
+/* 账号状态徽章：平涂语义色 + 2px 墨线 + 墨字。四支色与任务状态徽章共用
+   同一组 token（紫 = 待处理 / 薄荷 = 好 / 珊瑚 = 停 / 灰 = 无效），
+   于是同一个人在两页上认色的经验是同一套。
+   不只靠颜色：徽章里永远带中文文案，色盲与黑白打印下同样可读。 */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border: var(--line-width) solid var(--text-on-accent);
+  border-radius: var(--radius-chip);
+  /* 缺省填充。墨线 + 墨字只有落在饱和填充上才成立，所以这一块自己先给一块：
+     后端将来多出一个没见过的 status 时，徽章是「灰底墨字」而不是暗色下
+     一块看不见的透明牌子。四个已知状态在下面各自覆盖。 */
+  background: var(--state-pending);
+  color: var(--text-on-accent);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
+}
+
+.badgePending {
+  background: var(--state-processing);
+}
+
+.badgeApproved {
+  background: var(--state-success);
+}
+
+.badgeDisabled {
+  background: var(--state-failed);
+}
+
+.badgeRejected {
+  background: var(--state-pending);
+}
+
+/* 角色 / 提示标签：不上色，只用描边 —— 色是配给制的，这里不占额度。 */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border: var(--line-width-thin) solid var(--line-default);
+  border-radius: var(--radius-chip);
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+
+.usage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-secondary);
+}
+
+.usage b {
+  color: var(--text-primary);
+  font-weight: var(--fw-bold);
+}
+
+.dot {
+  color: var(--text-tertiary);
+}
+
+.rowActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* 行内图标按钮（⋯）：36×36，与工作台任务行的同名按钮逐条一致。 */
+.iconButton {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-control);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.iconButton:hover {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.iconButton:active {
+  background: var(--surface-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.iconButton:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+/* ── 行内一次性提示（临时密码 / 新邀请码）────────────────────────────
+   两者都是「只出现这一次」的明文：不写任何浏览器存储、不进 URL、
+   刷新即消失。视觉上是一张**凹陷**的纸（sunken + 墨线，没有投影），
+   与周围浮着的控件区分开——它不是可以点的东西，是要被抄走的东西。 */
+.callout {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+}
+
+.calloutLabel {
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+.calloutValue {
+  padding: var(--space-2) var(--space-3);
+  border: var(--line-width-thin) solid var(--line-default);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+
+.calloutActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* ── 注册与名额 ───────────────────────────────────────────────────────── */
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+/* 开关：一个 44px 高的按钮，状态写在 aria-pressed 上（读屏会念「已按下」）。
+   刻意不用一个裸 <input type=checkbox>：粗野语言下原生控件长相不可控，
+   而这一处的开与关必须能在黑白下分清——所以滑块位置**和**文案都会变。 */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-strong);
+  cursor: pointer;
+  box-shadow: var(--shadow-control);
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.switch:hover {
+  background: var(--surface-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.switch:active {
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+.switch:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus), var(--shadow-control);
+}
+
+.switchTrack {
+  position: relative;
+  width: 48px;
+  height: 28px;
+  flex: none;
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+
+.switch[aria-pressed="true"] .switchTrack {
+  background: var(--brand-accent);
+  border-color: var(--text-on-accent);
+}
+
+.switchKnob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border: var(--line-width-thin) solid var(--line-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+/* 开的时候滑块是**墨点**，而那块饱和填充在父元素（.switchTrack）上：
+   墨点与墨线都压在黄底上，两个主题同值。这是本文件里唯一一处
+   「on-accent 前景 + 饱和填充写在父规则里」的组合，契约测试按名单核对
+   父规则确实持有 --brand-accent（见 tests/test_admin_next_contract.py）。 */
+.switch[aria-pressed="true"] .switchKnob {
+  transform: translateX(20px);
+  border-color: var(--text-on-accent);
+  background: var(--brand-on-accent);
+}
+
+.seatRow {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.seatField {
+  width: 160px;
+}
+
+.seatUsage {
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+/* ── 邀请码 ───────────────────────────────────────────────────────────── */
+
+.invite {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+.inviteMain {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.inviteLabel {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-bold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.inviteMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-secondary);
+}
+
+/* 已用完 / 已过期：整行退到次级面，而不是只把文字变灰。 */
+.inviteSpent {
+  background: var(--surface-canvas-alt);
+}
+
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.formActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+/* ── 共享 AI ──────────────────────────────────────────────────────────── */
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+.summaryValue {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.badgeOn {
+  background: var(--state-success);
+}
+
+.badgeOff {
+  background: var(--state-pending);
+}
+
+/* 内联报错：与登录页的那一行同一副长相（2px 危险线 + 淡底）。 */
+.inlineError {
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-danger);
+  border-radius: var(--radius-control);
+  background: var(--brand-danger-soft);
+  color: var(--brand-on-danger-soft);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+}
+
+/* ── 操作记录 ─────────────────────────────────────────────────────────── */
+
+.auditList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.auditRow {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-control);
+}
+
+.auditTime {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-tertiary);
+}
+
+.auditBody {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.auditAction {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-bold);
+  color: var(--text-primary);
+}
+
+.auditDetail {
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* ── 骨架 ─────────────────────────────────────────────────────────────── */
+
+.loading {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* ── 窄屏 ─────────────────────────────────────────────────────────────
+   ≤820px：四张指标卡两列、账号行上下堆叠、操作行左对齐。
+   分区药丸本来就是 flex-wrap，自己会折行。 */
+@media (max-width: 820px) {
+  .main {
+    padding: var(--space-5) var(--space-4) var(--space-9);
+  }
+
+  .topbar {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rowActions {
+    justify-content: flex-start;
+  }
+
+  .invite {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .formGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .auditRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .search {
+    min-width: 0;
+    flex: 1;
+  }
+}
+
+@media (max-width: 520px) {
+  .metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 触屏：所有可点的东西都到 44px。 */
+@media (pointer: coarse) {
+  .tab,
+  .filter,
+  .backLink,
+  .search,
+  .searchInput,
+  .avatar,
+  .avatarButton {
+    min-height: 44px;
+  }
+
+  .iconButton {
+    width: 44px;
+    height: 44px;
+  }
+
+  .avatar {
+    width: 44px;
+    height: 44px;
+  }
+}
