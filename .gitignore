@@ -35,3 +35,4 @@ archive/
 
 # ── 系统 ──
 .DS_Store
+deploy/.ship.local

@@ -67,9 +67,27 @@ else
   echo "requirements.txt 未变，跳过。"
 fi
 
-# ── 4. 重启（worker 先起，Web 后起）─────────────────────────
-say "[4/5] 重启服务"
-sudo systemctl restart "${SERVICES[@]}"
+# ── 4. 按改动范围决定重启什么 ───────────────────────────────
+# 页面 HTML 是每次请求现读磁盘的(web/static_site.py 的 render_page),资源指纹按
+# mtime 重算。所以「只改了前端」时 pull 完就生效,重启纯属白等 worker 重新加载模型。
+say "[4/5] 按改动范围重启"
+CHANGED="$(git diff --name-only "$BEFORE" "$AFTER")"
+needs_units=0
+needs_restart=0
+printf '%s\n' "$CHANGED" | grep -qE '^deploy/(.*\.service|.*\.timer|setup\.sh)$' && needs_units=1
+printf '%s\n' "$CHANGED" | grep -qE '^(videotranscriber/|requirements\.txt$|conftest\.py$)' && needs_restart=1
+
+if [ "$needs_units" = 1 ]; then
+  echo "    systemd 单元或 setup.sh 有变化 → 重装单元并重启"
+  # setup.sh 自己会 daemon-reload 并 restart;单元漂移必须走它,否则会出现
+  # 「单元指向新路径、进程还在跑旧代码」。
+  bash deploy/setup.sh
+elif [ "$needs_restart" = 1 ]; then
+  echo "    后端代码或依赖有变化 → 重启两个服务"
+  sudo systemctl restart "${SERVICES[@]}"
+else
+  echo "    只改了前端/文档 → 不重启,拉取即生效"
+fi
 
 # ── 5. 健康检查，不通过就回滚 ───────────────────────────────
 say "[5/5] 健康检查（最多等 ${HEALTH_TIMEOUT}s）"

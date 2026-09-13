@@ -166,7 +166,7 @@ ls -la data/backups/
 # setup.sh 结尾已立刻跑过一次,这里应有一个 app-*.db.gz
 ```
 
-修改 `.env` 后必须同时重启两者。`TRANSCRIBE_WORKERS` 是唯一转录并发槽数变量，只允许 `1..3`；2 核服务器建议保持 `1`：
+修改 `.env` 后必须同时重启两者。`TRANSCRIBE_WORKERS` 是唯一转录并发槽数变量，只允许 `1..3`，按核数定：2 核保持 `1`，4 核可以用 `2`（配合 `WHISPER_CPU_THREADS=2`）。worker 的 systemd 单元里有 `CPUQuota=300%`，意思是「4 核里最多给 worker 3 个，留 1 个给 Web」——**换机器改核数时这个数要一起改**，否则要么浪费要么把页面响应饿死。
 
 ```bash
 sudo systemctl restart video-transcriber-worker video-transcriber

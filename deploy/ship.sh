@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# 一条命令发布：在开发机上跑 —— bash deploy/ship.sh
+#
+# 顺序：构建前端 → 确认产物与源码同步 → 跑四套测试 → 推送 → 服务器 update.sh。
+#
+# 为什么必须由它构建：static/app/ 是入库的构建产物（服务器上没有 Node）。
+# 改了 frontend/ 却忘了构建时，四套测试**全都会通过**——它们只断言产物存在、
+# HTML 引用了它们，不检查内容新不新。于是线上静默跑着旧界面。
+# 这个脚本先构建再检查工作区是否变脏，让「忘记构建」不可能被发布出去。
+#
+# 服务器连接信息不进仓库。首次用之前建 deploy/.ship.local（已在 .gitignore）：
+#   VT_SSH_HOST=ubuntu@你的服务器IP
+#   VT_SSH_KEY=$HOME/.ssh/你的私钥
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+[ -f videotranscriber/web/application.py ] || { echo "请在项目根目录运行" >&2; exit 1; }
+
+[ -f deploy/.ship.local ] && . deploy/.ship.local
+: "${VT_SSH_HOST:?请在 deploy/.ship.local 里设置 VT_SSH_HOST=用户名@服务器IP}"
+: "${VT_SSH_KEY:=$HOME/.ssh/id_ed25519}"
+SSH=(ssh -i "$VT_SSH_KEY" -o BatchMode=yes -o ConnectTimeout=25 -o ServerAliveInterval=5)
+
+say() { printf '\n==> %s\n' "$1"; }
+die() { printf '\n!! %s\n' "$1" >&2; exit 1; }
+
+BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+say "[1/5] 构建前端（分支 $BRANCH）"
+npx vite build >/dev/null || die "构建失败"
+echo "    构建完成"
+
+say "[2/5] 确认构建产物与源码同步"
+if [ -n "$(git status --porcelain -- static/app)" ]; then
+  git status --short -- static/app
+  die "构建产物与已提交的版本不一致——说明改了 frontend/ 却没重新构建。
+    先提交上面这些产物再发布：git add static/app && git commit -m '重新构建前端产物'"
+fi
+[ -z "$(git status --porcelain)" ] || { git status --short; die "工作区还有未提交的改动"; }
+echo "    产物是最新的 ✓"
+
+say "[3/5] 四套测试"
+( cd frontend && npx tsc -p ../tsconfig.json --noEmit ) || die "typecheck 失败"
+.venv/bin/python -m pytest -q 2>&1 | tail -1
+[ "${PIPESTATUS[0]}" = 0 ] || die "pytest 失败"
+( cd frontend && node --test tests/*.test.ts 2>&1 | grep -E '^ℹ (pass|fail)' )
+node --test extension/tests/*.test.js 2>&1 | grep -E '^ℹ (pass|fail)'
+
+say "[4/5] 推送到 origin/$BRANCH"
+git push origin "HEAD:$BRANCH"
+
+say "[5/5] 服务器更新"
+# 脱离会话执行：SSH 断线的 SIGHUP 会杀掉更新脚本，让服务器停在
+# 「代码已换、进程还是旧的」的半吊子状态（2026-09-13 踩过）。
+"${SSH[@]}" "$VT_SSH_HOST" \
+  'cd ~/video-transcriber && rm -f /tmp/vt-update.log && setsid nohup bash deploy/update.sh > /tmp/vt-update.log 2>&1 < /dev/null & echo "    已在服务器后台启动"'
+
+echo "    等待完成…"
+for _ in $(seq 1 60); do
+  tail="$("${SSH[@]}" "$VT_SSH_HOST" 'tail -3 /tmp/vt-update.log 2>/dev/null' || true)"
+  case "$tail" in
+    *更新完成*|*已是最新*) printf '%s\n' "$tail"; break ;;
+    *健康检查失败*|*已回滚*)  printf '%s\n' "$tail"; die "服务器更新失败并已回滚，详见服务器 /tmp/vt-update.log" ;;
+  esac
+done
+
+say "健康检查"
+"${SSH[@]}" "$VT_SSH_HOST" 'curl -fsS --max-time 10 http://127.0.0.1:8765/api/health' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); print("  ok =", d["ok"], "| version =", d["version"], "| worker =", d["worker"]["ok"])'
+echo
+echo "发布完成。"
