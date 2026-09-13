@@ -28,8 +28,16 @@ SSH=(ssh -i "$VT_SSH_KEY" -o BatchMode=yes -o ConnectTimeout=25 -o ServerAliveIn
 say() { printf '\n==> %s\n' "$1"; }
 die() { printf '\n!! %s\n' "$1" >&2; exit 1; }
 
+# 服务器上跑的永远是 main，所以默认推到 main，而不是「当前分支叫什么就推什么」——
+# 从 worktree 或临时分支发布时后者会把代码推到一个服务器根本不看的分支上，
+# 发布看起来成功，线上什么都没变。
+: "${VT_REMOTE_BRANCH:=main}"
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
-say "[1/5] 构建前端（分支 ${BRANCH}）"
+git fetch -q origin "${VT_REMOTE_BRANCH}"
+git merge-base --is-ancestor "origin/${VT_REMOTE_BRANCH}" HEAD \
+  || die "本地 HEAD 不是 origin/${VT_REMOTE_BRANCH} 的后代，推上去需要 force。
+    先 git fetch，把改动接到最新的 origin/${VT_REMOTE_BRANCH} 上再发布。"
+say "[1/5] 构建前端（本地 ${BRANCH} → origin/${VT_REMOTE_BRANCH}）"
 npx vite build >/dev/null || die "构建失败"
 echo "    构建完成"
 
@@ -49,8 +57,8 @@ say "[3/5] 四套测试"
 ( cd frontend && node --test tests/*.test.ts 2>&1 | grep -E '^ℹ (pass|fail)' )
 node --test extension/tests/*.test.js 2>&1 | grep -E '^ℹ (pass|fail)'
 
-say "[4/5] 推送到 origin/$BRANCH"
-git push origin "HEAD:$BRANCH"
+say "[4/5] 推送到 origin/${VT_REMOTE_BRANCH}"
+git push origin "HEAD:${VT_REMOTE_BRANCH}"
 
 say "[5/5] 服务器更新"
 # 脱离会话执行：SSH 断线的 SIGHUP 会杀掉更新脚本，让服务器停在
