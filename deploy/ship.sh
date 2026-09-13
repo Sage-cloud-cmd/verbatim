@@ -67,13 +67,28 @@ say "[5/5] 服务器更新"
   'cd ~/video-transcriber && rm -f /tmp/vt-update.log && setsid nohup bash deploy/update.sh > /tmp/vt-update.log 2>&1 < /dev/null & echo "    已在服务器后台启动"'
 
 echo "    等待完成…"
+WANT="$(git rev-parse HEAD)"
+done_ok=0
 for _ in $(seq 1 60); do
-  tail="$("${SSH[@]}" "$VT_SSH_HOST" 'tail -3 /tmp/vt-update.log 2>/dev/null' || true)"
+  tail="$("${SSH[@]}" "$VT_SSH_HOST" 'tail -4 /tmp/vt-update.log 2>/dev/null' || true)"
   case "$tail" in
-    *更新完成*|*已是最新*) printf '%s\n' "$tail"; break ;;
-    *健康检查失败*|*已回滚*)  printf '%s\n' "$tail"; die "服务器更新失败并已回滚，详见服务器 /tmp/vt-update.log" ;;
+    *更新完成*|*已是最新*) printf '%s\n' "$tail"; done_ok=1; break ;;
+    *健康检查失败*|*已回滚*) printf '%s\n' "$tail"; die "服务器更新失败并已回滚，详见服务器 /tmp/vt-update.log" ;;
+    *"!!"*)                  printf '%s\n' "$tail"; die "服务器更新脚本中止，详见服务器 /tmp/vt-update.log" ;;
   esac
 done
+[ "$done_ok" = 1 ] || die "等不到服务器更新结束。最后的日志：
+$("${SSH[@]}" "$VT_SSH_HOST" 'tail -8 /tmp/vt-update.log 2>/dev/null' || echo '(读不到日志)')"
+
+# 日志关键词只是启发式,不够当验收。真判据是服务器的 HEAD 等于刚推上去的提交——
+# 否则「更新其实没发生、旧代码还在正常跑、健康检查照样通过」会被报成发布成功。
+# 2026-09-13 就这么假成功过一次：服务器工作区有残留文件,update.sh 正确地拒绝了
+# pull,而 ship.sh 在日志里没匹配到关键词就默默往下走了。
+say "核对服务器代码版本"
+GOT="$("${SSH[@]}" "$VT_SSH_HOST" 'cd ~/video-transcriber && git rev-parse HEAD')"
+[ "$GOT" = "$WANT" ] || die "服务器 HEAD 是 ${GOT:0:8}，期望 ${WANT:0:8} —— 发布没有真正生效。
+    去服务器看 /tmp/vt-update.log，常见原因是工作区有未提交的残留文件。"
+echo "    服务器 HEAD = ${WANT:0:8} ✓"
 
 say "健康检查"
 "${SSH[@]}" "$VT_SSH_HOST" 'curl -fsS --max-time 10 http://127.0.0.1:8765/api/health' \
