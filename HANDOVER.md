@@ -136,7 +136,9 @@ AI 链路验证方法：`scripts/ux-harness/mock_ai.py` 起在 8812；后端拒�
 
 脚本里写死了旧的临时目录路径，**替换命令见 §7.1 第 2 步**（这里原来那条只覆盖了一种路径形状，已作废）。
 
-铺好之后读 `$NEW/README.md`：`sync.sh`（rsync worktree → `$NEW/repo/` 并在副本里构建，**原 worktree 不被触碰**）→ `restart.sh`（uvicorn 127.0.0.1:8814，数据目录 `$NEW/data/`，不是真实 `data/`）→ `seed.py`（站长 `owner@example.test`、会员若干含待审核/停用/拒绝/须改密、任务、邀请码，密码 `probe-pass-12345`）→ `cdp.mjs`（无依赖 CDP 封装：`Chrome.launch/goto/js/click/type/key/shot/emulate_media/touch/console_errors/requests/login/findByText/clickText/close`；Node 22+）。`probes/` 是五条旅程审计与各批验证用过的探针，改端口即可复用。已知限制：无转录 worker（`processing/success` 由 seed 写库模拟）；后端拒绝内网 AI 地址（用 `lvh.me` 绕）；服务启动会先跑一次过期清理。**做完必须 kill 自己起的 Chrome 与 8814/8812；用户自己的服务在 8765，绝对不动。**
+铺好之后读 `$NEW/README.md`：`sync.sh`（rsync worktree → `$NEW/repo/` 并在副本里构建，**原 worktree 不被触碰**）→ `restart.sh`（uvicorn 127.0.0.1:8814，数据目录 `$NEW/data/`，不是真实 `data/`）→ `seed.py`（站长 `owner@example.test`、会员若干含待审核/停用/拒绝/须改密、任务、邀请码，密码 `probe-pass-12345`）→ `cdp.mjs`（无依赖 CDP 封装：`Chrome.launch/goto/js/click/type/key/shot/emulate_media/touch/console_errors/requests/login/findByText/clickText/close`；Node 22+）。`probes/` 是五条旅程审计与各批验证用过的探针，改端口即可复用。已知限制：无转录 worker（`processing/success` 由 seed 写库模拟）；后端拒绝内网 AI 地址；服务启动会先跑一次过期清理。
+
+**⚠ `lvh.me` 这条路 2026-09-12 起不通了**：本机现在把 `lvh.me` 解析成 `198.18.0.199`（Clash 的 Fake-IP 段），系统代理还会接管这个请求，于是 mock AI 收不到。A2 那轮的绕法是**只在临时 Web 进程里**把 `lvh.me` 指到 `127.0.0.1`，并给 `lvh.me`/`localhost`/`127.0.0.1` 设 `NO_PROXY`；没有改系统代理、hosts，也没有动生产的 SSRF 校验（`transcription.py` 里那套有 Clash Fake-IP 兼容要求，改它之前先读现行实现和安全测试）。下次要走真实 AI 链路，照这个做，别再直接指望 `lvh.me`。**做完必须 kill 自己起的 Chrome 与 8814/8812；用户自己的服务在 8765，绝对不动。**
 
 ## 6. 纪律（AGENTS.md 之外的本项目约定）
 
@@ -308,7 +310,7 @@ Claude 在验收 W 批时补了一处：`Composer.tsx` 里新加的 `crypto.rand
 
 **边界不变**：不提交、不跑 `npx vite build`；改后端要记得 Web 与 worker 是两个进程；结果追加到 §9，不覆盖前三轮记录；8765 不碰。
 
-### 8.4 A2 批：问答流式 + 思维导图【当前派发】
+### 8.4 A2 批：问答流式 + 思维导图【已完成 `c977e46`】
 
 A1 已由 Claude 复跑验收并统一构建提交（`ad5e525`，17/17）。Claude 在验收时补了一处：`_question_fallback_reason` 靠中文错误消息做子串匹配，却没有东西把它和真正的 raise 点钉在一起，已按仓库「两边互相点名」的惯例加交叉引用。**这一轮改后端错误文案时先看那两处注释。**
 
@@ -318,7 +320,7 @@ A1 已由 Claude 复跑验收并统一构建提交（`ad5e525`，17/17）。Clau
 
 **开工前必须先重写丢失的 `scripts/ux-harness/probes/seed_mindmap.py`**——`seed.py` 现在缺它只打印提示并跳过，没有导图种子数据就没法验证第 5 组。
 
-### 8.5 A2 最后一轮：补完验收【当前派发】
+### 8.5 A2 最后一轮：补完验收【已完成，并入 `c977e46`】
 
 2026-09-12：共享 Chrome 不是卡死，是**进程已经不在了**（隔了几天，多半被重启带走）。已用干净 profile 重起，现在是 Chrome 153、监听 9222。这不是上下文泄漏，`cdp.mjs` 的回收仍然有效。
 
@@ -331,6 +333,12 @@ Claude 已复跑四套并确认与你自述一致：tsc 0 错、pytest 954、前
    (b) 断开之后**紧接着再问一次能正常回答**——`asyncio.to_thread` 起的生产者线程会一直卡在 urllib 的读上直到超时，线程池被占满就会表现为「后面的问答全都排队等着」。这一条是这次 SSE 改动引入的新失败模式，现有测试覆盖不到。
 
 做完照 §9 格式追加，**不要覆盖前四轮记录**。规矩不变：`CDP_PORT=9222`；不提交、不跑 `npx vite build`；改后端记得 Web 与 worker 是两个进程；8765 不碰。
+
+### 8.6 实现工作已全部结束
+
+S、L、D、W、A1、A2 六批全部落地并由 Claude 复跑验收、统一构建提交。**代码没有待办了。**
+
+剩下的只有 §3.4 那 7 条视觉取舍，需要用户看前后截图后拍板；那不是 Codex 的活，别自行决定。如果用户后续开新方向（例如第二版前端），从 §0 重新确认目标，不要沿用本文档里已完成批次的结论当新方向的依据。
 
 ## 9. 执行回写区（Codex 填，Claude 读）
 
