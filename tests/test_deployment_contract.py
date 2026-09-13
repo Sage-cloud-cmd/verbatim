@@ -96,6 +96,20 @@ def _guard_verdict(tmp_path: Path, email: str, password: str = STRONG_PASSWORD) 
     return _run_guard(tmp_path, env_text).returncode
 
 
+def test_both_units_protect_the_home_directory_not_just_the_system() -> None:
+    """ProtectSystem=strict 不覆盖 /home —— 只写它等于没保护应用自己的代码。
+
+    systemd.exec(5) 明确说 strict 不管 /home、/root、/run/user。本项目装在
+    /home/<user>/video-transcriber 下，2026-09-13 的对抗审查在真实 worker 的挂载
+    命名空间里实测：/etc 已只读，而项目代码目录仍可写——也就是解析陌生人上传媒体
+    的那个进程能改自己的代码。两者必须同时在。
+    """
+    for unit in ("video-transcriber.service", "video-transcriber-worker.service"):
+        text = _read(DEPLOY / unit)
+        assert "ProtectSystem=strict" in text, f"{unit} 缺 ProtectSystem=strict"
+        assert "ProtectHome=" in text, f"{unit} 只有 ProtectSystem 不够，/home 仍可写"
+
+
 def test_every_deploy_script_parses() -> None:
     """部署脚本坏掉是静默的：整套 pytest 都不碰它们。
 

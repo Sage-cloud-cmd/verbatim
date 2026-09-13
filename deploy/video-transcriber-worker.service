@@ -35,6 +35,12 @@ MemoryMax=8G
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
+# ⚠ ProtectSystem=strict 不覆盖 /home、/root、/run/user（systemd.exec(5) 明写）。
+#   本项目装在 /home/<user>/ 下，只写 strict 的话代码目录仍然可写——解析陌生人
+#   媒体的进程能改自己的代码。必须再加 ProtectHome，下面的 ReadWritePaths 会
+#   在只读的 /home 上重新开出需要写的那几处。
+#   2026-09-13 对抗审查实测：只有 strict 时 /etc 只读、项目代码目录仍可写。
+ProtectHome=read-only
 ProtectProc=invisible
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
