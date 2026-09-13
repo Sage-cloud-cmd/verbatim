@@ -1,8 +1,8 @@
 # systemd Web 服务单元模板 —— deploy/setup.sh 会替换 @APP_USER@ 和 @PROJECT_DIR@
 [Unit]
 Description=Video Transcriber Web
-Wants=network-online.target video-transcriber-worker.service
-After=network-online.target video-transcriber-worker.service
+Wants=network-online.target
+After=network-online.target
 
 [Service]
 Type=simple
@@ -13,6 +13,28 @@ ExecStartPre=/usr/bin/test -x @PROJECT_DIR@/.venv/bin/uvicorn
 ExecStart=@PROJECT_DIR@/.venv/bin/uvicorn videotranscriber.web.application:app --host 127.0.0.1 --port 8765 --proxy-headers
 Restart=on-failure
 RestartSec=3
+
+# ── 资源边界 ────────────────────────────────────────────────
+# 故意不设 CPUQuota:这是前台服务,它要抢得过 worker。
+# Nice 保持默认 0,而 worker 是 10 —— 两边一起要 CPU 时内核先给这边。
+# MemoryMax 只是兜底,正常占用在 50MB 量级。
+MemoryHigh=1G
+MemoryMax=2G
+
+# ── 安全加固 ────────────────────────────────────────────────
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# 只有数据目录要可写(数据库、上传落盘、导出);代码和静态产物保持只读。
+ReadWritePaths=@PROJECT_DIR@/data
 
 [Install]
 WantedBy=multi-user.target

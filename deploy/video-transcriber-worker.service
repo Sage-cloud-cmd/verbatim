@@ -16,5 +16,38 @@ ExecStart=@PROJECT_DIR@/.venv/bin/python -m videotranscriber.jobs.transcription_
 Restart=on-failure
 RestartSec=3
 
+# ── 资源边界 ────────────────────────────────────────────────
+# 转录是后台活,页面响应是前台活。没有这两行时 worker 会把所有核吃光,
+# 于是「有人在转录」= 所有人点页面都变卡。CPUQuota 留出至少一个核给
+# Web 和系统;Nice 让内核在抢不过来时优先调度 Web。
+# 300% = 4 核里最多用 3 个。换机器改核数时这个数要跟着改。
+CPUQuota=300%
+Nice=10
+# 兜底,不是调优:每个转录槽各自持有一份模型(模型是 threading.local 存的),
+# 再加 ffmpeg。设上限是为了「worker 失控时只死 worker」,而不是 OOM killer
+# 随机挑一个进程杀,把 Web 或 sshd 带走。
+MemoryHigh=6G
+MemoryMax=8G
+
+# ── 安全加固 ────────────────────────────────────────────────
+# 这个进程要解码陌生人上传的媒体文件,ffmpeg 解析畸形输入历来是攻击面。
+# 下面都是标准指令,不改一行业务代码。
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# ProtectSystem=strict 之后整个文件系统只读,必须显式放行两处可写:
+#   data/            —— 数据库、上传、导出、备份
+#   ~/.cache/huggingface —— faster-whisper 的模型缓存(换 WHISPER_MODEL 时要下载)
+ReadWritePaths=@PROJECT_DIR@/data
+ReadWritePaths=@HOME_DIR@/.cache/huggingface
+
 [Install]
 WantedBy=multi-user.target

@@ -10,6 +10,9 @@ fi
 
 PROJECT_DIR="$(pwd -P)"
 APP_USER="${SUDO_USER:-$(id -un)}"
+# 单元里的 ReadWritePaths 要放行 faster-whisper 的模型缓存,它在运行账号的家目录下。
+HOME_DIR="$(getent passwd "${APP_USER}" | cut -d: -f6)"
+[ -n "${HOME_DIR}" ] || { echo "取不到 ${APP_USER} 的家目录" >&2; exit 1; }
 SYSTEMD_DIR="/etc/systemd/system"
 SERVICES=(video-transcriber-worker.service video-transcriber.service)
 # 全部需要渲染的 systemd 单元：两个常驻服务 + 备份任务与其定时器
@@ -120,10 +123,15 @@ PY
 echo "==> [5/5] 安装 systemd 单元：Web + worker 常驻服务，以及每日数据库备份"
 for unit in "${UNITS[@]}"; do
   sed -e "s|@APP_USER@|${APP_USER}|g" -e "s|@PROJECT_DIR@|${PROJECT_DIR}|g" \
+      -e "s|@HOME_DIR@|${HOME_DIR}|g" \
     "deploy/${unit}" | sudo tee "${SYSTEMD_DIR}/${unit}" >/dev/null
 done
 sudo systemctl daemon-reload
-sudo systemctl enable --now "${SERVICES[@]}"
+sudo systemctl enable "${SERVICES[@]}"
+# 必须是 restart 不是 `enable --now`:后者对已经在运行的服务什么都不做,
+# 于是「单元已经换成新路径、进程还在跑旧代码」——2026-09-13 就这么踩过一次,
+# 当时旧入口文件已被 git 删除,服务表面正常但一重启就起不来。
+sudo systemctl restart "${SERVICES[@]}"
 # backup.service 是 oneshot，由 timer 触发，只 enable timer 本身
 sudo systemctl enable --now video-transcriber-backup.timer
 sudo systemctl --no-pager --full status "${SERVICES[@]}"
