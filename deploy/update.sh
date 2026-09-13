@@ -41,7 +41,7 @@ fi
 
 BEFORE="$(git rev-parse HEAD)"
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
-echo "当前分支 $BRANCH，提交 ${BEFORE:0:8}"
+echo "当前分支 ${BRANCH}，提交 ${BEFORE:0:8}"
 
 # ── 1. 先备份，再动任何东西 ──────────────────────────────────
 say "[1/5] 备份数据库"
@@ -113,5 +113,5 @@ if [ "$healthy" != 1 ]; then
 fi
 
 version="$(printf '%s' "$body" | sed -n 's/.*"version":[[:space:]]*"\([^"]*\)".*/\1/p')"
-printf '\n更新完成：%s → %s%s\n' "${BEFORE:0:8}" "${AFTER:0:8}" "${version:+（版本 $version）}"
+printf '\n更新完成：%s → %s%s\n' "${BEFORE:0:8}" "${AFTER:0:8}" "${version:+（版本 ${version}）}"
 echo "健康检查通过，worker 正常。"

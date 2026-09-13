@@ -96,6 +96,21 @@ def _guard_verdict(tmp_path: Path, email: str, password: str = STRONG_PASSWORD) 
     return _run_guard(tmp_path, env_text).returncode
 
 
+def test_every_deploy_script_parses() -> None:
+    """部署脚本坏掉是静默的：整套 pytest 都不碰它们。
+
+    2026-09-13 一次误操作在 ship.sh 里留下了 git 冲突标记，954 条测试照样全绿，
+    直到手工 `bash -n` 才发现。这条用 bash 自己的解析器兜住这一类。
+    """
+    import subprocess
+    broken = []
+    for script in sorted(DEPLOY.glob("*.sh")):
+        result = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+        if result.returncode != 0:
+            broken.append(f"{script.name}: {result.stderr.strip().splitlines()[-1] if result.stderr.strip() else '解析失败'}")
+    assert not broken, "部署脚本语法错误：\n" + "\n".join(broken)
+
+
 def test_production_has_separate_web_and_worker_units_with_shared_env() -> None:
     web = _read(DEPLOY / "video-transcriber.service")
     worker = _read(DEPLOY / "video-transcriber-worker.service")
@@ -111,7 +126,12 @@ def test_production_has_separate_web_and_worker_units_with_shared_env() -> None:
 def test_setup_installs_enables_and_starts_both_services() -> None:
     setup = _read(DEPLOY / "setup.sh")
     assert "video-transcriber-worker.service video-transcriber.service" in setup
-    assert 'sudo systemctl enable --now "${SERVICES[@]}"' in setup
+    # enable 让它开机自启，restart 让**已经在跑的**服务真正换到新代码。
+    # 原来只有 `enable --now`：它对 active 的服务什么都不做，于是重装单元后
+    # 会出现「单元已指向新路径、进程仍在跑旧代码」，而旧入口文件此时已被
+    # git 删除——服务表面正常，一重启就起不来。2026-09-13 踩过。
+    assert 'sudo systemctl enable "${SERVICES[@]}"' in setup
+    assert 'sudo systemctl restart "${SERVICES[@]}"' in setup
     assert "@APP_USER@" in _read(DEPLOY / "video-transcriber.service")
     assert "@PROJECT_DIR@" in _read(DEPLOY / "video-transcriber-worker.service")
 

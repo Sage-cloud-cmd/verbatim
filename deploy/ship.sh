@@ -17,6 +17,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [ -f videotranscriber/web/application.py ] || { echo "请在项目根目录运行" >&2; exit 1; }
 
 [ -f deploy/.ship.local ] && . deploy/.ship.local
+# 默认用仓库自带的 venv。从 git worktree 里发布时 .venv 不在这儿，
+# 用 VT_PYTHON 指到主检出的那个。
+: "${VT_PYTHON:=.venv/bin/python}"
+[ -x "$VT_PYTHON" ] || { echo "找不到可执行的 python: ${VT_PYTHON}（从 worktree 发布时请设 VT_PYTHON 指向主检出的 .venv/bin/python）" >&2; exit 1; }
 : "${VT_SSH_HOST:?请在 deploy/.ship.local 里设置 VT_SSH_HOST=用户名@服务器IP}"
 : "${VT_SSH_KEY:=$HOME/.ssh/id_ed25519}"
 SSH=(ssh -i "$VT_SSH_KEY" -o BatchMode=yes -o ConnectTimeout=25 -o ServerAliveInterval=5)
@@ -25,7 +29,7 @@ say() { printf '\n==> %s\n' "$1"; }
 die() { printf '\n!! %s\n' "$1" >&2; exit 1; }
 
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
-say "[1/5] 构建前端（分支 $BRANCH）"
+say "[1/5] 构建前端（分支 ${BRANCH}）"
 npx vite build >/dev/null || die "构建失败"
 echo "    构建完成"
 
@@ -40,7 +44,7 @@ echo "    产物是最新的 ✓"
 
 say "[3/5] 四套测试"
 ( cd frontend && npx tsc -p ../tsconfig.json --noEmit ) || die "typecheck 失败"
-.venv/bin/python -m pytest -q 2>&1 | tail -1
+"$VT_PYTHON" -m pytest -q 2>&1 | tail -1
 [ "${PIPESTATUS[0]}" = 0 ] || die "pytest 失败"
 ( cd frontend && node --test tests/*.test.ts 2>&1 | grep -E '^ℹ (pass|fail)' )
 node --test extension/tests/*.test.js 2>&1 | grep -E '^ℹ (pass|fail)'

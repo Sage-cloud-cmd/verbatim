@@ -1,8 +1,8 @@
 # systemd Web 服务单元模板 —— deploy/setup.sh 会替换 @APP_USER@ 和 @PROJECT_DIR@
 [Unit]
 Description=Video Transcriber Web
-Wants=network-online.target
-After=network-online.target
+Wants=network-online.target video-transcriber-worker.service
+After=network-online.target video-transcriber-worker.service
 
 [Service]
 Type=simple
