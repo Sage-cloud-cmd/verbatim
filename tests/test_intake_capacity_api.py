@@ -87,6 +87,9 @@ def test_capacity_counts_only_active_tasks_and_separates_mine_from_global() -> N
     # 别人的任务只贡献一个计数，任何标题 / id 都不出现在响应里。
     assert set(payload) == {
         "active_mine", "per_user_limit", "active_total", "queue_limit", "disk_ok", "accepting",
+        # 这两个是**配置策略**，不是服务器状态：和页面上早就印着的「单文件 ≤ 4 GiB ·
+        # 时长 ≤ N 分钟」是同一个数。前端必须从这里取，否则改了 .env 页面还在说旧值。
+        "max_media_seconds", "max_media_bytes",
     }
 
 
@@ -153,13 +156,42 @@ def test_capacity_never_leaks_free_space_partition_or_server_paths(monkeypatch) 
     # 键集合是封闭的：任何「顺手多回一点」都会在这里挂掉。
     assert set(payload) == {
         "active_mine", "per_user_limit", "active_total", "queue_limit", "disk_ok", "accepting",
+        # 这两个是**配置策略**，不是服务器状态：和页面上早就印着的「单文件 ≤ 4 GiB ·
+        # 时长 ≤ N 分钟」是同一个数。前端必须从这里取，否则改了 .env 页面还在说旧值。
+        "max_media_seconds", "max_media_bytes",
     }
     assert isinstance(payload["disk_ok"], bool)
     # 没有任何字符串值 —— 路径、分区名、挂载点都只可能以字符串形式漏出去。
     assert not [v for v in payload.values() if isinstance(v, str)]
-    # 剩下的数字全是「几个任务」量级，不可能是字节数。
-    counts = [v for v in payload.values() if isinstance(v, int) and not isinstance(v, bool)]
+    # 除了两个声明出去的策略上限，剩下的数字全是「几个任务」量级。
+    # 这一条挡的是「顺手把剩余字节数/分区容量回出去」——那种数字没有对应的键名，
+    # 会直接落进 counts 里被抓住。
+    policy_keys = {"max_media_seconds", "max_media_bytes"}
+    counts = [
+        v for k, v in payload.items()
+        if isinstance(v, int) and not isinstance(v, bool) and k not in policy_keys
+    ]
     assert counts and max(counts) <= 1000, f"响应里出现了字节量级的数字: {payload}"
+    assert isinstance(payload["max_media_seconds"], (int, float))
+    assert isinstance(payload["max_media_bytes"], int)
+
+
+def test_capacity_reports_the_configured_limits_not_a_frozen_constant(monkeypatch) -> None:
+    """前端的「时长 ≤ N 分钟」直接取这两个字段，所以它们必须跟着配置走。
+
+    2026-09-14：服务端把时长上限放宽到 3 小时，页面仍写着「≤ 60 分钟」——那个数
+    当时硬编码在前端。现在改由这里发出去；这条钉住「改了配置，响应就跟着变」，
+    否则等于把硬编码从前端搬到了后端。
+    """
+    _reset()
+    _user("cap-limits@example.com")
+    from videotranscriber.web import application
+
+    monkeypatch.setattr(application, "MAX_MEDIA_DURATION_SECONDS", 10800.0)
+    monkeypatch.setattr(application, "MAX_MEDIA_BYTES", 8 * 1024 ** 3)
+    payload = _client("cap-limits@example.com").get("/api/capacity").json()
+    assert payload["max_media_seconds"] == 10800.0
+    assert payload["max_media_bytes"] == 8 * 1024 ** 3
 
 
 def test_capacity_disk_gate_recovers_once_space_is_freed(monkeypatch) -> None:

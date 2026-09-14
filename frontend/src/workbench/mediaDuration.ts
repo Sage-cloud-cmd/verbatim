@@ -13,7 +13,7 @@
  *     「网页说太长、接口其实收」的不一致。
  *   · Infinity / NaN / 0 → 当成读不到，放行（流式 webm 的时长常常是 Infinity）。
  */
-import { MAX_MEDIA_SECONDS } from "../api/tasks.ts";
+import { MAX_MEDIA_SECONDS, MAX_UPLOAD_BYTES, type CapacitySnapshot } from "../api/tasks.ts";
 
 export type DurationVerdict =
   | { ok: true; reason: null }
@@ -26,6 +26,32 @@ export function describeSeconds(seconds: number): string {
   const minutes = Math.floor((total % 3600) / 60);
   if (hours > 0) return `${hours} 小时 ${String(minutes).padStart(2, "0")} 分`;
   return `${minutes} 分 ${String(total % 60).padStart(2, "0")} 秒`;
+}
+
+export interface MediaLimits {
+  seconds: number;
+  bytes: number;
+}
+
+/** 真实上限以 /api/capacity 为准；还没回来或服务端版本旧时回落到常量。 */
+export function mediaLimitsOf(capacity: CapacitySnapshot | undefined): MediaLimits {
+  return {
+    seconds: capacity?.max_media_seconds ?? MAX_MEDIA_SECONDS,
+    bytes: capacity?.max_media_bytes ?? MAX_UPLOAD_BYTES,
+  };
+}
+
+/** 上限秒数 → 提示里那句「60 分钟」/「3 小时」。跟着服务端配置走，不写死。 */
+export function describeMinutesLimit(seconds: number): string {
+  const minutes = Math.round(seconds / 60);
+  if (minutes % 60 === 0 && minutes >= 60) return `${minutes / 60} 小时`;
+  return `${minutes} 分钟`;
+}
+
+/** 上限字节 → 「4 GiB」。只给提示文案用，不参与判定。 */
+export function describeBytesLimit(bytes: number): string {
+  const gib = bytes / 1024 ** 3;
+  return `${Number.isInteger(gib) ? gib : gib.toFixed(1)} GiB`;
 }
 
 /**

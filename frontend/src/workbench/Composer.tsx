@@ -23,6 +23,7 @@ import { useAsyncAction } from "../hooks/useAsyncAction";
 import { useEnterSubmit } from "../hooks/useEnterSubmit";
 import { cx } from "../lib/cx";
 import { DUPLICATE_TASK_ACTION, DUPLICATE_TASK_TITLE, submitUrl } from "../api/tasks";
+import { describeBytesLimit, describeMinutesLimit, mediaLimitsOf } from "./mediaDuration";
 import type { CapacitySnapshot, CreatedKind, TaskSummary } from "./useTasks";
 import { insertTaskAtTop, optimisticTask } from "./useTasks";
 import { intakeBlockReason } from "./capacity";
@@ -82,7 +83,8 @@ export function Composer({
   const capacityReason = intakeBlockReason(capacity);
 
   // 上传这条路（容量预检 / 时长预检 / 进度 / 取消 / 反馈）与录音弹窗共用同一个 hook。
-  const { upload, busy, startUpload, cancel } = useUpload({ capacityReason, onCreated });
+  const limits = mediaLimitsOf(capacity);
+  const { upload, busy, startUpload, cancel } = useUpload({ capacityReason, limits, onCreated });
 
   const pickFile = () => fileInputRef.current?.click();
 
@@ -361,8 +363,8 @@ export function Composer({
               detected.label
             ) : (
               <>
-                <b>B 站链接</b>可直接提交；抖音 / 小鹅通 / YouTube 需通过浏览器扩展提交 · 单文件 ≤ 4
-                GiB · 时长 ≤ 60 分钟
+                <b>B 站链接</b>可直接提交；抖音 / 小鹅通 / YouTube 需通过浏览器扩展提交 · 单文件 ≤{" "}
+                {describeBytesLimit(limits.bytes)} · 时长 ≤ {describeMinutesLimit(limits.seconds)}
               </>
             )}
           </div>

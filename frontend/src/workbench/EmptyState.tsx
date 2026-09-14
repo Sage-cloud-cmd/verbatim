@@ -15,9 +15,12 @@
  * 形状对称 ⇒ 视觉重心 = 包围盒中心，两个中心同时对齐，左右间距各 18.5。
  */
 import { BiliIcon, FileIcon, PuzzleIcon } from "../design/icons";
+import { describeBytesLimit, describeMinutesLimit } from "./mediaDuration";
 import styles from "./workbench.module.css";
 
 export interface EmptyStateProps {
+  /** 服务端的真实媒体上限，用于文案；写死在这里会跟着 .env 漂。 */
+  limits: { seconds: number; bytes: number };
   /** 聚焦上面那个链接输入框。 */
   onFocusInput?: (() => void) | undefined;
   /** 打开系统文件选择器。 */
@@ -26,7 +29,7 @@ export interface EmptyStateProps {
   onOpenExtension?: (() => void) | undefined;
 }
 
-export function EmptyState({ onFocusInput, onPickFile, onOpenExtension }: EmptyStateProps) {
+export function EmptyState({ limits, onFocusInput, onPickFile, onOpenExtension }: EmptyStateProps) {
   return (
     <section className={styles.empty}>
       <div className={styles.emptyArt}>
@@ -70,7 +73,7 @@ export function EmptyState({ onFocusInput, onPickFile, onOpenExtension }: EmptyS
         <EmptyCard
           icon={<FileIcon size={17} />}
           title="拖入本地文件"
-          body="音频或视频文件均可。单个文件不超过 4 GiB，时长不超过 60 分钟。"
+          body={`音频或视频文件均可。单个文件不超过 ${describeBytesLimit(limits.bytes)}，时长不超过 ${describeMinutesLimit(limits.seconds)}。`}
           actionLabel="选择文件"
           onAction={onPickFile}
         />

@@ -36,6 +36,8 @@ class CoreRouteDependencies:
     user_storage_summary: Callable[[str], dict]
     set_user_retention_days: Callable[[str, int], dict | None]
     cleanup_expired_tasks: Callable[..., dict]
+    max_media_seconds: Callable[[], float]
+    max_media_bytes: Callable[[], int]
     delete_finished_tasks: Callable[[str], dict]
     ensure_intake_capacity: Callable[[str | None], None]
     raise_write_conflict: Callable[[str, str], None]
@@ -93,6 +95,10 @@ def build_core_router(deps: CoreRouteDependencies) -> APIRouter:
             "per_user_limit": deps.per_user_active_limit,
             "active_total": total,
             "queue_limit": deps.queue_limit,
+            # 媒体上限跟着服务端配置走。写死在前端会漂：改了 .env 之后页面还在
+            # 说「≤ 60 分钟」，而接口其实已经收 3 小时了（2026-09-14 就这么错过）。
+            "max_media_seconds": deps.max_media_seconds(),
+            "max_media_bytes": deps.max_media_bytes(),
             "disk_ok": disk_ok,
             "accepting": (
                 mine < deps.per_user_active_limit and total < deps.queue_limit and disk_ok

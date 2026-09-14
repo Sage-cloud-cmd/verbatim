@@ -5,6 +5,7 @@ import { Skeleton } from "../components/Skeleton";
 import { cx } from "../lib/cx";
 import type { TaskSummary } from "../api/tasks";
 import { isSubmittingTask } from "./optimisticView";
+import type { MediaLimits } from "./mediaDuration";
 import { EmptyState } from "./EmptyState";
 import { Segmented } from "./Segmented";
 import { TaskRow } from "./TaskRow";
@@ -21,6 +22,8 @@ export function groupOf(task: TaskSummary): Exclude<TaskFilter, "all"> {
 
 export interface TaskListProps {
   tasks: TaskSummary[] | undefined;
+  /** 空态卡片里的上限文案要跟着服务端配置走，见 mediaDuration.mediaLimitsOf。 */
+  limits: MediaLimits;
   loading: boolean;
   error: unknown;
   filter: TaskFilter;
@@ -57,6 +60,7 @@ export interface TaskListProps {
 }
 
 export function TaskList({
+  limits,
   tasks,
   loading,
   error,
@@ -155,6 +159,7 @@ export function TaskList({
         </div>
       ) : counts.all === 0 ? (
         <EmptyState
+          limits={limits}
           onFocusInput={onFocusInput}
           onPickFile={onPickFile}
           onOpenExtension={onOpenExtension}

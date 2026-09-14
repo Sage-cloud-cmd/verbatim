@@ -48,6 +48,8 @@ export interface UploadController {
 export interface UseUploadOptions {
   /** 容量三闸的判定结果（workbench/capacity.ts）。null = 现在可以收。 */
   capacityReason: string | null;
+  /** 服务端的真实媒体上限；没拿到就回落到常量。 */
+  limits?: { seconds: number; bytes: number };
   onCreated: (taskId: string) => void;
   /** 上传成功后的额外动作，例如把录音弹窗关掉。 */
   onSuccess?: ((task: TaskSummary) => void) | undefined;
@@ -55,6 +57,7 @@ export interface UseUploadOptions {
 
 export function useUpload({
   capacityReason,
+  limits,
   onCreated,
   onSuccess,
 }: UseUploadOptions): UploadController {
@@ -66,8 +69,8 @@ export function useUpload({
   const toast = useToast();
 
   // 回调放进 ref，让 startUpload 的身份稳定（录音弹窗会把它放进 effect 依赖）。
-  const latest = useRef({ capacityReason, onCreated, onSuccess });
-  latest.current = { capacityReason, onCreated, onSuccess };
+  const latest = useRef({ capacityReason, limits, onCreated, onSuccess });
+  latest.current = { capacityReason, limits, onCreated, onSuccess };
 
   // 组件卸载时把还在飞的上传断掉：留着它只会在没人看的页面上继续占带宽，
   // 成功回调也会落在一个已经卸载的组件上。
@@ -91,7 +94,8 @@ export function useUpload({
         return false;
       };
 
-      if (file.size > MAX_UPLOAD_BYTES) {
+      const maxBytes = latest.current.limits?.bytes ?? MAX_UPLOAD_BYTES;
+      if (file.size > maxBytes) {
         toast.error(
           "文件超过大小上限",
           `单文件不能超过 4 GiB，这个文件是 ${formatBytes(file.size)}`,
@@ -109,7 +113,7 @@ export function useUpload({
          浏览器读元数据只要文件头那几十 KB，所以这里先问一次。
          读不到时长一律放行（见 mediaDuration.ts 的说明）：宁可让服务端
          去拒绝，也不能把一个合法文件挡在门外。 */
-      const verdict = durationVerdict(await probeDuration(file));
+      const verdict = durationVerdict(await probeDuration(file), latest.current.limits?.seconds);
       if (!verdict.ok) {
         toast.error("这个文件太长了", verdict.reason);
         return give();

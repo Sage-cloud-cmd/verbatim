@@ -72,6 +72,13 @@ export interface CapacitySnapshot {
    * 缺字段时不当成磁盘满（见 workbench/capacity.ts）。
    */
   disk_ok?: boolean;
+  /**
+   * 服务端真实的媒体上限。可选同样是为了兼容旧服务端——缺字段时回落到
+   * MAX_MEDIA_SECONDS / MAX_UPLOAD_BYTES 这两个常量。
+   * 写死在前端会漂：改了 .env 之后页面还说「≤ 60 分钟」而接口已经收 3 小时。
+   */
+  max_media_seconds?: number;
+  max_media_bytes?: number;
   accepting: boolean;
 }
 
@@ -262,7 +269,9 @@ export function searchTranscripts(query: string, signal?: AbortSignal): Promise<
    想撤销只能刷新页面。这里把 abort 交出去，并让 Promise 明确以取消结束。 */
 
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024 * 1024; // 4 GiB，与后端 MAX_MEDIA_BYTES 一致
-export const MAX_MEDIA_SECONDS = 3600; // 1 小时，与后端 MAX_MEDIA_DURATION_SECONDS 一致
+// 兜底值：capacity 还没回来、或服务端版本旧没有这两个字段时用。
+// 真实上限以 /api/capacity 的 max_media_seconds / max_media_bytes 为准。
+export const MAX_MEDIA_SECONDS = 3600;
 
 export class UploadCancelled extends Error {
   constructor() {

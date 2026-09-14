@@ -36,6 +36,7 @@ import { intakeBlockReason } from "./capacity";
 import { Composer, type ComposerHandle } from "./Composer";
 import { createDeleteQueue, UNDO_WINDOW_MS, type DeleteQueue } from "./deleteQueue";
 import { DEFAULT_FILTER, filterSearch, parseFilter } from "./filterUrl";
+import { mediaLimitsOf } from "./mediaDuration";
 import { workbenchView } from "./optimisticView";
 import { extractUrl } from "./platform";
 import { SearchDialog } from "./SearchDialog";
@@ -413,6 +414,7 @@ export function WorkbenchPage() {
           ) : null}
           <TaskList
             tasks={tasks}
+            limits={mediaLimitsOf(capacityQuery.data)}
             loading={tasksQuery.isPending}
             error={tasksQuery.error}
             filter={filter}

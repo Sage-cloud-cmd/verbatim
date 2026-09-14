@@ -20,7 +20,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from videotranscriber.domain.media_limits import (
-    MAX_MEDIA_BYTES, MIN_FREE_BYTES, MediaLimitError, ensure_disk_capacity,
+    MAX_MEDIA_BYTES, MAX_MEDIA_DURATION_SECONDS, MIN_FREE_BYTES, MediaLimitError, ensure_disk_capacity,
     validate_media_size,
 )
 from videotranscriber.services.transcription import validate_media, validate_public_url
@@ -614,6 +614,8 @@ app.include_router(
             user_storage_summary=lambda *args, **kwargs: user_storage_summary(*args, **kwargs),
             set_user_retention_days=lambda *args, **kwargs: set_user_retention_days(*args, **kwargs),
             cleanup_expired_tasks=lambda *args, **kwargs: cleanup_expired_tasks(*args, **kwargs),
+            max_media_seconds=lambda: MAX_MEDIA_DURATION_SECONDS,
+            max_media_bytes=lambda: MAX_MEDIA_BYTES,
             delete_finished_tasks=lambda *args, **kwargs: delete_finished_tasks(*args, **kwargs),
             ensure_intake_capacity=lambda *args, **kwargs: ensure_intake_capacity(*args, **kwargs),
             raise_write_conflict=lambda *args, **kwargs: _raise_write_conflict(*args, **kwargs),

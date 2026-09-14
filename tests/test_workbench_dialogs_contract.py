@@ -661,7 +661,9 @@ def test_recording_reuses_the_composer_upload_path() -> None:
         body,
         flags=re.S,
     ), "早退没有放开互斥闸"
-    assert "if (file.size > MAX_UPLOAD_BYTES)" in body, "没有大小预检"
+    # 认「上传前有大小闸」这件事，不认变量叫什么：上限现在来自 /api/capacity，
+    # 写死变量名的断言会在换实现时红、改坏时反而不红。
+    assert re.search(r"file\.size\s*>\s*\w+", body), "没有大小预检"
     for path in (COMPOSER, DIALOGS / "RecordDialog.tsx"):
         code = _code(path)
         assert _has(code, "useUpload"), f"{path.name} 没有走共用的上传 hook"
