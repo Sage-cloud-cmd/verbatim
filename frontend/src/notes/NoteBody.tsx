@@ -27,10 +27,12 @@ import { Fragment, type ReactNode } from "react";
 
 import { Timestamp } from "../detail/Timestamp";
 import { parseBlocks, type Block, type InlineToken } from "../chat/markdown";
+import { collapseCitations } from "./noteCitations";
 import styles from "./notes.module.css";
 
-function renderInline(tokens: readonly InlineToken[], keyBase: string): ReactNode[] {
-  return tokens.map((token, index) => {
+function renderInline(raw: readonly InlineToken[], keyBase: string): ReactNode[] {
+  // 一处内容只留一个时间戳（模型常把整串证据并排列出来），见 noteCitations.ts。
+  return collapseCitations(raw).map((token, index) => {
     const key = `${keyBase}.${index}`;
     switch (token.kind) {
       case "text":
