@@ -238,7 +238,17 @@ def test_the_tools_live_in_the_panel_head_not_in_a_second_bar() -> None:
 
     css = (SRC / "transcript.module.css").read_text(encoding="utf-8")
     assert ".commandBar" not in css, "那条粘在正文上沿的指挥条不该再有样式留着"
-    assert "position: sticky" not in css, "面板头本身就在滚动区外面，不需要 sticky"
+    # 正文**上沿**不许再粘任何东西（那条指挥条就是这么吃掉三行高度的）。
+    # 底部那条 .actionBar 是另一回事：它跟着「选中的那一句」走，不占正文上沿，
+    # 也不常驻——所以这里只禁 top，不禁 sticky 本身。
+    sticky_rules = [
+        (selector, body)
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", css, flags=re.S))
+        if "position: sticky" in body
+    ]
+    for selector, body in sticky_rules:
+        assert re.search(r"\bbottom:", body), f"{selector.strip()} 粘在了正文上沿"
+        assert not re.search(r"\btop:", body), f"{selector.strip()} 粘在了正文上沿"
 
     # 面板头只有一行：不允许 flex-wrap 把它撑成两行。
     block = css[css.index(".headTools {") :]

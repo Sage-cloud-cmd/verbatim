@@ -172,10 +172,16 @@ def test_sentences_are_focusable_and_keyboard_operable() -> None:
 def test_editing_has_a_visible_entry_for_every_input_method() -> None:
     """老实现进入编辑的唯一入口是 ondblclick（static/detail.js，已删除）：
     键盘进不去，触屏也没有双击语义。三种输入方式都要有看得见的入口。
+
+    看得见的那一个现在在**面板底部的操作条**上，不在段落里：段落里放不下它
+    （见 transcript.module.css 的 .actionBar），放进去不是压住正文就是给每一段
+    都留一块空白。入口本身一个都不能少。
     """
     paragraph = _code(SRC / "Paragraph.tsx")
     assert "onDoubleClick" in paragraph, "鼠标的老习惯保留"
-    assert "编辑这句" in paragraph, "触屏与键盘要有一个看得见的入口"
+    panel = _code(SRC / "TranscriptPanel.tsx")
+    assert "编辑这句" in panel, "触屏与键盘要有一个看得见的入口"
+    assert "setEditingIndex(selection.index)" in panel, "那颗按钮要真的打开编辑器"
     document = _code(SRC / "TranscriptDocument.tsx")
     assert 'case "F2"' in document, "键盘要有一条不依赖鼠标的编辑入口"
 
@@ -197,9 +203,9 @@ def test_hints_are_rendered_not_hidden_in_a_title_attribute() -> None:
 def test_focus_management_is_a_roving_tabindex() -> None:
     """上千句若都是 Tab 停靠点，和「聚焦不到」一样糟。"""
     paragraph = _code(SRC / "Paragraph.tsx")
-    assert "const tab = owned ? 0 : -1;" in paragraph
-    # 段落时间戳、编辑、复制、展开都跟着光标走。
-    assert paragraph.count("tabIndex={tab}") >= 3
+    assert "const tab = cursorIndex !== null ? 0 : -1;" in paragraph
+    # 段落里现在只剩时间戳这一个控件（动作已经搬到面板底部的操作条），它仍要跟着光标走。
+    assert "tabIndex={tab}" in paragraph
     timestamp = _code(ROOT / "frontend" / "src" / "detail" / "Timestamp.tsx")
     assert "tabIndex" in timestamp, "时间戳必须能被外部改成 -1，否则 roving 断在第一格"
 
@@ -231,24 +237,20 @@ def test_nothing_in_the_transcript_depends_on_hover_to_become_visible() -> None:
     for selector, body in _css_rules():
         assert not re.search(r"opacity:\s*0\s*;", body), selector.strip()
 
-    rules = _css_rules()
-    rest = [b for s, b in rules if s.strip() == ".tools"]
-    assert rest, "找不到 .tools"
-    assert any(re.search(r"display:\s*none", b) for b in rest), (
-        "段落工具条静止必须是 display:none —— 半透明的东西仍然占位、仍然点得到"
-    )
+    # 动作现在住在面板底部那条 .actionBar 上，**它的显隐不由 CSS 决定**：
+    # 由 React 按「用户选中了哪一句」条件渲染。所以这里钉两件事：
+    #   1. 没有任何一条规则靠 :hover 把它显示出来；
+    #   2. 它的出现条件在代码里是状态（selection），不是指针悬停。
+    for selector, body in _css_rules():
+        if ".actionBar" in selector:
+            assert ":hover" not in selector, f"{selector} 靠 hover 显形，触屏上永远点不到"
 
-    reveals = [
-        s.strip()
-        for s, b in rules
-        if ".tools" in s and re.search(r"display:\s*(flex|grid|block|inline-flex)", b)
-    ]
-    assert reveals, "没有任何一条规则把 .tools 显示出来，它永远不会出现"
-    for selector in reveals:
-        assert ":hover" not in selector, f"{selector} 靠 hover 显形，触屏上永远点不到"
-        assert re.search(r"\[data-(active|cursor)|:focus-within", selector), (
-            f"{selector} 既不是状态属性也不是焦点驱动，说不清它什么时候出现"
-        )
+    panel = _code(SRC / "TranscriptPanel.tsx")
+    assert "{selection && editingIndex === null" in panel, (
+        "操作条必须由选中态驱动；靠 hover 或靠 CSS 显形都会把触屏用户挡在外面"
+    )
+    document = _code(SRC / "TranscriptDocument.tsx")
+    assert "setEngaged(true)" in document, "点一句话（触屏也算）必须能把操作条叫出来"
 
 
 # ── 4. 播放跟随高亮不走 React state（审计 H5）───────────────────────────
@@ -528,20 +530,30 @@ def test_collapse_is_only_for_the_really_long_paragraphs() -> None:
 
 def test_clicking_a_sentence_moves_nothing_on_the_page() -> None:
     """审计 O：段落工具条原来是 `grid-column: 2` + `display:none → flex`，
-
     一出现就在正文里多占一行——实测点一句话之后，它下面每一段都往下走 44px。
-    而「连着点两三句听一段」正是这一页最高频的动作：第二下点的位置上，
-    已经换成了另一句。所以工具条必须脱离正文流。
+    而「连着点两三句听一段」正是这一页最高频的动作。
+
+    后来那一版改成浮在段落右下角并给**每一段**常量留出半个工具条的高度：位移是
+    没有了，代价换成了阅读密度——真实数据上语义分段会退化成「一句一段」，
+    一句 59px 的文字要陪 54px 的空白（375×812 实测每句 135px → 173px）。
+
+    所以现在整篇只有一条操作条，住在面板底部：
+      · 段落的内边距与段间距**不许**再按它的高度计算（那就是密度税）；
+      · 它自己不进正文流（sticky / 单栏下 fixed），出现与消失都不推动任何一段。
     """
     # 同一个类名在媒体查询里还会再出现，这里要的是**基础规则**（第一条）。
     def base(name: str) -> str:
         return next(body for selector, body in _css_rules() if selector.strip() == name)
 
-    assert "position: absolute" in base(".tools"), "工具条不能再进正文流（审计 O）"
-    assert "grid-column" not in base(".tools")
-    assert "position: relative" in base(".paragraph"), (
-        "绝对定位要有参照系，否则工具条会挂到整张页面上"
-    )
+    assert "position: sticky" in base(".actionBar"), "操作条不能进正文流"
+    paragraph_rule = base(".paragraph")
+    document_rule = base(".document")
+    for rule, name in ((paragraph_rule, ".paragraph"), (document_rule, ".document")):
+        assert "--tools-height" not in rule, (
+            f"{name} 又按工具条的高度留白了：那是按段数收的密度税"
+        )
+    assert "padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3)" in paragraph_rule
+    assert "gap: var(--space-2)" in document_rule
 
 
 def test_a_pressed_sentence_answers_in_the_same_frame() -> None:

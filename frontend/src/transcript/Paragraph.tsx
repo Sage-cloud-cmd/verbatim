@@ -14,9 +14,7 @@
  */
 import { memo, useEffect, useRef, type ReactNode } from "react";
 
-import { Button } from "../components/Button";
 import { Timestamp } from "../detail/Timestamp";
-import { formatTimecode } from "../detail/format";
 import { cx } from "../lib/cx";
 import { collapsible as isCollapsible, type ReadingParagraph } from "./grouping";
 import { sentenceAtPoint } from "./hitTest";
@@ -53,8 +51,6 @@ export interface ParagraphProps {
   onEdit: (index: number) => void;
   onCloseEditor: () => void;
   onSaveSegment: (index: number, text: string) => Promise<unknown>;
-  onCopy: (paragraph: ReadingParagraph) => void;
-  onToggleExpand: (key: string) => void;
 }
 
 function ParagraphView({
@@ -70,8 +66,6 @@ function ParagraphView({
   onEdit,
   onCloseEditor,
   onSaveSegment,
-  onCopy,
-  onToggleExpand,
 }: ParagraphProps) {
   const articleRef = useRef<HTMLElement | null>(null);
   const commits = useRef(0);
@@ -86,11 +80,9 @@ function ParagraphView({
   // 折叠只留给**超长段**（>20 句）。上一版按字数判（280 字），在真实转录上
   // 等于「全部折叠」——实测 38 段全折，正文只露不到四成。见 grouping.ts。
   const collapsible = isCollapsible(paragraph);
-  const owned = cursorIndex !== null;
   /** roving tabindex：只有光标所在的这一段是可 Tab 的。 */
-  const tab = owned ? 0 : -1;
+  const tab = cursorIndex !== null ? 0 : -1;
   const editing = editingIndex !== null;
-  const editTarget = cursorIndex ?? paragraph.firstIndex;
   const editSegment = paragraph.items.find((item) => item.index === editingIndex);
 
   return (
@@ -98,12 +90,11 @@ function ParagraphView({
       ref={articleRef}
       className={styles.paragraph}
       data-para={paragraph.key}
-      /* 「光标 / 最后点中的那一段」。段落工具条只长在它上面（见
-         transcript.module.css 的 .tools）——切的是 display 不是 opacity，
-         所以其余段落里那两颗按钮既不占位也点不到。
+      /* 「光标 / 最后点中的那一段」。面板底部那条操作条作用在它上面，
+         阅读区里也靠它给出一点「选中了这一段」的提示。
          ⚠ 名字刻意不叫 data-active：那个属性归 useHighlight 管（「正在播这一段」），
          由它直接写 DOM、React 不参与；两者同名会互相擦掉。 */
-      data-cursor={owned ? "true" : undefined}
+      data-cursor={cursorIndex !== null ? "true" : undefined}
       data-collapsed={collapsible && !expanded ? "true" : undefined}
       /* 正文里除了句子本身，还有大片「看起来是正文、点下去没反应」的空白：
          行末那一小截、句子之间的字距、段落的内边距，以及**左边那条 56px 的
@@ -120,8 +111,8 @@ function ParagraphView({
         const target = event.target as HTMLElement;
         // 点在句子上：那一句自己的 onClick 已经处理过了，不要跳两次。
         if (target.closest("[data-seg]")) return;
-        // 控件与编辑器归它们自己：时间戳、段落工具条、行内编辑器里的
-        // 任何一次点击都不该顺带把播放头挪走。
+        // 控件与编辑器归它们自己：时间戳、行内编辑器里的任何一次点击
+        // 都不该顺带把播放头挪走。
         if (target.closest('button,a,input,textarea,select,[role="button"],[data-segment-editor]')) {
           return;
         }
@@ -198,48 +189,6 @@ function ParagraphView({
           onClose={onCloseEditor}
         />
       ) : null}
-
-      {/* 段落工具条。**不靠 hover 显形**（审计 D1：老实现是 opacity:0 +
-          :hover，触屏上永久点不到）。显隐由段落上的 data-cursor / data-active
-          两个状态属性驱动，切的是 display——于是「不在这一段上」时它既不占位
-          也点不到，而不是「看不见但仍然在」。触屏点一句话就会让那一句取得焦点，
-          走的是与鼠标、键盘完全相同的一条路。 */}
-      <div className={styles.tools}>
-        {owned && !editing ? (
-          <Button
-            variant="secondary"
-            size="sm"
-            className={styles.toolPill}
-            tabIndex={tab}
-            onClick={() => onEdit(editTarget)}
-          >
-            编辑这句 {formatTimecode(
-              paragraph.items.find((item) => item.index === editTarget)?.segment.start ?? 0,
-            )}
-          </Button>
-        ) : null}
-        <Button
-          variant="secondary"
-          size="sm"
-          className={styles.toolPill}
-          tabIndex={tab}
-          onClick={() => onCopy(paragraph)}
-        >
-          复制本段
-        </Button>
-        {collapsible ? (
-          <Button
-            variant="secondary"
-            size="sm"
-            className={styles.toolPill}
-            tabIndex={tab}
-            aria-expanded={expanded}
-            onClick={() => onToggleExpand(paragraph.key)}
-          >
-            {expanded ? "收起段落" : "展开段落"}
-          </Button>
-        ) : null}
-      </div>
     </article>
   );
 }

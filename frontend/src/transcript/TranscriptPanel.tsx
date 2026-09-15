@@ -45,7 +45,7 @@ import { fetchTask, updateSegment, type Chapter, type TaskDetail } from "../api/
 import type { CurrentUser } from "../api/session";
 import { Panel, PanelBody, PanelHead, PanelTabs, TranscriptSkeleton } from "../detail/Panels";
 import { Timestamp } from "../detail/Timestamp";
-import { statusExplanation } from "../detail/format";
+import { formatTimecode, statusExplanation } from "../detail/format";
 import { usePlayback } from "../detail/playback";
 import { patchTask, taskKey } from "../detail/useDetailTask";
 import { PlayIcon } from "../design/icons";
@@ -55,7 +55,11 @@ import { paragraphText, type ReadingParagraph } from "./grouping";
 import { describeCascade, SegmentConflictError, segmentUpdatePatch } from "./segmentUpdate";
 import { createViewScrollMemory } from "./viewScroll";
 import { scrollParent } from "./useHighlight";
-import { TranscriptDocument, type TranscriptHandle } from "./TranscriptDocument";
+import {
+  TranscriptDocument,
+  type TranscriptHandle,
+  type TranscriptSelection,
+} from "./TranscriptDocument";
 import { TranscriptTools } from "./TranscriptTools";
 import { translationVisible } from "./translate";
 import { useTranscriptSearch } from "./useTranscriptSearch";
@@ -158,6 +162,14 @@ function LoadedTranscript({
 
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  /**
+   * 用户此刻选中的那一句（点一下正文就有）。面板底部那条操作条挂在它上面。
+   *
+   * 状态放在这一层而不是正文里，理由和 expanded / editingIndex 一样：操作条是
+   * **面板级**的一件东西，整篇只有一条；放在段落里就会变成「每段一份工具」，
+   * 那正是前两版把正文挤坏的形状（见 transcript.module.css 的 .actionBar）。
+   */
+  const [selection, setSelection] = useState<TranscriptSelection | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const documentHandle = useRef<TranscriptHandle | null>(null);
@@ -437,13 +449,12 @@ function LoadedTranscript({
         translationLang={task.translation_lang}
         decorate={search.decorate}
         expanded={expanded}
-        onToggleExpand={onToggleExpand}
         onExpand={onExpand}
         editingIndex={editingIndex}
         onEdit={setEditingIndex}
         onCloseEditor={onCloseEditor}
         onSaveSegment={onSaveSegment}
-        onCopy={onCopy}
+        onSelect={setSelection}
         onSeek={onSeek}
         follow={followEnabled && !yielded}
         onUserScroll={onUserScroll}
@@ -506,8 +517,64 @@ function LoadedTranscript({
             search.filter && search.query && search.hits.length ? "true" : undefined
           }
           data-searching={search.query ? "true" : undefined}
+          /* 单栏下操作条是 fixed 的，会盖住视口底部那一条。给滚动内容的**末尾**
+             垫一段空白，最后一句才不会永远被压在条底下。垫在末尾 = 不推动上面
+             任何一段正文。 */
+          data-action-bar={selection && editingIndex === null && view === "transcript" ? "true" : undefined}
         >
           {body}
+          {/* ── 当前这一句的操作条 ──────────────────────────────────────
+              整篇只有一条，跟着「选中的那一句」走。它是滚动内容的最后一个
+              元素 + `position: sticky`：既不进段落、不遮正文、不被段落的
+              paint containment 裁掉，也不会在出现/消失时推动任何一段。
+              编辑器开着时不显示——那时屏幕上已经有一组保存/取消，两组按钮
+              会让人不知道「编辑这句」按下去还有没有效。 */}
+          {selection && editingIndex === null && view === "transcript" ? (
+            <div className={styles.actionBar} role="toolbar" aria-label="当前这一句">
+              <span className={cx(styles.actionBarTime, "mono")}>
+                {formatTimecode(selection.start)}
+              </span>
+              <Button
+                variant="secondary"
+                size="sm"
+                className={styles.toolPill}
+                onClick={() => setEditingIndex(selection.index)}
+              >
+                编辑这句
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className={styles.toolPill}
+                onClick={() => onCopy(selection.paragraph)}
+              >
+                复制本段
+              </Button>
+              {selection.collapsible ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className={styles.toolPill}
+                  aria-expanded={expanded.has(selection.paragraph.key)}
+                  onClick={() => onToggleExpand(selection.paragraph.key)}
+                >
+                  {expanded.has(selection.paragraph.key) ? "收起段落" : "展开段落"}
+                </Button>
+              ) : null}
+              {/* 收掉它。点一句话最常见的意图是「跳到这一刻」，不是要动它——
+                  读到一半时这条不该赖着不走，而 Esc 是键盘的说法，触屏需要一个
+                  看得见的出口。收掉之后再点任何一句它就回来。 */}
+              <Button
+                variant="ghost"
+                size="sm"
+                className={styles.toolPill}
+                aria-label="收起这一条（Esc）"
+                onClick={() => documentHandle.current?.clearSelection()}
+              >
+                ✕
+              </Button>
+            </div>
+          ) : null}
         </div>
       </PanelBody>
     </Panel>

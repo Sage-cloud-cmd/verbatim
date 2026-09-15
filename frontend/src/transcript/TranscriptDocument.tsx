@@ -61,7 +61,12 @@ import {
 } from "react";
 
 import type { Segment } from "../api/detail";
-import { groupSegments, segmentStarts, type ReadingParagraph } from "./grouping";
+import {
+  collapsible as isCollapsible,
+  groupSegments,
+  segmentStarts,
+  type ReadingParagraph,
+} from "./grouping";
 import { Paragraph, plainSentence, type SentenceDecorator } from "./Paragraph";
 import { usePlaybackHighlight } from "./useHighlight";
 import styles from "./transcript.module.css";
@@ -76,11 +81,35 @@ export interface TranscriptHandle {
   /** 当前键盘光标所在的片段下标。 */
   cursor: () => number;
   /**
+   * 收起「选中的这一句」（面板底部那条操作条据此消失）。
+   * 必须由正文来收：选中态住在这里，面板层单方面把自己那份置空的话，
+   * 用户再点**同一句**时这里什么都没变，操作条就再也回不来了。
+   */
+  clearSelection: () => void;
+  /**
    * 回到正在播的这一句：把它滚到阅读区上 1/3 的锚点上。
    * 返回 false 表示此刻还没有活动句（没开始播）。
    * 面板头那颗「回到播放处」和 `.` 快捷键走的都是这一条。
    */
   scrollToActive: () => boolean;
+}
+
+/**
+ * 「用户此刻选中的是哪一句」。面板底部那条操作条就作用在它上面。
+ *
+ * 它是**交互产生的**，不是光标的初值：键盘光标一上来就落在第 0 句（roving
+ * tabindex 需要一个起点），若直接照它渲染操作条，一进详情页第一段下面就挂着
+ * 一条按钮，像被钉死在那儿。所以只有真的点过／聚焦过某一句才会有值。
+ */
+export interface TranscriptSelection {
+  /** 选中的那一句在 segments 里的下标。 */
+  index: number;
+  /** 那一句的起点秒，用来在操作条上显示时间戳。 */
+  start: number;
+  /** 它所在的段落——「复制本段 / 展开段落」作用的对象。 */
+  paragraph: ReadingParagraph;
+  /** 这一段长到需要折叠吗（>20 句）。 */
+  collapsible: boolean;
 }
 
 export interface TranscriptDocumentProps {
@@ -94,13 +123,13 @@ export interface TranscriptDocumentProps {
   /** T3b 的搜索标记扩展点。必须是稳定引用。 */
   decorate?: SentenceDecorator | undefined;
   expanded: ReadonlySet<string>;
-  onToggleExpand: (key: string) => void;
   onExpand: (key: string) => void;
   editingIndex: number | null;
   onEdit: (index: number) => void;
   onCloseEditor: () => void;
   onSaveSegment: (index: number, text: string) => Promise<unknown>;
-  onCopy: (paragraph: ReadingParagraph) => void;
+  /** 选中的句子变了（含变成「没有选中」）。面板层据此显示操作条。 */
+  onSelect: (selection: TranscriptSelection | null) => void;
   /** 跳到某一刻。由面板层接到 seek 契约上。 */
   onSeek: (seconds: number) => void;
   /**
@@ -121,13 +150,12 @@ export function TranscriptDocument({
   translationLang,
   decorate = plainSentence,
   expanded,
-  onToggleExpand,
   onExpand,
   editingIndex,
   onEdit,
   onCloseEditor,
   onSaveSegment,
-  onCopy,
+  onSelect,
   onSeek,
   follow,
   onUserScroll,
@@ -135,6 +163,8 @@ export function TranscriptDocument({
 }: TranscriptDocumentProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [cursor, setCursor] = useState(0);
+  // 光标有初值（0），「选中」没有：见 TranscriptSelection 的说明。
+  const [engaged, setEngaged] = useState(false);
 
   const grouped = useMemo(() => groupSegments(segments, paragraphs), [segments, paragraphs]);
   const starts = useMemo(() => segmentStarts(segments), [segments]);
@@ -142,6 +172,15 @@ export function TranscriptDocument({
     () => segments.map((segment, i) => Number(segment.end) || (starts[i] ?? 0)),
     [segments, starts],
   );
+
+  /**
+   * 「用户选中了这一句」。段落的 onFocus 只在真实聚焦时触发（点、Tab、
+   * focusSegment），所以这里是唯一会把 engaged 置位的地方——渲染初值不会。
+   */
+  const selectSegment = useCallback((index: number) => {
+    setCursor(index);
+    setEngaged(true);
+  }, []);
 
   /** 片段下标 → 它所属段落的 key。光标归属与搜索跳转都要 O(1) 查到段。 */
   const ownerKey = useMemo(() => {
@@ -240,6 +279,7 @@ export function TranscriptDocument({
     () => ({
       revealSegment: reveal,
       cursor: () => cursor,
+      clearSelection: () => setEngaged(false),
       scrollToActive: highlight.scrollToActive,
     }),
     [reveal, cursor, highlight],
@@ -251,6 +291,8 @@ export function TranscriptDocument({
       // 刻意不走 seek(seconds, index) 的 index 参数——那条路会把 activeIndex
       // 推进 React context，于是每一个 <Timestamp> 消费者都要重渲染一次。
       highlight.setActive(index);
+      setCursor(index);
+      setEngaged(true);
       onSeek(seconds);
     },
     [highlight, onSeek],
@@ -309,6 +351,12 @@ export function TranscriptDocument({
           event.preventDefault();
           onEdit(index);
           return;
+        case "Escape":
+          // 收起操作条。光标不动——Esc 收的是「我要对这一句做点什么」这个意图，
+          // 不是把键盘位置也一起丢掉。
+          event.preventDefault();
+          setEngaged(false);
+          return;
         default:
           return;
       }
@@ -320,9 +368,36 @@ export function TranscriptDocument({
     [segments, ownerKey, seekTo, onEdit, focusSegment],
   );
 
-  if (!segments.length) return null;
-
   const cursorOwner = ownerKey[cursor] ?? "";
+
+  /**
+   * 把选中的那一句报给面板层。
+   *
+   * 依赖里放的是 grouped 而不是某一个段落：保存片段、AI 重新分段都会换掉整棵
+   * grouped，那时操作条拿着的旧段落对象就过期了（「复制本段」会复制到旧文本）。
+   */
+  useEffect(() => {
+    if (!engaged || cursor < 0 || cursor >= segments.length) {
+      onSelect(null);
+      return;
+    }
+    const paragraph = grouped.find((item) => item.key === cursorOwner);
+    if (!paragraph) {
+      onSelect(null);
+      return;
+    }
+    onSelect({
+      index: cursor,
+      start: starts[cursor] ?? 0,
+      paragraph,
+      collapsible: isCollapsible(paragraph),
+    });
+  }, [engaged, cursor, cursorOwner, grouped, starts, segments.length, onSelect]);
+
+  // 卸载时收掉操作条：切到「逐句 / 章节」视图或换任务后，它不该还挂在那里。
+  useEffect(() => () => onSelect(null), [onSelect]);
+
+  if (!segments.length) return null;
 
   return (
     <div
@@ -362,12 +437,10 @@ export function TranscriptDocument({
             }
             decorate={decorate}
             onSeek={seekTo}
-            onCursor={setCursor}
+            onCursor={selectSegment}
             onEdit={onEdit}
             onCloseEditor={onCloseEditor}
             onSaveSegment={onSaveSegment}
-            onCopy={onCopy}
-            onToggleExpand={onToggleExpand}
           />
         );
       })}
