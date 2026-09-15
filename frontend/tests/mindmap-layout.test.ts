@@ -311,3 +311,14 @@ test("第一眼只看根与第一层，缩放不低于85%并把根摆中间", ()
 test('触屏按44px控件设100%最小缩放，继续缩小不会平移焦点', () => {
   assert.deepEqual(zoomAt({ scale: 1, x: 10, y: 20 }, .2, { x: 100, y: 100 }, 1), { scale: 1, x: 10, y: 20 });
 });
+
+test("大图总览不受手动缩放下限限制，所有节点所在世界都必须可见", () => {
+  const world = { width: 4800, height: 12000 };
+  const host = { width: 375, height: 500 };
+  const camera = fitViewport(world, host);
+  assert.ok(camera.scale * world.width <= host.width);
+  assert.ok(camera.scale * world.height <= host.height);
+  assert.ok(camera.x >= 0 && camera.y >= 0);
+  const zoomed = zoomAt(camera, 1.25, { x: 100, y: 100 });
+  assert.ok(Math.abs(zoomed.scale - camera.scale * 1.25) < 1e-9, "从总览放大时不能突然跳到手动下限");
+});

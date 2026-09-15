@@ -288,10 +288,8 @@ export function fitViewport(
   if (!world.width || !world.height || !host.width || !host.height) {
     return { scale: 1, x: 0, y: 0 };
   }
-  const scale = Math.max(
-    MIN_SCALE,
-    Math.min(1, (host.width - 28) / world.width, (host.height - 28) / world.height),
-  );
+  // Overview must fit even a very tall tree; the manual zoom floor would clip it.
+  const scale = Math.min(1, Math.max(1, host.width - 28) / world.width, Math.max(1, host.height - 28) / world.height);
   return {
     scale,
     x: (host.width - world.width * scale) / 2,
@@ -340,7 +338,11 @@ export function zoomAt(
   focal: { x: number; y: number },
   minimumScale = MIN_SCALE,
 ): Viewport {
-  const next = Math.max(minimumScale, clampScale(viewport.scale * factor));
+  // A fitted overview can start below the manual floor. Zoom from that actual
+  // scale instead of jumping abruptly to MIN_SCALE on the first gesture.
+  const floor = Math.min(minimumScale, viewport.scale);
+  const target = viewport.scale * factor;
+  const next = Number.isFinite(target) ? Math.max(floor, Math.min(MAX_SCALE, target)) : viewport.scale;
   const worldX = (focal.x - viewport.x) / viewport.scale;
   const worldY = (focal.y - viewport.y) / viewport.scale;
   return { scale: next, x: focal.x - worldX * next, y: focal.y - worldY * next };
