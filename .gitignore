@@ -18,6 +18,8 @@ data/app.db*
 data/backups/
 data/uploads/*
 data/exports/*
+# ASR 模型缓存（服务器上 230M，按需下载，不是源码）
+data/models/
 logs/
 !data/uploads/.gitkeep
 !data/exports/.gitkeep
