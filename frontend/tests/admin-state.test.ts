@@ -16,6 +16,8 @@ import { test } from "node:test";
 import type { AdminUser } from "../src/api/admin.ts";
 import type { AuditEntry } from "../src/api/admin.ts";
 import {
+  bulkDeletableUsers,
+  selectedBulkUsers,
   ACCOUNT_STATUS_LABEL,
   AUDIT_LABEL,
   absoluteTime,
@@ -423,4 +425,14 @@ test("筛不到就是空列表，不是回落成全部", () => {
 
 test("账号管理标题的 id 是个常量，两处引用不会漂移", () => {
   assert.equal(USERS_TITLE_ID, "admin-users-title");
+});
+
+test("批量选择排除管理员、自己、活跃任务和未知状态", () => {
+  const busy = user({id: "busy", usage: {...active.usage, active_count: 1}});
+  assert.deepEqual(bulkDeletableUsers([owner, other, waiting, active, busy, user({status: "unknown"})], active.id).map(row => row.id), [waiting.id]);
+});
+test("刷新改变账号状态或筛掉账号后不再参与批量删除", () => {
+  const selection = {[waiting.id]: "pending", [active.id]: "approved"};
+  assert.deepEqual(selectedBulkUsers([{...waiting, status: "approved"}, active], selection, owner.id).map(row => row.id), [active.id]);
+  assert.deepEqual(selectedBulkUsers([waiting], selection, owner.id).map(row => row.id), [waiting.id]);
 });

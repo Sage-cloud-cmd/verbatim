@@ -84,7 +84,7 @@ def test_invite_endpoints_reject_normal_accounts(console):
 def test_invited_signup_is_approved_and_signed_in_immediately(console):
     code, _ = _issue(console)
     response = _signup("friend@example.com")
-    assert response.json().get("redirect") is None  # 没带码 → 老路径
+    assert response.status_code == 400  # 无邀请码不能建号
 
     client = TestClient(app_module.app)
     response = client.post("/api/register", json={
@@ -100,11 +100,10 @@ def test_invited_signup_is_approved_and_signed_in_immediately(console):
     assert me.status_code == 200 and me.json()["email"] == "invited@example.com"
 
 
-def test_plain_signup_path_is_untouched(console):
+def test_plain_signup_is_rejected_without_creating_account(console):
     response = _signup("plain@example.com")
-    assert response.status_code == 201
-    assert "redirect" not in response.json()
-    assert storage.get_user_by_email("plain@example.com")["status"] == "pending"
+    assert response.status_code == 400
+    assert storage.get_user_by_email("plain@example.com") is None
 
 
 # ---- 次数与有效期 ----
@@ -275,3 +274,25 @@ def test_admin_console_exposes_invite_management():
     assert "inviteLink(window.location.origin" in section
     # 撤销是破坏性操作,走共用的行内二次确认组件。
     assert "ConfirmAction" in section
+
+@pytest.mark.parametrize("code", [None, "", " ", "invalid-invite"])
+def test_invalid_invites_are_rejected_before_password_work(console, monkeypatch, code):
+    def expensive_work_must_not_run(password):
+        pytest.fail("Rejected registrations must not hash passwords")
+    monkeypatch.setattr(auth, "hash_password", expensive_work_must_not_run)
+    assert _signup("no-entry@example.com", code).status_code == 400
+    assert storage.get_user_by_email("no-entry@example.com") is None
+
+
+def test_single_use_invite_cannot_create_two_accounts_concurrently(console):
+    from concurrent.futures import ThreadPoolExecutor
+    code, _ = _issue(console)
+    def attempt(index):
+        try:
+            auth.register(f"race-{index}@example.com", NEW_PASSWORD, code)
+            return True
+        except ValueError:
+            return False
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sum(pool.map(attempt, range(2))) == 1
+    assert sum(storage.get_user_by_email(f"race-{index}@example.com") is not None for index in range(2)) == 1

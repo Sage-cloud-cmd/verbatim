@@ -325,3 +325,11 @@ export interface AuditEntry {
 export function fetchAudit(limit = 100, signal?: AbortSignal): Promise<AuditEntry[]> {
   return api<AuditEntry[]>(`/api/admin/audit?limit=${limit}`, { ...(signal ? { signal } : {}) });
 }
+
+export interface BulkDeleteUsersResult extends DeleteUserResult {
+  deleted_count: number;
+  cleanup_failed: number;
+}
+export function deleteUsers(users: { id: string; status: string }[]): Promise<BulkDeleteUsersResult> {
+  return api<BulkDeleteUsersResult>("/api/admin/users/bulk-delete", { method: "POST", body: { users } });
+}

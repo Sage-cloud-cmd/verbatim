@@ -41,7 +41,7 @@ export function AccessSection() {
       <div className={styles.sectionHead}>
         <h2 className={styles.sectionTitle}>注册与名额</h2>
         <span className={styles.sectionNote}>
-          决定谁能注册进来：公开开关管所有人，邀请码管指定的人。
+          决定谁能注册进来：仅持有效邀请码的人可以建号。
         </span>
       </div>
 
@@ -53,7 +53,6 @@ export function AccessSection() {
         </p>
       ) : (
         <RegistrationCard
-          open={registration.data.open}
           maxUsers={registration.data.max_users}
           usersTotal={registration.data.users_total}
           seatsLeft={registration.data.seats_left}
@@ -74,19 +73,16 @@ export function AccessSection() {
 /* ── 注册开关与名额 ───────────────────────────────────────────────────── */
 
 function RegistrationCard({
-  open,
   maxUsers,
   usersTotal,
   seatsLeft,
   onSaved,
 }: {
-  open: boolean;
   maxUsers: number;
   usersTotal: number;
   seatsLeft: number;
   onSaved: () => void;
 }) {
-  const [nextOpen, setNextOpen] = useState(open);
   const [seats, setSeats] = useState(String(maxUsers));
   const [error, setError] = useState<string | null>(null);
 
@@ -97,45 +93,22 @@ function RegistrationCard({
       // 服务端的规则是 1–200 且不小于当前账号数；这里只挡住「根本不是数字」，
       // 其余交给服务端裁决，不在前端再抄一份必然会漂移的规则。
       if (!Number.isInteger(value)) throw new Error("名额必须是整数");
-      return saveRegistration(nextOpen, value);
+      return saveRegistration(false, value);
     },
     {
-      successMessage: (result) =>
-        result.open
-          ? `公开注册已开放，名额 ${result.max_users} 个`
-          : "公开注册已暂停，新的注册请求会被明确拒绝",
+      successMessage: result => `名额已更新为 ${result.max_users} 个，仅限邀请码注册`,
       onSuccess: onSaved,
       onError: (caught) => setError(describeError(caught)),
       silent: true,
     },
   );
 
-  const dirty = nextOpen !== open || seats !== String(maxUsers);
+  const dirty = seats !== String(maxUsers);
 
   return (
     <div className={styles.card}>
-      <h3 className={styles.cardTitle}>公开注册</h3>
-
-      <div className={styles.switchRow}>
-        {/* 开关状态写在 aria-pressed 上；文案也跟着变，不只靠滑块位置。 */}
-        <button
-          type="button"
-          className={styles.switch}
-          data-press="lift"
-          aria-pressed={nextOpen}
-          onClick={() => setNextOpen((current) => !current)}
-        >
-          <span className={styles.switchTrack} aria-hidden="true">
-            <span className={styles.switchKnob} />
-          </span>
-          {nextOpen ? "开放注册" : "暂停注册"}
-        </button>
-        <span className={styles.sectionNote}>
-          {nextOpen
-            ? "任何人都可以提交申请，仍需你在「账号管理」里逐个批准。"
-            : "关闭后，没有邀请码的人会被直接拒绝。"}
-        </span>
-      </div>
+      <h3 className={styles.cardTitle}>仅限邀请码注册</h3>
+      <p className={styles.sectionNote}>没有有效邀请码就不能创建账号。请为每位受邀者签发单次邀请码，并设置有效期。</p>
 
       <div className={styles.seatRow}>
         <Field

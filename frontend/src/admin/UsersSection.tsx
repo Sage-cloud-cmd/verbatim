@@ -11,14 +11,18 @@
  *     所以它不会跨过一次刷新活下来（老后台也是这个语义，这里把它钉死）。
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
+import { deleteUsers, type AdminUser } from "../api/admin";
+import { Dialog } from "../components/Dialog";
 import { Button } from "../components/Button";
 import { Skeleton } from "../components/Skeleton";
 import { SearchIcon } from "../design/icons";
 import { useAsyncAction } from "../hooks/useAsyncAction";
 import { cx } from "../lib/cx";
 import {
+  bulkDeletableUsers,
+  selectedBulkUsers,
   countByStatus,
   filterUsers,
   USERS_TITLE_ID,
@@ -51,8 +55,22 @@ export function UsersSection({ currentUserId }: { currentUserId: string | null }
     { successMessage: "账号列表已刷新" },
   );
 
+  const [selecting, setSelecting] = useState(false);
+  const [selection, setSelection] = useState<Record<string, string>>({});
+  const [targets, setTargets] = useState<AdminUser[] | null>(null);
+  const batchButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const remove = useAsyncAction(async () => {
+    if (!targets?.length) throw new Error("请先选择账号");
+    return deleteUsers(targets.map(({id, status}) => ({id, status})));
+  }, {
+    successMessage: result => `已删除 ${result.deleted_count} 个账号${result.cleanup_failed ? `；${result.cleanup_failed} 个文件清理失败，请检查服务器` : ""}`,
+    onSuccess: () => { setTargets(null); setSelection({}); setSelecting(false); onMutated(); },
+  });
   const all = users.data ?? [];
   const rows = filterUsers(all, filter, search);
+  const eligible = bulkDeletableUsers(rows, currentUserId);
+  const selected = selectedBulkUsers(rows, selection, currentUserId);
 
   return (
     <section className={styles.stack} aria-label="账号管理">
@@ -66,6 +84,9 @@ export function UsersSection({ currentUserId }: { currentUserId: string | null }
           共 {all.length} 个账号
         </span>
         <div className={styles.grow} />
+        <Button ref={batchButton} variant="secondary" size="sm" onClick={() => {
+          setSelecting(!selecting); setSelection({}); setTemporary(null);
+        }}>{selecting ? "取消批量" : "批量管理"}</Button>
         <Button variant="secondary" size="sm" {...refresh.buttonProps} loadingLabel="刷新中…">
           刷新
         </Button>
@@ -84,7 +105,7 @@ export function UsersSection({ currentUserId }: { currentUserId: string | null }
               className={cx(styles.filter, filter === item.value && styles.filterActive)}
               data-press="lift"
               aria-pressed={filter === item.value}
-              onClick={() => setFilter(item.value)}
+              onClick={() => { setFilter(item.value); setSelection({}); }}
             >
               {item.label} <em className="mono">{count}</em>
             </button>
@@ -100,11 +121,31 @@ export function UsersSection({ currentUserId }: { currentUserId: string | null }
             aria-label="按邮箱搜索账号"
             placeholder="搜索邮箱"
             autoComplete="off"
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => { setSearch(event.target.value); setSelection({}); }}
           />
         </div>
       </div>
 
+      {selecting ? <div className={styles.bulkBar}>
+        <label className={styles.bulkSelect}><input type="checkbox"
+          checked={eligible.length > 0 && selected.length === eligible.length}
+          disabled={!eligible.length}
+          onChange={event => setSelection(event.target.checked ? Object.fromEntries(eligible.map(user => [user.id, user.status])) : {})} />
+          全选当前结果</label>
+        <span className={styles.sectionNote}>管理员与有进行中任务的账号不可选</span>
+        <div className={styles.grow} />
+        <Button variant="danger" size="sm" disabled={!selected.length} onClick={() => { remove.reset(); setTargets([...selected]); }}>
+          删除所选（{selected.length}）</Button>
+      </div> : null}
+      <Dialog open={targets !== null} onOpenChange={open => { if (!open && !remove.pending) setTargets(null); }}
+        title={`删除 ${targets?.length ?? 0} 个账号`} description="这些账号及其任务、转录与导出文件将被永久删除，所有设备会登出。"
+        returnFocusRef={batchButton} dismissible={false} onOpenAutoFocus={event => { event.preventDefault(); cancelButton.current?.focus(); }}
+        footer={<><Button ref={cancelButton} variant="secondary" disabled={remove.pending} onClick={() => setTargets(null)}>取消</Button>
+          <Button variant="danger" {...remove.buttonProps} loadingLabel="删除中…">确认永久删除</Button></>}>
+        <p>共涉及 {targets?.reduce((sum, user) => sum + user.usage.task_count, 0) ?? 0} 个任务。请核对账号：</p>
+        <ul className={styles.bulkPreview}>{targets?.map(user => <li key={user.id}>{user.email}</li>)}</ul>
+        {remove.error ? <p className={styles.inlineError}>{remove.error instanceof Error ? remove.error.message : "删除失败"}</p> : null}
+      </Dialog>
       {users.isPending ? (
         <div className={styles.loading} aria-busy="true">
           <Skeleton height={92} />
@@ -127,6 +168,15 @@ export function UsersSection({ currentUserId }: { currentUserId: string | null }
             <UserRow
               key={user.id}
               user={user}
+              selection={selecting ? {
+                checked: selected.some(item => item.id === user.id),
+                disabled: !eligible.some(item => item.id === user.id),
+                onChange: checked => setSelection(current => {
+                  const next = {...current};
+                  if (checked) next[user.id] = user.status; else delete next[user.id];
+                  return next;
+                }),
+              } : undefined}
               currentUserId={currentUserId}
               temporaryPassword={temporary?.userId === user.id ? temporary.value : null}
               onTemporaryPassword={(userId, value) => {

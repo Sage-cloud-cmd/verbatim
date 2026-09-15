@@ -54,9 +54,15 @@ def public_user(user: dict) -> dict:
 def register(email: str, password: str, invite_code: str | None = None) -> dict:
     """注册。带有效邀请码时账号直接可用(``status="approved"``),不必等站长批准。
 
-    邀请码的校验与核销在 ``storage.create_user`` 的事务内完成,这里只负责透传。
+    所有公开注册均要求有效邀请码；预检后仍在 create_user 事务内重新校验和核销。
     """
     email = normalize_email(email)
+    if not invite_code or not invite_code.strip():
+        raise ValueError("当前仅限邀请码注册，请向站长申请邀请码")
+    if storage.peek_invite(invite_code) is None:
+        raise ValueError("邀请码无效或已失效")
+    # Cheap preflight rejects abuse before PBKDF2; transactional consumption below
+    # still arbitrates expiry, revocation and concurrent use.
     password_hash = hash_password(password)
     return public_user(storage.create_user(email, password_hash, invite_code=invite_code))
 

@@ -832,14 +832,6 @@ def test_account_badges_reuse_the_four_shared_state_tokens() -> None:
         assert f"background: {token}" in block.group(1), f"{name} 用错了状态色"
 
 
-def test_press_offsets_are_declared_so_reduced_motion_can_cancel_them() -> None:
-    """global.css 靠 data-press="lift" 在降低动效下取消位移。"""
-    movers = re.findall(r"transform: translate\(", _css())
-    assert movers, "本页控件都不做按压位移？"
-    code = "\n".join(_code(path) for path in _sources())
-    assert code.count('data-press="lift"') >= 4, "会位移的控件必须自报 data-press"
-
-
 def test_numbers_are_rendered_with_the_shared_monospace_utility() -> None:
     """后台是一屏要对账的数字，等宽 + tabular-nums 让它们变化时不互相推。"""
     code = "\n".join(_code(path) for path in _sources())

@@ -438,6 +438,52 @@ def delete_user(user_id: str) -> dict[str, Any] | None:
     return {"id": user_id, "email": user.get("email"), "deleted_tasks": len(rows), "freed_bytes": freed_bytes}
 
 
+def delete_users_bulk(targets: list[dict[str, str]], *, actor_id: str) -> dict[str, Any]:
+    """Validate the complete selection and remove accounts atomically.
+
+    Status snapshots prevent a pending selection from deleting newly approved users.
+    Files are removed only after the database commit; cleanup failures are reported.
+    """
+    ids = [target["id"] for target in targets]
+    if not ids or len(ids) > 200 or len(ids) != len(set(ids)):
+        raise ValueError("请选择 1 到 200 个不重复的账号")
+    artifacts: set[Path] = set()
+    placeholders = ",".join("?" for _ in ids)
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = {row["id"]: dict(row) for row in conn.execute(
+            f"SELECT id,email,role,status FROM users WHERE id IN ({placeholders})", ids,
+        )}
+        for target in targets:
+            user = rows.get(target["id"])
+            if not user:
+                raise ValueError("所选账号已变化，请刷新列表后重新选择")
+            if user["id"] == actor_id or user["role"] == "admin":
+                raise PermissionError("不能批量删除自己或管理员")
+            if user["status"] != target["status"]:
+                raise ValueError("所选账号状态已变化，请刷新列表后重新选择")
+        tasks = [dict(row) for row in conn.execute(
+            f"SELECT * FROM tasks WHERE owner_id IN ({placeholders})", ids,
+        )]
+        if any(task["status"] in {"pending", "processing"} for task in tasks):
+            raise ValueError("所选账号有进行中的任务，请先完成或停止任务")
+        for task in tasks:
+            artifacts.update(_task_artifacts(task))
+        conn.execute(f"DELETE FROM tasks WHERE owner_id IN ({placeholders})", ids)
+        conn.execute(f"DELETE FROM sessions WHERE user_id IN ({placeholders})", ids)
+        conn.execute(f"DELETE FROM users WHERE id IN ({placeholders})", ids)
+    freed = failed = 0
+    for path in artifacts:
+        try:
+            size = path.stat().st_size if path.exists() else 0
+            path.unlink(missing_ok=True)
+            freed += size
+        except OSError:
+            failed += 1
+    return {"ok": True, "deleted_count": len(ids), "deleted_tasks": len(tasks),
+            "freed_bytes": freed, "cleanup_failed": failed}
+
+
 def create_session(token_hash: str, user_id: str, expires_at: str) -> None:
     with connect() as conn:
         conn.execute("INSERT INTO sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)", (token_hash, user_id, now_iso(), expires_at))

@@ -13,6 +13,7 @@ from typing import Any, Callable
 from fastapi import APIRouter, HTTPException, Request
 
 from videotranscriber.api.schemas import (
+    BulkDeleteUsersInput,
     ExtensionDownloadInput,
     InviteInput,
     RegistrationInput,
@@ -60,6 +61,22 @@ def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
             target_email=(target or {}).get("email"),
             detail=detail,
         )
+
+    @router.post("/users/bulk-delete")
+    def admin_bulk_delete_users(payload: BulkDeleteUsersInput, request: Request) -> dict:
+        try:
+            result = deps.accounts.delete_users_bulk(
+                [target.model_dump() for target in payload.users], actor_id=request.state.user["id"],
+            )
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        audit(request, "user.bulk_delete", detail=(
+            f"批量删除 {result['deleted_count']} 个账号，清理 {result['deleted_tasks']} 个任务；"
+            f"文件清理失败 {result['cleanup_failed']} 个"
+        ))
+        return result
 
     @router.get("/users")
     def admin_users() -> list[dict]:
@@ -226,12 +243,16 @@ def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
     @router.get("/registration")
     def admin_get_registration() -> dict:
         result = deps.accounts.registration_settings()
+        result["open"] = False
+        result["mode"] = "invite_only"
         result["users_total"] = deps.accounts.account_totals()["users_total"]
         result["seats_left"] = max(0, result["max_users"] - result["users_total"])
         return result
 
     @router.patch("/registration")
     def admin_set_registration(payload: RegistrationInput, request: Request) -> dict:
+        if payload.open:
+            raise HTTPException(400, "当前仅限邀请码注册，不能开放无邀请码建号")
         try:
             deps.accounts.set_registration_settings(
                 open_registration=payload.open,
@@ -395,4 +416,3 @@ def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
         return _extension_payload()
 
     return router
-

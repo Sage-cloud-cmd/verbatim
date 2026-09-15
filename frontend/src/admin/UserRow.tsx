@@ -79,6 +79,7 @@ const ARM_DWELL_MS = 400;
 type PendingConfirm = "reset" | "revoke" | "delete" | null;
 
 export interface UserRowProps {
+  selection?: { checked: boolean; disabled: boolean; onChange: (checked: boolean) => void } | undefined;
   user: AdminUser;
   currentUserId: string | null;
   /** 这一行刚刚被重置出来的临时密码。只有一个账号会有值。 */
@@ -93,6 +94,7 @@ export interface UserRowProps {
 
 export function UserRow({
   user,
+  selection,
   currentUserId,
   temporaryPassword,
   onTemporaryPassword,
@@ -248,7 +250,10 @@ export function UserRow({
   );
 
   return (
-    <li className={styles.row}>
+    <li className={cx(styles.row, selection && styles.rowSelecting)}>
+      {selection ? <label className={styles.selectBox}><input type="checkbox"
+        aria-label={`选择 ${user.email}`} checked={selection.checked}
+        disabled={selection.disabled} onChange={event => selection.onChange(event.target.checked)} /></label> : null}
       <div className={styles.rowBody}>
         <div className={styles.identity}>
           {/* tabIndex={-1}：不进 Tab 序列，但可以被程序聚焦。写操作做完之后
@@ -283,7 +288,7 @@ export function UserRow({
       </div>
 
       <ChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} returnFocusRef={anchorRef} />
-      {pending === null ? (
+      {selection ? null : pending === null ? (
         <div className={styles.rowActions}>
           {can.approve ? (
             <Button variant="primary" size="sm" {...approve.buttonProps} loadingLabel="处理中…">
@@ -429,7 +434,7 @@ export function UserRow({
       )}
 
       {/* 删除的后果必须在**布防的时候**就说清楚，而不是等点完才说。 */}
-      {pending === "delete" ? (
+      {!selection && pending === "delete" ? (
         <p className={cx(styles.callout, styles.calloutLabel)}>
           删除会连同 {user.email} 的全部任务、媒体和导出文件一起清除，且无法撤销。
         </p>

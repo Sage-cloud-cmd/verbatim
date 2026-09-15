@@ -478,11 +478,8 @@ class HTTPTests(unittest.TestCase):
         client_a, client_b = new_client(), new_client()
 
         for client, email, password in ((client_a, email_a, password_a), (client_b, email_b, password_b)):
-            status, registered = client_request(client, "POST", self.base + "/api/register", {
-                "email": email, "password": password,
-            })
-            self.assertEqual(status, 201)
-            self.assertTrue(registered["ok"])
+            # Legacy pending-account approval remains supported for existing accounts.
+            storage.create_user(email, auth.hash_password(password), bypass_gate=True)
             status, _ = client_request(client, "POST", self.base + "/api/login", {
                 "email": email, "password": password,
             })

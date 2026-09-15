@@ -8,6 +8,7 @@ from videotranscriber.infrastructure.storage import (
     cleanup_expired_audit,
     create_invite,
     delete_user,
+    delete_users_bulk,
     ensure_admin,
     find_usable_admin,
     get_user,
@@ -23,4 +24,3 @@ from videotranscriber.infrastructure.storage import (
     set_user_retention_days,
     update_user_status,
 )
-

@@ -1,0 +1,33 @@
+# Install into /etc/fail2ban/jail.d/. Requires nginx vt_guard logging.
+# Add the server's public/NAT address to ignoreip in a host-specific override.
+# Bans affect HTTP(S) on this host, including other sites for the banned source.
+# SSH and existing jails/rules remain outside the dedicated vt-f2b table.
+[vt-abuse]
+enabled = true
+filter = vt-abuse
+logpath = /var/log/nginx/vt-guard.log tail
+backend = polling
+usedns = no
+ignoreip = 127.0.0.0/8 ::1
+ignoreself = true
+findtime = 60
+maxretry = 120
+bantime = 600
+bantime.increment = true
+bantime.maxtime = 86400
+action = nftables-multiport[name=vt-abuse, port="80,443", table=vt-f2b, chain=vt-input, blocktype=drop]
+
+[vt-auth]
+enabled = true
+filter = vt-auth
+logpath = /var/log/nginx/vt-guard.log tail
+backend = polling
+usedns = no
+ignoreip = 127.0.0.0/8 ::1
+ignoreself = true
+findtime = 600
+maxretry = 30
+bantime = 1800
+bantime.increment = true
+bantime.maxtime = 86400
+action = nftables-multiport[name=vt-auth, port="80,443", table=vt-f2b, chain=vt-input, blocktype=drop]

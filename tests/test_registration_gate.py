@@ -53,32 +53,29 @@ def owner():
 
 def _register(client: TestClient, email: str):
     app_module._rate_attempts.clear()
-    return client.post("/api/register", json={"email": email, "password": "new-member-pass-1"})
+    code, _ = storage.create_invite()
+    return TestClient(app_module.app).post("/api/register", json={"email": email, "password": "new-member-pass-1", "invite": code})
 
 
-def test_defaults_stay_open_with_twenty_seats(owner):
+def test_defaults_report_invite_only_with_twenty_seats(owner):
     body = owner.get("/api/admin/registration").json()
-    assert body["open"] is True
+    assert body["open"] is False
+    assert body["mode"] == "invite_only"
     assert body["max_users"] == 20
     assert body["users_total"] == 1
     assert body["seats_left"] == 19
 
 
-def test_closing_registration_rejects_new_sign_ups_and_reopening_restores_them(owner):
-    assert _register(owner, "before-close@example.com").status_code == 201
-
+def test_public_registration_cannot_be_reopened(owner):
+    response = owner.patch("/api/admin/registration", json={"open": True, "max_users": 20})
+    assert response.status_code == 400
+    assert "邀请码" in response.json()["detail"]
     assert owner.patch("/api/admin/registration", json={"open": False, "max_users": 20}).status_code == 200
-    blocked = _register(owner, "while-closed@example.com")
-    assert blocked.status_code == 400
-    assert "暂停" in blocked.json()["detail"]
-    assert storage.get_user_by_email("while-closed@example.com") is None
-
-    assert owner.patch("/api/admin/registration", json={"open": True, "max_users": 20}).status_code == 200
-    assert _register(owner, "after-reopen@example.com").status_code == 201
+    assert _register(owner, "invited@example.com").status_code == 201
 
 
 def test_seat_cap_is_enforced_and_freed_by_deleting_a_user(owner):
-    assert owner.patch("/api/admin/registration", json={"open": True, "max_users": 2}).status_code == 200
+    assert owner.patch("/api/admin/registration", json={"open": False, "max_users": 2}).status_code == 200
     assert _register(owner, "seat-two@example.com").status_code == 201  # 站长 + 1 = 满
 
     full = _register(owner, "seat-three@example.com")
@@ -93,7 +90,7 @@ def test_seat_cap_is_enforced_and_freed_by_deleting_a_user(owner):
 def test_seat_cap_cannot_be_set_below_existing_accounts(owner):
     assert _register(owner, "extra-one@example.com").status_code == 201
     assert _register(owner, "extra-two@example.com").status_code == 201
-    response = owner.patch("/api/admin/registration", json={"open": True, "max_users": 2})
+    response = owner.patch("/api/admin/registration", json={"open": False, "max_users": 2})
     assert response.status_code == 400
     assert "不能小于" in response.json()["detail"]
     assert storage.registration_settings()["max_users"] == 20

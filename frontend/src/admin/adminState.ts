@@ -243,6 +243,8 @@ export const AUDIT_LABEL: Record<string, string> = {
   "user.approved": "批准账号",
   "user.rejected": "拒绝账号",
   "user.disabled": "停用账号",
+  "user.bulk_delete": "批量删除账号",
+  "registration.pause_security": "暂停公开注册",
   "user.delete": "删除账号",
   "user.reset_password": "重置密码",
   "user.revoke_sessions": "强制下线",
@@ -338,4 +340,12 @@ export const USERS_TITLE_ID = "admin-users-title";
 export function sectionFromHash(hash: string): SectionId {
   const raw = hash.replace(/^#/, "");
   return (SECTIONS as readonly string[]).includes(raw) ? (raw as SectionId) : "overview";
+}
+
+export function bulkDeletableUsers(users: readonly AdminUser[], currentId: string | null): AdminUser[] {
+  return users.filter(user => user.id !== currentId && user.role !== "admin" &&
+    user.usage.active_count === 0 && accountStatusOf(user) !== null);
+}
+export function selectedBulkUsers(users: readonly AdminUser[], selection: Record<string, string>, currentId: string | null): AdminUser[] {
+  return bulkDeletableUsers(users, currentId).filter(user => selection[user.id] === user.status);
 }

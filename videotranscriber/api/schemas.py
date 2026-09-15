@@ -92,6 +92,17 @@ class UserStatusInput(BaseModel):
     status: str
 
 
+class BulkDeleteUserTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=64)
+    status: str = Field(pattern="^(pending|approved|disabled|rejected)$")
+
+
+class BulkDeleteUsersInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    users: list[BulkDeleteUserTarget] = Field(min_length=1, max_length=200)
+
+
 class RegistrationInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     open: bool
@@ -189,4 +200,3 @@ class TranslateInput(BaseModel):
 class TranslationVisibilityInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     translation_visible: bool
-

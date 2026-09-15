@@ -77,7 +77,7 @@ const COPY: Record<AuthMode, { title: string; tip: string; submit: string }> = {
   },
   register: {
     title: "注册",
-    tip: "没有邀请码也可以提交申请，由站长审核后开通。",
+    tip: "当前仅限邀请注册，请向站长申请邀请码。",
     submit: "提交申请",
   },
   change: {
@@ -500,6 +500,7 @@ export function LoginPage() {
             <Field
               id={FIELD_ID.invite}
               name="invite"
+              required
               label="邀请码"
               value={invite}
               onChange={setInvite}
@@ -515,7 +516,7 @@ export function LoginPage() {
                   className={cx(styles.previewLine, preview.state === "invalid" && styles.previewBad)}
                   aria-live="polite"
                 >
-                  {previewLine ?? "有邀请码就直接开通，没有则提交申请。"}
+                  {previewLine ?? "请填写站长提供的有效邀请码。"}
                 </span>
               }
               disabled={busy}

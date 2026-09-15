@@ -238,3 +238,57 @@ def test_missing_user_is_reported_as_404(console):
     assert client.post("/api/admin/users/nope/revoke-sessions").status_code == 404
     assert client.patch("/api/admin/users/nope/retention", json={"retention_days": 7}).status_code == 404
     assert client.post("/api/admin/users/nope/cleanup").status_code == 404
+
+
+def _bulk(client, *users):
+    return client.post("/api/admin/users/bulk-delete", json={"users": [
+        {"id": user["id"], "status": user["status"]} for user in users
+    ]})
+
+
+def test_bulk_delete_removes_selected_data_and_sessions_only(console):
+    client, admin, member = console
+    pending = _make_user("bulk-pending@example.com", status="pending")
+    friend = _as_member()
+    media = storage.UPLOAD_DIR / "bulk-delete.m4a"
+    media.write_bytes(b"x" * 32)
+    storage.create_task({"id": "bulk-delete", "owner_id": member["id"], "title": "fixture",
+                         "source_type": "upload", "media_path": str(media), "status": "success"})
+    result = _bulk(client, member, pending)
+    assert result.status_code == 200, result.text
+    assert result.json()["deleted_count"] == 2
+    assert result.json()["deleted_tasks"] == 1
+    assert not media.exists()
+    assert storage.get_task("bulk-delete") is None
+    assert storage.get_user(member["id"]) is None
+    assert storage.get_user(pending["id"]) is None
+    assert friend.get("/api/me").status_code == 401
+    assert client.get("/api/admin/users").status_code == 200
+    assert storage.get_user(admin["id"]) is not None
+    assert any(row["action"] == "user.bulk_delete" for row in storage.list_audit())
+
+
+@pytest.mark.parametrize("invalid", ["self", "admin", "stale", "missing", "duplicate", "active"])
+def test_invalid_bulk_selection_never_partially_deletes(console, invalid):
+    client, admin, member = console
+    other = _make_user("bulk-other@example.com", status="pending")
+    target = other.copy()
+    if invalid == "self": target = admin
+    if invalid == "admin": target = _make_user(OTHER_ADMIN_EMAIL, role="admin")
+    if invalid == "stale": storage.update_user_status(other["id"], "approved", admin["id"])
+    if invalid == "missing": target["id"] = "missing-id"
+    if invalid == "duplicate": target = member
+    if invalid == "active":
+        storage.create_task({"id": "bulk-active", "owner_id": other["id"], "title": "fixture", "source_type": "upload", "status": "processing"})
+    response = _bulk(client, member, target)
+    assert response.status_code in (403, 409), response.text
+    assert storage.get_user(member["id"]) is not None
+    assert storage.get_user(other["id"]) is not None
+
+
+def test_bulk_delete_requires_admin_and_bounded_selection(console):
+    client, _, member = console
+    assert _bulk(_as_member(), member).status_code == 403
+    assert _bulk(TestClient(app_module.app), member).status_code == 401
+    assert _bulk(client).status_code == 422
+    assert _bulk(client, *([member] * 201)).status_code == 422

@@ -1097,6 +1097,14 @@
   }
 }
 
+
+.row.rowSelecting { grid-template-columns: auto minmax(0, 1fr); }
+.bulkBar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 0; }
+.bulkSelect { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; }
+.selectBox { display: flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; flex-shrink: 0; align-self: center; }
+.selectBox input { width: 18px; height: 18px; }
+.bulkPreview { max-height: 240px; overflow: auto; overflow-wrap: anywhere; padding-left: 24px; }
+
 /* 触屏：所有可点的东西都到 44px。 */
 @media (pointer: coarse) {
   .tab,
