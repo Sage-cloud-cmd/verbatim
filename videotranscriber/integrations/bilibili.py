@@ -26,7 +26,10 @@ from typing import Any
 
 from videotranscriber.infrastructure.storage import UPLOAD_DIR
 
-USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+# Use an application identity without browser prefixes. The server-side urllib
+# request was rejected with HTTP 412 for both Chrome and Mozilla-prefixed UAs;
+# VideoTranscriber alone succeeded for the same public video and server.
+USER_AGENT = "VideoTranscriber/0.25"
 API_BASE = "https://api.bilibili.com"
 BILI_HOSTS = {"www.bilibili.com", "bilibili.com", "m.bilibili.com"}
 SHORT_HOSTS = {"b23.tv", "www.b23.tv"}

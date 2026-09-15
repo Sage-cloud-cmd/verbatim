@@ -95,3 +95,23 @@ def test_resolve_rejects_over_duration(monkeypatch):
     })
     with pytest.raises(bili.BiliError):
         bili.resolve("https://www.bilibili.com/video/BV1TEST")
+
+
+def test_outbound_user_agent_does_not_impersonate_a_browser(monkeypatch):
+    """Video metadata requests must identify the application without browser prefixes."""
+    import io
+    import json
+
+    captured = []
+    def transport(request, **kwargs):
+        captured.append(request.get_header("User-agent"))
+        return io.BytesIO(json.dumps({"code": 0, "data": {"aid": 1}}).encode())
+
+    monkeypatch.setattr(bili.urllib.request, "urlopen", transport)
+    monkeypatch.setattr(bili, "_guest_buvid", lambda: "")
+    monkeypatch.setattr(bili, "_cookie", lambda: "")
+    assert bili.fetch_view("BV1HqY16nEY8") == {"aid": 1}
+    assert len(captured) == 1
+    assert captured[0].startswith("VideoTranscriber/")
+    for disguise in ("Mozilla/", "Chrome", "Safari", "Firefox", "Edg/", "AppleWebKit"):
+        assert disguise not in captured[0]
