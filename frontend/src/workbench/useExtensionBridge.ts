@@ -34,6 +34,8 @@ export interface ExtensionBridge extends ExtensionFacts {
   /** 超时或未安装时的那一句提示；连上了会被清掉。 */
   warning: string | null;
   clearWarning: () => void;
+  /** 再问扩展一次「你在吗、配好了吗」。打开弹窗时用，不需要用户重连。 */
+  refresh: () => void;
 }
 
 export function useExtensionBridge(): ExtensionBridge {
@@ -74,8 +76,19 @@ export function useExtensionBridge(): ExtensionBridge {
       }
     };
     window.addEventListener("message", onMessage);
+    // 挂上监听之后**主动问一次**。扩展的主动上报只发生在 document_idle 那一刻:
+    // 页面若错过那一下(这个 effect 还没跑、单页路由切换、扩展是在页面之后才被
+    // 重新加载的),就再也没有第二次机会——用户明明连着,界面却一直写「未连接」,
+    // 只能再点一次「一键连接」。这条 ping 让状态可以随时重新校准；
+    // 老版本扩展不认识它,不回话也不会更糟。
+    window.postMessage({ type: "VT_EXTENSION_PING" }, window.location.origin);
     return () => window.removeEventListener("message", onMessage);
   }, [toast]);
+
+  /** 让界面在需要时(比如打开「浏览器扩展」弹窗)再校准一次状态。 */
+  const refresh = useCallback(() => {
+    window.postMessage({ type: "VT_EXTENSION_PING" }, window.location.origin);
+  }, []);
 
   const pair = useCallback(async () => {
     if (!factsRef.current.present) {
@@ -96,5 +109,5 @@ export function useExtensionBridge(): ExtensionBridge {
 
   const clearWarning = useCallback(() => setWarning(null), []);
 
-  return { ...facts, pair, warning, clearWarning };
+  return { ...facts, pair, warning, clearWarning, refresh };
 }

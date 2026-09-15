@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Video Transcriber · 视频导入",
-  "version": "0.18.3",
+  "version": "0.18.4",
   "description": "识别当前视频或粘贴链接，统一导入 YouTube、B 站、抖音与小鹅通视频。",
   "icons": {
     "16": "icons/icon-16.png",

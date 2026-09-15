@@ -69,6 +69,9 @@ export function ExtensionDialog({ open, onOpenChange, bridge }: ExtensionDialogP
       setError(null);
       return;
     }
+    // 打开弹窗时再问扩展一次。用户是**带着疑问**打开这个弹窗的
+    // （「怎么又说没连上」），此刻重新校准一次状态，比让他再点一次连接强。
+    bridge.refresh();
     const controller = new AbortController();
     fetchImportTokenStatus(controller.signal)
       .then((status) => setConfigured(status.configured))
@@ -81,7 +84,7 @@ export function ExtensionDialog({ open, onOpenChange, bridge }: ExtensionDialogP
         /* 取不到就当没配：下面会显示「站长还没配置下载地址」，而不是一个死按钮 */
       });
     return () => controller.abort();
-  }, [open]);
+  }, [open, bridge.refresh]);
 
   const pair = useAsyncAction(
     async () => {
