@@ -8,7 +8,8 @@
  * 现在各自是一个新版弹窗，由页面层持有开关状态（见 WorkbenchPage）。
  * 顶栏只负责「点了哪一项」，不知道弹窗长什么样，也不再往旧版页面跳。
  */
-import { useEffect, type RefObject } from "react";
+import { ChangePasswordDialog } from "../dialogs/ChangePasswordDialog";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import {
   DropdownMenu,
@@ -73,8 +74,11 @@ export function TopBar({
   onOpenSearch,
   onOpenDialog,
   searchTriggerRef,
-  avatarTriggerRef,
+  avatarTriggerRef: providedAvatarTriggerRef,
 }: TopBarProps) {
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const fallbackAvatarRef = useRef<HTMLButtonElement>(null);
+  const avatarTriggerRef = providedAvatarTriggerRef ?? fallbackAvatarRef;
   const toast = useToast();
   const { preference, setPreference } = useTheme();
 
@@ -158,6 +162,7 @@ export function TopBar({
         }
       >
         <DropdownMenuLabel>{user?.email ?? "已登录"}</DropdownMenuLabel>
+        <DropdownMenuItem onSelect={() => setPasswordOpen(true)}>修改密码</DropdownMenuItem>
         <DropdownMenuSeparator />
 
         <DropdownMenuLabel>外观 · {THEME_LABEL[preference]}</DropdownMenuLabel>
@@ -249,6 +254,7 @@ export function TopBar({
       >
         {`外观：${THEME_LABEL[preference]}`}
       </span>
+      <ChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} returnFocusRef={avatarTriggerRef} />
     </header>
   );
 }

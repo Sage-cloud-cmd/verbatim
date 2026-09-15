@@ -1,5 +1,5 @@
 import * as RadixDialog from "@radix-ui/react-dialog";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import { cx } from "../lib/cx";
 import styles from "./Dialog.module.css";
@@ -29,6 +29,8 @@ export interface DialogProps {
   size?: "sm" | "md" | "lg" | undefined;
   /** 关掉「点遮罩关闭」。用于不能误关的破坏性流程。 */
   dismissible?: boolean | undefined;
+  returnFocusRef?: RefObject<HTMLElement | null> | undefined;
+  onOpenAutoFocus?: ((event: Event) => void) | undefined;
 }
 
 export function Dialog({
@@ -41,6 +43,8 @@ export function Dialog({
   footer,
   size = "md",
   dismissible = true,
+  returnFocusRef,
+  onOpenAutoFocus,
 }: DialogProps) {
   return (
     <RadixDialog.Root
@@ -51,6 +55,11 @@ export function Dialog({
       <RadixDialog.Portal>
         <RadixDialog.Overlay className={styles.overlay} />
         <RadixDialog.Content
+          onOpenAutoFocus={onOpenAutoFocus}
+          onCloseAutoFocus={returnFocusRef ? (event) => {
+            event.preventDefault();
+            returnFocusRef.current?.focus();
+          } : undefined}
           className={cx(styles.content, styles[size])}
           // 没有说明文字时必须显式清掉 aria-describedby，否则 Radix 会指向一个
           // 不存在的节点并在控制台告警。有说明时交给 Radix 自己接。

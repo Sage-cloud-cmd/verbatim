@@ -12,7 +12,8 @@
  * `/api/admin/*`（见 tests/test_admin_privacy.py），所以这里也无从显示，
  * 更不许为了「方便」去调任务接口把它们捞出来。
  */
-import { useCallback, useEffect, useState } from "react";
+import { ChangePasswordDialog } from "../dialogs/ChangePasswordDialog";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { logout } from "../api/session";
 import { BrandMark } from "../brand/BrandMark";
@@ -42,6 +43,8 @@ import { useMe, useRefreshOverviewOnVisible, useUsers } from "./useAdminData";
 import styles from "./admin.module.css";
 
 export function AdminPage() {
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const accountRef = useRef<HTMLButtonElement>(null);
   const me = useMe();
   const users = useUsers();
   const [section, setSection] = useState<SectionId>(() =>
@@ -116,7 +119,7 @@ export function AdminPage() {
           <DropdownMenu
             align="end"
             trigger={
-              <button type="button" className={styles.avatarButton} aria-label="账号与设置">
+              <button ref={accountRef} type="button" className={styles.avatarButton} aria-label="账号与设置">
                 <span className={styles.avatar} aria-hidden="true">
                   {initial}
                 </span>
@@ -125,6 +128,7 @@ export function AdminPage() {
             }
           >
             <DropdownMenuLabel>{me.data?.email ?? "已登录"}</DropdownMenuLabel>
+            <DropdownMenuItem onSelect={() => setPasswordOpen(true)}>修改密码</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem danger disabled={signOut.pending} onSelect={() => void signOut.run()}>
               <LogoutIcon size={16} />
@@ -187,6 +191,7 @@ export function AdminPage() {
           </div>
         </div>
       </main>
+      <ChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} returnFocusRef={accountRef} />
     </div>
   );
 }

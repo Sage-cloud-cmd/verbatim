@@ -142,8 +142,8 @@ test("不给自己停用、强制下线、删除——服务端对这三件事�
   assert.equal(can.disable, false);
   assert.equal(can.revokeSessions, false);
   assert.equal(can.remove, false);
-  // 但可以重置自己的密码（服务端只挡「其他管理员」）。
-  assert.equal(can.resetPassword, true);
+  // 自己走修改密码，避免重置后丢失当前会话。
+  assert.equal(can.resetPassword, false);
 });
 
 test("其他管理员：不能删、不能重置密码，但可以强制下线", () => {

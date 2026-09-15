@@ -112,6 +112,59 @@ def test_overview_worker_block_matches_the_health_endpoint(console):
 
 # ---- 用户管理 ----
 
+def test_self_reset_is_rejected_without_losing_session_or_password(console):
+    client, admin, _ = console
+    response = client.post(f"/api/admin/users/{admin['id']}/reset-password")
+    assert response.status_code == 400
+    assert "修改密码" in response.json()["detail"]
+    assert client.get("/api/admin/users").status_code == 200
+    assert auth.verify_login(ADMIN_EMAIL, PASSWORD)
+    assert not storage.get_user(admin["id"])["must_change_password"]
+
+
+def test_password_change_keeps_current_session_and_revokes_others(console):
+    client, _, _ = console
+    other = TestClient(app_module.app)
+    assert other.post("/api/login", json={"email": ADMIN_EMAIL, "password": PASSWORD}).status_code == 200
+    response = client.post("/api/change-password", json={
+        "current_password": PASSWORD, "new_password": "changed-password-123",
+    })
+    assert response.status_code == 200
+    assert client.get("/api/admin/users").status_code == 200
+    assert other.get("/api/me").status_code == 401
+    assert not auth.verify_login(ADMIN_EMAIL, PASSWORD)
+    assert auth.verify_login(ADMIN_EMAIL, "changed-password-123")
+
+
+def test_wrong_current_password_preserves_session_and_password(console):
+    client, _, _ = console
+    response = client.post("/api/change-password", json={
+        "current_password": "wrong-password-123", "new_password": "changed-password-123",
+    })
+    assert response.status_code == 400
+    assert client.get("/api/admin/users").status_code == 200
+    assert auth.verify_login(ADMIN_EMAIL, PASSWORD)
+
+
+def test_member_reset_then_change_preserves_admin_and_member_current_sessions(console):
+    client, _, member = console
+    friend = _as_member()
+    result = client.post(f"/api/admin/users/{member['id']}/reset-password")
+    assert result.status_code == 200
+    assert client.get("/api/admin/users").status_code == 200
+    assert friend.get("/api/me").status_code == 401
+    temporary = result.json()["temporary_password"]
+    login = friend.post("/api/login", json={"email": USER_EMAIL, "password": temporary})
+    assert login.status_code == 200
+    assert login.json()["user"]["must_change_password"]
+    assert friend.get("/api/tasks").status_code == 403
+    assert friend.post("/api/change-password", json={
+        "current_password": temporary, "new_password": "member-changed-123",
+    }).status_code == 200
+    assert not friend.get("/api/me").json()["must_change_password"]
+    assert friend.get("/api/tasks").status_code == 200
+    assert client.get("/api/admin/users").status_code == 200
+
 def test_user_list_carries_usage_metadata(console):
     client, _, member = console
     storage.create_task({

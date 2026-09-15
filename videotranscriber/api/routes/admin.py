@@ -138,7 +138,9 @@ def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
         user = next((item for item in deps.accounts.list_users() if item["id"] == user_id), None)
         if not user:
             raise HTTPException(404, "用户不存在")
-        if user["role"] == "admin" and user_id != request.state.user["id"]:
+        if user_id == request.state.user["id"]:
+            raise HTTPException(400, "请使用账号菜单中的「修改密码」，当前登录会保留")
+        if user["role"] == "admin":
             raise HTTPException(403, "不能重置其他管理员密码")
         temporary = deps.auth_service.reset_password(user_id)
         audit(

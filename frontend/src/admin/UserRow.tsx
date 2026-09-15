@@ -27,6 +27,7 @@
  *      toast 上直接给一颗；批准 / 拒绝还原不了（服务端不接受把状态改回
  *      待审核），那就一颗都不给——见 adminState.undoStatusFor。
  */
+import { ChangePasswordDialog } from "../dialogs/ChangePasswordDialog";
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -98,6 +99,7 @@ export function UserRow({
   onDismissTemporaryPassword,
   onMutated,
 }: UserRowProps) {
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const toast = useToast();
   const client = useQueryClient();
   const [pending, setPending] = useState<PendingConfirm>(null);
@@ -280,6 +282,7 @@ export function UserRow({
         </div>
       </div>
 
+      <ChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} returnFocusRef={anchorRef} />
       {pending === null ? (
         <div className={styles.rowActions}>
           {can.approve ? (
@@ -337,6 +340,7 @@ export function UserRow({
             >
               清理过期数据
             </DropdownMenuItem>
+            {isSelf ? <DropdownMenuItem onSelect={() => setPasswordOpen(true)}>修改密码</DropdownMenuItem> : null}
             {can.resetPassword ? (
               <DropdownMenuItem onSelect={() => setPending("reset")}>重置密码</DropdownMenuItem>
             ) : null}

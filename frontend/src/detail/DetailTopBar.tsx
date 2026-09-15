@@ -15,6 +15,7 @@
  * 专注模式因此从页脚提到顶栏，并且是一个**常驻可见的按钮**而不是菜单深处的
  * 一项——它改变的是用户眼前的整块版面，藏起来等于让人猜。
  */
+import { ChangePasswordDialog } from "../dialogs/ChangePasswordDialog";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -103,6 +104,7 @@ export function DetailTopBar({
 }: DetailTopBarProps) {
   const { preference, setPreference } = useTheme();
   const [renaming, setRenaming] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const accountRef = useRef<HTMLButtonElement | null>(null);
   const renameTriggerRef = useRef<HTMLButtonElement | null>(null);
   const exportable = canUseContent(task);
@@ -392,6 +394,7 @@ export function DetailTopBar({
             }
           >
             <DropdownMenuLabel>{user?.email ?? "已登录"}</DropdownMenuLabel>
+            <DropdownMenuItem onSelect={() => setPasswordOpen(true)}>修改密码</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onAISettingsChange(true)}>AI 设置</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuLabel>外观 · {THEME_LABEL[preference]}</DropdownMenuLabel>
@@ -439,6 +442,7 @@ export function DetailTopBar({
         {exportAction.pending ? "正在导出，请稍候" : ""}
         {obsidianAction.pending ? "正在存入 Obsidian，请稍候" : ""}
       </span>
+      <ChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} returnFocusRef={accountRef} />
       <AiSettingsDialog open={aiSettingsOpen} user={user} onOpenChange={(open) => {
         onAISettingsChange(open);
         if (!open) requestAnimationFrame(() => accountRef.current?.focus());

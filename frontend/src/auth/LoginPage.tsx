@@ -82,7 +82,7 @@ const COPY: Record<AuthMode, { title: string; tip: string; submit: string }> = {
   },
   change: {
     title: "修改密码",
-    tip: "这个账号的密码由站长重置过。设一个只有你知道的新密码后继续。",
+    tip: "输入当前密码，再设置一个只有你知道的新密码。修改后会保留当前登录。",
     submit: "更新密码",
   },
 };
@@ -123,6 +123,7 @@ function RevealToggle({
 export function LoginPage() {
   const [query] = useState(() => readAuthQuery(window.location.search));
 
+  const [passwordSaved, setPasswordSaved] = useState(false);
   const [mode, setMode] = useState<AuthMode>(query.mode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -240,8 +241,9 @@ export function LoginPage() {
           return;
         }
         await changePassword(password, newPassword);
-        const landing = loginLanding(query.next, sessionRole);
-        window.location.assign(landing);
+        resetForm();
+        setPasswordSaved(true);
+        setFocusTarget("password-continue");
         return;
       }
 
@@ -267,7 +269,7 @@ export function LoginPage() {
         // 不跳转：跳过去也会被中间件弹回来（它只放行 /api/me、/api/logout、
         // /api/change-password），用户会看见一次莫名其妙的闪跳。
         switchMode("change", { kind: "error", text: "首次登录请先修改密码" });
-        setFocusTarget(FIELD_ID.password);
+        setFocusTarget(FIELD_ID.newPassword);
         return;
       }
       // 会员带着 `?next=/admin` 进来时不要先跳过去再被中间件 302 回来：
@@ -322,6 +324,10 @@ export function LoginPage() {
   const copy = COPY[mode];
   const busy = submit.pending;
   const previewLine = invitePreviewText(preview);
+  const continueAfterChange = () => {
+    const landing = loginLanding(query.next, sessionRole);
+    window.location.assign(landing);
+  };
 
   return (
     <main className={styles.page}>
@@ -334,9 +340,9 @@ export function LoginPage() {
         </div>
 
         <h1 className={styles.title} id="auth-title">
-          {copy.title}
+          {passwordSaved ? "密码已更新" : copy.title}
         </h1>
-        <p className={styles.tip}>{copy.tip}</p>
+        <p className={styles.tip}>{passwordSaved ? "新密码已生效，当前设备保持登录。准备好后再继续。" : copy.tip}</p>
 
         {mode !== "change" ? (
           <div className={styles.tabs} role="tablist" aria-label="账号操作">
@@ -375,7 +381,10 @@ export function LoginPage() {
           </div>
         ) : null}
 
-        <form
+        {passwordSaved ? (
+          <Button id="password-continue" variant="primary" size="lg" fullWidth
+            onClick={continueAfterChange}>继续使用</Button>
+        ) : <form
           id="auth-form"
           className={styles.form}
           ref={formRef}
@@ -543,6 +552,13 @@ export function LoginPage() {
             </p>
           ) : null}
 
+          {mode === "login" ? (
+            <details className={styles.messageHint}>
+              <summary>忘记密码？</summary>
+              <p>请联系站长重置密码。拿到临时密码后在这里登录，再设置新密码；已登录时可从账号菜单直接修改。</p>
+            </details>
+          ) : null}
+
           {mode === "change" ? (
             <Button
               variant="ghost"
@@ -553,7 +569,7 @@ export function LoginPage() {
               退出登录
             </Button>
           ) : null}
-        </form>
+        </form>}
       </section>
     </main>
   );

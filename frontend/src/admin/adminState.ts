@@ -100,7 +100,7 @@ export interface AccountActions {
   enable: boolean;
   retention: boolean;
   cleanup: boolean;
-  /** 后端对**其他**管理员一律 403，所以这里也不画。 */
+  /** 自己使用修改密码；其他管理员不允许重置。 */
   resetPassword: boolean;
   /** 对自己下线等于把自己踢出去，不提供。 */
   revokeSessions: boolean;
@@ -118,7 +118,7 @@ export function availableActions(user: AdminUser, currentUserId: string | null):
     enable: user.status === "disabled" || user.status === "rejected",
     retention: true,
     cleanup: true,
-    resetPassword: !isAdmin || isSelf,
+    resetPassword: !isAdmin && !isSelf,
     revokeSessions: !isSelf,
     remove: !isSelf && !isAdmin,
   };
