@@ -98,6 +98,20 @@ class RegistrationInput(BaseModel):
     max_users: int = Field(ge=1, le=200)
 
 
+class ExtensionDownloadInput(BaseModel):
+    """站长填的扩展下载地址。
+
+    地址本身的合法性（只许 http(s)、必须带域名）由 storage 在写入时校验——
+    那是唯一的写入口，挡在那儿比在每个调用方各挡一次可靠。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(max_length=2000)
+    label: str = Field(default="", max_length=40)
+    version: str = Field(default="", max_length=24)
+    note: str = Field(default="", max_length=200)
+
+
 class InviteInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = Field(default="", max_length=60)

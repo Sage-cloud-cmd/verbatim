@@ -34,6 +34,7 @@ import {
 } from "./adminState";
 import { AccessSection } from "./AccessSection";
 import { AuditSection } from "./AuditSection";
+import { ExtensionSection } from "./ExtensionSection";
 import { OverviewSection } from "./OverviewSection";
 import { SharedAiSection } from "./SharedAiSection";
 import { UsersSection } from "./UsersSection";
@@ -181,6 +182,7 @@ export function AdminPage() {
             {section === "users" ? <UsersSection currentUserId={me.data?.id ?? null} /> : null}
             {section === "access" ? <AccessSection /> : null}
             {section === "shared-ai" ? <SharedAiSection /> : null}
+            {section === "extension" ? <ExtensionSection /> : null}
             {section === "audit" ? <AuditSection /> : null}
           </div>
         </div>

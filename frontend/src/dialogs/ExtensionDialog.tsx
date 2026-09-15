@@ -24,6 +24,7 @@ import {
   issueImportToken,
   revokeImportToken,
 } from "../api/importToken";
+import { fetchExtensionDownload, type ExtensionDownload } from "../api/extension";
 import type { ExtensionBridge } from "../workbench/useExtensionBridge";
 import {
   BOUNDARY_NOTE,
@@ -54,6 +55,8 @@ export function ExtensionDialog({ open, onOpenChange, bridge }: ExtensionDialogP
   const [revealed, setRevealed] = useState<string | null>(null);
   const [bookmarklet, setBookmarklet] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** 站长配的下载地址。没配（或还没取到）就没有下载按钮。 */
+  const [download, setDownload] = useState<ExtensionDownload | null>(null);
 
   const state = extensionState(bridge);
   const copy = EXTENSION_COPY[state];
@@ -71,6 +74,11 @@ export function ExtensionDialog({ open, onOpenChange, bridge }: ExtensionDialogP
       .then((status) => setConfigured(status.configured))
       .catch(() => {
         /* 探测失败不影响主流程：吊销按钮保持隐藏 */
+      });
+    fetchExtensionDownload(controller.signal)
+      .then(setDownload)
+      .catch(() => {
+        /* 取不到就当没配：下面会显示「站长还没配置下载地址」，而不是一个死按钮 */
       });
     return () => controller.abort();
   }, [open]);
@@ -139,10 +147,48 @@ export function ExtensionDialog({ open, onOpenChange, bridge }: ExtensionDialogP
 
         <ol className={styles.steps}>
           <li>
-            <strong>安装扩展</strong>
+            <strong>下载扩展包</strong>
             <span>
-              打开 <code>chrome://extensions</code>，开启开发者模式，「加载已解压的扩展程序」
-              指向项目的 <code>extension</code> 文件夹。
+              解压到一个<strong>不会被删掉</strong>的文件夹。Chrome 之后每次启动都要从
+              这个位置读扩展，文件夹删了或移走，扩展就失效。
+            </span>
+            {download?.configured && download.url ? (
+              <>
+                <div className={styles.actions}>
+                  {/*
+                    下载地址指向站长配的网盘，是站外链接，所以：
+                      · target="_blank" —— 不把用户从登录着的工作台带走；
+                      · rel 必须带 noopener —— 否则新页面能通过 window.opener
+                        把本页导航到任意地址，而本页是登录态。
+                  */}
+                  <a
+                    className={styles.downloadLink}
+                    href={download.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-press="lift"
+                  >
+                    {download.label || "下载扩展包"}
+                  </a>
+                  {download.version ? (
+                    <span className={styles.downloadMeta}>版本 {download.version}</span>
+                  ) : null}
+                </div>
+                {download.note ? <p className={styles.downloadNote}>{download.note}</p> : null}
+              </>
+            ) : (
+              <p className={styles.downloadNote}>
+                站长还没有配置下载地址。请联系站长在后台「浏览器扩展」里填上，
+                或直接向他要安装包。
+              </p>
+            )}
+          </li>
+          <li>
+            <strong>在 Chrome 里加载</strong>
+            <span>
+              打开 <code>chrome://extensions</code>，开启右上角「开发者模式」，点
+              「加载已解压的扩展程序」，选中解压后
+              <strong>直接能看到 manifest.json 的那个文件夹</strong>。
             </span>
           </li>
           <li>
@@ -154,6 +200,12 @@ export function ExtensionDialog({ open, onOpenChange, bridge }: ExtensionDialogP
             <span>在视频页点扩展图标，选「转录当前视频」。</span>
           </li>
         </ol>
+
+        <p className={styles.noteQuiet}>
+          Chrome 启动时可能提示「停用开发者模式扩展」，点「保留」即可——不在 Chrome
+          应用商店上架的扩展只能这样安装。扩展有更新时回到这里重新下载，解压覆盖原文件夹，
+          再到 <code>chrome://extensions</code> 点 ↻ 重载。
+        </p>
 
         <div className={styles.actions}>
           <Button variant="primary" {...pair.buttonProps} loadingLabel="连接中…">

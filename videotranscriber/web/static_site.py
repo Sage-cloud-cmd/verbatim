@@ -122,6 +122,19 @@ def index() -> HTMLResponse:
     return render_page("app/workbench.html", fingerprint=False)
 
 
+# 发给别人的安装入口。它**不是**一个独立页面：安装说明和下载按钮都在工作台的
+# 「浏览器扩展」弹窗里，这条路由只负责把人送到那儿并让弹窗自动打开。
+#
+# 不做成独立页面是因为装完扩展的下一步就是回工作台配对——独立页面会让用户
+# 多走一次跳转，而且同一份安装步骤要维护两遍。
+#
+# 也不进 _AUTH_EXEMPT：未登录访问会被中间件带去 /login?next=/extension，
+# 登录后自动回到这里。朋友拿到链接后注册、登录、下载是一条直路。
+@router.get("/extension", include_in_schema=False)
+def extension_page() -> RedirectResponse:
+    return RedirectResponse("/?dialog=extension", status_code=302)
+
+
 # ── /next/*:过渡期兼容跳转 ─────────────────────────────────────────────
 # 重构期间新壳挂在 /next 前缀下,已经有人把 /next/admin、带邀请码的
 # /next/login?invite=<码> 收藏或发出去了。这四条只做 302 兼容跳转:

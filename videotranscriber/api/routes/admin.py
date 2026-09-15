@@ -13,6 +13,7 @@ from typing import Any, Callable
 from fastapi import APIRouter, HTTPException, Request
 
 from videotranscriber.api.schemas import (
+    ExtensionDownloadInput,
     InviteInput,
     RegistrationInput,
     SharedAIInput,
@@ -348,6 +349,48 @@ def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
         deps.settings.clear_shared_ai_config()
         audit(request, "shared_ai.clear", detail="已取消全站共享 AI 配置")
         return {"enabled": False, "base_url": "", "model": "", "has_key": False}
+
+    # ── 浏览器扩展的下载地址 ───────────────────────────────────────────
+    # 扩展包不由本站托管：站长把它传到网盘，再把分享链接填在这儿，工作台的
+    # 「浏览器扩展」弹窗据此给出下载按钮。没配就没有按钮，弹窗会说明还没配。
+    #
+    # 放数据库而不是环境变量：网盘每传一次新文件就换一条分享链接，站长要能自己
+    # 随时改，不该为了换一条链接去登服务器改 .env 再重启。
+
+    def _extension_payload() -> dict:
+        settings = deps.settings.extension_download_settings()
+        if settings is None:
+            return {"configured": False, "url": "", "label": "", "version": "", "note": ""}
+        return {"configured": True, **settings}
+
+    @router.get("/extension")
+    def admin_get_extension() -> dict:
+        return _extension_payload()
+
+    @router.put("/extension")
+    def admin_set_extension(payload: ExtensionDownloadInput, request: Request) -> dict:
+        try:
+            deps.settings.set_extension_download_settings(
+                url=payload.url,
+                label=payload.label,
+                version=payload.version,
+                note=payload.note,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        # 审计里只记版本，不记完整链接：分享链接常带提取码，审计日志会被导出。
+        audit(
+            request,
+            "extension.update",
+            detail=f"更新扩展下载地址{('，版本 ' + payload.version.strip()) if payload.version.strip() else ''}",
+        )
+        return _extension_payload()
+
+    @router.delete("/extension")
+    def admin_clear_extension(request: Request) -> dict:
+        deps.settings.clear_extension_download_settings()
+        audit(request, "extension.clear", detail="已移除扩展下载地址")
+        return _extension_payload()
 
     return router
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from urllib.parse import urlsplit
 import os
 import secrets
 import shutil
@@ -2407,3 +2408,74 @@ def set_shared_ai_config(key: str, base_url: str, model: str) -> None:
 
 def clear_shared_ai_config() -> None:
     delete_setting(_SHARED_AI_KEY)
+
+
+_EXTENSION_DOWNLOAD_KEY = "extension_download"
+_EXTENSION_LABEL_MAX = 40
+_EXTENSION_VERSION_MAX = 24
+_EXTENSION_URL_MAX = 2000
+
+
+def _clean_extension_url(raw: str) -> str:
+    """校验站长填的扩展下载地址。
+
+    这个值会原样变成工作台上的一个 href。填错了（或被填进 `javascript:`）不会
+    有任何报错，只会静默变成一个注入点，所以**写入时就挡掉**，而不是指望每个
+    读它的地方各自小心。只接受 http(s)，且必须带主机名。
+    """
+    url = (raw or "").strip()
+    if not url:
+        raise ValueError("请填写下载地址")
+    if len(url) > _EXTENSION_URL_MAX:
+        raise ValueError("下载地址太长了")
+    parts = urlsplit(url)
+    if parts.scheme not in {"http", "https"}:
+        raise ValueError("下载地址必须以 http:// 或 https:// 开头")
+    if not parts.netloc:
+        raise ValueError("下载地址缺少域名")
+    return url
+
+
+def extension_download_settings() -> dict[str, str] | None:
+    """站长配的扩展下载地址（网盘分享链接）。没配返回 None。
+
+    读的时候再校验一次 URL：设置表是长期存在的，历史数据、手工改库、旧版本
+    写进来的值都可能不合格，而这个值的去向是页面上的 href。
+    """
+    raw = get_setting(_EXTENSION_DOWNLOAD_KEY)
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (ValueError, json.JSONDecodeError):
+        return None
+    try:
+        url = _clean_extension_url(data.get("url") or "")
+    except ValueError:
+        return None
+    return {
+        "url": url,
+        "label": (data.get("label") or "").strip()[:_EXTENSION_LABEL_MAX] or "下载扩展包",
+        "version": (data.get("version") or "").strip()[:_EXTENSION_VERSION_MAX],
+        "note": (data.get("note") or "").strip()[:200],
+    }
+
+
+def set_extension_download_settings(*, url: str, label: str = "", version: str = "",
+                                    note: str = "") -> dict[str, str]:
+    set_setting(_EXTENSION_DOWNLOAD_KEY, json.dumps(
+        {
+            "url": _clean_extension_url(url),
+            "label": (label or "").strip()[:_EXTENSION_LABEL_MAX],
+            "version": (version or "").strip()[:_EXTENSION_VERSION_MAX],
+            "note": (note or "").strip()[:200],
+        },
+        ensure_ascii=False,
+    ))
+    settings = extension_download_settings()
+    assert settings is not None  # 刚写进去的值一定读得回来
+    return settings
+
+
+def clear_extension_download_settings() -> None:
+    delete_setting(_EXTENSION_DOWNLOAD_KEY)

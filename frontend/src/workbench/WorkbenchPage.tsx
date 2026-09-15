@@ -69,6 +69,16 @@ const ENTER_WINDOW_MS = 900;
 /** 「刚落下」与「就是这一条」两种标记的保留时长，与 CSS 里的动画等长。 */
 const FRESH_WINDOW_MS = 800;
 
+/**
+ * `/extension` 那条分享链接（发给朋友装扩展用）会 302 到 `?dialog=extension`。
+ *
+ * 只认这一个值：query 来自地址栏，任何人都能改，白名单之外一律忽略——
+ * 否则这就成了「拿链接就能替用户打开任意弹窗」的入口。
+ */
+function dialogFromQuery(search: string): WorkbenchDialog | null {
+  return new URLSearchParams(search).get("dialog") === "extension" ? "extension" : null;
+}
+
 /** 焦点现在是不是在一个正在打字的地方。`/` 快捷键和页面级粘贴都要先问这一句。 */
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -87,7 +97,9 @@ export function WorkbenchPage() {
   );
   const [searchOpen, setSearchOpen] = useState(false);
   /** 头像菜单里那五个弹窗。同一时刻只开一个：它们各自都是一屏完整的设置。 */
-  const [dialog, setDialog] = useState<WorkbenchDialog | null>(null);
+  const [dialog, setDialog] = useState<WorkbenchDialog | null>(() =>
+    typeof window === "undefined" ? null : dialogFromQuery(window.location.search),
+  );
   const [freshId, setFreshId] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [user, setUser] = useState<CurrentUser | undefined>(undefined);
@@ -163,6 +175,21 @@ export function WorkbenchPage() {
     const onPopState = () => setFilter(parseFilter(window.location.search));
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    // `?dialog=` 是一次性的入场指令，不是视图状态（`?status=` 才是），读完就抹掉。
+    // 留着它有两个坏处：用户关掉弹窗后刷新会再弹一次；把地址复制给别人时，
+    // 对方也会莫名其妙地被弹一个扩展安装窗。
+    if (!dialogFromQuery(window.location.search)) return;
+    const params = new URLSearchParams(window.location.search);
+    params.delete("dialog");
+    const search = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
+    );
   }, []);
 
   /* ── 键盘与粘贴：不用先把手移回输入框 ─────────────────────────────────── */

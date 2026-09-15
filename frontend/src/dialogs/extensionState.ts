@@ -27,7 +27,7 @@ export function extensionState(facts: ExtensionFacts): ExtensionState {
 export const EXTENSION_COPY: Record<ExtensionState, { label: string; text: string }> = {
   paired: { label: "已连接", text: "扩展已连接，可以在视频页直接导入。" },
   present: { label: "未连接", text: "已检测到扩展，点下面的按钮完成连接。" },
-  absent: { label: "未安装", text: "还没检测到扩展。按下面第 1 步安装后刷新本页。" },
+  absent: { label: "未安装", text: "还没检测到扩展。按下面的步骤安装后刷新本页。" },
 };
 
 export const PAIR_TIMEOUT_MS = 2000;
@@ -35,7 +35,7 @@ export const PAIR_TIMEOUT_MS = 2000;
 export const NO_ANSWER_MESSAGE =
   "扩展没有回应：请到 chrome://extensions 点 ↻ 重新加载扩展后重试。";
 export const NOT_INSTALLED_MESSAGE =
-  "没检测到扩展：请到 chrome://extensions 加载或重新加载本项目的 extension 目录，然后刷新本页再点一次。";
+  "没检测到扩展：请到 chrome://extensions 加载或重新加载解压出来的扩展文件夹，然后刷新本页再点一次。";
 export const PAIR_SUCCESS_MESSAGE = "扩展已连接：YouTube、B 站、抖音与小鹅通均可导入";
 export const PAIR_FAILED_MESSAGE = "扩展连接失败，请重试";
 

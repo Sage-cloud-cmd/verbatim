@@ -387,8 +387,15 @@
   color: var(--text-secondary);
 }
 
-.steps strong {
+/* 只命中步骤标题那一层。写成后代选择器会把正文里用于强调的 <strong> 也撑成
+   块级，一句话被拆成三行、句号孤零零掉到下一行（真实浏览器里实测到的）。 */
+.steps > li > strong {
   display: block;
+  color: var(--text-primary);
+}
+
+/* 正文里的强调保持行内。 */
+.steps span strong {
   color: var(--text-primary);
 }
 
@@ -613,6 +620,67 @@
   max-height: 40vh;
 }
 
+/* 下载扩展包。
+ *
+ * 是 <a> 不是 <button>：要能右键另存、中键开新标签，也要让浏览器自己处理
+ * 下载（几十 KB 的 ZIP 没必要 fetch 成 Blob 再造 object URL 和文件名）。
+ * 观感对齐 Button 的 primary，样式只能在这儿再写一遍——CSS Module 的类
+ * 不跨文件复用。DOM 上写 data-press="lift"，降低动效时由 global.css 取消位移。 */
+.downloadLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border: var(--line-width) solid var(--brand-on-accent);
+  border-radius: var(--radius-control);
+  background: var(--brand-accent);
+  color: var(--brand-on-accent);
+  box-shadow: var(--shadow-control);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-strong);
+  letter-spacing: var(--tr-body);
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.downloadLink:hover {
+  background: var(--brand-accent-hover);
+  transform: translate(-1px, -1px);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.downloadLink:active {
+  background: var(--brand-accent-active);
+  transform: translate(3px, 3px);
+  box-shadow: var(--shadow-control-pressed);
+}
+
+/* 版本号跟在下载按钮后面，不另起一行占地方。 */
+.downloadMeta {
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+}
+
+/* 下载按钮下面那行说明（站长填的补充说明，或「还没配置地址」）。
+   排版上要让给按钮：更小、更淡、不加边框。 */
+.downloadNote {
+  margin: var(--space-2) 0 0;
+  font-size: var(--fs-meta);
+  line-height: var(--lh-support);
+  color: var(--text-secondary);
+}
+
+/* 步骤里嵌的按钮行（第 1 步的下载按钮）。li 的行高排版是给文字定的，
+   按钮塞进去要自己拿回垂直间距。 */
+.steps .actions {
+  margin-top: var(--space-2);
+}
+
 @media (max-width: 520px) {
   .subtitleArea textarea {
     min-height: 104px;
@@ -658,6 +726,10 @@
   }
 
   .bookmarklet {
+    min-height: 44px;
+  }
+
+  .downloadLink {
     min-height: 44px;
   }
 }

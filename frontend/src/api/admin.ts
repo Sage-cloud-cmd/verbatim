@@ -272,6 +272,43 @@ export function testSharedAI(input: SharedAIInput): Promise<SharedAITestResult> 
   return api<SharedAITestResult>("/api/admin/shared-ai/test", { method: "POST", body: input });
 }
 
+/* ── 浏览器扩展的下载地址 ─────────────────────────────────────────────── */
+
+/**
+ * 扩展包不由本站托管：站长把 ZIP 传到网盘，把分享链接填在这里。
+ *
+ * `url` 会原样变成工作台上的一个 href，所以服务端在**写入时**就校验它只能是
+ * http(s)：填错了不会报错，只会静默变成一个注入点。
+ */
+export interface ExtensionDownloadState {
+  configured: boolean;
+  url: string;
+  label: string;
+  version: string;
+  note: string;
+}
+
+export interface ExtensionDownloadInput {
+  url: string;
+  label: string;
+  version: string;
+  note: string;
+}
+
+export function fetchExtensionDownload(signal?: AbortSignal): Promise<ExtensionDownloadState> {
+  return api<ExtensionDownloadState>("/api/admin/extension", { ...(signal ? { signal } : {}) });
+}
+
+export function saveExtensionDownload(
+  input: ExtensionDownloadInput,
+): Promise<ExtensionDownloadState> {
+  return api<ExtensionDownloadState>("/api/admin/extension", { method: "PUT", body: input });
+}
+
+export function clearExtensionDownload(): Promise<ExtensionDownloadState> {
+  return api<ExtensionDownloadState>("/api/admin/extension", { method: "DELETE" });
+}
+
 /* ── 操作记录 ─────────────────────────────────────────────────────────── */
 
 export interface AuditEntry {

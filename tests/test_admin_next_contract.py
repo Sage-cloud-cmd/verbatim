@@ -849,9 +849,14 @@ def test_numbers_are_rendered_with_the_shared_monospace_utility() -> None:
 # ── 6. 分区与键盘 ───────────────────────────────────────────────────────
 
 
-def test_the_five_sections_are_hash_routed() -> None:
+def test_every_section_is_hash_routed() -> None:
     state = ADMIN_STATE.read_text(encoding="utf-8")
-    assert 'SECTIONS = ["overview", "users", "access", "shared-ai", "audit"]' in state
+    # 逐项断言，不锁死数组的字面写法：加一个分区、或者换行排版，都不该让这条红。
+    # 要守的是「分区都在 SECTIONS 里，因而都走 hash 路由」。
+    listed = state[state.index("export const SECTIONS") :]
+    listed = listed[: listed.index("] as const")]
+    for section in ("overview", "users", "access", "shared-ai", "extension", "audit"):
+        assert f'"{section}"' in listed, f"{section} 不在 SECTIONS 里，它的 #hash 地址会落回概览"
     page = _code(ADMIN_SRC / "AdminPage.tsx")
     assert "hashchange" in page, "地址栏里改 hash 必须换分区"
     assert "popstate" in page, "浏览器的前进/后退必须能用"

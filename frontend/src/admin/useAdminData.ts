@@ -20,6 +20,7 @@ import {
   fetchAudit,
   fetchOverview,
   fetchRegistration,
+  fetchExtensionDownload,
   fetchSharedAI,
   listAdminUsers,
   listInvites,
@@ -33,6 +34,7 @@ export const REGISTRATION_KEY = ["admin", "registration"] as const;
 export const INVITES_KEY = ["admin", "invites"] as const;
 export const AUDIT_KEY = ["admin", "audit"] as const;
 export const SHARED_AI_KEY = ["admin", "shared-ai"] as const;
+export const EXTENSION_KEY = ["admin", "extension"] as const;
 
 /** 运行概览的刷新节拍。队列与磁盘是别人在改的，其余几张表都不轮询。 */
 export const OVERVIEW_POLL_MS = 30_000;
@@ -113,6 +115,19 @@ export function invalidateAfterAccessAction(client: QueryClient): void {
 
 export function invalidateAfterSharedAIAction(client: QueryClient): void {
   void client.invalidateQueries({ queryKey: SHARED_AI_KEY });
+  void client.invalidateQueries({ queryKey: AUDIT_KEY });
+}
+
+export function useExtensionDownload() {
+  return useQuery({
+    queryKey: EXTENSION_KEY,
+    queryFn: ({ signal }) => fetchExtensionDownload(signal),
+    staleTime: 0,
+  });
+}
+
+export function invalidateAfterExtensionAction(client: QueryClient): void {
+  void client.invalidateQueries({ queryKey: EXTENSION_KEY });
   void client.invalidateQueries({ queryKey: AUDIT_KEY });
 }
 

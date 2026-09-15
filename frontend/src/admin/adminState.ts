@@ -253,6 +253,8 @@ export const AUDIT_LABEL: Record<string, string> = {
   "invite.revoke": "撤销邀请码",
   "shared_ai.update": "更新共享 AI",
   "shared_ai.clear": "取消共享 AI",
+  "extension.update": "更新扩展下载地址",
+  "extension.clear": "移除扩展下载地址",
 };
 
 export function auditLabel(entry: Pick<AuditEntry, "action">): string {
@@ -309,7 +311,9 @@ export function failureChips(
 
 /* ── 分区（hash 路由）─────────────────────────────────────────────────── */
 
-export const SECTIONS = ["overview", "users", "access", "shared-ai", "audit"] as const;
+export const SECTIONS = [
+  "overview", "users", "access", "shared-ai", "extension", "audit",
+] as const;
 export type SectionId = (typeof SECTIONS)[number];
 
 export const SECTION_LABEL: Record<SectionId, string> = {
@@ -317,6 +321,7 @@ export const SECTION_LABEL: Record<SectionId, string> = {
   users: "账号管理",
   access: "注册与名额",
   "shared-ai": "共享 AI",
+  extension: "浏览器扩展",
   audit: "操作记录",
 };
 

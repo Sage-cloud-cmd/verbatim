@@ -36,6 +36,7 @@ from videotranscriber.api.routes.content import (
 )
 from videotranscriber.api.routes.conversations import ConversationRouteDependencies, build_conversation_router
 from videotranscriber.api.routes.system import SystemRouteDependencies, build_system_router
+from videotranscriber.api.routes.extension import ExtensionRouteDependencies, build_extension_router
 from videotranscriber.infrastructure.runtime import (
     DATA_DIR, DB_PATH, EXPORT_DIR, UPLOAD_DIR, capabilities, init_db, worker_activity,
 )
@@ -283,6 +284,7 @@ app.include_router(build_auth_router(AuthRouteDependencies(
     cookie_name=AUTH_COOKIE,
 )))
 app.include_router(static_site_router)
+app.include_router(build_extension_router(ExtensionRouteDependencies(settings=settings_repository)))
 
 
 def _worker_health() -> dict:
