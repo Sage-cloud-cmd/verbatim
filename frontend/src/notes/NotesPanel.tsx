@@ -38,6 +38,7 @@ import { canUseContent, statusExplanation } from "../detail/format";
 import { ChevronDownIcon, RenameIcon, RetryIcon, SparkIcon } from "../design/icons";
 import { cx } from "../lib/cx";
 import { NoteBody } from "./NoteBody";
+import { useAskSelection } from "./useAskSelection";
 import { NotesEditor } from "./NotesEditor";
 import {
   deriveNotesView,
@@ -60,6 +61,9 @@ export interface NotesPanelProps {
 
 export function NotesPanel({ task, summary, active, onFollowUp }: NotesPanelProps) {
   const titleRef = useRef<HTMLHeadingElement | null>(null);
+  // 选中笔记里的一段文字 → 就地浮出一颗「追问这段」。正文里因此一颗常驻按钮都没有。
+  const bodyHostRef = useRef<HTMLDivElement | null>(null);
+  const ask = useAskSelection(bodyHostRef, active);
   const focusedVersion = useRef(0);
   useEffect(() => {
     if (!active || summary.completionVersion <= focusedVersion.current || !task.summary_md) return;
@@ -302,7 +306,35 @@ export function NotesPanel({ task, summary, active, onFollowUp }: NotesPanelProp
         </p>
       ) : null}
 
-      <NoteBody markdown={body} onFollowUp={onFollowUp} />
+      {/* 追问的入口只有一个：选中哪段文字就问哪段。
+          按钮浮在选区上方，坐标相对这个容器算——面板自己会滚，用视口坐标
+          一滚就和原文错开了。 */}
+      <div ref={bodyHostRef} className={styles.bodyHost}>
+        <NoteBody markdown={body} />
+        {ask.selection ? (
+          <div
+            data-ask-float="true"
+            className={styles.askFloat}
+            style={{ top: ask.selection.top, left: ask.selection.left }}
+          >
+            <Button
+              size="sm"
+              icon={<SparkIcon size={14} />}
+              /* 按下**不清选区**：默认行为会把光标挪到按钮上，选区一没，
+                 这颗按钮自己就跟着消失了，click 永远落不下来。 */
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                const text = ask.selection?.text ?? "";
+                ask.clear();
+                window.getSelection()?.removeAllRanges();
+                if (text) onFollowUp(text);
+              }}
+            >
+              追问这段
+            </Button>
+          </div>
+        ) : null}
+      </div>
 
       <div className={styles.divider} aria-hidden="true" />
       <div className={styles.actions}>
