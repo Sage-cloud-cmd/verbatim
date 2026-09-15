@@ -270,3 +270,64 @@ def test_legacy_douyin_task_without_browser_audio_fails_safely() -> None:
     media_pipeline.process_task("legacy-douyin", "legacy-douyin-worker")
     item = storage.get_task("legacy-douyin")
     assert item["status"] == "failed" and "浏览器导入" in item["error"]
+
+
+def test_failed_auto_notes_leave_a_readable_reason_on_the_task(monkeypatch, tmp_path: Path) -> None:
+    """转录完自动写笔记失败时，详情页必须说得出原因。
+
+    字幕是成功交付的，任务因此是 success、summary_md 为空——**空本身不会说话**：
+    详情页只能显示「还没有 AI 笔记」，看起来像从没试过，站长也不知道是共享 AI 的问题。
+    所以失败要落成一条终态 summary_job，前端据 job.status=failed 显示原因与「重新生成」。
+    """
+    media = tmp_path / "notes-fail.mp4"
+    media.write_bytes(b"fixture")
+    create_owned_task({
+        "id": "worker-notes-failed", "title": "notes-fail.mp4", "source_type": "upload",
+        "status": "pending", "media_path": str(media), "language": "auto",
+    })
+    monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 5.0)
+    monkeypatch.setattr(
+        media_pipeline, "transcribe_media",
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh"),
+    )
+    monkeypatch.setattr(media_pipeline, "_shared_ai_config", lambda: {"key": "shared"})
+    monkeypatch.setattr(media_pipeline, "semantic_paragraphs", lambda segments, **kwargs: [0])
+    monkeypatch.setattr(
+        media_pipeline, "generate_notes",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            media_pipeline.AIServiceError("AI API 流式返回错误：upstream died（protocol_error）")
+        ),
+    )
+    assert storage.claim_next_task("notes-fail-worker")
+    media_pipeline.process_task("worker-notes-failed", "notes-fail-worker")
+
+    item = storage.get_task("worker-notes-failed")
+    assert item["status"] == "success" and item["summary_md"] == ""
+    job = storage.latest_summary_job("worker-notes-failed", OWNER_ID)
+    assert job is not None and job["status"] == "failed"
+    assert "protocol_error" in job["error"]
+
+
+def test_successful_auto_notes_record_no_failure(monkeypatch, tmp_path: Path) -> None:
+    """成功时不得留下失败单据，否则详情页会在有笔记的情况下再喊一句「上一次没成功」。"""
+    media = tmp_path / "notes-ok.mp4"
+    media.write_bytes(b"fixture")
+    create_owned_task({
+        "id": "worker-notes-ok", "title": "notes-ok.mp4", "source_type": "upload",
+        "status": "pending", "media_path": str(media), "language": "auto",
+    })
+    monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 5.0)
+    monkeypatch.setattr(
+        media_pipeline, "transcribe_media",
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh"),
+    )
+    monkeypatch.setattr(media_pipeline, "_shared_ai_config", lambda: None)
+    monkeypatch.setattr(
+        media_pipeline, "generate_notes",
+        lambda *args, **kwargs: {"summary_md": "# 笔记", "chapters": [{"title": "章"}]},
+    )
+    assert storage.claim_next_task("notes-ok-worker")
+    media_pipeline.process_task("worker-notes-ok", "notes-ok-worker")
+
+    assert storage.get_task("worker-notes-ok")["summary_md"] == "# 笔记"
+    assert storage.latest_summary_job("worker-notes-ok", OWNER_ID) is None

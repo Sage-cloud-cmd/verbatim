@@ -29,7 +29,7 @@ from videotranscriber.services.content import (
 )
 from videotranscriber.infrastructure.storage import (
     UPLOAD_DIR, finish_claim, get_shared_ai_config, get_summary_evidence, get_task,
-    save_summary_evidence, update_claim,
+    record_failed_summary_job, save_summary_evidence, update_claim,
 )
 ALLOWED_MEDIA = {
     ".mp3": {"audio/mpeg", "audio/mp3"}, ".wav": {"audio/wav", "audio/x-wav"},
@@ -439,7 +439,7 @@ def _transcribe_reporter(task_id: str, worker_id: str, lo: int = 55, hi: int = 6
 
 
 def _finalize_task(task_id: str, worker_id: str, title: str, segments: list[dict[str, Any]], *,
-                   duration: float, language: str, expected_content_revision: int) -> bool:
+                   owner_id: str, duration: float, language: str, expected_content_revision: int) -> bool:
     """一次性出片(0.8.0):转录完先落库(70%,页面立即可读),再用站长共享 key
     做语义分段(72~84%)与 AI 笔记+章节(86~95%)。AI 是增值层,软失败绝不砸任务:
     降级成启发式分段+确定性章节照样交付,但绝不把机械稿伪装成 AI 笔记。"""
@@ -481,14 +481,14 @@ def _finalize_task(task_id: str, worker_id: str, title: str, segments: list[dict
 
         def evidence_get(index: int, total: int, signature: str) -> str | None:
             return get_summary_evidence(
-                task_id, task["owner_id"], content_revision=transcript_revision,
+                task_id, owner_id, content_revision=transcript_revision,
                 template="general", chunk_index=index, chunk_total=total,
                 chunk_signature=signature,
             )
 
         def evidence_save(index: int, total: int, signature: str, evidence: str) -> None:
             if not save_summary_evidence(
-                task_id, task["owner_id"], content_revision=transcript_revision,
+                task_id, owner_id, content_revision=transcript_revision,
                 template="general", chunk_index=index, chunk_total=total,
                 chunk_signature=signature, evidence=evidence,
             ):
@@ -503,11 +503,21 @@ def _finalize_task(task_id: str, worker_id: str, title: str, segments: list[dict
             # Keep the short-video path as small and synchronous as before.  The extended
             # callbacks exist specifically for multi-call long summaries.
             notes = generate_notes(title, segments, ai_config=shared_ai)
-    except AIServiceError:
+    except AIServiceError as error:
         # 字幕已经安全落库。共享 AI 暂时不可用时保留任务成功和本地章节，summary_md
         # 必须为空，让详情页明确显示“尚无 AI 笔记”并允许用户稍后重试。
         fallback = local_notes(title, segments)
         notes = {"chapters": fallback["chapters"], "summary_md": ""}
+        # 但「空」本身不会说话：只有空笔记时，详情页看起来像是从来没试过生成。
+        # 把原因记成一条终态 summary_job，详情页据此显示“这次生成没成功 + 原因 + 重新生成”。
+        _logger.warning("auto notes failed task=%s reason=%s", task_id, error)
+        try:
+            record_failed_summary_job(
+                task_id, owner_id, error=str(error),
+                content_revision=transcript_revision,
+            )
+        except Exception:  # noqa: BLE001 —— 记录失败不能反过来砸掉已经成功的转录
+            _logger.exception("could not record auto notes failure task=%s", task_id)
     if not update_claim(
         task_id, worker_id, progress=95, stage="保存结果",
         chapters=notes["chapters"], summary_md=notes["summary_md"],
@@ -540,7 +550,8 @@ def _process_bilibili(task_id: str, worker_id: str, task: dict[str, Any]) -> Non
     segments = fetch_subtitle_segments(info["aid"], info["cid"])
     if segments:
         _finalize_task(
-            task_id, worker_id, info["title"], segments, duration=float(info["duration"]), language="zh",
+            task_id, worker_id, info["title"], segments, owner_id=str(task.get("owner_id") or ""),
+            duration=float(info["duration"]), language="zh",
             expected_content_revision=int(task.get("content_revision") or 0),
         )
         return
@@ -570,7 +581,8 @@ def _process_bilibili(task_id: str, worker_id: str, task: dict[str, Any]) -> Non
     if not segments:
         raise PipelineError("转录未产生文本；请确认媒体包含清晰语音")
     _finalize_task(
-        task_id, worker_id, info["title"], segments, duration=duration, language=language,
+        task_id, worker_id, info["title"], segments, owner_id=str(task.get("owner_id") or ""),
+        duration=duration, language=language,
         expected_content_revision=int(task.get("content_revision") or 0),
     )
 
@@ -588,7 +600,7 @@ def _process_imported(task_id: str, worker_id: str, task: dict[str, Any]) -> Non
     _claim_update(task_id, worker_id, progress=60, stage="整理导入的字幕", duration=duration)
     _finalize_task(
         task_id, worker_id, task.get("title") or "导入的字幕", segments,
-        duration=duration, language=task.get("language") or "auto",
+        owner_id=str(task.get("owner_id") or ""), duration=duration, language=task.get("language") or "auto",
         expected_content_revision=int(task.get("content_revision") or 0),
     )
 
@@ -630,7 +642,7 @@ def _process_douyin_audio(task_id: str, worker_id: str, task: dict[str, Any]) ->
         raise PipelineError("转录未产生文本；请确认视频包含清晰语音")
     _finalize_task(
         task_id, worker_id, task.get("title") or "抖音视频", segments,
-        duration=duration, language=language,
+        owner_id=str(task.get("owner_id") or ""), duration=duration, language=language,
         expected_content_revision=int(task.get("content_revision") or 0),
     )
 
@@ -667,7 +679,8 @@ def process_task(task_id: str, worker_id: str) -> None:
             if not segments:
                 raise PipelineError("转录未产生文本；请确认媒体包含清晰语音")
             _finalize_task(
-                task_id, worker_id, title, segments, duration=duration, language=language,
+                task_id, worker_id, title, segments, owner_id=str(task.get("owner_id") or ""),
+                duration=duration, language=language,
                 expected_content_revision=int(task.get("content_revision") or 0),
             )
         finish_claim(task_id, worker_id, "success")

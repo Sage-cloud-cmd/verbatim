@@ -168,6 +168,14 @@ export interface AITestResult {
   latency_ms: number;
   /** true = 这次测的是站长共享 AI，不是个人配置。 */
   shared: boolean;
+  /**
+   * 长文流式自检：这份配置能不能一口气写完一份 AI 笔记那么长的内容。
+   * 「连得上」不等于「能用」——中转站最常见的坏法是短请求正常、长输出中途断。
+   * 旧版服务端不返回这三项，界面据 undefined 判断「没测过」。
+   */
+  stream_ok?: boolean;
+  stream_chars?: number;
+  stream_detail?: string;
 }
 
 /**

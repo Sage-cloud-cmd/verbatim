@@ -117,14 +117,40 @@ export function personalStatusLine(
   return "站长尚未提供共享 AI，如需使用 AI 功能请填写个人 Key。";
 }
 
+/**
+ * 长文自检那一句。
+ *
+ * 「连得上」不等于「能用」：AI 笔记走的是长文流式输出，而中转站最常见的坏法恰恰是
+ * **短请求正常、长输出中途断**。服务端因此在测试结果里单独带回这一项，
+ * 界面必须把它说出来，否则用户拿着一个绿灯，却每条视频的笔记都失败。
+ * 旧版服务端不返回这几个字段时返回空串——不假装测过。
+ */
+export function streamCheckLine(result: {
+  stream_ok?: boolean;
+  stream_chars?: number;
+  stream_detail?: string;
+}): string {
+  if (result.stream_ok === undefined) return "";
+  if (result.stream_ok) {
+    return `长文生成正常（一次连续输出 ${result.stream_chars ?? 0} 字符），可以用来生成 AI 笔记。`;
+  }
+  const reason = result.stream_detail || "上游中途断流";
+  return `长文生成不可用：${reason}。短请求是通的，但 AI 笔记这类长输出会被截断——换一个模型或接口再试。`;
+}
+
 /** 测试成功那一行。延迟按秒给一位小数，与老弹窗一致。 */
 export function testSuccessLine(result: {
   model: string;
   latency_ms: number;
   shared: boolean;
+  stream_ok?: boolean;
+  stream_chars?: number;
+  stream_detail?: string;
 }): string {
   const seconds = (result.latency_ms / 1000).toFixed(1);
-  return result.shared
+  const head = result.shared
     ? `共享 AI 连接正常：${result.model}（${seconds} 秒）。不填个人 Key 也能直接使用 AI 功能。`
     : `连接正常：${result.model}（${seconds} 秒）。可以放心保存。`;
+  const stream = streamCheckLine(result);
+  return stream ? `${head}\n${stream}` : head;
 }

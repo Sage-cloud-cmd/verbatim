@@ -251,6 +251,27 @@ export function clearSharedAI(): Promise<SharedAIState> {
   return api<SharedAIState>("/api/admin/shared-ai", { method: "DELETE" });
 }
 
+/**
+ * 共享 AI 自检的结果。
+ *
+ * `stream_ok` 是这里唯一不显然的一项：会员的 AI 笔记走长文流式输出，而中转站最常见的
+ * 坏法是「短请求正常、长输出中途断」。只测得通不通会给出绿灯，然后每条视频的笔记都
+ * 悄悄失败——所以服务端把长文自检的结果单独带回来，界面必须把它显示出来。
+ */
+export interface SharedAITestResult {
+  ok: boolean;
+  model: string;
+  latency_ms: number;
+  stream_ok?: boolean;
+  stream_chars?: number;
+  stream_detail?: string;
+}
+
+/** 测试共享 AI。填了密钥就测这份草稿，留空则测已保存的那把。 */
+export function testSharedAI(input: SharedAIInput): Promise<SharedAITestResult> {
+  return api<SharedAITestResult>("/api/admin/shared-ai/test", { method: "POST", body: input });
+}
+
 /* ── 操作记录 ─────────────────────────────────────────────────────────── */
 
 export interface AuditEntry {

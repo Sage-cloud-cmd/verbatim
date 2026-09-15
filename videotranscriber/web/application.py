@@ -338,6 +338,8 @@ app.include_router(build_admin_router(AdminRouteDependencies(
     accounts=accounts_repository,
     tasks=tasks_repository,
     settings=settings_repository,
+    shared_ai_config=lambda: _shared_ai_config(),
+    ai_connectivity_test=lambda *args, **kwargs: ai_connectivity_test(*args, **kwargs),
     auth_service=auth,
     public_user=_public_user,
     worker_health=_worker_health,

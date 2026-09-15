@@ -104,6 +104,54 @@ def test_admin_rejects_bad_base_url(admin_client):
     assert admin_client.put("/api/admin/shared-ai", json={"key": "sk-1", "base_url": "ftp://bad", "model": "m"}).status_code == 400
 
 
+# ---- 实测这份配置:不只测「连得上」,还要测「写得完一份笔记」 ----
+
+def test_admin_test_uses_the_stored_key_when_the_field_is_left_blank(admin_client, monkeypatch):
+    """密钥只写不回显，所以自检必须能在输入框为空时测已保存的那把。"""
+    admin_client.put("/api/admin/shared-ai", json={"key": "sk-stored", "base_url": "https://relay/v1", "model": "m1"})
+    seen = {}
+
+    def fake_test(config):
+        seen.update(config)
+        return {"model": "m1", "base_url": "https://relay/v1", "reply": "OK",
+                "stream_ok": False, "stream_chars": 2400, "stream_detail": "上游在第 2400 字符处中断：protocol_error"}
+
+    monkeypatch.setattr(app_module, "ai_connectivity_test", fake_test)
+    resp = admin_client.post("/api/admin/shared-ai/test", json={"key": "", "base_url": "https://relay/v1", "model": "m1"})
+    assert resp.status_code == 200
+    assert seen["key"] == "sk-stored"
+    body = resp.json()
+    # 长文自检失败不是整体失败：key 和地址确实通，但笔记会被截断——两件事都要说。
+    assert body["ok"] is True and body["stream_ok"] is False
+    assert body["stream_chars"] == 2400 and "2400" in body["stream_detail"]
+    assert "sk-stored" not in resp.text
+
+
+def test_admin_test_without_any_key_is_a_400(admin_client):
+    assert admin_client.post("/api/admin/shared-ai/test", json={"key": "", "base_url": "", "model": ""}).status_code == 400
+
+
+def test_admin_test_rejects_internal_base_url(admin_client):
+    resp = admin_client.post("/api/admin/shared-ai/test", json={"key": "sk-1", "base_url": "http://127.0.0.1/v1", "model": "m"})
+    assert resp.status_code == 400
+
+
+def test_admin_test_reports_the_upstream_reason(admin_client, monkeypatch):
+    admin_client.put("/api/admin/shared-ai", json={"key": "sk-stored", "base_url": "https://relay/v1", "model": "m1"})
+
+    def boom(config):
+        raise media_pipeline.AIServiceError("HTTP 401，key 无效或已过期")
+
+    monkeypatch.setattr(app_module, "ai_connectivity_test", boom)
+    resp = admin_client.post("/api/admin/shared-ai/test", json={"key": "", "base_url": "https://relay/v1", "model": "m1"})
+    assert resp.status_code == 502 and "401" in resp.json()["detail"]
+
+
+def test_shared_ai_test_is_admin_only(admin_client):
+    friend = _as_friend()
+    assert friend.post("/api/admin/shared-ai/test", json={"key": "sk-x", "base_url": "", "model": ""}).status_code == 403
+
+
 # ---- 解析顺序:DB > env;个人请求头 > 共享;health 反映 DB ----
 
 def test_resolution_db_over_env(admin_client, monkeypatch):

@@ -174,3 +174,39 @@ def test_task_deletion_cascades_summary_job_and_evidence(summary_owner: dict) ->
     with storage.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM summary_jobs WHERE id=?", (job["id"],)).fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM summary_evidence_cache").fetchone()[0] == 0
+
+
+def test_recorded_auto_failure_is_terminal_and_does_not_block_a_retry(summary_owner: dict) -> None:
+    """转录 worker 自动生成失败时留下的那条单据是**只读的告示**，不占名额。
+
+    它必须是终态（不能是 queued/running），否则用户点「重新生成」会撞上
+    「已有一个长视频正在生成」而无路可走。
+    """
+    task = storage.get_task("long-summary", owner_id=summary_owner["id"])
+    recorded = storage.record_failed_summary_job(
+        "long-summary", summary_owner["id"], error="AI API 流式返回错误：upstream died（protocol_error）",
+        content_revision=task["content_revision"],
+    )
+    assert recorded and recorded["status"] == "failed"
+    assert storage.latest_summary_job("long-summary", summary_owner["id"])["error"].endswith("（protocol_error）")
+
+    job, created = storage.reserve_summary_job(
+        "long-summary", summary_owner["id"], template="general",
+        content_revision=task["content_revision"], expected_summary_md=task["summary_md"], total_steps=3,
+    )
+    assert created and job["status"] == "queued"
+
+
+def test_recorded_auto_failure_never_overwrites_a_running_job(summary_owner: dict) -> None:
+    """用户已经自己发起了一次生成时，那条单据才是当前真相，旧失败不得盖上去。"""
+    task = storage.get_task("long-summary", owner_id=summary_owner["id"])
+    job, created = storage.reserve_summary_job(
+        "long-summary", summary_owner["id"], template="general",
+        content_revision=task["content_revision"], expected_summary_md=task["summary_md"], total_steps=3,
+    )
+    assert created
+    assert storage.record_failed_summary_job(
+        "long-summary", summary_owner["id"], error="迟到的自动生成失败",
+        content_revision=task["content_revision"],
+    ) is None
+    assert storage.latest_summary_job("long-summary", summary_owner["id"])["id"] == job["id"]

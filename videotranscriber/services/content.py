@@ -418,11 +418,36 @@ def _content_text(value: Any) -> str:
     return ""
 
 
+def _provider_error_text(error: Any) -> str:
+    """把上游 SSE 里的 error 事件压成一句可读的原因，**只取 message/code 两个字段**。
+
+    整包回显是危险的：中转站会把上游请求（含 Authorization 回声）塞进 error 里。
+    """
+    if isinstance(error, dict):
+        message = " ".join(str(error.get("message") or "").split())[:200]
+        code = " ".join(str(error.get("code") or error.get("type") or "").split())[:60]
+        if message and code and code not in message:
+            return f"{message}（{code}）"
+        return message or code
+    return " ".join(str(error or "").split())[:200]
+
+
 def _streamed_chat_content(response: Any, total_timeout: float, on_delta: Callable[[str], None] | None = None) -> str:
-    """Read OpenAI-compatible SSE without persisting reasoning or provider metadata."""
+    """Read OpenAI-compatible SSE without persisting reasoning or provider metadata.
+
+    ⚠ 上游中断时**不丢已经收到的正文**。实测（2026-09-15，共享 AI 走某中转站的
+    Gemini 通路）：同一份笔记提示词每次都在 ~2.4k 字符处以
+    `upstream_error / protocol_error` 结束，从不发 `[DONE]`——旧实现在这里直接抛错，
+    于是一份已经写完、质检也过得了的笔记被整份扔掉，用户看到的是「还没有 AI 笔记」。
+    正文是不是完整由调用方判断（笔记有 `_notes_quality_problem` 这道闸），
+    这里只负责如实交出「收到了什么 + 上游说了什么」。
+    流式问答（`on_delta`）不适用：那半截答案已经逐字送到用户眼前了，
+    必须照旧抛错走降级，否则会把半句话当成完整回答留在对话里。
+    """
     started = time.monotonic()
     parts: list[str] = []
     finished = False
+    provider_error = ""
     while True:
         if time.monotonic() - started > total_timeout:
             raise AIServiceError(f"AI API 总耗时超过 {int(total_timeout)} 秒，本次已停止")
@@ -441,7 +466,8 @@ def _streamed_chat_content(response: Any, total_timeout: float, on_delta: Callab
         except (ValueError, json.JSONDecodeError):
             continue
         if isinstance(payload, dict) and payload.get("error"):
-            raise AIServiceError("AI API 流式返回错误（请在 AI 设置中测试连接）")
+            provider_error = _provider_error_text(payload["error"])
+            break
         try:
             choice = payload["choices"][0]
         except (KeyError, IndexError, TypeError):
@@ -456,9 +482,13 @@ def _streamed_chat_content(response: Any, total_timeout: float, on_delta: Callab
             parts.append(piece)
             if on_delta:
                 on_delta("".join(parts))
-    if on_delta and not finished:
+    content = "".join(parts).strip()
+    if not finished and (on_delta or not content):
+        # ⚠ 这两句的前缀被 _question_fallback_reason 按子串匹配，改文案要同步那边。
+        if provider_error:
+            raise AIServiceError(f"AI API 流式返回错误：{provider_error}")
         raise AIServiceError("AI API 流式连接中断，本次回答未完成")
-    return "".join(parts).strip()
+    return content
 
 
 def _api_request(system: str, user: str, ai_config: dict[str, str] | None = None,
@@ -534,8 +564,91 @@ def _api_request_uncounted(system: str, user: str, ai_config: dict[str, str] | N
         raise AIServiceError("AI API 返回的不是 OpenAI 兼容格式") from exc
 
 
+_STREAM_PROBE_MIN_CHARS = 600
+
+
+def _stream_probe(base: str, key: str, model: str) -> dict[str, Any]:
+    """长文流式自检:这份配置能不能一口气吐完一份笔记那么长的内容。
+
+    为什么「连得上」不等于「能用」:AI 笔记、章节和逐段证据全部走 SSE 长输出,
+    而中转站最常见的坏法恰恰是**短请求正常、长输出中途断**(2026-09-15 实测:
+    某中转站的 Gemini 通路每次都在 ~2.4k 字符处以 upstream_error 结束)。
+    只发一句「回复 OK」的旧自检对这种配置会报「连接正常」,用户照着它保存,
+    然后每条视频的笔记都悄悄失败——这一栏就是为了让那件事当场现形。
+
+    自身不抛错:它是**诊断**,失败原因要连同基础连通性一起交给使用者看。
+    """
+    body = json.dumps({
+        "model": model,
+        "temperature": 0,
+        "stream": True,
+        "messages": [{
+            "role": "user",
+            "content": "请用 Markdown 写一份约 800 字的说明:如何把一段视频转录整理成结构化笔记。"
+                       "要求包含两个二级标题和一个表格,必须完整写完。",
+        }],
+    }).encode()
+    request = urllib.request.Request(
+        f"{base}/chat/completions",
+        data=body,
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": _OUTBOUND_UA},
+        method="POST",
+    )
+    chars = 0
+    finished = False
+    provider_error = ""
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=60) as response:
+            started = time.monotonic()
+            while True:
+                if time.monotonic() - started > 90:
+                    provider_error = "读取超过 90 秒仍未结束"
+                    break
+                raw = response.readline()
+                if not raw:
+                    break
+                line = raw.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    finished = True
+                    break
+                try:
+                    payload = json.loads(data)
+                except (ValueError, json.JSONDecodeError):
+                    continue
+                if isinstance(payload, dict) and payload.get("error"):
+                    provider_error = _provider_error_text(payload["error"])
+                    break
+                try:
+                    choice = payload["choices"][0]
+                except (KeyError, IndexError, TypeError):
+                    continue
+                if isinstance(choice, dict) and choice.get("finish_reason"):
+                    finished = True
+                delta = choice.get("delta") if isinstance(choice, dict) else None
+                message = choice.get("message") if isinstance(choice, dict) else None
+                chars += len(
+                    _content_text((delta or {}).get("content"))
+                    or _content_text((message or {}).get("content"))
+                )
+    except urllib.error.HTTPError as exc:
+        return {"ok": False, "chars": 0, "detail": f"流式请求被拒：HTTP {exc.code}"}
+    except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        return {"ok": False, "chars": 0, "detail": f"流式请求失败：{str(reason)[:120]}"}
+    if finished and chars >= _STREAM_PROBE_MIN_CHARS:
+        return {"ok": True, "chars": chars, "detail": ""}
+    if provider_error:
+        return {"ok": False, "chars": chars, "detail": f"上游在第 {chars} 字符处中断：{provider_error}"}
+    if not finished:
+        return {"ok": False, "chars": chars, "detail": f"上游在第 {chars} 字符处断流，没有正常结束"}
+    return {"ok": False, "chars": chars, "detail": f"只返回了 {chars} 字符，写不完一份笔记"}
+
+
 def ai_connectivity_test(ai_config: dict[str, str] | None) -> dict[str, Any]:
-    """「AI 设置」的测试连接:发一次最小请求,失败时把原因说成人话(绝不含 key)。
+    """「AI 设置」的测试连接:先发一次最小请求,再做一次长文流式自检。
 
     与 _api_request 分开实现:那边为了稳把一切异常揉成一句降级提示,
     这里恰恰要区分 401/404/超时/格式不对,让使用者知道该改哪一项。
@@ -583,7 +696,17 @@ def ai_connectivity_test(ai_config: dict[str, str] | None) -> dict[str, Any]:
         raise AIServiceError("连接超时（30 秒）：站点太慢（思考型模型/过载）或不可达，也可能代理没生效") from exc
     except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise AIServiceError("返回的不是 OpenAI 兼容格式——检查接口地址是否需要以 /v1 结尾") from exc
-    return {"model": model, "base_url": base, "reply": reply[:40]}
+    stream = _stream_probe(base, key, model)
+    return {
+        "model": model,
+        "base_url": base,
+        "reply": reply[:40],
+        # 长文自检失败**不算**整体失败:密钥和地址确实是通的,只是写不完长笔记。
+        # 调用方照原样转达这两项,由使用者决定换模型还是换站点。
+        "stream_ok": bool(stream["ok"]),
+        "stream_chars": int(stream["chars"]),
+        "stream_detail": str(stream["detail"]),
+    }
 
 
 _NOTES_DIRECT_MAX_CHARS = 18_000

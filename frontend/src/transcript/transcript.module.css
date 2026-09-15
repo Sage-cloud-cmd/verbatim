@@ -41,10 +41,27 @@
      ⚠ 不要改成 contain-intrinsic-size: none …：实测那样更糟（轨道 556.44px，
      溢出 138px），而且行内轴不再做尺寸容器化，性能也一起丢了。 */
   grid-template-columns: minmax(0, 1fr);
+
+  /* 段落工具条（「编辑这句 / 复制本段」）的高度。它浮在段落右下角，段落的下内边距
+     与段间 gap 都按它算出来——**这条留白是给它留的位置**，不是审美偏好。
+     上一版没有留：工具条一半压在正文最后一行上（真实浏览器里那一行的尾巴直接被
+     两颗药丸盖住），另一半挂到段落框外被 content-visibility 的 paint containment
+     裁掉，于是用户看到的是「两颗被切开、还挡着字」的按钮。
+     两颗 sm 药丸 34px + 外框上下各 4px 内边距 + 2px 描边 = 44px；粗指针下 Button
+     自己把 sm 抬到 44px，于是 54px。 */
+  --tools-height: 44px;
+
   /* 段落之间只有留白。上一版靠 .paragraph + .paragraph 的一条发丝线分隔，
      那是柔和语言的做法；这里读的是一整篇文章，线只会把它切成表格。
-     8px 的 gap 加上段落自己上下各 8px 的内边距 = 视觉上 24px 的段间距。 */
-  gap: var(--space-2);
+     gap 要接住工具条挂在段落框外的那下半截（高度的一半），再加 4px 余量；
+     下一段自己的上内边距（8px）是额外的缓冲。 */
+  gap: calc(var(--tools-height) / 2 - var(--space-2) + var(--space-1));
+}
+
+@media (pointer: coarse) {
+  .document {
+    --tools-height: 54px;
+  }
 }
 
 /* 操作说明仍然是**渲染出来的文本**，不是 title 属性（审计 E3：title 在触屏上
@@ -60,7 +77,10 @@
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);
   column-gap: var(--space-3);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  /* 下内边距按工具条的上半截留（见 .document 的 --tools-height）：
+     它是常量，因此点句子换段落时**版面位移仍然是 0px**——工具条出现或消失都不再
+     推动正文。剩下三边保持原值。 */
+  padding: var(--space-2) var(--space-2) calc(var(--tools-height, 44px) / 2 + var(--space-1)) var(--space-3);
   border-radius: var(--radius-control);
   scroll-margin: var(--space-6) 0;
   transition: background var(--dur-fast) var(--ease-out);
@@ -86,7 +106,8 @@
   position: absolute;
   left: 0;
   top: var(--space-2);
-  bottom: var(--space-2);
+  /* 跟着正文走，不跟着「给工具条留的那块空白」走：竖轨量的是这一段的文字。 */
+  bottom: calc(var(--tools-height, 44px) / 2 + var(--space-1));
   width: 3px;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -316,6 +337,17 @@
 .paragraph[data-cursor="true"] .tools,
 .paragraph:focus-within .tools {
   display: flex;
+}
+
+/* ⚠ 工具条挂在段落框外半个身位（上面那条 translateY(50%)），而 .paragraph 上的
+   `content-visibility: auto` 会**同时施加 paint containment**——浏览器于是沿段落
+   边框把伸出去的那一半裁掉，屏幕上只剩两颗被拦腰切断的药丸（用户报的「都被遮住了」）。
+   contain 不能在子元素上取消，只能让**这一段**退出容器化：显示工具条的那一段
+   （光标所在 / 键盘焦点所在）永远在视野里，本来也不该被 content-visibility 跳过，
+   所以这里把它改回 visible，容器化只留给其余几百段。 */
+.paragraph[data-cursor="true"],
+.paragraph:focus-within {
+  content-visibility: visible;
 }
 
 /* 描边药丸，静止**没有硬投影**——它们贴在正文里，一段两颗影子会把

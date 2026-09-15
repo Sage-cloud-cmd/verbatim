@@ -964,6 +964,37 @@
   line-height: var(--lh-support);
 }
 
+/* 自检结果那一条。三种口吻：
+   ok = 通了且长文写得完（淡黄轻量强调，与页面其余「正常」同语气）；
+   warn = 连得上但长文写不完——这是最需要被看见的一种，它不是错误却会让每条
+          视频的 AI 笔记失败，所以用与 error 同一套描边、不同底色区分；
+   error = 根本没连上。
+   两句话之间靠 \n 换行，因此必须 pre-line。 */
+.probe {
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.probeOk {
+  border-color: var(--line-default);
+  background: var(--brand-soft);
+  color: var(--brand-on-soft);
+}
+
+.probeWarn,
+.probeError {
+  border-color: var(--line-danger);
+  background: var(--brand-danger-soft);
+  color: var(--brand-on-danger-soft);
+}
+
 /* ── 操作记录 ─────────────────────────────────────────────────────────── */
 
 .auditList {

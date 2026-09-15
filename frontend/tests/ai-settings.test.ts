@@ -19,6 +19,7 @@ import {
   normalizeBase,
   personalStatusLine,
   requestPreview,
+  streamCheckLine,
   testSuccessLine,
   validateDraft,
   validateForTest,
@@ -152,4 +153,40 @@ test("测试成功那一行：共享与个人分开说，延迟保留一位小�
     testSuccessLine({ model: "m", latency_ms: 800, shared: true }),
     /共享 AI 连接正常：m（0\.8 秒）/,
   );
+});
+
+/* ── streamCheckLine：「连得上」不等于「能用」 ─────────────────────────── */
+
+test("streamCheckLine：长文写不完时必须说出来，并给出断在哪里", () => {
+  const line = streamCheckLine({
+    stream_ok: false,
+    stream_chars: 2400,
+    stream_detail: "上游在第 2400 字符处中断：protocol_error",
+  });
+  assert.match(line, /长文生成不可用/);
+  assert.match(line, /2400/);
+  // 必须点出「AI 笔记会被截断」，否则站长看到「连接正常」就以为没事了。
+  assert.match(line, /AI 笔记/);
+});
+
+test("streamCheckLine：通过时说清一次能连续输出多少字符", () => {
+  assert.match(streamCheckLine({ stream_ok: true, stream_chars: 900 }), /长文生成正常.*900/);
+});
+
+test("streamCheckLine：服务端没测过就不说话，不假装测过", () => {
+  assert.equal(streamCheckLine({}), "");
+});
+
+test("testSuccessLine：长文自检的结论跟在连通性后面，各占一行", () => {
+  const line = testSuccessLine({
+    model: "m",
+    latency_ms: 1000,
+    shared: true,
+    stream_ok: false,
+    stream_chars: 300,
+    stream_detail: "上游在第 300 字符处中断：protocol_error",
+  });
+  const [head, tail] = line.split("\n");
+  assert.match(head, /共享 AI 连接正常/);
+  assert.match(tail, /长文生成不可用/);
 });

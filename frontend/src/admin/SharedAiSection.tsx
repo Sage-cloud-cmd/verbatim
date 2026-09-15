@@ -15,12 +15,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { clearSharedAI, saveSharedAI } from "../api/admin";
+import { clearSharedAI, saveSharedAI, testSharedAI } from "../api/admin";
 import { Button } from "../components/Button";
 import { ConfirmAction } from "../components/ConfirmAction";
 import { Field } from "../components/Field";
 import { Skeleton } from "../components/Skeleton";
 import { describeError, useAsyncAction } from "../hooks/useAsyncAction";
+import { streamCheckLine } from "../dialogs/aiSettings";
 import { cx } from "../lib/cx";
 import { invalidateAfterSharedAIAction, useSharedAI } from "./useAdminData";
 import styles from "./admin.module.css";
@@ -35,6 +36,8 @@ export function SharedAiSection() {
   const [baseUrl, setBaseUrl] = useState<string | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 自检结果自己一行：它既不是保存的错误，也不该被下一次输入抹掉之外的任何事件清掉。
+  const [probe, setProbe] = useState<{ text: string; kind: "info" | "ok" | "warn" | "error" } | null>(null);
 
   const data = shared.data;
   // 未编辑过的字段跟着服务端的值走；一旦动过就以输入为准（null = 还没动过）。
@@ -44,6 +47,7 @@ export function SharedAiSection() {
   const save = useAsyncAction(
     async () => {
       setError(null);
+      setProbe(null);
       return saveSharedAI({ key, base_url: baseUrlValue.trim(), model: modelValue.trim() });
     },
     {
@@ -56,6 +60,35 @@ export function SharedAiSection() {
         invalidateAfterSharedAIAction(client);
       },
       onError: (caught) => setError(describeError(caught)),
+    },
+  );
+
+  /**
+   * 实测这份配置。
+   *
+   * 两件事一起测：能不能连上（短请求），以及**能不能一口气写完一份笔记**（长文流式）。
+   * 后者才是会员真正会遇到的通路——中转站最常见的坏法是短请求正常、长输出中途断，
+   * 只测前者会给出一个绿灯，然后每条视频的 AI 笔记都在后台静默失败。
+   * 密钥留空就测已保存的那把：改模型或地址后不必重新粘一次 key。
+   */
+  const test = useAsyncAction(
+    async () => {
+      setError(null);
+      setProbe({ text: "正在实测这份配置（含长文生成，可能要十几秒）…", kind: "info" });
+      return testSharedAI({ key, base_url: baseUrlValue.trim(), model: modelValue.trim() });
+    },
+    {
+      silent: true,
+      onSuccess: (result) => {
+        const seconds = (result.latency_ms / 1000).toFixed(1);
+        const head = `连接正常：${result.model}（${seconds} 秒）。`;
+        const stream = streamCheckLine(result);
+        setProbe({
+          text: stream ? `${head}\n${stream}` : head,
+          kind: result.stream_ok === false ? "warn" : "ok",
+        });
+      },
+      onError: (caught) => setProbe({ text: describeError(caught), kind: "error" }),
     },
   );
 
@@ -121,9 +154,27 @@ export function SharedAiSection() {
 
           {error ? <p className={styles.inlineError}>{error}</p> : null}
 
+          {probe ? (
+            <p
+              className={cx(
+                styles.probe,
+                probe.kind === "ok" && styles.probeOk,
+                probe.kind === "warn" && styles.probeWarn,
+                probe.kind === "error" && styles.probeError,
+              )}
+              role={probe.kind === "error" ? "alert" : "status"}
+              aria-live={probe.kind === "error" ? "assertive" : "polite"}
+            >
+              {probe.text}
+            </p>
+          ) : null}
+
           <div className={styles.formActions}>
             <Button variant="primary" {...save.buttonProps} loadingLabel="保存中…">
               保存
+            </Button>
+            <Button {...test.buttonProps} loadingLabel="测试中…" disabled={!data.has_key && !key}>
+              测试连接
             </Button>
             {data.enabled ? (
               <ConfirmAction

@@ -54,6 +54,8 @@
   font-size: var(--fs-support);
   line-height: var(--lh-support);
   color: var(--text-secondary);
+  /* 测试结果是两句话：连通性一句、长文自检一句。换行由文案给，不靠两个元素拼。 */
+  white-space: pre-line;
   word-break: break-word;
 }
 

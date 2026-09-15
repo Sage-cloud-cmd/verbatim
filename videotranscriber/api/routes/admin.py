@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import time
 import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -25,6 +26,9 @@ class AdminRouteDependencies:
     accounts: Any
     tasks: Any
     settings: Any
+    # 共享 AI 自检：读「会员真正会用到的那份配置」(DB 优先、回落环境变量)并实测一次。
+    shared_ai_config: Callable[[], dict[str, str] | None]
+    ai_connectivity_test: Callable[..., dict]
     auth_service: Any
     public_user: Callable[[dict], dict]
     worker_health: Callable[[], dict]
@@ -307,6 +311,37 @@ def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
             "model": cfg["model"],
             "has_key": True,
         }
+
+    @router.post("/shared-ai/test")
+    def admin_test_shared_ai(payload: SharedAIInput) -> dict:
+        """实测共享 AI：填了密钥就测这份草稿，没填就测已保存的那份。
+
+        为什么不只测「连得上」：会员的 AI 笔记走的是长文流式输出，而中转站最常见的
+        坏法是短请求正常、长输出中途断——只发一句「回复 OK」的自检会给出绿灯，
+        然后每条视频的笔记都悄悄失败。所以这里把长文自检的结果一并返回。
+        """
+        base_url = payload.base_url.strip()
+        if base_url and not base_url.lower().startswith(("http://", "https://")):
+            raise HTTPException(400, "接口地址要以 http:// 或 https:// 开头")
+        if base_url and deps.host_points_internal(
+            (urllib.parse.urlsplit(base_url).hostname or "").lower()
+        ):
+            raise HTTPException(400, "接口地址不允许指向本机或内网")
+        stored = deps.shared_ai_config() or {}
+        key = payload.key.strip() or str(stored.get("key") or "")
+        if not key:
+            raise HTTPException(400, "还没有保存共享 AI 密钥，请先填写再测试")
+        config = {
+            "key": key,
+            "base_url": base_url or str(stored.get("base_url") or ""),
+            "model": payload.model.strip() or str(stored.get("model") or ""),
+        }
+        started = time.monotonic()
+        try:
+            output = deps.ai_connectivity_test(config)
+        except Exception as error:  # AIServiceError 来自 services 层，这里不反向依赖它的类型
+            raise HTTPException(502, str(error)) from error
+        return {**output, "ok": True, "latency_ms": int((time.monotonic() - started) * 1000)}
 
     @router.delete("/shared-ai")
     def admin_clear_shared_ai(request: Request) -> dict:

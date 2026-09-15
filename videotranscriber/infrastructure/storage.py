@@ -1196,6 +1196,56 @@ def reserve_summary_job(task_id: str, owner_id: str, *, template: str, content_r
     return _public_summary_job(row), True  # type: ignore[return-value]
 
 
+def record_failed_summary_job(task_id: str, owner_id: str, *, error: str,
+                              content_revision: int, template: str = "general") -> dict[str, Any] | None:
+    """把「转录完自动写笔记时失败了」记成一条终态 job，让详情页说得出原因。
+
+    转录 worker 出片时会顺手生成 AI 笔记（见 services/transcription._finalize_task）。
+    这一步失败时字幕仍然成功交付，于是**任务本身没有任何失败痕迹**：详情页只看到
+    summary_md 是空的，显示「还没有 AI 笔记」——听起来像是从没试过，用户不知道是
+    共享 AI 配置有问题，也不知道重试有没有意义。
+
+    这里复用前台后台生成用的同一张表和同一套前端判定（job.status=failed → 面板显示
+    「这次生成没成功」+ 原因 + 重新生成）。只写终态，不占 queued/running 名额，
+    因此不会挡住用户随后手动点「重新生成」。
+    """
+    now = now_iso()
+    safe_error = " ".join(str(error or "AI 笔记生成失败").split())[:600]
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        exists = conn.execute(
+            "SELECT 1 FROM tasks t JOIN users u ON u.id=t.owner_id WHERE t.id=? AND t.owner_id=?",
+            (task_id, owner_id),
+        ).fetchone()
+        if exists is None:
+            conn.rollback()
+            return None
+        active = conn.execute(
+            """SELECT 1 FROM summary_jobs WHERE task_id=? AND owner_id=?
+               AND status IN ('queued','running') LIMIT 1""",
+            (task_id, owner_id),
+        ).fetchone()
+        if active is not None:
+            # 用户已经自己发起了一次后台生成：那条单据才是当前真相，不要用旧失败盖掉它。
+            conn.rollback()
+            return None
+        job_id = uuid.uuid4().hex
+        conn.execute(
+            """INSERT INTO summary_jobs(
+                   id,task_id,owner_id,template,content_revision,expected_summary_signature,
+                   status,stage,progress,completed_steps,total_steps,error,
+                   created_at,started_at,updated_at,finished_at
+               ) VALUES(?,?,?,?,?,?,'failed','转录完成后自动生成未成功',0,0,1,?,?,?,?,?)""",
+            (
+                job_id, task_id, owner_id, template, int(content_revision),
+                _summary_signature(""), safe_error, now, now, now, now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM summary_jobs WHERE id=?", (job_id,)).fetchone()
+        conn.commit()
+    return _public_summary_job(row)
+
+
 def claim_summary_job(job_id: str, runner_id: str, *, lease_seconds: int = 75) -> dict[str, Any] | None:
     now_dt = datetime.now(timezone.utc)
     now = now_dt.isoformat()
