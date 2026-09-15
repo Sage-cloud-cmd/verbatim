@@ -21,9 +21,13 @@ DEPLOY = ROOT / "deploy"
 STRONG_PASSWORD = "a-long-unique-passphrase"
 
 #: 扫描仓库时不必进入的目录(体积大、且不会放配置模板)。
+#: `.claude` 装的是 git 自己就排除掉的工具目录(worktrees 里是整份旧检出)。
+#: 不排掉它,这里扫到的就不再是「本仓库的配置模板」,而是历史快照里的副本——
+#: 旧检出里 `.env.example` 的样例邮箱还是修复前的值,于是「两份模板样例值必须一致」
+#: 这条会因为一个几周前的临时工作区而变红,而当前仓库其实完全合规。
 SKIP_DIRS = {
     ".git", ".venv", "venv", "node_modules", "data", "dist", "archive",
-    "artifacts", "__pycache__", ".pytest_cache", ".mypy_cache",
+    "artifacts", "__pycache__", ".pytest_cache", ".mypy_cache", ".claude",
 }
 
 
