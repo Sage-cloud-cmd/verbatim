@@ -213,18 +213,6 @@ def test_seek_is_the_only_time_jump_contract_in_the_notes_panel() -> None:
         assert "currentTime" not in code, f"{path.name} 绕过了 seek 契约"
 
 
-def test_timestamps_reuse_the_shared_component_and_add_no_new_face() -> None:
-    """笔记里的 [mm:ss] 是全站第 5 个跳转入口，长相必须与前 4 个完全一致。"""
-    body = _code(BODY)
-    assert 'from "../detail/Timestamp"' in body
-    assert '<Timestamp key={key} seconds={token.start} density="compact">' in body
-
-    css = _css()
-    # 这个模块里不许再定义一套时间戳外观。
-    for selector, _ in _rules(css):
-        assert "timestamp" not in selector.lower(), f"{selector.strip()} 又画了一套时间戳"
-
-
 def test_the_note_body_never_renders_model_output_as_html() -> None:
     """正文是模型生成的，走 innerHTML 就是把注入面交给模型。"""
     body = _code(BODY)

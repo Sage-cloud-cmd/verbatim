@@ -188,16 +188,28 @@ def _word_span(words: list[Any]) -> dict[str, Any]:
 
 
 def _resplit_by_punctuation(raw_segments: list[Any]) -> list[dict[str, Any]]:
-    words = [w for seg in raw_segments for w in (getattr(seg, "words", None) or [])]
-    if not words:
-        return []
     spans: list[dict[str, Any]] = []
     buffer: list[Any] = []
-    for word in words:
-        buffer.append(word)
-        if any(p in word.word for p in _SENTENCE_PUNCT):
-            spans.append(_word_span(buffer))
-            buffer = []
+    for segment in raw_segments:
+        words = getattr(segment, "words", None) or []
+        if not words:
+            # Alignment may be missing for just one decoded segment. Keep its
+            # text and timing instead of silently dropping it from the transcript.
+            if buffer:
+                spans.append(_word_span(buffer))
+                buffer = []
+            if segment.text.strip():
+                spans.append({
+                    "start": round(float(segment.start), 3),
+                    "end": round(float(segment.end), 3),
+                    "text": segment.text.strip(),
+                })
+            continue
+        for word in words:
+            buffer.append(word)
+            if any(p in word.word for p in _SENTENCE_PUNCT):
+                spans.append(_word_span(buffer))
+                buffer = []
     if buffer:
         spans.append(_word_span(buffer))
     return [s for s in spans if s["text"]]

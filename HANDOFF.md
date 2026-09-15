@@ -34,9 +34,38 @@
 - 线上核对：health ok、worker 2 个、`/api/admin/shared-ai/test` 未登录返回 401、HTML 引用的构建产物全部存在；用部署后的代码对真实共享 AI 跑 `generate_notes`：15.8 秒、2463 字、`mode=ai`。
 - 线上仓库因此处于「已热修但未提交」的状态（`bilibili.py` + 本轮 5 个 py + `static/app`）。下次 `ship.sh` 走 git 发布前必须先把本地这些改动提交推送，否则会被覆盖回旧代码。
 
+## 已提交（2026-09-15）
+
+- `88f19a1`：在 HEAD 的干净 worktree 里只放本轮改动（`application.py`、`dialogs.module.css` 都只补本轮那几行），重建 `static/app` 后提交，再用 `git update-ref` 把 main 快进过去——主工作区里并行的扩展下载改动一行没动。提交前该树上 pytest 983 passed、前端 366 passed 0 failed。
+
+## 已收尾（2026-09-15，用户批准）
+
+- 线上 `static/app` 换成提交里的干净产物（第一次上线时误带了并行扩展改动的 CSS），重启 Web；核对目录级 SHA-256：线上 == 提交 88f19a1，`._*` 垃圾文件 0 个。旧产物留在服务器 `static/app.prev-103732`，确认没问题可以删。
+- `88f19a1` 已推到 `origin/main`。
+- 线上仓库对齐到 88f19a1：`git reset --mixed` 后把「这台上还是旧内容」的前端源码与测试 `git checkout` 回来（`bilibili.py` 排除在外，那是 Codex 的 B 站热修）。现在线上 `git status` 只剩 `bilibili.py` 一处修改，`ship.sh` 再跑不会覆盖本轮修复。
+- 重启后 health ok、worker 正常。
+
+## 进行中：段落操作条重做（Claude，未提交、未上线）
+
+用户在线上试用后反馈：不遮挡了，但「其他句子怎么不显示了」「这个不会太大已经 pin 住了吧？这个设计很扯」。两条都成立，根因都在上一版那个「每段留白」的取舍上：
+
+- **不是句子丢了，是密度塌了**。真实数据里语义分段会退化成「一句一段」，而上一版给**每一段**都常量预留了半个工具条的高度。375×812 实测每句从 135px 涨到 173px（+28%），一屏少看两句，读起来像是内容没出来。
+- **「pin 住」是真的**：键盘光标初值是第 0 句，工具条按光标渲染，于是一进页面第一段下面就挂着一条。
+
+重做方向：**整篇只有一条操作条，住在面板底部，跟着「选中的那一句」走**。
+- 段落恢复紧凑排版（padding/gap 回到 8px，实测每句回到 135px）；`.tools` 连同 `content-visibility: visible` 那条补丁一起删掉。
+- 新的 `.actionBar`：桌面 sticky 在面板滚动区底部，单栏（≤820px）改 fixed 贴视口底（sticky 在单栏下不生效——最近的滚动容器是从不滚动的 `.panelBody`，实测条会沉到 top=7738）。
+- 只有**真的点过/聚焦过**某一句才出现（TranscriptDocument 的 `engaged`），✕ 和 Esc 收起，再点同一句能叫回来（seekTo 也置位，否则同一句第二次点击不触发 onFocus）。
+- 契约测试跟着改：三条旧断言钉的是「工具条怎么显形、会不会推动版面」，意图不变，落点从段落换成面板（`tests/test_detail_transcript_contract.py`、`test_detail_transcript_tools_contract.py`）。
+
+验证：pytest 1008 passed（唯一一条红的 `test_detail_notes_contract.py::test_timestamps_reuse_the_shared_component_and_add_no_new_face` 属于并行的 NoteBody 改动，不是本轮）；前端 375 passed 0 failed；真实浏览器 1024×768 与 375×812 逐条看过：默认无条、选中后出现、✕/再点同一句的往返、桌面 sticky 与单栏 fixed 的落点都对。
+
+**等用户看过效果再决定上不上线。** 本地隔离实例：`http://127.0.0.1:8766`（数据目录在 scratchpad，未碰 `data/`）。
+
 ## 下一步
 
-1. 本地这些改动仍未提交；并行的扩展下载改动也还在工作区里，提交时要分开。
+1. Codex 的 B 站修复还没进版本库（线上仍是未提交的热修）——由 Codex 自己提交。
+2. 并行的扩展下载改动仍在工作区，提交时要单独一笔，并重新构建 `static/app`（会覆盖本轮产物，属正常）。目前 `extension-state.test.ts` 那条红的用例也归那笔。
 2. 共享 AI 仍建议换成正规可用的接口：那家中转站一次最多吐 ~2.4k 字符（自检里请求 ~800 字时它能正常收尾，所以自检报绿），本轮靠「保留已收到的正文 + 原有质检」把笔记救了回来，长视频的笔记仍会偏短。
 
 ## 边界

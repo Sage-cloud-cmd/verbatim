@@ -119,3 +119,22 @@ def test_whisper_word_splitting_is_independent_of_prompt(monkeypatch, mode, prom
     segments, _ = pipeline.transcribe_media('fake.wav', 'zh')
     assert_contract(segments)
     assert len(segments) == (2 if want_words else 1)
+
+
+@pytest.mark.parametrize('unaligned_words', [None, []])
+def test_word_splitting_keeps_segments_without_word_alignment(monkeypatch, unaligned_words):
+    raw = [
+        NS(start=0.0, end=1.0, text='First phrase', words=[NS(start=0.0, end=1.0, word=' First phrase')]),
+        NS(start=1.0, end=2.0, text=' MCP and OAuth.', words=unaligned_words),
+        NS(start=2.0, end=3.0, text='Next.', words=[NS(start=2.0, end=3.0, word=' Next.')]),
+    ]
+    monkeypatch.setenv('TRANSCRIBE_ENGINE', 'faster-whisper')
+    monkeypatch.setenv('WHISPER_WORD_TIMESTAMPS', 'on')
+    monkeypatch.setattr(pipeline, '_load_whisper_model', lambda: (
+        'faster-whisper', NS(transcribe=lambda *a, **kw: (iter(raw), NS(language='en'))),
+    ))
+    segments, language = pipeline.transcribe_media('fake.wav', 'en')
+    assert_contract(segments)
+    assert language == 'en'
+    assert [segment['text'] for segment in segments] == ['First phrase', 'MCP and OAuth.', 'Next.']
+    assert [(segment['start'], segment['end']) for segment in segments] == [(0, 1), (1, 2), (2, 3)]
