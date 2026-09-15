@@ -647,3 +647,79 @@
 }
 .saved { font-size: var(--fs-meta); animation: saved-feedback 1.5s linear forwards; }
 @keyframes saved-feedback { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Secondary controls stay in an explicit menu so the canvas keeps its space. */
+.options { position: relative; }
+.options > summary { list-style: none; }
+.options > summary::-webkit-details-marker { display: none; }
+.optionPanel {
+  position: absolute;
+  inset-block-start: calc(100% + var(--space-2));
+  inset-inline-end: 0;
+  z-index: 6;
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: var(--line-width) solid var(--line-default);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-control);
+  min-width: max-content;
+}
+.navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) 0;
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+}
+.search input {
+  width: 100%;
+  min-width: 6ch;
+  max-width: 28ch;
+  min-height: 32px;
+  border: var(--line-width-thin) solid var(--line-subtle);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-raised);
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  color: var(--text-primary);
+}
+.search input:focus-visible { outline: 2px solid var(--line-default); outline-offset: 2px; }
+.search span { white-space: nowrap; }
+.gestureHint {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+@media (pointer: coarse) {
+  .navigation button, .search input { min-height: 44px; }
+}
+
+.selectionDetail {
+  flex: none;
+  max-height: 150px;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+  border-top: var(--line-width-thin) solid var(--line-subtle);
+  background: var(--surface-raised);
+  font-size: var(--fs-support);
+  line-height: var(--lh-support);
+  overflow-wrap: anywhere;
+}
+.selectionDetail p { margin: var(--space-1) 0 0; white-space: pre-wrap; }
+
+@media (max-width: 720px) {
+  .countDetail { display: none; }
+  .count { white-space: nowrap; }
+}

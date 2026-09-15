@@ -2,7 +2,7 @@
  * AI 笔记（T4）· 视觉实现
  *
  * 目标稿右栏的顺序就是这里的顺序：
- *   粗体笔记标题 → 等宽元信息行 → 56×3 的短墨杠 → 正文（行内时间戳是胶囊）
+ *   粗体笔记标题 → 等宽元信息行 → 56×3 的短墨杠 → 正文与独立来源行
  *   → 2px 墨线 → 一排描边操作按钮。
  * 短墨杠属于**排版**不属于分区，所以它贴在标题这一侧、宽度固定 56px；
  * 正文与操作之间那条才是分区线，走整宽 2px 墨线。
@@ -212,6 +212,85 @@
   overflow-wrap: anywhere;
 }
 
+/* 每个内容块独立关联来源与追问，控件不会切进正文行高。 */
+.contentBlock {
+  margin-bottom: var(--space-4);
+}
+
+.contentBlock:last-child {
+  margin-bottom: 0;
+}
+
+.contentBlock > .bodyParagraph,
+.contentBlock > .tableWrap {
+  margin-bottom: 0;
+}
+
+.contentTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-1);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  color: var(--text-secondary);
+}
+
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.sourcesLabel {
+  margin-inline-end: var(--space-1);
+  color: var(--text-tertiary);
+}
+
+.sources .sourceTimestamp {
+  flex: none;
+  min-height: 24px;
+  padding: 0 var(--space-1);
+  border: var(--line-width-thin) solid var(--line-subtle);
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.sources .sourceTimestamp:hover,
+.sources .sourceTimestamp:active {
+  transform: none;
+  box-shadow: none;
+  background: var(--surface-hover);
+  border-color: var(--line-default);
+  color: var(--text-primary);
+}
+
+.sources .sourceTimestamp:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+
+.contentTools .followUp {
+  min-height: 24px;
+  padding: 0 var(--space-1);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-meta);
+  font-weight: var(--fw-medium);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.bodyRule {
+  margin: var(--space-4) 0;
+  border: 0;
+  border-top: var(--line-width-thin) solid var(--line-subtle);
+}
+
 .bodyParagraph {
   margin: 0 0 var(--space-3);
 }
@@ -239,7 +318,7 @@
 }
 
 .bodyList li + li {
-  margin-top: var(--space-1);
+  margin-top: var(--space-3);
 }
 
 .bodyQuote {
@@ -426,4 +505,6 @@
 
 @media (pointer: coarse) {
   .body button { min-height: 44px; min-width: 44px; }
+  .sources .sourceTimestamp,
+  .contentTools .followUp { min-height: 44px; }
 }

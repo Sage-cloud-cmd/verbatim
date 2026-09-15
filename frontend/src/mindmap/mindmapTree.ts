@@ -20,6 +20,8 @@
  * 一屏节点。这是产品决定，不是遗漏，`tests/test_detail_ui_contract.py` 钉着它。
  */
 
+import { stripGeneratedArtifacts } from "../chat/markdownArtifacts.ts";
+
 /* ── 形状 ──────────────────────────────────────────────────────────────── */
 
 export interface MindmapSegmentFact {
@@ -177,12 +179,16 @@ function tableCells(line: string): string[] {
     .map((cell) => cell.trim());
 }
 
+function isRule(line: string): boolean {
+  return /^(?:\*\s*){3,}$|^(?:-\s*){3,}$|^(?:_\s*){3,}$/.test(line);
+}
+
 /**
  * 从 `summary_md` 构树。笔记为空、或结构太薄（不足 3 个节点）时返回 null，
  * 由 `buildMindmapTree` 决定降级。
  */
 export function notesTree(task: MindmapTaskFacts): MindmapTreeNode[] | null {
-  const md = String(task.summary_md ?? "");
+  const md = stripGeneratedArtifacts(String(task.summary_md ?? ""));
   if (!md.trim()) return null;
   const segments = task.segments ?? [];
 
@@ -221,9 +227,11 @@ export function notesTree(task: MindmapTaskFacts): MindmapTreeNode[] | null {
   let pi = 0;
 
   const lines = md.split(/\r?\n/);
-  const appendText = (host: Draft | null, value: string): void => {
-    if (!host || !value) return;
-    host.text = host.text ? `${host.text}\n${value}` : value;
+  const appendText = (host: Draft | null, raw: string): void => {
+    if (!host || !raw) return;
+    host.time ??= timeOf(raw);
+    const value = clean(raw);
+    if (value) host.text = host.text ? `${host.text}\n${value}` : value;
   };
 
   const pointFrom = (
@@ -270,10 +278,16 @@ export function notesTree(task: MindmapTaskFacts): MindmapTreeNode[] | null {
   for (let i = 0; i < lines.length; i += 1) {
     const line = (lines[i] ?? "").trim();
     if (!line) continue;
+    if (isRule(line)) {
+      // Spaced rules formerly became list points. Reserve their old slot so saved
+      // edits on following real points keep targeting the same id.
+      if ((branch ?? trunk) && /^[-*]\s+/.test(line)) pi += 1;
+      continue;
+    }
 
     // `#` / `##` 是主干。`# 内容总结` 一类的整体概述写进根节点，不另开一支。
     if (/^#{1,2}\s+/.test(line) && !/^#{3,}/.test(line)) {
-      const label = dropPrefix(stripMd(line));
+      const label = dropPrefix(clean(line));
       if (/^(内容总结|总结|概述|概要|摘要|总览|简介)$/.test(label)) {
         summaryMode = true;
         trunk = null;
@@ -288,7 +302,7 @@ export function notesTree(task: MindmapTaskFacts): MindmapTreeNode[] | null {
         kind: "主干",
         label,
         text: "",
-        time: null,
+        time: timeOf(line),
         segmentIndex: 0,
       };
       ti += 1;
@@ -300,7 +314,7 @@ export function notesTree(task: MindmapTaskFacts): MindmapTreeNode[] | null {
     if (/^#{3,}\s+/.test(line)) {
       summaryMode = false;
       if (!trunk) continue;
-      const label = dropPrefix(stripMd(line));
+      const label = dropPrefix(clean(line));
       branch = {
         id: `b${bi}`,
         parent: trunk.id,
@@ -308,7 +322,7 @@ export function notesTree(task: MindmapTaskFacts): MindmapTreeNode[] | null {
         kind: "分支",
         label,
         text: "",
-        time: null,
+        time: timeOf(line),
         segmentIndex: 0,
       };
       bi += 1;
@@ -353,20 +367,20 @@ export function notesTree(task: MindmapTaskFacts): MindmapTreeNode[] | null {
         i += 1;
         break;
       }
-      if (/^#{1,}|^([-*+]|\d+[.)])\s+|^\|.*\|$/.test(next)) break;
+      if (isRule(next) || /^#{1,}|^([-*+]|\d+[.)])\s+|^\|.*\|$/.test(next)) break;
       paragraph.push(next);
       i += 1;
     }
-    const value = clean(paragraph.join(" "));
-    if (summaryMode) summary.push(value);
-    else appendText(branch ?? trunk, value);
+    const raw = paragraph.join(" ");
+    if (summaryMode) summary.push(clean(raw));
+    else appendText(branch ?? trunk, raw);
   }
 
   const root = nodes[0];
   if (root) root.text = summary.filter(Boolean).join("\n") || task.title || "整条视频";
   if (nodes.length < 3) return null;
 
-  /* 标题行本身没有时间戳。两步回填：
+  /* 标题、正文里的明确时间优先。缺失时两步回填：
      ① 自下而上取子孙里最早的时间。**必须 null-safe**——早先版本没时间就返回 0，
         会把父节点的 min 一起污染成 00:00，点主干就跳回片头。
      ② 仍然为空的（底下是表格/纯文字，没有带时间戳的列表项）按文档顺序向前填，
@@ -380,8 +394,7 @@ export function notesTree(task: MindmapTaskFacts): MindmapTreeNode[] | null {
   }
   const earliest = (node: Draft): number | null => {
     const sub = (kids.get(node.id) ?? []).map(earliest).filter((value): value is number => value != null);
-    const all = [node.time, ...sub].filter((value): value is number => value != null);
-    node.time = all.length ? Math.min(...all) : null;
+    node.time ??= sub.length ? Math.min(...sub) : null;
     return node.time;
   };
   for (const node of nodes) if (node.type === "trunk") earliest(node);

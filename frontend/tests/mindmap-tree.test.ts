@@ -159,6 +159,61 @@ test("完全没有时间戳的笔记：全部落在 0，不产生 NaN 或 null",
   }
 });
 
+test("主题正文的明确时间优先于子节点时间，00:00 不会被当成缺失", () => {
+  const nodes = notesTree(task({ summary_md: `# 系统学习导图
+## 主题 1
+围绕目标、证据与约束理解系统。[00:00]
+### 分支 1
+方法的完整介绍。[01:05]
+- 对比方法 [00:05]
+## 主题 2
+稍后的总结。[02:30]
+- 回顾开场 [00:18]` }));
+  assert.ok(nodes);
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  assert.deepEqual(nodes.map((node) => node.id), ["root", "t0", "t1", "b0", "p0", "t2", "p1"]);
+  assert.equal(byId.get("t1")?.time, 0);
+  assert.equal(byId.get("b0")?.time, 65);
+  assert.equal(byId.get("b0")?.segmentIndex, 1);
+  assert.equal(byId.get("t2")?.time, 150);
+  assert.equal(byId.get("p0")?.time, 5);
+});
+
+test("标题时间作为跳转依据并从标题清理，正文和子节点不能覆盖它", () => {
+  const nodes = notesTree(task({ summary_md: `## 主干：技术选型 [02:30]
+先回顾成本。[01:05]
+### 分支：约束（03:00）
+- 回顾基础 [00:05]` }));
+  assert.ok(nodes);
+  assert.equal(nodes.find((node) => node.id === "t0")?.label, "技术选型");
+  assert.equal(nodes.find((node) => node.id === "t0")?.time, 150);
+  assert.equal(nodes.find((node) => node.id === "b0")?.label, "约束");
+  assert.equal(nodes.find((node) => node.id === "b0")?.time, 180);
+});
+
+test("分隔线与模型交互标签不会进入节点内容或生成多余节点", () => {
+  const nodes = notesTree(task({ summary_md: `## 主题
+正文第一段。
+---
+正文第二段。
+* * *
+### 分支
+分支说明。
+___
+- 有用的要点 [00:05]
+<ElicitationsGroup title="继续探索">
+<Elicitation title="下一步" prompt="伪正文 [12:00]" />
+</ElicitationsGroup>` }));
+  assert.ok(nodes);
+  // The old parser assigned p0 to the spaced rule. Keep p1 for the real point
+  // so an existing saved edit cannot move onto a different node.
+  assert.deepEqual(nodes.map((node) => node.id), ["root", "t0", "b0", "p1"]);
+  assert.equal(nodes.find((node) => node.id === "t0")?.text, "正文第一段\n正文第二段");
+  assert.equal(nodes.find((node) => node.id === "b0")?.text, "分支说明");
+  assert.ok(nodes.every((node) => !/Elicitation|---|___|\* \* \*/.test(node.text)));
+  assert.equal(nodes.find((node) => node.id === "b0")?.time, 5);
+});
+
 test("空笔记 / 结构太薄：notesTree 返回 null，交给降级", () => {
   assert.equal(notesTree(task({ summary_md: "" })), null);
   assert.equal(notesTree(task({ summary_md: "   \n\n " })), null);

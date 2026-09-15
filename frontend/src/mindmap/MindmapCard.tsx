@@ -32,7 +32,7 @@ export interface MindmapCardProps {
   /** 这个节点被用户改写过，「恢复原文」才有意义。 */
   customized: boolean;
   draftRef: EditDraftRef;
-  onSelect: (node: MindmapTreeNode, jump: boolean) => void;
+  onSelect: (node: MindmapTreeNode) => void;
   onToggle: (node: MindmapTreeNode) => void;
   onEdit: (node: MindmapTreeNode) => void;
   onCommit: (node: MindmapTreeNode, draft: EditDraft) => void;
@@ -76,13 +76,21 @@ function CardImpl({
       onClick={(event) => {
         if (editing) return;
         if ((event.target as HTMLElement).closest("button,input,textarea,a")) return;
-        onSelect(node, true);
+        onSelect(node);
+      }}
+      onDoubleClick={(event) => {
+        if (!editing && !(event.target as HTMLElement).closest("button,input,textarea,a")) onEdit(node);
       }}
       onKeyDown={(event) => {
         if (editing || (event.target as HTMLElement).closest("button,input,textarea,a")) return;
+        if (event.key === "F2") {
+          event.preventDefault();
+          onEdit(node);
+          return;
+        }
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          onSelect(node, true);
+          onSelect(node);
           return;
         }
         if (!node.childCount) return;
@@ -118,7 +126,7 @@ function CardImpl({
       {editing ? (
         <NodeEditor
           node={node}
-          allowText={density === "full"}
+          allowText={true}
           customized={customized}
           draftRef={draftRef}
           onCommit={onCommit}
@@ -176,8 +184,8 @@ function NodeEditor({
   onCancel: () => void;
   onRestore: (node: MindmapTreeNode) => void;
 }) {
-  const [label, setLabel] = useState(node.label);
-  const [text, setText] = useState(node.text ?? "");
+  const [label, setLabel] = useState(() => draftRef.current?.id === node.id ? draftRef.current.label : node.label);
+  const [text, setText] = useState(() => draftRef.current?.id === node.id ? draftRef.current.text : node.text ?? "");
   const titleRef = useRef<HTMLInputElement | null>(null);
   const fieldId = useId();
 

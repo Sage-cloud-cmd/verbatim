@@ -266,8 +266,10 @@ export function useMindmap(task: TaskDetail | undefined): UseMindmapResult {
         setNotice({ tone: "warn", text: "节点标题不能为空", action: null });
         return false;
       }
-      draftRef.current = null;
-      if (!editChanged(node, prepared.value)) return true;
+      if (!editChanged(node, prepared.value)) {
+        draftRef.current = null;
+        return true;
+      }
       const current = localRef.current;
       const counts = { nodes: current.overrides.size, positions: current.positions.size };
       if (!canAddOverlay(counts, "nodes", current.overrides.has(node.id))) {
@@ -278,6 +280,7 @@ export function useMindmap(task: TaskDetail | undefined): UseMindmapResult {
         });
         return false;
       }
+      draftRef.current = null;
       const overrides = new Map(current.overrides);
       overrides.set(node.id, prepared.value);
       const next = { ...current, overrides };

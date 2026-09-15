@@ -226,3 +226,8 @@ test("只有表头和分隔行、没有数据行时仍是一张表（不是两�
   assert.ok(table?.kind === "table");
   assert.equal(table.rows.length, 0);
 });
+
+test("horizontal rules interrupt paragraphs and unordered lists", () => {
+  assert.deepEqual(parseBlocks("第一段\n---\n第二段\n\n- 条目\n* * *\n___").map((block) => block.kind),
+    ["para", "rule", "para", "list", "rule", "rule"]);
+});

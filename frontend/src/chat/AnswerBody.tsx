@@ -52,6 +52,8 @@ function renderLines(lines: readonly InlineToken[][], keyBase: string): ReactNod
 
 function renderBlock(block: Block, key: string): ReactNode {
   switch (block.kind) {
+    case "rule":
+      return <hr key={key} />;
     case "heading": {
       // 面板里的层级最高只到 h3（面板标题是 h2），再深就用 h4/h5，
       // 保证读屏软件读出来的大纲不会跳级。

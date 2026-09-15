@@ -28,8 +28,10 @@ if [[ ! -x .venv/bin/python ]]; then
 fi
 export TRANSCRIBE_ENGINE="${TRANSCRIBE_ENGINE:-faster-whisper}"
 export WHISPER_MODEL="${WHISPER_MODEL:-large-v3-turbo}"
-export WHISPER_INITIAL_PROMPT="${WHISPER_INITIAL_PROMPT-以下是普通话内容，请使用标点符号。}"
-export WHISPER_WORD_TIMESTAMPS="${WHISPER_WORD_TIMESTAMPS:-auto}"
+# Do not assume a spoken language; an explicit prompt can supply names/terms.
+export WHISPER_INITIAL_PROMPT="${WHISPER_INITIAL_PROMPT-}"
+# Keep sentence alignment enabled independently of the optional vocabulary hint.
+export WHISPER_WORD_TIMESTAMPS="${WHISPER_WORD_TIMESTAMPS:-on}"
 export WHISPER_DEVICE="${WHISPER_DEVICE:-cpu}"
 export WHISPER_COMPUTE_TYPE="${WHISPER_COMPUTE_TYPE:-int8}"
 export TRANSCRIBE_WORKERS="${TRANSCRIBE_WORKERS:-1}"

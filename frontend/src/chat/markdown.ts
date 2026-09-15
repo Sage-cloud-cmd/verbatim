@@ -22,6 +22,8 @@
  * 本文件是纯函数、无 React、无 DOM，可以直接被 node --test 加载。
  */
 
+import { stripGeneratedArtifacts } from "./markdownArtifacts.ts";
+
 /** `mm:ss` 或 `hh:mm:ss`，与老实现允许的位数一致（小时最多三位）。 */
 const TIME = String.raw`\d{1,3}:\d{2}(?::\d{2})?`;
 
@@ -90,6 +92,7 @@ export function tokenizeInline(input: string): InlineToken[] {
 }
 
 export type Block =
+  | { kind: "rule" }
   | { kind: "heading"; level: number; tokens: InlineToken[] }
   | { kind: "list"; ordered: boolean; items: InlineToken[][] }
   | { kind: "quote"; lines: InlineToken[][] }
@@ -101,6 +104,7 @@ export type Block =
   | { kind: "table"; head: InlineToken[][]; rows: InlineToken[][][] }
   | { kind: "para"; lines: InlineToken[][] };
 
+const RULE = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const HEADING = /^(#{1,6})\s+(.*)$/;
 const BULLET = /^\s{0,3}[-*+]\s+(.*)$/;
 const ORDERED = /^\s{0,3}\d{1,3}[.)]\s+(.*)$/;
@@ -185,13 +189,19 @@ function readTable(
  * 模型经常用单换行分条陈述，折起来会把「三条并列的证据」挤成一坨。
  */
 export function parseBlocks(markdown: string): Block[] {
-  const lines = String(markdown ?? "").split(/\r?\n/);
+  const lines = stripGeneratedArtifacts(String(markdown ?? "")).split(/\r?\n/);
   const blocks: Block[] = [];
   let index = 0;
 
   while (index < lines.length) {
     const line = lines[index] ?? "";
     if (!line.trim()) {
+      index += 1;
+      continue;
+    }
+
+    if (RULE.test(line)) {
+      blocks.push({ kind: "rule" });
       index += 1;
       continue;
     }
@@ -215,7 +225,7 @@ export function parseBlocks(markdown: string): Block[] {
       while (index < lines.length) {
         const current = lines[index] ?? "";
         const next = isOrdered ? ORDERED.exec(current) : BULLET.exec(current);
-        if (!next) break;
+        if (!next || RULE.test(current)) break;
         items.push(tokenizeInline(next[1] ?? ""));
         index += 1;
       }
@@ -248,7 +258,7 @@ export function parseBlocks(markdown: string): Block[] {
       const current = lines[index] ?? "";
       if (!current.trim()) break;
       if (HEADING.test(current) || BULLET.test(current) || ORDERED.test(current)) break;
-      if (QUOTE.test(current)) break;
+      if (QUOTE.test(current) || RULE.test(current)) break;
       // 段落里突然开始一张表：必须在这里断开，否则表头会被吃进上一段。
       if (paragraph.length && readTable(lines, index)) break;
       paragraph.push(tokenizeInline(current));

@@ -70,7 +70,6 @@ export function DetailPage() {
   const [, refreshAI] = useState(0);
   const [followUp, setFollowUp] = useState<{ text: string; token: number } | null>(null);
   const [notesUnread, setNotesUnread] = useState(false);
-  const mapHost = useRef<HTMLDivElement | null>(null);
   const setRightTab = useCallback((next: string) => {
     setRightTabState(readRightTab(next));
     if (next === "notes") setNotesUnread(false);
@@ -326,13 +325,8 @@ export function DetailPage() {
                   <PanelBody><AskPanel task={task} user={user} followUp={followUp} onOpenAI={openAI} active={rightTab === "ask"} /></PanelBody>
                 </RetainedPanel>
                 <RetainedPanel active={rightTab === "mindmap"} name="mindmap">
-                  <div ref={mapHost} className={aiStyles.mapHost}>
-                  <Button size="sm" onClick={() => {
-                    const selected = mapHost.current?.querySelector('[data-node-id][data-selected="true"] h3')
-                      ?? mapHost.current?.querySelector('[data-node-id] h3');
-                    askAbout(selected?.textContent || task.title);
-                  }}>追问这一点</Button>
-                  <MindmapPanel active={rightTab === "mindmap"} task={task} onBeforeSeek={revealForMindmap} />
+                  <div className={aiStyles.mapHost}>
+                    <MindmapPanel active={rightTab === "mindmap"} task={task} onBeforeSeek={revealForMindmap} onFollowUp={askAbout} />
                   </div>
                 </RetainedPanel>
               </>}

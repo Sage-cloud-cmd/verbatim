@@ -28,7 +28,7 @@ import { createPortal } from "react-dom";
 
 import type { TaskDetail } from "../api/detail";
 import { PanelBody } from "../detail/Panels";
-import { usePlayback } from "../detail/playback";
+import { formatTimecode } from "../detail/format";
 import { cx } from "../lib/cx";
 import { MindmapCard } from "./MindmapCard";
 import {
@@ -51,11 +51,12 @@ import styles from "./mindmap.module.css";
 const DRAG_THRESHOLD = 4;
 /** 服务端 dx/dy 的取值范围（api/schemas.py）。超出直接 422，所以在本地就夹住。 */
 const OFFSET_LIMIT = 50000;
-const touchMinimumScale = () => window.matchMedia("(pointer: coarse)").matches ? 1 : undefined;
+
 
 export interface MindmapPanelProps {
   task: TaskDetail;
   active?: boolean;
+  onFollowUp?: ((text: string) => void) | undefined;
   /**
    * 跳时间之前要做的事：单栏下切回左栏、把折叠的播放器露出来。
    * 旧实现叫 `revealVideoForTimestampJump`——从知识图跳时间时不能只让音频
@@ -64,9 +65,8 @@ export interface MindmapPanelProps {
   onBeforeSeek?: (() => void) | undefined;
 }
 
-export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanelProps) {
+export function MindmapPanel({ task, onBeforeSeek, onFollowUp, active = true }: MindmapPanelProps) {
   const map = useMindmap(task);
-  const { seek } = usePlayback();
   const [saved, setSaved] = useState(false);
   useEffect(() => {
     if (!map.savedVersion) return;
@@ -75,11 +75,13 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
     return () => clearTimeout(timer);
   }, [map.savedVersion]);
 
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set<string>());
-  const [density, setDensity] = useState<MindmapDensity>("full");
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set(map.tree.nodes.filter((node) => node.type === "trunk" && node.childCount).map((node) => node.id)));
+  const [density, setDensity] = useState<MindmapDensity>("titles");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  const [search, setSearch] = useState("");
+  const pendingFocusRef = useRef<string | null>(null);
   const [measures, setMeasures] = useState<ReadonlyMap<string, Measure>>(() => new Map());
 
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -121,8 +123,19 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
   }, [layout.edges]);
 
   useLayoutEffect(() => {
+    const previous = layoutRef.current;
+    const anchorId = selectedId ?? "root";
+    const before = previous?.byId.get(anchorId);
+    const after = layout.byId.get(anchorId);
+    if (before && after && fittedKeyRef.current && !pendingFocusRef.current) {
+      viewportRef.current.x += (before.x - after.x) * viewportRef.current.scale;
+      viewportRef.current.y += (before.y - after.y) * viewportRef.current.scale;
+    }
     layoutRef.current = layout;
-  }, [layout]);
+    const stage = stageRef.current;
+    const camera = viewportRef.current;
+    if (stage) stage.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`;
+  }, [layout, selectedId]);
 
   /* ── 视口：不进 state ────────────────────────────────────────────────
      平移与缩放每秒会产生几十帧，走 state 等于每帧重画整棵树。这里直接写
@@ -144,12 +157,12 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
   const fit = useCallback((initial = false) => {
     const host = hostRef.current;
     const current = layoutRef.current;
-    if (!host || !current?.width) return;
+    if (!host || !current?.width || !host.clientWidth || !host.clientHeight) return;
     const box = { width: host.clientWidth, height: host.clientHeight };
     const firstLayer = current.nodes.filter((node) => node.id === "root" || tree.nodes.find((item) => item.id === node.id)?.parent === "root");
     const overview = { width: Math.max(...firstLayer.map((node) => node.x + node.width)) - Math.min(...firstLayer.map((node) => node.x)), height: Math.max(...firstLayer.map((node) => node.y + node.height)) - Math.min(...firstLayer.map((node) => node.y)) };
-    viewportRef.current = initial || touchMinimumScale()
-      ? initialViewport(overview, box, current.nodes[0], touchMinimumScale())
+    viewportRef.current = initial
+      ? initialViewport(overview, box, current.nodes[0])
       : fitViewport(current, box);
     adjustedRef.current = false;
     applyViewport();
@@ -162,7 +175,7 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
       viewportRef.current = zoomAt(viewportRef.current, factor, {
         x: host.clientWidth / 2,
         y: host.clientHeight / 2,
-      }, touchMinimumScale());
+      });
       adjustedRef.current = true;
       applyViewport();
     },
@@ -189,7 +202,7 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
   const visibleKey = useMemo(() => visible.map((node) => node.id).join(","), [visible]);
   useLayoutEffect(() => {
     const host = cardsRef.current;
-    if (!host) return;
+    if (!host || !active) return;
     const elements = Array.from(host.querySelectorAll<HTMLElement>("[data-node-id]"));
     let frame = 0;
     const read = () => {
@@ -216,17 +229,18 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
       if (frame) cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [visibleKey, density, editingId]);
+  }, [visibleKey, density, editingId, fullscreen, active]);
 
   /** 首次量准之后自动适配一次；换任务、笔记重建、进出全屏各重来一次。 */
   const fitKey = `${task.id}:${task.mindmap_source_signature}:${fullscreen ? "fs" : "in"}`;
   useEffect(() => {
-    if (!layout.width || !visible.length) return;
+    if (!active || !layout.width || !visible.length) return;
+    if (!hostRef.current?.clientWidth || !hostRef.current.clientHeight) return;
     if (measures.size < visible.length) return;
     if (fittedKeyRef.current === fitKey) return;
     fittedKeyRef.current = fitKey;
     fit(true);
-  }, [layout.width, visible.length, measures, fitKey, fit]);
+  }, [active, layout.width, visible.length, measures, fitKey, fit]);
 
   /**
    * 面板尺寸变化（拖分栏、旋转屏幕、切到单栏）：用户没自己调过视角时重新适配。
@@ -250,7 +264,7 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
     });
     observer.observe(host);
     return () => observer.disconnect();
-  }, [fit, applyViewport, fullscreen]);
+  }, [fit, applyViewport, fullscreen, active, view.view]);
 
   /* ── 手势：滚轮焦点缩放 / 单指平移 / 双指 pinch ────────────────────── */
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
@@ -277,16 +291,25 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       const rect = host.getBoundingClientRect();
-      viewportRef.current = zoomAt(viewportRef.current, Math.exp(-event.deltaY * 0.0012), {
-        x: event.clientX - rect.left,
-        y: event.clientY - rect.top,
-      }, touchMinimumScale());
+      if (event.ctrlKey || event.metaKey) {
+        viewportRef.current = zoomAt(viewportRef.current, Math.exp(-event.deltaY * 0.01), {
+          x: event.clientX - rect.left,
+          y: event.clientY - rect.top,
+        });
+      } else {
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? host.clientHeight : 1;
+        viewportRef.current = {
+          ...viewportRef.current,
+          x: viewportRef.current.x - event.deltaX * unit,
+          y: viewportRef.current.y - event.deltaY * unit,
+        };
+      }
       adjustedRef.current = true;
       applyViewport();
     };
     host.addEventListener("wheel", onWheel, { passive: false });
     return () => host.removeEventListener("wheel", onWheel);
-  }, [applyViewport, fullscreen]);
+  }, [applyViewport, fullscreen, active, view.view]);
 
   const localPoint = useCallback((clientX: number, clientY: number) => {
     const rect = hostRef.current?.getBoundingClientRect();
@@ -319,7 +342,8 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
   const endGesture = useCallback((pointerId: number) => {
     pointersRef.current.delete(pointerId);
     if (pointersRef.current.size < 2) pinchRef.current = null;
-    if (pointersRef.current.size === 0) panRef.current = null;
+    const remaining = [...pointersRef.current.values()][0];
+    panRef.current = remaining ? { ...remaining, viewport: { ...viewportRef.current } } : null;
   }, []);
 
   useEffect(() => {
@@ -336,7 +360,7 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
         if (!a || !b) return;
         const distance = Math.hypot(a.x - b.x, a.y - b.y) || 1;
         const focal = localPoint((a.x + b.x) / 2, (a.y + b.y) / 2);
-        const zoomed = zoomAt(pinch.viewport, distance / pinch.distance, pinch.focal, touchMinimumScale());
+        const zoomed = zoomAt(pinch.viewport, distance / pinch.distance, pinch.focal);
         viewportRef.current = {
           scale: zoomed.scale,
           x: zoomed.x + (focal.x - pinch.focal.x),
@@ -386,7 +410,12 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
       if (drag && drag.pointerId === event.pointerId) {
         dragRef.current = null;
         delete drag.element.dataset["dragging"];
-        if (drag.active) {
+        if (drag.active && event.type === "pointercancel") {
+          const entry = layoutRef.current?.byId.get(drag.node.id);
+          if (entry) { entry.x = drag.originX; entry.y = drag.originY; }
+          drag.element.style.transform = `translate(${drag.originX}px, ${drag.originY}px)`;
+          repaintEdges(drag.node.id);
+        } else if (drag.active) {
           draggedRef.current = true;
           window.setTimeout(() => {
             draggedRef.current = false;
@@ -435,6 +464,7 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
             entry.x = drag.originX;
             entry.y = drag.originY;
           }
+          repaintEdges(drag.node.id);
           dragRef.current = null;
         }
         panRef.current = null;
@@ -454,7 +484,7 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
       panRef.current = { x: event.clientX, y: event.clientY, viewport: { ...viewportRef.current } };
       setSelectedId(null);
     },
-    [localPoint],
+    [localPoint, repaintEdges],
   );
 
   /* ── 卡片交互 ────────────────────────────────────────────────────────── */
@@ -465,17 +495,16 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
   }, [fullscreen, onBeforeSeek]);
 
   const onSelect = useCallback(
-    (node: MindmapTreeNode, jump: boolean) => {
+    (node: MindmapTreeNode) => {
       if (draggedRef.current) return;
       setSelectedId(node.id);
-      if (!jump) return;
-      revealPlayer();
-      seek(node.time, node.segmentIndex);
+      adjustedRef.current = true;
     },
-    [revealPlayer, seek],
+    [],
   );
 
   const onToggle = useCallback((node: MindmapTreeNode) => {
+    setSelectedId(node.id);
     setCollapsed((current) => {
       const next = new Set(current);
       if (next.has(node.id)) next.delete(node.id);
@@ -485,9 +514,14 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
   }, []);
 
   const onEdit = useCallback((node: MindmapTreeNode) => {
+    const draft = map.draftRef.current;
+    if (draft && draft.id !== node.id) {
+      const previous = tree.nodes.find((item) => item.id === draft.id);
+      if (previous && !commitEdit(previous, draft)) return;
+    }
     setSelectedId(node.id);
     setEditingId(node.id);
-  }, []);
+  }, [map.draftRef, tree.nodes, commitEdit]);
 
   const onCancelEdit = useCallback(() => setEditingId(null), []);
 
@@ -528,24 +562,39 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
     };
   }, []);
 
-  const allCollapsed = collapsed.size > 0;
+  const foldable = tree.nodes.filter((node) => node.parent === "root" && node.childCount);
+  const allCollapsed = collapsed.has("root") || (foldable.length > 0 && foldable.every((node) => collapsed.has(node.id)));
   const foldAll = useCallback(() => {
     setCollapsed((current) => {
-      if (current.size) return new Set<string>();
+      if (current.has("root") || foldable.every((node) => current.has(node.id))) return new Set<string>();
       return new Set(
-        tree.nodes.filter((node) => node.type !== "root" && node.childCount).map((node) => node.id),
+        foldable.map((node) => node.id),
       );
     });
     adjustedRef.current = false;
     fittedKeyRef.current = "";
-  }, [tree.nodes]);
+  }, [tree.nodes, foldable]);
 
   /* ── 全屏 ────────────────────────────────────────────────────────────── */
   useEffect(() => {
     if (!fullscreen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    const background = document.getElementById("root");
+    const wasInert = background?.inert ?? false;
+    if (background) background.inert = true;
+    fullscreenButtonRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Tab") {
+        const dialog = hostRef.current?.closest('[role="dialog"]');
+        const stops = Array.from(dialog?.querySelectorAll<HTMLElement>('button:not(:disabled),input,textarea,summary,[tabindex="0"]') ?? [])
+          .filter((element) => element.getClientRects().length > 0);
+        const first = stops[0];
+        const last = stops[stops.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+        return;
+      }
       if (event.key !== "Escape") return;
       event.preventDefault();
       setFullscreen(false);
@@ -553,11 +602,45 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = previousOverflow;
+      if (background) background.inert = wasInert;
       document.removeEventListener("keydown", onKeyDown);
       // 退出后焦点回到全屏按钮，键盘用户不会掉回 <body>。
       fullscreenButtonRef.current?.focus();
     };
   }, [fullscreen]);
+
+  const matches = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    return query ? tree.nodes.filter((node) => `${node.label} ${node.text}`.toLocaleLowerCase().includes(query)) : [];
+  }, [search, tree.nodes]);
+  const locateMatch = () => {
+    const index = matches.findIndex((node) => node.id === selectedId);
+    const target = matches[(index + 1) % matches.length];
+    if (!target) return;
+    pendingFocusRef.current = target.id;
+    setCollapsed((current) => {
+      const next = new Set(current);
+      let parent = target.parent;
+      while (parent) {
+        next.delete(parent);
+        parent = tree.nodes.find((node) => node.id === parent)?.parent ?? null;
+      }
+      return next;
+    });
+    setSelectedId(target.id);
+  };
+  useEffect(() => {
+    const id = pendingFocusRef.current;
+    const entry = id ? layout.byId.get(id) : undefined;
+    const host = hostRef.current;
+    if (!entry || !host || measures.size < visible.length) return;
+    pendingFocusRef.current = null;
+    viewportRef.current = { scale: 1, x: host.clientWidth / 2 - entry.x - entry.width / 2, y: host.clientHeight / 2 - entry.y - entry.height / 2 };
+    adjustedRef.current = true;
+    applyViewport();
+    cardsRef.current?.querySelector<HTMLElement>(`[data-node-id="${cssEscape(id!)}"]`)?.focus({ preventScroll: true });
+  }, [layout, measures, visible.length, selectedId, applyViewport]);
+  const selectedNode = tree.nodes.find((node) => node.id === selectedId);
 
   /* ── 空 / 禁用：整块换成一句说明，不画一张空画布 ────────────────────── */
   if (view.view === "disabled" || view.view === "empty") {
@@ -580,7 +663,7 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
     <div className={styles.root} data-fullscreen={fullscreen ? "true" : undefined}>
       <div className={styles.toolbar}>
         <p className={styles.count}>
-          <strong className={styles.countNumber}>{nodeCount}</strong> 个节点
+          <strong className={styles.countNumber}>{visible.length}</strong> / {nodeCount} 个节点
           <span className={cx(styles.countDetail, "mono")}>{treeSummaryLabel(tree)}</span>
           {/* 「正在保存」放在这一行、且**不占额外的行**：它是一句来了又走的话，
               放进下面的提示区会让画布高度一变再变，每变一次就重新适配一次视角。 */}
@@ -622,6 +705,9 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
           <button type="button" className={styles.tool} data-press="lift" onClick={foldAll}>
             {allCollapsed ? "全部展开" : "全部收起"}
           </button>
+          <details className={styles.options}>
+            <summary className={styles.tool}>显示与排版</summary>
+            <div className={styles.optionPanel}>
           <div className={styles.segmented} role="group" aria-label="节点密度">
             <button
               type="button"
@@ -651,6 +737,8 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
           >
             自动排版
           </button>
+            </div>
+          </details>
           <button
             ref={fullscreenButtonRef}
             type="button"
@@ -663,6 +751,19 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
           </button>
         </div>
       </div>
+
+      <div className={styles.navigation}>
+        <form className={styles.search} onSubmit={(event) => { event.preventDefault(); locateMatch(); }}>
+          <input aria-label="查找导图节点" placeholder="查找节点…" value={search} onChange={(event) => setSearch(event.target.value)} />
+          {search ? <span role="status">{matches.length ? `${Math.max(0, matches.findIndex((node) => node.id === selectedId) + 1)}/${matches.length}` : "无匹配"}</span> : null}
+          <button type="submit" className={styles.inlineLink} disabled={!matches.length}>定位</button>
+        </form>
+        {selectedNode && onFollowUp ? <button type="button" className={styles.inlineLink} onClick={() => {
+          setFullscreen(false);
+          onFollowUp([selectedNode.label, selectedNode.text, `[${formatTimecode(selectedNode.time)}]`].filter(Boolean).join("\n"));
+        }}>追问所选节点</button> : null}
+      </div>
+      <p className={styles.gestureHint}>单击选择 · 双击编辑 · 点时间戳播放 · 拖空白移动 · 捏合缩放</p>
 
       {view.hint || usage.message || map.notice ? (
         <div className={styles.notices}>
@@ -698,7 +799,7 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
         className={styles.canvas}
         onPointerDown={onHostPointerDown}
         role="application"
-        aria-label="知识图画布，可拖动平移、滚轮或双指缩放"
+        aria-label="知识图画布，可拖动或滚轮平移，Ctrl 加滚轮或双指捏合缩放"
       >
         <div
           ref={stageRef}
@@ -748,6 +849,12 @@ export function MindmapPanel({ task, onBeforeSeek, active = true }: MindmapPanel
           </div>
         </div>
       </div>
+      {selectedNode && density === "titles" && selectedNode.text && selectedNode.text !== selectedNode.label ? (
+        <aside className={styles.selectionDetail} aria-label="所选节点讲解">
+          <strong>{selectedNode.label}</strong>
+          <p>{selectedNode.text}</p>
+        </aside>
+      ) : null}
     </div>
   );
 
