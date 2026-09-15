@@ -66,6 +66,7 @@ import { useAsyncAction } from "../hooks/useAsyncAction";
 import { aiHeaders } from "../api/ai";
 import { smartParagraphs as requestSmartParagraphs, type TaskDetail } from "../api/detail";
 import type { CurrentUser } from "../api/session";
+import { formatTimecode } from "../detail/format";
 import { usePlayback } from "../detail/playback";
 import { patchTask } from "../detail/useDetailTask";
 import { cx } from "../lib/cx";
@@ -78,6 +79,7 @@ import {
   FilterIcon,
   GlobeIcon,
   MoreIcon,
+  RenameIcon,
   SearchIcon,
   SparkIcon,
   StopIcon,
@@ -108,6 +110,22 @@ export interface TranscriptToolsProps {
   /** 跟随播放滚动的长期开关（偏好键 vt-transcript-follow，按账号分区）。 */
   followEnabled: boolean;
   onFollowEnabled: (next: boolean) => void;
+  /**
+   * 「当前这一句」的两个动作。null = 用户还没点过任何一句。
+   *
+   * 它们住在这张菜单里而不是正文里：正文不放常驻控件（前两版一个压住最后一行、
+   * 一个把阅读密度压掉两成）。而**必须有一个看得见的入口**——鼠标有双击、
+   * 键盘有 F2，手指两样都没有，删光就等于触屏用户没法改错字。
+   */
+  currentStart: number | null;
+  onEditCurrent: (() => void) | null;
+  onCopyCurrent: (() => void) | null;
+  /**
+   * 展开 / 收起当前这一段。null = 这一段没长到需要折叠（>20 句才折）。
+   * 超长段被折成 6 行，不给一个手动入口就只能靠「搜到段内的词」才展得开。
+   */
+  onToggleExpandCurrent: (() => void) | null;
+  currentExpanded: boolean;
 }
 
 export function TranscriptTools({
@@ -119,6 +137,11 @@ export function TranscriptTools({
   user,
   followEnabled,
   onFollowEnabled,
+  currentStart,
+  onEditCurrent,
+  onCopyCurrent,
+  onToggleExpandCurrent,
+  currentExpanded,
 }: TranscriptToolsProps) {
   const client = useQueryClient();
   const toast = useToast();
@@ -503,6 +526,28 @@ export function TranscriptTools({
               />
             }
           >
+            <DropdownMenuLabel>
+              {currentStart === null ? "这一句（先点正文里的一句话）" : `这一句 ${formatTimecode(currentStart)}`}
+            </DropdownMenuLabel>
+            <DropdownMenuItem
+              disabled={!onEditCurrent}
+              onSelect={() => onEditCurrent?.()}
+            >
+              <RenameIcon size={16} />
+              编辑这句
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!onCopyCurrent}
+              onSelect={() => onCopyCurrent?.()}
+            >
+              复制本段
+            </DropdownMenuItem>
+            {onToggleExpandCurrent ? (
+              <DropdownMenuItem onSelect={() => onToggleExpandCurrent()}>
+                {currentExpanded ? "收起本段" : "展开本段（这一段被折叠了）"}
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuSeparator />
             <DropdownMenuLabel>阅读</DropdownMenuLabel>
             {/* 跟随播放滚动的长期开关。
                 「让位」（用户一滚就停止跟随）是**本次会话**的临时状态，恢复

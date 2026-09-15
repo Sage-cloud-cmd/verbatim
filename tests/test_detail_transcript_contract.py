@@ -173,15 +173,16 @@ def test_editing_has_a_visible_entry_for_every_input_method() -> None:
     """老实现进入编辑的唯一入口是 ondblclick（static/detail.js，已删除）：
     键盘进不去，触屏也没有双击语义。三种输入方式都要有看得见的入口。
 
-    看得见的那一个现在在**面板底部的操作条**上，不在段落里：段落里放不下它
-    （见 transcript.module.css 的 .actionBar），放进去不是压住正文就是给每一段
-    都留一块空白。入口本身一个都不能少。
+    看得见的那一个在**面板头的 ⋯ 菜单**里，不在正文里：正文放不下它，放进去
+    不是压住最后一行就是给每一段都留一块空白（见 transcript.module.css 抬头
+    那段记录）。但入口本身一个都不能少——手指没有双击、也没有 F2。
     """
     paragraph = _code(SRC / "Paragraph.tsx")
     assert "onDoubleClick" in paragraph, "鼠标的老习惯保留"
+    tools = _code(SRC / "TranscriptTools.tsx")
+    assert "编辑这句" in tools, "触屏要有一个看得见的入口"
     panel = _code(SRC / "TranscriptPanel.tsx")
-    assert "编辑这句" in panel, "触屏与键盘要有一个看得见的入口"
-    assert "setEditingIndex(selection.index)" in panel, "那颗按钮要真的打开编辑器"
+    assert "setEditingIndex(selection.index)" in panel, "那一项要真的打开编辑器"
     document = _code(SRC / "TranscriptDocument.tsx")
     assert 'case "F2"' in document, "键盘要有一条不依赖鼠标的编辑入口"
 
@@ -237,20 +238,18 @@ def test_nothing_in_the_transcript_depends_on_hover_to_become_visible() -> None:
     for selector, body in _css_rules():
         assert not re.search(r"opacity:\s*0\s*;", body), selector.strip()
 
-    # 动作现在住在面板底部那条 .actionBar 上，**它的显隐不由 CSS 决定**：
-    # 由 React 按「用户选中了哪一句」条件渲染。所以这里钉两件事：
-    #   1. 没有任何一条规则靠 :hover 把它显示出来；
-    #   2. 它的出现条件在代码里是状态（selection），不是指针悬停。
+    # 动作现在在面板头的 ⋯ 菜单里：菜单本身是点开的，与 hover 无关。
+    # 这里钉的是「正文里不许再长出任何靠 hover 才出现的控件」。
     for selector, body in _css_rules():
-        if ".actionBar" in selector:
-            assert ":hover" not in selector, f"{selector} 靠 hover 显形，触屏上永远点不到"
+        if ":hover" in selector and re.search(r"display:\s*(flex|grid|block|inline-flex)", body):
+            assert False, f"{selector.strip()} 靠 hover 显形，触屏上永远点不到"
 
-    panel = _code(SRC / "TranscriptPanel.tsx")
-    assert "{selection && editingIndex === null" in panel, (
-        "操作条必须由选中态驱动；靠 hover 或靠 CSS 显形都会把触屏用户挡在外面"
+    tools = _code(SRC / "TranscriptTools.tsx")
+    assert "onEditCurrent" in tools and "onCopyCurrent" in tools, (
+        "两个动作要挂在菜单上，靠 hover 或靠 CSS 显形都会把触屏用户挡在外面"
     )
     document = _code(SRC / "TranscriptDocument.tsx")
-    assert "setEngaged(true)" in document, "点一句话（触屏也算）必须能把操作条叫出来"
+    assert "setEngaged(true)" in document, "点一句话（触屏也算）就要成为「当前这一句」"
 
 
 # ── 4. 播放跟随高亮不走 React state（审计 H5）───────────────────────────
@@ -537,15 +536,17 @@ def test_clicking_a_sentence_moves_nothing_on_the_page() -> None:
     没有了，代价换成了阅读密度——真实数据上语义分段会退化成「一句一段」，
     一句 59px 的文字要陪 54px 的空白（375×812 实测每句 135px → 173px）。
 
-    所以现在整篇只有一条操作条，住在面板底部：
-      · 段落的内边距与段间距**不许**再按它的高度计算（那就是密度税）；
-      · 它自己不进正文流（sticky / 单栏下 fixed），出现与消失都不推动任何一段。
+    第三版把它做成面板底部一条跟着选中句走的操作条：不遮不裁也不位移，但用户
+    的评价是「多余」——阅读时屏幕上多出一条一直跟着你的东西。
+
+    所以现在正文里**一个常驻控件都没有**，动作进了面板头的 ⋯ 菜单：
+      · 段落的内边距与段间距不许再按任何控件的高度计算（那就是密度税）；
+      · 正文里不许再出现绝对定位或 sticky 的控件。
     """
     # 同一个类名在媒体查询里还会再出现，这里要的是**基础规则**（第一条）。
     def base(name: str) -> str:
         return next(body for selector, body in _css_rules() if selector.strip() == name)
 
-    assert "position: sticky" in base(".actionBar"), "操作条不能进正文流"
     paragraph_rule = base(".paragraph")
     document_rule = base(".document")
     for rule, name in ((paragraph_rule, ".paragraph"), (document_rule, ".document")):
