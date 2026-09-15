@@ -27,7 +27,7 @@ if [ ! -d .venv ]; then
   python3 -m venv .venv
 fi
 .venv/bin/pip install --upgrade pip
-.venv/bin/pip install -r requirements.txt faster-whisper
+.venv/bin/pip install -r requirements.txt
 
 echo "==> [3/5] 准备共享 .env 配置"
 if [ ! -f .env ]; then
@@ -113,11 +113,45 @@ if errors:
     raise SystemExit(2)
 PY
 
-echo "==> [4/5] 预下载 Whisper 模型(small,首次约几百 MB)"
-.venv/bin/python - <<'PY'
+echo "==> [4/5] 预下载转录模型（Whisper 同时用于 SenseVoice 的语种回退）"
+.venv/bin/python - .env <<'PY'
+from pathlib import Path
+import os
+import subprocess
+import sys
+
+# 只保留模型准备需要的非敏感配置；不 source EnvironmentFile。
+model_keys = {"TRANSCRIBE_ENGINE", "WHISPER_MODEL", "SENSEVOICE_DIR"}
+values = {}
+for raw in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+    line = raw.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    key, value = line.split("=", 1)
+    if key.strip() not in model_keys:
+        continue
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    values[key.strip()] = value
+
+engine = values.get("TRANSCRIBE_ENGINE", "faster-whisper")
+if engine not in {"faster-whisper", "sensevoice"}:
+    raise SystemExit("TRANSCRIBE_ENGINE 只支持 faster-whisper|sensevoice")
 from faster_whisper import WhisperModel
-WhisperModel("small", device="cpu", compute_type="int8")
-print("small 模型已就绪")
+WhisperModel(values.get("WHISPER_MODEL") or "small", device="cpu", compute_type="int8")
+print("Whisper 模型已就绪", flush=True)
+if engine == "sensevoice":
+    subprocess.run([
+        sys.executable, "scripts/prepare_sensevoice.py", "--directory",
+        values.get("SENSEVOICE_DIR") or "data/models/sensevoice",
+    ], check=True)
+# 使用与启动/health 相同的检查，不将凭据复制到子进程或输出。
+os.environ["TRANSCRIBE_ENGINE"] = engine
+os.environ["SENSEVOICE_DIR"] = values.get("SENSEVOICE_DIR", "data/models/sensevoice")
+from videotranscriber.infrastructure.storage import capabilities
+if not all(capabilities().values()):
+    raise SystemExit("转录依赖未就绪，请检查 requirements.txt、ffmpeg 和模型目录")
 PY
 
 echo "==> [5/5] 安装 systemd 单元：Web + worker 常驻服务，以及每日数据库备份"

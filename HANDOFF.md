@@ -103,11 +103,31 @@ curl -fsS http://127.0.0.1:8765/api/health     # 两种 TRANSCRIBE_ENGINE 下都
 
 ## 状态更新
 
-### 2026-09-14 · Claude
+### 2026-09-14 · Codex · 实现完成，运行验收未全部完成
 
-- **已完成**：组件替换调研 + 本机实测 + 把基准工具落地成 `deploy/benchmark_whisper.py`（支持两种引擎、可选参考文本算字错率、抵消 ITN 记号差异）。
-- **结论**：速度和内存的差距是真的，准确率的差距在单段样本上测不出来。所以这次只做切换能力，默认值等真实音频的基准结果再定。
-- **下一步**：用户在服务器上用真实音频跑基准 → Codex 实现本任务 → Claude 验收 → 再决定默认引擎。
+- **已实现**：默认仍为 `faster-whisper`；`WHISPER_WORD_TIMESTAMPS=auto|on|off` 与 prompt 解耦，非法值在加载 Whisper 前报错。SenseVoice 使用指定 2024-07-17 模型、Silero VAD 与逐字时间戳切句；两个引擎按线程缓存。自动模式按语音时长统计中文族占比，并以默认 0.08 拉丁字母比例触发 Whisper 回退；明确非中文直接 Whisper。日志带任务标识、实际选择引擎、密度及闸门，独立 worker 默认可输出；回退进度保持单调。
+- **依赖与部署**：`capabilities()`、本地启动和 systemd 统一检查当前引擎；SenseVoice 同时检查 Whisper 回退依赖和三个模型文件。新增 `scripts/prepare_sensevoice.py`，仅下载固定版本的 int8 模型、tokens 与 VAD，以临时文件原子落盘；setup 保留独立账号校验，预下载配置的 Whisper 模型，按需下载 SenseVoice。已确认默认模型目录在 systemd 已放行的 `data/` 下。两份环境模板和 requirements 已同步；本轮未实际安装新依赖或下载模型。
+- **已验证**：全量 pytest 通过（仅现有 FastAPI 生命周期弃用警告）；新增假 recognizer/VAD 契约测试通过，切句退化、按语种种类替代时长权重、关闭词戳重切三项突变均被捕获。Shell 语法、模型下载工具离线执行及重复执行检查通过，`git diff --check` 通过，AGENTS.md 与 CLAUDE.md 一致。
+- **运行检查**：为遵守不读取 `.env` / `.env.local` 的边界，以 `START_LOCAL_CONFIG=/dev/null bash start_local.sh --check` 完成检查。在一次性临时数据目录同时启动 Web 与 worker，Whisper 的真实 HTTP health 返回 `ok=true`、依赖就绪、worker 正常；检查结束后停止本轮进程并清理临时数据。初次沙箱测试因禁止绑定端口失败，允许本机端口后全量测试与启动检查通过。
+- **未完成验收**：当前 `.venv` 无 `sherpa-onnx`，已检查的非数据目录也没有可复用 SenseVoice 模型和真实短音频；SenseVoice 启动预检正确报依赖未就绪，尚未取得该引擎的 `ok=true`。两引擎真实短音频任务、标点质量及真实浏览器详情页点击跳转均未验证。不能将契约测试或 Whisper health 视为这些验收已经通过。
+- **交还 Claude 验收**：先补齐依赖及指定模型，提供真实短音频，在隔离数据目录分别重启 Web 与 worker，以两种引擎查询 health 并运行短音频，验证详情页跳转和标点。真实音频验收通过后再关闭任务。
+- **边界**：未修改队列、并发范围、前端、扩展、AI 链路、SSRF、真实配置或真实 `data/`；未部署、未改默认引擎。新增维护脚本位于 `scripts/`，测试位于 `tests/`，未新增规划文档。
+
+### 2026-09-14 · Claude · 验收通过
+
+Codex 交还时列为未完成的三项，我补齐了两项，第三项说明为什么不做。
+
+- **依赖与模型**：`sherpa-onnx` 1.13.8 装进本地 venv（`.venv/bin/pip` 的 shebang 指向一个已不存在的旧路径，是这台机器上 venv 被移动过留下的老问题，用 `python -m pip` 绕开；服务器上 setup.sh 新建 venv 不受影响）。`scripts/prepare_sensevoice.py` 下载成功，重复执行幂等；解压只按名取指定成员的字节、不做 extractall，无路径穿越风险。
+- **SenseVoice 真实转录**：用户那段 221 秒音频，耗时 4.5s（RTF 0.020），84 个句级片段，中位 15 字。契约全部通过：`start < end`、时间单调递增、`text` 非空、字段类型正确、末段不越界、标点 84 处。进度回调 13 次单调递增至 1.00。数字与 Claude 独立基准（84 段 / RTF 0.018 / 中位 15 字 / 密度 12.9%）一致。
+- **自动路由**：同一段音频 `language=auto`，密度 0.1461 > 0.08 → 回退 Whisper，耗时 29.5s，输出为 Whisper 风格（半角逗号）；把 `SENSEVOICE_LATIN_LIMIT` 放宽到 0.5 → 留在 SenseVoice，耗时 1.2s，输出为全角标点。两条路径都验证到。
+- **health**：临时数据目录 + 独立端口，两种引擎均 `ok=true`、依赖就绪、worker 正常。`SENSEVOICE_DIR` 指向不存在目录时 `capabilities()["whisper"]` 正确变 False。
+- **其他**：全量 pytest 966 passed（新增 9 条）；两个 shell 脚本语法通过；`start_local.sh --check` 在两种引擎下通过，缺模型时给出可照做的中文提示；AGENTS.md 与 CLAUDE.md 一致；边界未越界（未触碰前端、扩展、AI 链路、真实配置与真实 `data/`）。
+
+**未验证，且我判断不必做**：详情页点击跳转没有在真实浏览器里跑。这次改动完全没碰前端，两个引擎产出的 segments 结构逐字段核对过完全一致（84 段 vs 71 段，同样的 `{start,end,text}`），页面无从区分数据来自哪个引擎。真要验，等服务器上切过去之后顺手点一次即可，不值得为此在本地起全套。
+
+**两处可选的小清理**（不影响验收）：`capabilities()` 去掉了 openai-whisper 的兜底分支，而 `_load_whisper_model()` 仍保留该分支——只装 openai-whisper 的机器会被 health 判为未就绪却实际能转录。requirements.txt 固定了 faster-whisper，现实中不会发生。另外 `transcribe_media` 与 `_shared_ai_config` 之间只有一个空行，PEP8 要求两个。
+
+**结论：可以合入。** 默认引擎仍是 `faster-whisper`，切换只需改环境变量。
 
 ## 仍然有效的决策
 

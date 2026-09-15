@@ -11,7 +11,7 @@ WorkingDirectory=@PROJECT_DIR@
 EnvironmentFile=@PROJECT_DIR@/.env
 ExecStartPre=/usr/bin/test -x /usr/bin/ffmpeg
 ExecStartPre=/usr/bin/test -x /usr/bin/ffprobe
-ExecStartPre=@PROJECT_DIR@/.venv/bin/python -c "import faster_whisper"
+ExecStartPre=@PROJECT_DIR@/.venv/bin/python -c "import sys; from videotranscriber.infrastructure.storage import capabilities; sys.exit(0 if capabilities()['whisper'] else 'Transcription dependencies unavailable: install requirements.txt and prepare SenseVoice model files when selected')"
 ExecStart=@PROJECT_DIR@/.venv/bin/python -m videotranscriber.jobs.transcription_worker
 Restart=on-failure
 RestartSec=3
@@ -54,7 +54,8 @@ RestrictRealtime=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 # ProtectSystem=strict 之后整个文件系统只读,必须显式放行两处可写:
-#   data/            —— 数据库、上传、导出、备份
+#   data/            —— 数据库、上传、导出、备份、models/sensevoice 模型
+# SenseVoice 在 setup 阶段预下载，运行时只读；自定义 SENSEVOICE_DIR 无需额外写权限。
 #   ~/.cache/huggingface —— faster-whisper 的模型缓存(换 WHISPER_MODEL 时要下载)
 ReadWritePaths=@PROJECT_DIR@/data
 ReadWritePaths=@HOME_DIR@/.cache/huggingface

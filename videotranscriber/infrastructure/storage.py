@@ -224,15 +224,18 @@ def init_db() -> None:
 def capabilities() -> dict[str, bool]:
     ffprobe = shutil.which("ffprobe") is not None
     ffmpeg = shutil.which("ffmpeg") is not None
+    engine = os.getenv("TRANSCRIBE_ENGINE", "faster-whisper")
     try:
         import faster_whisper  # noqa: F401
-        whisper = True
+        whisper = engine in {"faster-whisper", "sensevoice"}
+        if engine == "sensevoice":
+            import sherpa_onnx  # noqa: F401
+            directory = Path(os.getenv("SENSEVOICE_DIR", "data/models/sensevoice")).expanduser()
+            whisper = all((directory / name).is_file() for name in (
+                "model.int8.onnx", "tokens.txt", "silero_vad.onnx",
+            ))
     except ImportError:
-        try:
-            import whisper  # type: ignore # noqa: F401
-            whisper = True
-        except ImportError:
-            whisper = False
+        whisper = False
     return {
         "ffmpeg": ffmpeg,
         "ffprobe": ffprobe,

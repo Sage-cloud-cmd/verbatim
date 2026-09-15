@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
+import math
 import mimetypes
 import os
 import shutil
@@ -11,6 +13,7 @@ import socket
 import subprocess
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -210,7 +213,7 @@ def _load_whisper_model() -> tuple[str, Any]:
     model_name = os.getenv("WHISPER_MODEL", "large-v3-turbo")
     device = os.getenv("WHISPER_DEVICE", "cpu")
     compute_type = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
-    key = (model_name, device, compute_type)
+    key = ("faster-whisper", model_name, device, compute_type, os.getenv("WHISPER_CPU_THREADS", "2"))
     if getattr(_model_local, "key", None) == key:
         return _model_local.engine, _model_local.model
     try:
@@ -232,22 +235,26 @@ def _load_whisper_model() -> tuple[str, Any]:
     return engine, model
 
 
-def transcribe_media(path: Path, language: str, on_progress: Any = None, total_seconds: float | None = None) -> tuple[list[dict[str, Any]], str]:
+def _transcribe_whisper(path: Path, language: str, on_progress: Any = None, total_seconds: float | None = None) -> tuple[list[dict[str, Any]], str]:
     try:
+        word_mode = os.getenv("WHISPER_WORD_TIMESTAMPS", "auto")
+        if word_mode not in {"auto", "on", "off"}:
+            raise PipelineError("WHISPER_WORD_TIMESTAMPS 只支持 auto、on、off")
         engine, model = _load_whisper_model()
         if engine == "faster-whisper":
             prompt = os.getenv("WHISPER_INITIAL_PROMPT", "").strip() or None
+            want_words = bool(prompt) if word_mode == "auto" else word_mode == "on"
             # faster-whisper 默认 beam_size=5:每个片段同时跑 5 条候选路径再挑最好的。
             # 在没有 GPU 的机器上这几乎是纯浪费——耗时约为贪心解码(=1)的 1.5~2 倍,
             # 而 turbo 模型 + VAD 的中文准确率差异很小。想换回质量优先就把这个值调回 5。
             beam_size = max(1, int(os.getenv("WHISPER_BEAM_SIZE", "1")))
-            raw, info = model.transcribe(str(path), language=None if language == "auto" else language, vad_filter=True, initial_prompt=prompt, word_timestamps=bool(prompt), beam_size=beam_size)
+            raw, info = model.transcribe(str(path), language=None if language == "auto" else language, vad_filter=True, initial_prompt=prompt, word_timestamps=want_words, beam_size=beam_size)
             raw_segments = []
             for seg in raw:  # 生成器边转边出:借机上报真实进度,进度条才不是摆设
                 raw_segments.append(seg)
                 if on_progress and total_seconds:
                     on_progress(min(1.0, float(seg.end) / max(total_seconds, 0.1)))
-            segments = _resplit_by_punctuation(raw_segments) if prompt else []
+            segments = _resplit_by_punctuation(raw_segments) if want_words else []
             if not segments:
                 segments = [{"start": round(float(s.start), 3), "end": round(float(s.end), 3), "text": s.text.strip()} for s in raw_segments if s.text.strip()]
             return segments, str(info.language)
@@ -259,6 +266,150 @@ def transcribe_media(path: Path, language: str, on_progress: Any = None, total_s
     except Exception as exc:
         raise PipelineError("Whisper 转录失败；请检查模型、内存或媒体格式") from exc
 
+
+
+_SENSEVOICE_RELEASE = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
+_logger = logging.getLogger(__name__)
+# The standalone worker has no logging configuration; persist routing decisions to stderr.
+if not _logger.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(asctime)s %(threadName)s %(message)s"))
+    _logger.addHandler(_handler)
+_logger.setLevel(logging.INFO)
+_logger.propagate = False
+
+
+def _load_sensevoice_model():
+    directory = Path(os.getenv("SENSEVOICE_DIR", "data/models/sensevoice")).expanduser()
+    for name in ("model.int8.onnx", "tokens.txt", "silero_vad.onnx"):
+        if not (directory / name).is_file():
+            raise PipelineError(
+                f"缺少 {directory / name}；请下载 {_SENSEVOICE_RELEASE}.tar.bz2 中的 "
+                f"model.int8.onnx、tokens.txt，以及 silero_vad.onnx，放到 {directory}。"
+                "下载地址：https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models；"
+                "必须使用 2024-07-17 版（2025-09-09 版没有标点）。"
+            )
+    import sherpa_onnx
+    threads = max(1, int(os.getenv("WHISPER_CPU_THREADS", "2")))
+    key = ("sensevoice", str(directory.resolve()), threads)
+    # Keep each engine cached per worker slot, including after a routing fallback.
+    cache = getattr(_model_local, "sensevoice", None)
+    if cache and cache[0] == key:
+        return cache[1], directory
+    model = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+        model=str(directory / "model.int8.onnx"), tokens=str(directory / "tokens.txt"),
+        num_threads=threads, use_itn=True,
+    )
+    _model_local.sensevoice = (key, model)
+    return model, directory
+
+
+def _sensevoice_spans(result, begin: float, end: float) -> list[dict[str, Any]]:
+    tokens, timestamps = list(result.tokens), list(result.timestamps)
+    if len(tokens) != len(timestamps) or (result.text.strip() and not tokens):
+        raise PipelineError("SenseVoice 未返回逐字时间戳；请检查是否使用指定的 2024-07-17 模型")
+    spans = []
+    buffer = ""
+    start = begin
+    previous = begin
+    for i, (token, timestamp) in enumerate(zip(tokens, timestamps)):
+        at = begin + float(timestamp)
+        if not math.isfinite(at) or at < previous or at > end:
+            raise PipelineError("SenseVoice 返回了无效的逐字时间戳")
+        previous = at
+        if token.startswith("<|") and token.endswith("|>"):
+            continue
+        if not buffer:
+            start = at
+        buffer += token.replace("▁", " ")
+        if any(p in token for p in _SENTENCE_PUNCT) or i == len(tokens) - 1:
+            stop = min(end, begin + float(timestamps[i + 1])) if i + 1 < len(tokens) else end
+            # Equal timestamps (often punctuation) stay in the same sentence.
+            if buffer.strip() and stop > start:
+                spans.append({"start": float(start), "end": float(stop), "text": buffer.strip()})
+                buffer = ""
+    if buffer.strip() and end > start:
+        spans.append({"start": float(start), "end": float(end), "text": buffer.strip()})
+    return spans
+
+
+def _transcribe_sensevoice(path: Path, on_progress=None, total_seconds=None):
+    import numpy as np
+    import sherpa_onnx
+    recognizer, directory = _load_sensevoice_model()
+    config = sherpa_onnx.VadModelConfig()
+    config.silero_vad.model = str(directory / "silero_vad.onnx")
+    config.silero_vad.threshold = 0.5
+    config.silero_vad.min_silence_duration = 0.25
+    config.silero_vad.max_speech_duration = 20.0
+    config.sample_rate = 16000
+    vad = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=180)
+    pcm = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(path), "-f", "s16le", "-ac", "1", "-ar", "16000", "-"],
+        check=True, capture_output=True,
+    ).stdout
+    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+    duration = total_seconds or len(samples) / 16000
+    segments, languages = [], {}
+
+    def drain():
+        while not vad.empty():
+            speech = vad.front
+            begin, end = speech.start / 16000, (speech.start + len(speech.samples)) / 16000
+            stream = recognizer.create_stream()
+            stream.accept_waveform(16000, speech.samples)
+            recognizer.decode_stream(stream)
+            lang = str(stream.result.lang).removeprefix("<|").removesuffix("|>")
+            languages[lang] = languages.get(lang, 0.0) + end - begin
+            segments.extend(_sensevoice_spans(stream.result, begin, end))
+            vad.pop()
+            if on_progress and duration:
+                on_progress(min(1.0, end / duration))
+
+    for offset in range(0, len(samples), 512):
+        vad.accept_waveform(samples[offset:offset + 512])
+        drain()
+    vad.flush()
+    drain()
+    return segments, languages
+
+
+def transcribe_media(path: Path, language: str, on_progress: Any = None, total_seconds: float | None = None) -> tuple[list[dict[str, Any]], str]:
+    engine = os.getenv("TRANSCRIBE_ENGINE", "faster-whisper")
+    if engine not in {"faster-whisper", "sensevoice"}:
+        raise PipelineError("TRANSCRIBE_ENGINE 只支持 faster-whisper、sensevoice")
+    gates = []
+    density = None
+    try:
+        if engine == "sensevoice" and language in {"auto", "zh", "yue"}:
+            limit = float(os.getenv("SENSEVOICE_LATIN_LIMIT", "0.08"))
+            if not math.isfinite(limit) or not 0 <= limit <= 1:
+                raise PipelineError("SENSEVOICE_LATIN_LIMIT 必须是 0 到 1 之间的比例")
+            # Reserve half the progress range until routing is settled.
+            progress = (lambda value: on_progress(value * 0.5)) if on_progress and language == "auto" else on_progress
+            segments, languages = _transcribe_sensevoice(path, progress, total_seconds)
+            body = [c for s in segments for c in s["text"] if c.isalnum()]
+            density = sum("LATIN" in unicodedata.name(c, "") and c.isalpha() for c in body) / max(1, len(body))
+            if language == "auto":
+                if languages.get("zh", 0) + languages.get("yue", 0) <= sum(languages.values()) / 2:
+                    gates.append("language")
+                if density > limit:
+                    gates.append("latin_density")
+            if not gates:
+                detected = max(languages, key=languages.get) if languages else language
+                _logger.info("transcription task=%s engine=sensevoice latin_density=%.4f gates=none", getattr(on_progress, "task_id", "direct"), density)
+                if on_progress:
+                    on_progress(1.0)
+                return segments, detected
+        elif engine == "sensevoice":
+            gates.append("explicit_language")
+        _logger.info("transcription task=%s engine=faster-whisper latin_density=%s gates=%s", getattr(on_progress, "task_id", "direct"), density, ",".join(gates) or "none")
+        progress = (lambda value: on_progress(0.5 + value * 0.5)) if on_progress and density is not None else on_progress
+        return _transcribe_whisper(path, language, progress, total_seconds)
+    except (PipelineError, ClaimLost):
+        raise
+    except Exception as exc:
+        raise PipelineError("转录失败；请检查引擎依赖、模型、内存或媒体格式") from exc
 
 def _shared_ai_config() -> dict[str, str] | None:
     """全站共享 AI:站长在网页设的(DB)优先,回落环境变量 .env.local(bootstrap)。
@@ -283,6 +434,7 @@ def _transcribe_reporter(task_id: str, worker_id: str, lo: int = 55, hi: int = 6
             state["pct"], state["at"] = pct, now
             _claim_update(task_id, worker_id, progress=pct, stage="语音转文字")
 
+    report.task_id = task_id
     return report
 
 
