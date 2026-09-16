@@ -22,6 +22,7 @@ from videotranscriber.api.schemas import (
     TranslateInput,
     TranslationVisibilityInput,
 )
+from videotranscriber.services import abuse
 from videotranscriber.services.ai import AIServiceError
 
 
@@ -64,6 +65,8 @@ class ContentRouteDependencies:
     list_chat_messages: Any
     append_chat_turn: Any
     user_retention_hours: Any
+    # 花钱的接口用它过闸;不通过就抛 429(带 Retry-After)。见 services/abuse.py。
+    guard: Any
 
 
 _ALIASES = {
@@ -460,6 +463,15 @@ def build_content_router(d: ContentRouteDependencies) -> APIRouter:
 
     @router.post("/api/ai/test")
     def ai_test(request: Request) -> dict:
+        # 没填自己 key 的人测的是**站长的**共享额度,而这个接口每调一次就
+        # 真发一次上游请求。正常人点「测试连接」一天也就几次;这道闸既拦住
+        # 刷额度,也拦住拿它当对外发请求的跳板。
+        d.guard(
+            request, "ai-test",
+            identity=str(request.state.user["id"]),
+            identity_rule=abuse.AI_TEST_PER_ACCOUNT,
+            global_rule=abuse.AI_TEST_GLOBAL,
+        )
         config = d.client_ai_config(request)
         shared = False
         if not config:
@@ -482,6 +494,14 @@ def build_content_router(d: ContentRouteDependencies) -> APIRouter:
     @router.post("/api/tasks/{task_id}/questions")
     def question(task_id: str, payload: QuestionInput, request: Request) -> dict:
         owner = request.state.user["id"]
+        # 每一次追问都是一次真实的模型调用,默认烧的是共享额度。40 次 / 10 分钟
+        # 比任何人真的读一份笔记时会问的都多,脚本却一眼就撞上。
+        d.guard(
+            request, "question",
+            identity=str(owner),
+            identity_rule=abuse.QUESTION_PER_ACCOUNT,
+            global_rule=abuse.QUESTION_GLOBAL,
+        )
         item = d.get_task(task_id, owner_id=owner)
         if not item:
             raise HTTPException(404, "任务不存在")

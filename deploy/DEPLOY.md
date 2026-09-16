@@ -120,6 +120,17 @@ bash deploy/setup.sh
 `VIDEO_TRANSCRIBER_COOKIE_SECURE` 保持不填即可:程序会读 Caddy 传来的 `X-Forwarded-Proto`,
 在 HTTPS 下自动加 `Secure`。只有在排查问题时才手动覆盖它。
 
+### 站内滥用防护
+
+限流、账号预算和浏览器防护头都由**应用自己**发,不依赖反代配置——换谁在前面都还在。
+默认值不用配;被打的时候可以只改 `.env` 再重启 Web 就收紧,不必等发版。可用变量、
+格式和推荐值见 `deploy/env.example` 的「站内滥用防护」一段,实现与阈值依据在
+`videotranscriber/services/abuse.py`。
+
+看效果不用 ssh:**站长后台 → 运行概览 → 站内防护**会显示每类事件最近一小时/一天的
+次数,以及敲得最凶的几个来源。那是内存计数,重启归零;要逐条取证仍然看服务器上的
+`/var/log/nginx/vt-guard.log`。
+
 朋友怎么进来:**站长后台 → 注册与名额 → 邀请链接**,填个备注点「生成链接」,
 把链接发给对方。对方点开、填邮箱密码,直接进工作台,不需要你再批准。
 链接只显示一次,关掉就得重新生成;可设可用次数与有效期,发错了可以随时撤销。
@@ -206,6 +217,8 @@ sudo systemctl restart video-transcriber-worker video-transcriber
 - [ ] `https://你的域名` 能打开,浏览器地址栏是锁标,证书有效期正常。
 - [ ] 甲骨文安全列表里**没有** 8765 的 Ingress 规则;从外网 `curl http://<公网IP>:8765/api/health` 应当连不上。
 - [ ] `.env` 里 `VIDEO_TRANSCRIBER_TRUSTED_PROXY=1`,且站长密码不是任何你在别处用过的密码。
+- [ ] `curl -sI https://你的域名/login` 能看到 `content-security-policy`、`x-frame-options`、
+      `strict-transport-security` 三个头;没有就说明请求没走到应用(或反代把头剥了)。
 - [ ] 用无痕窗口访问 `https://你的域名/admin`:未登录会被弹回登录页;用普通账号登录后访问也会被弹回首页。
 - [ ] 站长后台 → 运行概览:worker 是 `1 / 1`、磁盘可用远高于阈值、版本号与预期一致。
 - [ ] 站长后台 → 注册与名额:名额设成你真正打算放进来的人数。邀请链接可以跳过公开注册开关,

@@ -17,6 +17,7 @@ from videotranscriber.infrastructure.storage import (
     list_users,
     peek_invite,
     platform_failure_counts,
+    purge_expired_sessions,
     registration_settings,
     revoke_invite,
     revoke_user_sessions,

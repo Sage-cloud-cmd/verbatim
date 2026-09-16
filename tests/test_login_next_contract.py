@@ -21,6 +21,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from videotranscriber.services import abuse
+
 ROOT = Path(__file__).resolve().parents[1]
 AUTH_SRC = ROOT / "frontend" / "src" / "auth"
 AUTH_STATE = AUTH_SRC / "authState.ts"
@@ -213,9 +215,14 @@ def test_a_429_disables_the_button_instead_of_only_printing_a_line() -> None:
     # 冷却时长与文案是**状态机**的一部分，只能定义在 authState 里（那里能单测），
     # 页面自己不许再写一个数。
     assert re.search(r"RATE_LIMIT_\w+ = ", page) is None, "页面又自己定义了一份限流常量"
-    assert "reduceRateLimit(rateLimit, { type: \"limited\"" in page, (
+    # 对空白不敏感:这条钉的是「429 喂进了状态机」,不是它排成几行。
+    flat = re.sub(r"\s+", " ", page)
+    assert re.search(r'reduceRateLimit\(\s*rateLimit,\s*\{\s*type: "limited"', flat), (
         "429 没有喂给限流状态机"
     )
+    # 服务端会发 Retry-After(见 services/abuse.py 与 api/client.ts 的 retryAfterMs)。
+    # 退回写死 null,倒计时就又变成一个猜出来的秒数。
+    assert "error.retryAfterMs" in flat, "429 的等待时长没有取服务端给的 Retry-After"
 
 
 def test_a_second_429_stops_promising_a_countdown_the_server_will_not_honour() -> None:
@@ -244,9 +251,12 @@ def test_a_second_429_stops_promising_a_countdown_the_server_will_not_honour() -
     text = text[: text.index("\n}")]
     assert "strikes >= 2" in text, "第二次没有换文案"
 
-    # 服务端的窗口确实比 10 秒长得多——这条测试的前提。
-    app = (ROOT / "videotranscriber" / "web" / "application.py").read_text(encoding="utf-8")
-    assert "def _limited(request: Request, action: str, limit: int = 8, window: int = 300)" in app
+    # 服务端的窗口确实比 10 秒长得多——这条测试的前提。断言行为而不是源码字面量:
+    # 换一种写法不该变红,真把窗口改短了必须变红。
+    assert abuse.LOGIN_PER_IP.window > 60, (
+        f"登录限流窗口只有 {abuse.LOGIN_PER_IP.window} 秒,10 秒冷却反而成了合理承诺,"
+        "这条测试的前提不再成立"
+    )
 
 
 def test_the_error_line_never_pushes_the_submit_button_out_from_under_the_finger() -> None:

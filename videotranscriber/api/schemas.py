@@ -8,20 +8,24 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
+# 每一个上限都只为一件事:**没有反代时应用也不会被一个请求体撑爆**。
+# 生产前面确实有 nginx 的 client_max_body_size,但那是部署配置,会漂、会被换掉;
+# 字段长度跟着代码走,换谁在前面都还在。数值取「真实内容的几倍」,不卡正常使用。
 class URLTaskInput(BaseModel):
-    url: str
-    language: str = "auto"
+    url: str = Field(max_length=4096)
+    language: str = Field(default="auto", max_length=32)
 
 
 class TranscriptImportInput(BaseModel):
     """External subtitle import: structured segments take priority over pasted text."""
 
     model_config = ConfigDict(extra="forbid")
-    url: str = ""
-    title: str = ""
-    text: str = ""
-    segments: list = Field(default_factory=list)
-    language: str = "auto"
+    url: str = Field(default="", max_length=4096)
+    title: str = Field(default="", max_length=500)
+    # 一部长片的字幕纯文本也就几百 KB;4 MB 是给它留的几倍余量。
+    text: str = Field(default="", max_length=4_000_000)
+    segments: list = Field(default_factory=list, max_length=50_000)
+    language: str = Field(default="auto", max_length=32)
 
 
 class DouyinAudioImportInput(BaseModel):
@@ -50,12 +54,12 @@ class XiaoeAudioImportInput(BaseModel):
 
 class StorageSettingsInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    retention_days: int
+    retention_days: int = Field(ge=1, le=3650)
 
 
 class StorageCleanupInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: str
+    mode: str = Field(max_length=32)
 
 
 class TaskStatusInput(BaseModel):
@@ -73,8 +77,12 @@ class TaskTitleUpdateInput(BaseModel):
 
 class LoginInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: str
-    password: str
+    # 320 是邮箱地址的理论上限(本地部分 64 + @ + 域名 255)。
+    email: str = Field(max_length=320)
+    # 密码真正的规则是 10–200(services/authentication.validate_password),
+    # 这里留到 1024 是为了让「太长了」仍然由那句中文提示来回答,而不是一个
+    # 光秃秃的 422;同时又不至于让人把一兆字节灌进 PBKDF2。
+    password: str = Field(max_length=1024)
 
 
 class RegisterInput(LoginInput):
@@ -83,13 +91,13 @@ class RegisterInput(LoginInput):
 
 class PasswordChangeInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    current_password: str
-    new_password: str
+    current_password: str = Field(max_length=1024)
+    new_password: str = Field(max_length=1024)
 
 
 class UserStatusInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    status: str
+    status: str = Field(max_length=32)
 
 
 class BulkDeleteUserTarget(BaseModel):
@@ -152,13 +160,16 @@ class ConversationInput(BaseModel):
 
 class SegmentUpdateInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    text: str
+    # 一条字幕是一句话。5 万字符已经比任何一句都长几个数量级,
+    # 但足以挡住「往一行里塞一兆」这种把数据库撑大的玩法。
+    text: str = Field(max_length=50_000)
     expected_content_revision: int = Field(ge=0)
 
 
 class SummaryUpdateInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    summary_md: str
+    # 长视频的笔记撑死几万字;20 万字符留了足够余量。
+    summary_md: str = Field(max_length=200_000)
     expected_content_revision: int = Field(ge=0)
     expected_summary_signature: str = Field(pattern=r"^[0-9a-f]{24}$")
 

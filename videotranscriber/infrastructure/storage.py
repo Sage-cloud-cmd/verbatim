@@ -508,6 +508,26 @@ def revoke_user_sessions(user_id: str) -> None:
         conn.execute("UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (now_iso(), user_id))
 
 
+def purge_expired_sessions(*, grace_days: int = 1, now: datetime | None = None) -> int:
+    """删掉已经**没有任何作用**的会话行,返回删除条数。
+
+    `get_session_user` 早就不认过期和已吊销的行了,但它们一条都没被删过:每次
+    登录、每次改密码都新增一行,只增不减。一个长期运行的站点最后会拖着一张
+    只剩垃圾的表,每次鉴权都要在里面查一次。
+
+    `grace_days` 是留给排查的余量——刚过期就抹掉,出了问题连「他确实登录过」
+    都查不到了。只删过期或吊销**超过**这段时间的行。
+    """
+    moment = now or datetime.now(timezone.utc)
+    cutoff = (moment - timedelta(days=max(0, grace_days))).isoformat()
+    with connect() as conn:
+        cursor = conn.execute(
+            "DELETE FROM sessions WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?)",
+            (cutoff, cutoff),
+        )
+        return int(cursor.rowcount or 0)
+
+
 def _chat_expiry(retention_hours: float = 168) -> str:
     return (datetime.now(timezone.utc) + timedelta(hours=max(1.0, retention_hours))).isoformat()
 

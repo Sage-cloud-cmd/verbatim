@@ -7,10 +7,8 @@ import logging
 import os
 import re
 import threading
-import time
 import urllib.parse
 import uuid
-from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -44,7 +42,7 @@ from videotranscriber.infrastructure import storage as storage_repository
 from videotranscriber.integrations.platform_urls import classify_platform_url, extract_platform_url, platform_source_key
 from videotranscriber.repositories.accounts import (
     adopt_orphan_tasks, cleanup_expired_audit, ensure_admin, find_usable_admin, get_user,
-    peek_invite, set_user_retention_days,
+    peek_invite, purge_expired_sessions, set_user_retention_days,
 )
 from videotranscriber.repositories import accounts as accounts_repository
 from videotranscriber.repositories import settings as settings_repository
@@ -65,6 +63,7 @@ from videotranscriber.repositories.tasks import (
     list_task_summaries, list_tasks, sweep_orphan_uploads, update_task,
     user_id_for_import_token, user_storage_summary,
 )
+from videotranscriber.services import abuse
 from videotranscriber.services import authentication as auth
 from videotranscriber.services.ai import AIServiceError, ai_connectivity_test
 from videotranscriber.services.exports import build_obsidian_note, export_content
@@ -109,8 +108,26 @@ _AUTH_EXEMPT = {
     "/api/tasks/url", "/api/tasks/lookup", "/api/tasks/status", "/api/tasks/transcript-import",
     "/api/tasks/douyin-audio-import", "/api/tasks/xiaoe-audio-import",
 }
-_rate_lock = threading.Lock()
-_rate_attempts: dict[str, deque[float]] = defaultdict(deque)
+
+
+class _LimiterResetHandle:
+    """测试与本地调试复位限流状态的入口。
+
+    这个名字是历史包袱:限流器本体已经搬进 `services/abuse.py`(有键数上限、
+    分维度、会算 Retry-After),但几十个测试文件里写的都是
+    `app_module._rate_attempts.clear()`。保留同一个名字、同一句调用,
+    让「清空限流」在每一个调用点仍然是它字面上的意思。
+    """
+
+    def clear(self) -> None:
+        abuse.reset()
+
+    def __len__(self) -> int:
+        return abuse.snapshot()["tracked_keys"]
+
+
+_rate_lock = threading.Lock()  # 真正的互斥在 abuse 模块内部;这里只为兼容旧测试的 with 语句。
+_rate_attempts = _LimiterResetHandle()
 _cleanup_stop = threading.Event()
 _cleanup_lock = threading.Lock()
 _cleanup_thread: threading.Thread | None = None
@@ -141,17 +158,39 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _limited(request: Request, action: str, limit: int = 8, window: int = 300) -> bool:
-    key = f"{action}:{_client_ip(request)}"
-    now = time.monotonic()
-    with _rate_lock:
-        bucket = _rate_attempts[key]
-        while bucket and bucket[0] <= now - window:
-            bucket.popleft()
-        if len(bucket) >= limit:
-            return True
-        bucket.append(now)
-    return False
+def _guard(
+    request: Request,
+    action: str,
+    *,
+    identity: str = "",
+    ip_rule: abuse.Rule | None = None,
+    identity_rule: abuse.Rule | None = None,
+    global_rule: abuse.Rule | None = None,
+    kind: str = "",
+) -> None:
+    """过一次滥用闸门,不通过就抛 429。
+
+    维度和阈值都定义在 `services/abuse.py`。这里只做一件事:把「还要等多久」
+    翻译成 `Retry-After`。前端的限流状态机会照着这个值倒数(见
+    frontend/src/auth/authState.ts),没有它就只能编一个秒数,编短了用户点下去
+    又是一个 429,编长了白等——两种都是在骗人。
+    """
+    decision = abuse.check(
+        action,
+        ip=_client_ip(request),
+        identity=identity,
+        ip_rule=ip_rule,
+        identity_rule=identity_rule,
+        global_rule=global_rule,
+        kind=kind,
+    )
+    if decision.allowed:
+        return
+    raise HTTPException(
+        429,
+        "尝试过于频繁，请稍后重试",
+        headers={"Retry-After": str(max(1, int(decision.retry_after + 0.999)))},
+    )
 
 
 def _cookie_secure(request: Request) -> bool:
@@ -203,6 +242,35 @@ def _public_user(user: dict) -> dict:
     return {key: user.get(key) for key in ("id", "email", "role", "status", "must_change_password", "retention_days", "created_at", "approved_at")}
 
 
+_WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _account_budget(request: Request, user: dict) -> JSONResponse | None:
+    """登录之后的那道闸:这个**账号**这一分钟是不是敲得太狠了。
+
+    边缘按 IP 挡,挡不到已经登录进来的账号——它换一条家宽就是新 IP,拿的却是
+    同一张会话票。站内唯一还认得出它的维度就是 user id,所以这道闸放在这里,
+    在鉴权之后、任何业务查询之前:被挡下来的请求一次数据库都不碰。
+
+    阈值刻意放得很松(见 abuse.ACCOUNT_REQUESTS 的推算):正常人开四个标签页
+    满打满算 ~200 次/分钟,而脚本要跑出效果必须比这高一个数量级。
+    """
+    identity = str(user.get("id") or "")
+    if not identity:
+        return None
+    action = "account-write" if request.method in _WRITE_METHODS else "account-request"
+    rule = abuse.ACCOUNT_WRITES if request.method in _WRITE_METHODS else abuse.ACCOUNT_REQUESTS
+    decision = abuse.check(action, identity=identity, identity_rule=rule, kind="account-budget")
+    if decision.allowed:
+        return None
+    retry_after = str(max(1, int(decision.retry_after + 0.999)))
+    return JSONResponse(
+        {"detail": "操作过于频繁，请稍后再试"},
+        status_code=429,
+        headers={"Retry-After": retry_after},
+    )
+
+
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     path = request.url.path
@@ -220,6 +288,9 @@ async def auth_middleware(request: Request, call_next):
     request.state.user = user
     if user["status"] != "approved":
         return JSONResponse({"detail": "账号尚未获准使用"}, status_code=403)
+    over_budget = _account_budget(request, user)
+    if over_budget is not None:
+        return over_budget
     if user["must_change_password"] and path not in {"/api/me", "/api/logout", "/api/change-password"}:
         if path.startswith("/api/"):
             return JSONResponse({"detail": "必须先修改临时密码"}, status_code=403)
@@ -239,6 +310,72 @@ async def auth_middleware(request: Request, call_next):
             return JSONResponse({"detail": "任务不存在"}, status_code=404)
         return RedirectResponse("/", status_code=302)
     return await call_next(request)
+
+
+# ── 浏览器侧的防护头 ─────────────────────────────────────────────────
+# 生产的 nginx 站点配置里**一条 add_header 都没有**(2026-09-16 实测),所以这些
+# 头必须由应用自己发:跟着代码走的防护才不会因为哪天换了反代就静默消失。
+#
+# CSP 的白名单不是抄来的通用模板,每一项都对应代码里一处真实加载:
+#   · cdn.jsdelivr.net —— 小鹅通画面要的 hls.js(按需加载,带 SRI,见 player/hls.ts);
+#   · www.youtube.com  —— 官方 iframe_api 脚本 + 播放器 iframe(本站不抓 YouTube 媒体);
+#   · player.bilibili.com / open.douyin.com —— 两个官方播放器 iframe;
+#   · encrypt-k-vod.xet.tech —— 小鹅通签名画面地址,hls.js 直接从浏览器取(见 sources.ts);
+#   · 'unsafe-inline' 只给 style —— React 的 style={{…}} 会落成行内属性;
+#     script 这一侧没有任何 inline,产物 HTML 里只有 <script src>(已核对四个页面)。
+# 加一个新的外部地址之前,先确认它真的在代码里被加载,否则这份白名单会慢慢
+# 退化成「什么都允许」。
+_CSP = "; ".join((
+    "default-src 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+    "script-src 'self' https://cdn.jsdelivr.net https://www.youtube.com https://s.ytimg.com",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "media-src 'self' blob: https://encrypt-k-vod.xet.tech",
+    "connect-src 'self' https://encrypt-k-vod.xet.tech",
+    "worker-src 'self' blob:",
+    "frame-src https://player.bilibili.com https://open.douyin.com "
+    "https://www.youtube.com https://www.youtube-nocookie.com",
+))
+# 只关掉本站根本不用的能力。**不要**往里加 fullscreen 或 autoplay:
+# 三个平台的播放器 iframe 都要用,写进去就是自己把播放器按坏。
+_PERMISSIONS_POLICY = ", ".join((
+    "camera=()", "microphone=()", "geolocation=()", "payment=()",
+    "usb=()", "midi=()", "serial=()", "bluetooth=()",
+))
+
+
+def _csp_header_name() -> str:
+    """出问题时的逃生口:置 1 即只上报不拦截,改一个环境变量重启就行,不必等发版。"""
+    if os.getenv("VIDEO_TRANSCRIBER_CSP_REPORT_ONLY", "").strip().lower() in {"1", "true", "yes", "on"}:
+        return "content-security-policy-report-only"
+    return "content-security-policy"
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    """给每一个响应盖上防护头——包括鉴权中间件自己短路掉的 401/403/429。
+
+    注册在 auth_middleware **之后**,所以它包在外层;否则被鉴权挡下的响应
+    (登录页重定向、429)会一条头都没有,而那恰恰是被攻击时最常见的响应。
+    """
+    response = await call_next(request)
+    response.headers.setdefault("x-content-type-options", "nosniff")
+    response.headers.setdefault("x-frame-options", "DENY")
+    response.headers.setdefault("referrer-policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("permissions-policy", _PERMISSIONS_POLICY)
+    response.headers.setdefault(_csp_header_name(), _CSP)
+    # HSTS 只在确实走 HTTPS 时发。明文部署(本机 8765)发了等于把自己锁死:
+    # 浏览器会记住「这个主机只许 https」,而本机根本没有证书。
+    # 不加 includeSubDomains —— 本站没有子域,加了只是把风险扩到别人的站点上。
+    proto = (request.headers.get("x-forwarded-proto", "").split(",")[0].strip() or request.url.scheme)
+    if proto == "https":
+        response.headers.setdefault("strict-transport-security", "max-age=31536000")
+    return response
 
 
 # ── gzip:文本产物压,媒体流不压 ────────────────────────────────────────
@@ -277,7 +414,7 @@ app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
 
 app.include_router(build_auth_router(AuthRouteDependencies(
     auth_service=auth,
-    limited=_limited,
+    guard=_guard,
     cookie_secure=_cookie_secure,
     public_user=_public_user,
     peek_invite=peek_invite,
@@ -351,6 +488,7 @@ app.include_router(build_admin_router(AdminRouteDependencies(
     per_user_limit=TRANSCRIBE_ACTIVE_LIMIT_PER_USER,
     data_dir=DATA_DIR,
     min_free_bytes=MIN_FREE_BYTES,
+    abuse_snapshot=abuse.snapshot,
 )))
 
 
@@ -427,6 +565,9 @@ def run_cleanup_once(now: datetime | None = None) -> dict:
     result["expired_conversations_removed"] = cleanup_expired_chat_threads(current)
     result["orphan_uploads_removed"] = sweep_orphan_uploads()
     result["expired_audit_removed"] = cleanup_expired_audit(current)
+    # 过期/已吊销的会话行原来只增不减:每次登录、每次改密码都留一行,一条也不删。
+    # 鉴权要在这张表里查,让它无限长大等于给自己加一道越来越慢的门。
+    result["expired_sessions_removed"] = purge_expired_sessions(now=current)
     return result
 
 
@@ -691,6 +832,7 @@ _content_dependencies = ContentRouteDependencies(
     list_chat_messages=lambda *args, **kwargs: list_chat_messages(*args, **kwargs),
     append_chat_turn=lambda *args, **kwargs: append_chat_turn(*args, **kwargs),
     user_retention_hours=lambda user: _user_retention_hours(user),
+    guard=_guard,
 )
 
 # Compatibility alias for callers that historically invoked the background worker directly.

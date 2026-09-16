@@ -9,6 +9,9 @@ os.environ.setdefault("VIDEO_TRANSCRIBER_COOKIE_SECURE", "0")
 import pytest
 from fastapi.testclient import TestClient
 
+from fastapi import HTTPException
+
+from videotranscriber.services import abuse
 from videotranscriber.web import application as app_module
 from videotranscriber.services import authentication as auth
 from videotranscriber.infrastructure import storage
@@ -428,13 +431,25 @@ def test_rate_limit_uses_the_last_forwarded_hop_behind_a_declared_proxy(monkeypa
     assert app_module._client_ip(bare) == "127.0.0.1"
 
 
+def _rejected(request, action: str, **kwargs) -> bool:
+    """过一次闸,把 429 翻译成布尔值。"""
+    try:
+        app_module._guard(request, action, **kwargs)
+    except HTTPException as exc:
+        assert exc.status_code == 429
+        assert int(exc.headers["Retry-After"]) >= 1, "429 必须告诉客户端要等多久"
+        return True
+    return False
+
+
 def test_two_clients_behind_one_proxy_do_not_share_a_login_bucket(monkeypatch):
     monkeypatch.setenv("VIDEO_TRANSCRIBER_TRUSTED_PROXY", "1")
     app_module._rate_attempts.clear()
     first = _fake_request({"X-Forwarded-For": "203.0.113.1"}, host="127.0.0.1")
     second = _fake_request({"X-Forwarded-For": "203.0.113.2"}, host="127.0.0.1")
+    rule = abuse.Rule(8, 300)
     for _ in range(8):
-        assert app_module._limited(first, "login") is False
-    assert app_module._limited(first, "login") is True
-    assert app_module._limited(second, "login") is False
+        assert _rejected(first, "login", ip_rule=rule) is False
+    assert _rejected(first, "login", ip_rule=rule) is True
+    assert _rejected(second, "login", ip_rule=rule) is False
     app_module._rate_attempts.clear()

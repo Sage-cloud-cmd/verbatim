@@ -59,7 +59,9 @@ def _client(email: str) -> TestClient:
 def test_route_handlers_bind_all_content_access_to_request_owner(matrix, monkeypatch):
     owner1, owner2 = matrix
     foreign_id = f"{owner2['id']}-success"
-    request = SimpleNamespace(state=SimpleNamespace(user=owner1), headers={})
+    # 真正的 Request 一定带 client(可能是 None)。少了它,任何读来源地址的
+    # 代码——比如 AI 接口前面那道滥用闸——在这个替身上会直接 AttributeError。
+    request = SimpleNamespace(state=SimpleNamespace(user=owner1), headers={}, client=None)
     def endpoint(path: str, method: str):
         return next(
             route.endpoint for route in app_module.app.routes

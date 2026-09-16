@@ -40,6 +40,8 @@ class AdminRouteDependencies:
     per_user_limit: int
     data_dir: Path
     min_free_bytes: int
+    # 站内防护的实时计数(内存态,进程重启归零)。见 services/abuse.py。
+    abuse_snapshot: Callable[[], dict]
 
 
 def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
@@ -123,6 +125,10 @@ def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
             "registration": registration,
             "seats_left": max(0, registration["max_users"] - totals["users_total"]),
             "failures": deps.accounts.platform_failure_counts(),
+            # 站长得能在自己站里看见「有没有人在敲门」,而不是每次都去翻服务器
+            # 上的 nginx 日志。这是内存计数:`since` 说明了统计从什么时候开始,
+            # 重启一次就归零。
+            "abuse": deps.abuse_snapshot(),
         }
 
     @router.patch("/users/{user_id}/status")

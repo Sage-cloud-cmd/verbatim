@@ -14,7 +14,7 @@ import { Skeleton } from "../components/Skeleton";
 import { useAsyncAction } from "../hooks/useAsyncAction";
 import { cx } from "../lib/cx";
 import { formatBytes } from "../workbench/format";
-import { failureChips, relativeTime } from "./adminState";
+import { abuseRows, failureChips, relativeTime } from "./adminState";
 import { useOverview } from "./useAdminData";
 import styles from "./admin.module.css";
 
@@ -51,6 +51,7 @@ export function OverviewSection() {
 
   const data = overview.data;
   const chips = failureChips(data.failures);
+  const attacks = abuseRows(data.abuse);
 
   return (
     <section className={styles.stack} aria-label="运行概览">
@@ -145,6 +146,52 @@ export function OverviewSection() {
               </span>
             ))}
           </div>
+        )}
+      </div>
+
+      {/* 站长得能在自己站里看见「有没有人在敲门」，而不是每次都 ssh 上去翻
+          nginx 日志。这张卡只回答两个问题：在发生什么、是谁在敲。 */}
+      <div className={styles.card}>
+        <h3 className={styles.cardTitle}>站内防护</h3>
+        {attacks.length === 0 ? (
+          <p className={styles.sectionNote}>
+            最近一天没有触发任何防护。统计自 {relativeTime(
+              new Date(data.abuse.since * 1000).toISOString(), new Date(), "服务启动",
+            )} 开始，重启服务会归零。
+          </p>
+        ) : (
+          <>
+            <div className={styles.facts}>
+              {attacks.map((row) => (
+                <span key={row.kind}>
+                  <span className={styles.factKey}>{row.label} </span>
+                  <span className={cx(styles.factValue, "mono")}>{row.lastHour}</span>
+                  <span className={styles.factKey}> / 小时 · </span>
+                  <span className={cx(styles.factValue, "mono")}>{row.lastDay}</span>
+                  <span className={styles.factKey}> / 天</span>
+                </span>
+              ))}
+            </div>
+            {/* 每枚角标都要带上是哪一类事件：两个不同事件常常来自同一个地址，
+                只印地址的话站长看到的是两枚一模一样的 127.0.0.1，分不出谁是谁。 */}
+            {attacks.some((row) => row.sources.length > 0) ? (
+              <div className={styles.chips}>
+                {attacks.flatMap((row) =>
+                  row.sources.map((item) => (
+                    <span key={`${row.kind}:${item.source}`} className={styles.chip}>
+                      {row.label} · {item.source}
+                      <b className="mono">{item.count}</b>
+                    </span>
+                  )),
+                )}
+              </div>
+            ) : null}
+            <p className={styles.sectionNote}>
+              计数自 {relativeTime(
+                new Date(data.abuse.since * 1000).toISOString(), new Date(), "服务启动",
+              )} 起，重启归零；逐条记录在服务器的 nginx 日志里。
+            </p>
+          </>
         )}
       </div>
     </section>

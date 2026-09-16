@@ -290,9 +290,13 @@ export function LoginPage() {
           const now = Date.now();
           // 这里读的是本次渲染的 rateLimit：按钮在冷却期间是禁用的，
           // 所以两次 429 之间必然隔着一次重渲染，读到的一定是最新值。
-          // retryAfterMs 传 null——服务端目前不发 Retry-After（见 api/routes/auth.py），
-          // 契约层也拿不到响应头；等它有了，从这里喂进去即可。
-          const next = reduceRateLimit(rateLimit, { type: "limited", now, retryAfterMs: null });
+          // 服务端现在会发 Retry-After（限流器算得出准确的解封时刻），
+          // 有它就照着倒数，没有才回落到本地那两档固定冷却。
+          const next = reduceRateLimit(rateLimit, {
+            type: "limited",
+            now,
+            retryAfterMs: error instanceof ApiError ? error.retryAfterMs : null,
+          });
           setRateLimit(next);
           setClock(now);
           setMessage({ kind: "error", text: rateLimitText(next, describeError(error)) });

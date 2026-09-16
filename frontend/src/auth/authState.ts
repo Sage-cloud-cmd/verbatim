@@ -174,7 +174,7 @@ export interface RateLimitState {
 export const IDLE_RATE_LIMIT: RateLimitState = { strikes: 0, until: 0 };
 
 export type RateLimitEvent =
-  /** 拿到一个 429。`retryAfterMs` 是服务端说的等待时长（目前没有这个头，留着接口）。 */
+  /** 拿到一个 429。`retryAfterMs` 是服务端 `Retry-After` 说的等待时长，没有则为 null。 */
   | { type: "limited"; now: number; retryAfterMs?: number | null | undefined }
   /** 任何非 429 的结局。 */
   | { type: "settled" };

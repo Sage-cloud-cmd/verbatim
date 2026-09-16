@@ -11,12 +11,30 @@
 
 export class ApiError extends Error {
   readonly status: number;
+  /**
+   * 服务端 `Retry-After` 折算成的毫秒数；没有这个头时为 null。
+   *
+   * 429 的界面要么照着这个值倒数，要么就只能自己编一个：编短了用户点下去
+   * 又是一个 429，编长了白等。限流器算得出准确的解封时刻（见
+   * services/abuse.py），这里只负责把它原样带到调用方手上。
+   */
+  readonly retryAfterMs: number | null;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, retryAfterMs: number | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
+}
+
+/** `Retry-After` 只认「多少秒」这一种写法（HTTP 日期形式本站不发）。 */
+export function retryAfterMs(response: Response): number | null {
+  const raw = response.headers.get("retry-after");
+  if (!raw) return null;
+  const seconds = Number(raw.trim());
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return Math.round(seconds * 1000);
 }
 
 export interface RequestOptions {
@@ -89,7 +107,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     throw new ApiError(401, detail);
   }
   if (!response.ok) {
-    throw new ApiError(response.status, await readDetail(response));
+    throw new ApiError(response.status, await readDetail(response), retryAfterMs(response));
   }
   if (response.status === 204) return undefined as T;
   const text = await response.text();

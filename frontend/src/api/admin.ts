@@ -150,6 +150,21 @@ export interface AdminOverview {
   seats_left: number;
   /** 按来源平台的失败任务计数。只有数字，没有标题、地址与错误原文。 */
   failures: Record<string, number>;
+  /**
+   * 站内防护的实时计数（后端 services/abuse.py）。
+   *
+   * 这是**内存态**：进程一重启就归零，`since` 是这一轮统计的起点（秒）。
+   * 想要逐条的长期记录要去服务器上翻 nginx 日志——那边是 append-only 的文本，
+   * 代价比每次攻击都往数据库写一行低得多。
+   */
+  abuse: {
+    kinds: Record<string, { last_hour: number; last_day: number; total: number }>;
+    /** 每类事件敲得最凶的几个来源（IP 或账号），给站长决定要不要封。 */
+    top_sources: Record<string, Array<[string, number]>>;
+    since: number;
+    tracked_keys: number;
+    evictions: number;
+  };
 }
 
 export function fetchOverview(signal?: AbortSignal): Promise<AdminOverview> {

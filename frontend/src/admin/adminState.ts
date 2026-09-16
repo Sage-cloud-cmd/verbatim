@@ -311,6 +311,65 @@ export function failureChips(
     .map(([source, count]) => ({ source, label: sourceLabel(source), count }));
 }
 
+/* ── 站内防护 ─────────────────────────────────────────────────────────── */
+
+/**
+ * 事件代号 → 站长看得懂的说法。
+ *
+ * 后端用的是稳定的机器代号（services/abuse.py 里 `record` / `check` 的 kind），
+ * 翻译放在前端：改一句中文不该要重启服务。没收录的代号原样显示，好过吞掉一个
+ * 真实发生过的事件。
+ */
+const ABUSE_LABEL: Record<string, string> = {
+  login: "登录被限流",
+  "login-failed": "登录失败",
+  register: "注册被限流",
+  "register-rejected": "注册被拒",
+  invite: "邀请码查询被限流",
+  "invite-miss": "邀请码无效",
+  "change-password": "改密码被限流",
+  "password-change-failed": "原密码错误",
+  "account-budget": "账号请求超额",
+  "ai-test": "AI 连接测试被限流",
+  question: "追问被限流",
+};
+
+export interface AbuseRow {
+  kind: string;
+  label: string;
+  lastHour: number;
+  lastDay: number;
+  sources: Array<{ source: string; count: number }>;
+}
+
+/** 按「最近一天」从多到少排；一天里一次都没发生过的不占地方。 */
+export function abuseRows(
+  abuse:
+    | {
+        kinds?: Record<string, { last_hour: number; last_day: number; total: number }>;
+        top_sources?: Record<string, Array<[string, number]>>;
+      }
+    | null
+    | undefined,
+): AbuseRow[] {
+  const kinds = abuse?.kinds ?? {};
+  const sources = abuse?.top_sources ?? {};
+  return Object.entries(kinds)
+    .filter(([, counts]) => (counts?.last_day ?? 0) > 0)
+    .sort((a, b) => (b[1].last_day ?? 0) - (a[1].last_day ?? 0) || a[0].localeCompare(b[0]))
+    .map(([kind, counts]) => ({
+      kind,
+      label: ABUSE_LABEL[kind] ?? kind,
+      lastHour: counts.last_hour ?? 0,
+      lastDay: counts.last_day ?? 0,
+      sources: (sources[kind] ?? [])
+        .slice(0, 3)
+        // 来源是攻击者填得出来的东西（登录失败记的就是他敲进来的那串邮箱）。
+        // React 会转义，但一串两百字符的垃圾照样能把这张卡撑变形。
+        .map(([source, count]) => ({ source: source.slice(0, 60), count })),
+    }));
+}
+
 /* ── 分区（hash 路由）─────────────────────────────────────────────────── */
 
 export const SECTIONS = [
