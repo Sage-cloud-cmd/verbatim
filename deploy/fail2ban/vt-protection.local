@@ -30,4 +30,8 @@ maxretry = 30
 bantime = 1800
 bantime.increment = true
 bantime.maxtime = 86400
-action = nftables-multiport[name=vt-auth, port="80,443", table=vt-f2b, chain=vt-input, blocktype=drop]
+# 这一条用 reject 而不是 drop:vt-auth 是最容易误伤真人的一道闸(共用出口 IP、
+# 忘记密码、代理节点上的邻居),被它挡住的人应该立刻看到「连接被拒绝」,而不是
+# 盯着一个转 15 秒的空白页和 ERR_TIMED_OUT —— 那种表现连报障都无从报起。
+# 体量型洪水那一侧(vt-abuse)仍然用 drop:对洪水不回包才是重点。
+action = nftables-multiport[name=vt-auth, port="80,443", table=vt-f2b, chain=vt-input, blocktype=reject]

@@ -120,6 +120,24 @@ bash deploy/setup.sh
 `VIDEO_TRANSCRIBER_COOKIE_SECURE` 保持不填即可:程序会读 Caddy 传来的 `X-Forwarded-Proto`,
 在 HTTPS 下自动加 `Secure`。只有在排查问题时才手动覆盖它。
 
+### 打不开自己的网站？先想到封禁
+
+症状：浏览器转很久，然后 `ERR_TIMED_OUT` 或 `ERR_CONNECTION_REFUSED`，但服务其实好好的。
+这几乎总是 fail2ban 把**你的出口 IP** 封了——尤其当你走代理/VPN，出口是一个和别人共用的节点。
+
+```bash
+bash deploy/unban.sh          # 只看：服务活着吗、现在封了谁
+bash deploy/unban.sh --me     # 解封你当前的出口 IP
+```
+
+走的是 SSH，而两个 jail 只封 80/443，所以**被封的时候这条路仍然通**。
+
+2026-09-16 曾经因此断过一次，根因是 `vt-auth` 把 `429` 当成认证失败：
+nginx 一旦对某个 IP 触发限流，它后续每个请求都是 429，用户看到「请稍后重试」就继续点，
+**每点一次就给自己记一笔认证失败**，30 次就被防火墙丢包。限流器自己的拒绝喂饱了封禁规则。
+现在 `vt-auth` 只数真正的 401/413，并且应用层的每 IP 登录闸（8 次/300 秒）在算术上
+保证了单个 IP 攒不满 `maxretry`——有测试钉着这个边际（`tests/test_fail2ban_filters.py`）。
+
 ### 站内滥用防护
 
 限流、账号预算和浏览器防护头都由**应用自己**发,不依赖反代配置——换谁在前面都还在。
