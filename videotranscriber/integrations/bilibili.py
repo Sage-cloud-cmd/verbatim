@@ -169,7 +169,7 @@ def pick_page(view: dict[str, Any], page: int) -> dict[str, Any]:
     return pages[index]
 
 
-def fetch_subtitle_segments(aid: int, cid: int) -> list[dict[str, Any]] | None:
+def fetch_subtitle_segments(aid: int, cid: int, *, with_origin: bool = False) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], str] | None:
     """通路 A:拉 CC/AI 字幕。拿不到(未配 cookie/无字幕)返回 None,绝不伪造。"""
     payload = _api(f"/x/player/v2?aid={aid}&cid={cid}")
     if payload.get("code") != 0:
@@ -208,7 +208,12 @@ def fetch_subtitle_segments(aid: int, cid: int) -> list[dict[str, Any]] | None:
         except (TypeError, ValueError):
             continue
         segments.append({"start": round(start, 3), "end": round(end, 3), "text": text})
-    return segments or None
+    if not segments:
+        return None
+    if with_origin:
+        origin = "ai" if str(chosen.get("lan", "")).startswith("ai") or chosen.get("ai_type") else "manual"
+        return segments, origin
+    return segments
 
 
 def _audio_readable(path: Path) -> bool:

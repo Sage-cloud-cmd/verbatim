@@ -1,173 +1,248 @@
-# 当前任务：B 站视频优先由扩展在用户浏览器里读取字幕
+# 当前任务：云端识别加上硅基流动兜底；每个任务标明用哪个模型转录；站长工作台加通知铃铛
 
-分支：`feat/bili-subtitles`（已建好）。不 commit、不 push、不部署。
+分支：`feat/cloud-asr`。不 commit、不 push、不部署。
+
+## 当前状态（上一步 Claude 已验收）
+
+上一步「百炼 `qwen-audio-3.0-asr-flash` 接入 + 失败退回本地」已通过验收，改动**尚未提交**，仍在工作区。本任务在此基础上继续，**不要回滚或重写**：
+`videotranscriber/integrations/dashscope_asr.py`、`videotranscriber/domain/transcript_sentences.py`、`videotranscriber/services/transcription.py`、`deploy/env.example`、`conftest.py`、`tests/test_dashscope_asr.py`。
+
+Claude 的验收结果：
+- 后端 1217、扩展 57 个测试全部通过。
+- 真实调用百炼（3 分 41 秒音频）：24 秒完成，共 91 句，时间戳契约正确，`agents.md` 没有被切断，日志里没有 Key、`oss://`、签名或识别文本。
+- 用错误的 Key 调用：1.2 秒内失败，退回本地引擎。
+- 发现一处不足，本任务一并修复：回退日志只写 `fallback=DashScopeError`，看不出是欠费、Key 错误还是网络问题。
 
 ## 用户能看到的效果
 
-用户在 B 站视频页打开扩展、点击转录时：
-- 视频有字幕，且用户在浏览器里登录了 B 站 → **几秒内直接导入字幕**，不再等服务器做语音识别；
-- 读不到（没登录、没有字幕、网络失败、字幕为空）→ **自动走原来的「提交链接 → 语音识别」流程**，用户不需要做任何额外操作。
+1. **识别顺序**：百炼 → 硅基流动 `Qwen/Qwen3-ASR-1.7B` → 本地 SenseVoice。前一个失败立刻换下一个，**不等站长处理**，任务照常完成。
+2. **每个任务标明转录方式**：任务详情页显示「转录：阿里百炼 qwen-audio-3.0-asr-flash」这类文字。所有能看这个任务的人都能看到，但**只显示用了哪个模型，不显示失败原因**。字幕导入的任务显示「B 站 AI 字幕」「B 站人工字幕」或「导入字幕」。旧任务没有记录，就不显示。
+3. **站长的通知铃铛**（参照微信的红点角标）：
+   - 工作台顶栏右侧放一个 🔔 按钮，**只有站长看得到**。有未处理事项时，铃铛右上角显示红色圆形数字角标，超过 99 显示「99+」；没有就不显示角标。
+   - 点开是一个通知面板，分两栏：
+     - **需要处理**：百炼或硅基流动因为**余额不足、免费额度用完、Key 无效或没有权限**而失败。每家一条，写明问题、首次和最近发生时间、受影响任务数、去哪里处理。这类条目**不能标为已读或删除**，同一家下一次调用成功后自动消失。
+     - **转录记录**：最近 20 个**没有用首选模型**的任务。每条写明时间、最终用的模型，以及前面哪家、因为什么没用上（余额不足 / Key 无效 / 临时故障 / 返回异常）。任务属于站长本人时显示标题并可以点进详情；属于其他用户时只写「其他用户的任务」，**不显示标题**。
+   - 角标数字 = 需要处理的条数 + 站长上次打开面板之后新增的转录记录数。打开面板就把转录记录标为已读；「需要处理」的条目不受影响，照样计入角标。
+4. 配置了云端识别后，本地兜底**只用 SenseVoice，不再退到 whisper**，上线后就可以删掉服务器上的 whisper medium（1.5G）。
 
 ## 已确定、不要改的决定
 
-- **服务器上不放任何人的 B 站 Cookie，也不收集用户的 Cookie。** 字幕在用户自己的浏览器里读取，Cookie 始终不离开浏览器。
-- **不新增扩展权限。** `manifest.json` 里的 `permissions` / `host_permissions` 一个字都不改（现有 `activeTab` + `scripting` 已经够用）。项目规定：新增高权限必须先取得用户同意。
-- 只在「用户从 B 站视频页打开扩展弹窗、点当前页转录」时尝试读字幕。在弹窗里粘贴链接、从工作台发起的 B 站任务，照旧走 `/api/tasks/url`。
+- 配置改为有序列表：`ASR_CLOUD=dashscope,siliconflow`，用逗号分隔，按顺序尝试。只允许这两个值且不能重复，留空表示关闭，其他写法抛 `PipelineError`（写法照现有校验）。某一家**没有配 Key 就跳过**（`DASHSCOPE_API_KEY`、`SILICONFLOW_API_KEY`），跳过不算失败，不记入转录记录，也不触发提醒。
+- 仍然是**整条任务按服务商二选一**：某一家任何一段失败，就放弃它的全部结果，整个文件交给下一家处理。
+- 「需要处理」只收两类失败：**billing**（余额、额度）和 **credential**（Key、权限）。限流、5xx、网络、超时（**transient**）和返回格式不对（**invalid**）只写进转录记录，不进「需要处理」。
+- 只用 Python 标准库，不新增依赖。铃铛、角标和面板沿用现有的视觉风格和组件（`frontend/src/components/` 里的 Dropdown/Dialog/Tooltip 等），不引入新的 UI 库，不用 emoji 当图标，按现有图标写法画一个铃铛。
+- 百炼适配器已经验收过的行为（切段、上传校验、重试、断句、日志安全）保持不变，只增加错误分类。
 
-## 已实测的事实（2026-09-17，用户已登录的 Chrome、页面环境脚本）
+## 已实测的接口事实
 
-- 不登录：`/x/player/wbi/v2` 返回 `need_login_subtitle: true`，字幕列表为空。
-- 登录后：`/x/player/wbi/v2?aid=…&cid=…`（带 `credentials: 'include'`）能返回字幕列表，逐条 `fetch(subtitle_url)` 可以下载字幕 JSON，没有跨域问题。例：BV1kX546QEjG 的 ai-zh 共 299 句；BV1Gf4y1y7wc 的人工 zh-CN 91 句、en 95 句。
-- 字幕 JSON 结构：`body: [{ from, to, content }]`，`content` 里可能有 `\n`。
-- 字幕列表项有 `lan`、`lan_doc`、`type`、`ai_type`、`subtitle_url`：`lan` 以 `ai-` 开头的是 AI 字幕；**`ai_type: 0` 是原语言的 AI 识别，`ai_type: 1` 是 AI 翻译**（例：ai-zh 为 0，ai-en、ai-ja 为 1）。
-- **多 P 视频的坑**：`window.__INITIAL_STATE__.videoData.cid` 始终是 **P1 的 cid**。第 2P 必须用 `pages[p-1].cid`（例：BV1ys411472E?p=2，videoData.cid = 10959711，正确值是 10959712）。
-- 有的视频挂着**空字幕轨**（例：zh-Hans 只有 1 行空白）。
-- B 站 AI 字幕同样会写错英文术语（例：Claude Code → `cloud code`、`cla code`）。
+**百炼**（错误码取自官方文档，未实测）：欠费返回 `Arrearage`（HTTP 400）；免费额度用完且开启「用完即停」时返回 `AllocationQuota.FreeTierOnly`（HTTP 403）；Key 无效返回 HTTP 401 或 `InvalidApiKey`。错误响应是 JSON，错误码在 `code` 字段。
+
+**硅基流动**（2026-09-17 真实调用）：
+- `POST https://api.siliconflow.cn/v1/audio/transcriptions`，请求头 `Authorization: Bearer <key>`，multipart 表单字段 `model=Qwen/Qwen3-ASR-1.7B` 和 `file`（16kHz 单声道 wav 可用）。
+- 成功返回 `{"text": "...", "usage": {"type": "duration", "seconds": N}}`，**没有任何时间戳**。
+- 账户余额为 0 时返回 **HTTP 402**（实测）。单文件不超过 1 小时、50MB。
+- 按 VAD 切成 ≤20 秒的小段（参数与 `_transcribe_sensevoice` 相同），4 路并发：3 分 41 秒的音频共 12 段，2.5 秒完成。
 
 ## 实现要求
 
-### 一、扩展（`extension/`）
+### 一、错误分类（两个适配器共用）
 
-1. **纯逻辑放进新文件 `extension/bilibili-subtitles.js`**，以 `globalThis.vtBilibiliSubtitles` 导出，写法照 `popup-platforms.js`。`background.js` 用 `importScripts` 加载，测试用 `require` 引入。至少包含：
-   - `resolveCid(pages, p)`：按分 P 取 cid，越界返回空。**不得使用 `videoData.cid`**。
-   - `chooseTrack(subtitles)`：只考虑有 `subtitle_url` 的项，**跳过 `ai_type === 1`（AI 翻译）**。优先级与服务器现有的 `fetch_subtitle_segments` 一致：人工中文（`lan` 以 `zh` 开头）> 原语言 AI 字幕（`ai-` 开头且 `ai_type` 为 0）> 其他人工字幕。没有可选项返回空。
-   - `toSegments(body)`：`{from,to,content}` → `{start,end,text}`；`\n` 及前后空白合并成一个空格；丢弃空文本和非法时间；`end` 不小于 `start`；最多 20000 句。
-   - `subtitleOrigin(track)`：返回 `'ai'` 或 `'manual'`。
-   - 空轨（`toSegments` 结果为空）要回退到下一个候选轨；所有候选都为空，视为读不到。
-2. **注入页面的函数只负责网络请求**（`executeScript` 的 `func` 会被序列化，不能引用外部函数）：`world: 'MAIN'`，按 `location` 里的 BV 号和 `p` 调 `https://api.bilibili.com/x/web-interface/view?bvid=…` 拿 aid 和 pages，再调 `/x/player/wbi/v2`（失败再试 `/x/player/v2`），都带 `credentials: 'include'`。字幕 JSON 按选中的轨道分步下载。选轨、转换都在扩展里用上面的纯函数做。
-3. **只注入发起请求的那个 B 站视频标签页**：标签页地址规范化后，BV 号和 `p` 必须与要提交的链接一致，否则不注入，直接走原流程。
-4. `startBilibiliImport`：只在弹窗「当前页」入口下，先尝试读取字幕。成功就调 `/api/tasks/transcript-import`，请求体里的 `url` 是规范化后的视频链接（多 P 要保留 `p`），加上 `title`、`segments`、`language: 'auto'`，以及新字段 **`subtitle_origin`**。任何一步失败，包括导入接口返回 4xx，都**静默回退**到现有的 `/api/tasks/url`。
-   成功时提示「已读取 B 站字幕（N 句），工作台正在整理」，回退时沿用现有文案。
-5. **页面返回的数据一律当作不可信**：注入函数运行在 B 站页面里，页面脚本理论上能篡改结果。所有字段都要校验类型和上限，再交给纯函数处理。
-6. **字幕地址带签名**，不得写进 `console`、`chrome.storage`、错误消息，也不得提交给服务器。
-7. `manifest.json` 的 `version` 从 `0.18.4` 改为 `0.18.5`，别的都不动。
+- 在 `videotranscriber/domain/` 下新建小模块，定义云端识别失败的分类：`billing`、`credential`、`transient`、`invalid`。异常对象带 `provider`、`kind`、`code` 三个字段。
+  - `code` 只能是 HTTP 状态码，或者服务商返回的 `code` 字段，而且必须完整匹配 `^[A-Za-z][A-Za-z0-9._]{0,63}$`。服务商返回的 `message` 等文字**一律不保存、不记录**。
+- 百炼：`Arrearage`、`AllocationQuota.FreeTierOnly` → billing；HTTP 401、`InvalidApiKey`，以及其他 403 → credential；429、5xx、网络、超时 → transient；其余 → invalid。读错误响应里的 `code` 时，响应体最多读 16KB，读不到或解析失败就只按状态码分类。
+- 硅基流动：402 → billing；401、403 → credential；429、5xx、网络、超时 → transient；其余 → invalid。
+- 回退日志改为 `transcription task=%s engine=<provider> fallback=<kind>:<code>`。
 
-### 二、服务器
+### 二、新文件 `videotranscriber/integrations/siliconflow_asr.py`
 
-1. `videotranscriber/api/schemas.py` 的 `TranscriptImportInput` 新增 `subtitle_origin: Literal["", "ai", "manual"] = ""`（这个模型是 `extra="forbid"`）。
-2. `videotranscriber/api/routes/intake.py` 的 `transcript_import`：**只有识别出 `source_type == "bilibili"` 时**才保存 `subtitle_origin`，其他来源一律存空字符串。
-3. `videotranscriber/infrastructure/storage.py`：tasks 表新增 `subtitle_origin TEXT NOT NULL DEFAULT ''`，照已有列的写法补全建表、老库迁移、`create_task`、`row_to_task`。这个字段**不需要**在重新排队或内容更新时清空。
-4. `videotranscriber/services/transcription.py` 的 `_process_imported`：调用 `_finalize_task` 时传 `correct_terms=(task.get("subtitle_origin") == "ai")`，不传参考片段。人工字幕、粘贴导入、YouTube 导入的行为完全不变。
+```python
+def transcribe(path: Path, api_key: str, *, vad_model: Path, on_progress=None) -> list[dict]:
+```
+- 写法对齐 `dashscope_asr.py`：
+  - ffmpeg 转 PCM，VAD 切出 ≤20 秒的说话片段；
+  - 在内存里编码成 wav 再上传，**不写临时文件**；
+  - 4 路并发，超时、重试、退避都与百炼一致；
+  - 禁止自动重定向；
+  - 进度回调在调用线程里执行，保证 `ClaimLost` 能正常抛出。
+- **时间戳**：把每个 VAD 片段 `[begin, end]` 返回的文本，用 `_sentence_boundary` 逐字切成小句，再按「去掉空白后的字符数」比例把片段时长分给各小句。输出契约与现有引擎一致（float，`end > start`，时间递增，没有空句），并且**拼回去一个字都不少**。
+- 单个片段返回空文本不算失败，直接跳过；如果所有片段都是空文本、而音频时长超过 5 秒，按 invalid 处理。
 
-**上线顺序约束**：扩展会发送新字段，旧服务器会以 422 拒绝，此时扩展回退到语音识别，功能不会坏，只是没效果。所以要先上线服务器，再分发扩展。代码里不需要为此额外处理，只要保证「4xx 会回退」有测试覆盖。
+### 三、调用链与任务记录（`videotranscriber/services/transcription.py`）
 
-## 测试（只测「改错了会静默出问题」的；新断言都要做突变检查）
+- 按 `ASR_CLOUD` 的顺序，依次尝试配了 Key 的服务商。成功就返回结果，语种判断沿用现有规则。
+- 所有云端都失败或被跳过后，走本地：
+  - `ASR_CLOUD` 非空，并且 `TRANSCRIBE_ENGINE=sensevoice`：**只用 SenseVoice 的结果**，不管语种和拉丁字母比例这两道判断，也不调用 whisper，日志写 `gates=cloud_configured`。任务语言不是 auto/zh/yue 时同样如此。
+  - 其他情况：保持现有行为。
+- `transcribe_media` 的返回值要带上「转录方式」：用了哪个引擎（`dashscope` / `siliconflow` / `sensevoice` / `faster-whisper`），以及前面失败了哪些服务商、每家的 kind，例如 `[{"provider": "dashscope", "kind": "billing"}]`。具体用元组加一项还是返回小对象，你来定，但所有调用方（`_process_bilibili` 的音频分支、`_process_douyin_audio`、上传/链接分支）都要同步更新。
+- 任务表新增两列，迁移写法照 `subtitle_origin`：
+  - `asr_engine TEXT NOT NULL DEFAULT ''`：取值只能是 `dashscope`、`siliconflow`、`sensevoice`、`faster-whisper`、`subtitle`。
+  - `asr_fallbacks TEXT NOT NULL DEFAULT '[]'`：JSON 数组，每项只有 `provider` 和 `kind` 两个字段。
+  - 语音识别成功时写入这两列，**不改变 `content_revision`**。字幕通路（`_process_imported`，以及 B 站服务端字幕分支）写 `asr_engine=subtitle`。
+  - 两列都通过 `row_to_task` 返回给前端。
+- `ClaimLost` 照常抛出。
 
-扩展（新增 `extension/tests/bilibili-subtitles.test.js`，`node --test`）：
-- `resolveCid`：第 2P 取 `pages[1].cid`；越界返回空。突变检查：改成返回 `pages[0].cid`，测试必须变红。
-- `chooseTrack`：人工中文 > 原语言 AI > 其他人工；`ai_type: 1` 永远不选；没有 `subtitle_url` 的不选。突变检查：去掉跳过 `ai_type: 1` 的判断，测试必须变红。
-- `toSegments`：合并 `\n`、丢空行、时间非法的行、超过上限截断。
-- 空轨回退到下一个候选轨。
-- 如果「4xx 回退到 `/api/tasks/url`」「标签页不匹配就不注入」能用现有测试方式（参考 `xiaoe-flow.test.js`）覆盖，就补上；覆盖不了，写明原因。
+### 四、「需要处理」的状态存储
 
-服务器（`tests/`）：
-- 带 `subtitle_origin: "ai"` 的 B 站导入会存下标记；非 B 站来源即使传了也存空。
-- `_process_imported`：`ai` 时会调用术语校正，`manual` 或空时不调用。
-- 老库（没有 `subtitle_origin` 列）打开后能正常读写。
+- 用 `storage.py` 现有的 `get_setting` / `set_setting`，键名 `asr_alerts`，值是 JSON：`{"dashscope": {...}, "siliconflow": {...}}`。每家的结构是 `{"kind", "code", "first_at", "last_at", "affected"}`。
+  - billing 或 credential 失败：没有记录就新建，`affected` 记 1；已有记录就更新 `kind`、`code`、`last_at`，`affected` 加 1。
+  - 同一家调用成功：删除这家的记录。transient 和 invalid 失败不改动记录。
+  - 两个 worker 同时写时计数可能少算一次，可以接受，不加锁，也不建新表。写入失败只记日志，**不影响任务本身**。
+- 已读时间点用 setting `asr_notice_read_at` 保存（ISO 时间）。
+- 读写逻辑集中放到一个 service 里（例如 `videotranscriber/services/asr_notices.py`）。
 
-不要写「某个字符串出现在源文件里」这类断言。
+### 五、站长通知接口（放在 `/api/admin/` 下，沿用现有的站长鉴权）
 
-## 验证
+- `GET /api/admin/notifications` 返回：
+  ```json
+  {"alerts": [{"provider", "kind", "code", "first_at", "last_at", "affected"}],
+   "events": [{"task_id", "own": true/false, "title": "仅 own 时有值，否则为空字符串", "finished_at", "engine", "fallbacks": [{"provider", "kind"}]}],
+   "unread": 整数}
+  ```
+  - `events` 取 `asr_fallbacks` 非空的任务，按 `finished_at` 倒序，最多 20 条。`own` 表示任务属于当前站长。**非本人的任务 `title` 必须是空字符串**，`task_id` 可以返回但前端不渲染成链接。
+  - `unread` = `alerts` 的条数 + `finished_at` 晚于 `asr_notice_read_at` 的转录记录数。后端返回真实数字，超过 99 时由前端显示为「99+」。
+- `POST /api/admin/notifications/read`：把 `asr_notice_read_at` 设为当前时间，返回新的 `unread`。
+- 普通用户访问这两个接口必须被拒绝（现有的 `/api/admin/` 中间件已经负责，写测试确认）。
+
+### 六、前端
+
+- **铃铛**（`frontend/src/workbench/TopBar.tsx` 或新组件）：只有 `role === "admin"` 时渲染。
+  - 数据来源 `GET /api/admin/notifications`，页面可见时每 60 秒刷新一次，切回标签页时也刷新。
+  - 角标：`unread > 0` 时显示红色圆形数字（超过 99 显示 `99+`），位置在铃铛右上角，参照微信图标上的红点角标。
+  - 按钮要有可读的 `aria-label`，例如「通知，3 条未读」。
+- **通知面板**：点击铃铛打开，用现有的 Dropdown 或 Dialog 组件，手机宽度下不能出现横向滚动。
+  - 「需要处理」栏的文案：
+    - 百炼 billing：「阿里百炼余额不足或免费额度已用完，语音识别已自动改用备用模型。」链接到 `https://bailian.console.aliyun.com/`，并写明「充值：阿里云控制台 → 费用与成本 → 充值汇款」。
+    - 硅基流动 billing：「硅基流动余额不足，已无法作为备用模型。」链接到 `https://cloud.siliconflow.cn/`。
+    - credential：「<服务商> 的 API Key 无效或没有权限，请检查服务器配置。」不附链接。
+    - 每条都显示首次发生时间、最近发生时间和受影响的任务数。
+  - 「转录记录」栏：每条写成「<时间> · 用 <模型名> 转录 · <服务商>：<原因>」。本人的任务显示标题，点击进入详情；其他用户的任务写「其他用户的任务」。没有记录时显示「暂无」。
+  - 打开面板时调用 read 接口，然后刷新角标。
+- **任务详情页**（`frontend/src/detail/`）：在现有的任务信息区域显示一行「转录：<名称>」，`asr_engine` 为空时不显示。名称映射（放在一个纯函数里，方便测试）：
+  - `dashscope` → 阿里百炼 qwen-audio-3.0-asr-flash
+  - `siliconflow` → 硅基流动 Qwen3-ASR-1.7B
+  - `sensevoice` → 本地 SenseVoice
+  - `faster-whisper` → 本地 Whisper
+  - `subtitle`：`source_type` 是 bilibili 时，按 `subtitle_origin` 显示「B 站 AI 字幕」或「B 站人工字幕」；其他情况显示「导入字幕」
+- 改完要重新构建 `static/app/`（`npx vite build`），构建产物入库。
+
+### 七、配置
+
+- `deploy/env.example`：把 `ASR_CLOUD` 的说明改成有序列表写法；加上 `SILICONFLOW_API_KEY=`；写明「配置云端识别后，本地只用 SenseVoice 兜底」。
+- `conftest.py`：在无条件清除的环境变量里加上 `SILICONFLOW_API_KEY`。
+
+## 隐私与安全边界（沿用上一步，必须遵守）
+
+- 发给服务商的只有音频内容本身，不发标题、链接、用户信息、Cookie。
+- 日志、数据库（包括 `asr_alerts`、`asr_fallbacks`）、接口响应、异常消息中，**都不得出现** API Key、`oss://` 地址、签名 URL、服务商返回的 message、识别出的文本。
+- 站长通知接口**不得返回其他用户任务的标题**。
+- 小鹅通和抖音的临时媒体规则不变，原有「转完即删」的 `finally` 逻辑不动。
+- 请求只发往 `dashscope.aliyuncs.com`、通过校验的百炼上传地址，以及 `api.siliconflow.cn`。
+
+## 测试（全部模拟网络，不得真实请求任何服务商）
+
+只测改错了会静默出问题的行为，每条断言都要做突变检查：
+1. **分类**：上面列出的每个状态码、`code` 都映射到正确的类别；不合规的 `code` 被丢弃；服务商返回的 message 不出现在异常、日志和数据库里。
+2. **调用链**：按 `ASR_CLOUD` 顺序尝试；没有 Key 的服务商被跳过，且不写入 fallbacks；前一家失败时用下一家的结果；全部失败才走本地；`ClaimLost` 正常抛出；任务记录中的 `asr_engine` 和 `asr_fallbacks` 正确。
+3. **本地兜底**：配置了云端识别、且引擎是 sensevoice 时，拉丁字母比例超标也不调用 whisper；没有配置云端识别时，现有路由不变。
+4. **硅基流动**：按比例分配出的时间戳递增、没有空句、拼接后不丢字；返回 402 时映射为 billing。
+5. **需要处理**：billing/credential 失败会新建或累加记录；同一家成功后清除；transient 失败不改变记录；写入失败不影响任务结果。
+6. **接口**：`events` 中其他用户任务的 `title` 为空；`unread` 按已读时间点计算，read 接口会更新它；普通用户访问两个接口被拒绝。
+7. **前端**（`frontend/tests/`）：
+   - 角标数字，以及超过 99 时显示 `99+`；`unread = 0` 时没有角标；
+   - 非站长不渲染铃铛；
+   - 引擎名称映射函数覆盖全部取值。
+
+## 验收标准
 
 ```bash
 .venv/bin/python -m pytest -q
+( cd frontend && node --test tests/*.test.ts )
 node --test extension/tests/*.test.js
-node --check extension/background.js extension/bilibili-subtitles.js
-bash start_local.sh --check
 ```
+- 全部通过；`static/app/` 与源码同步；改动只限本任务涉及的文件。
+- Codex 完成后在本文件末尾追加：改了哪些文件、测试结果、做过哪些突变检查、是否偏离本说明及原因。
+- 两家服务商的真实调用端到端验证，以及铃铛、面板、详情页在真实浏览器（含手机宽度）里的效果，由 Claude 负责验证。Codex 不要读取 `.env` / `.env.local`。
 
-**你的浏览器工具打不开 B 站视频页（上次被网址策略拦过），不用尝试真实浏览器验证。** 真实 B 站上的端到端验证，由 Claude 在部署后用用户的 Chrome 完成。
+## 之后（不在本任务范围内）
 
-把以下内容写回本文件末尾：改了哪些文件、测试结果、突变检查结果、**没有**验证的部分。
+- 上线：用户在服务器 `.env` 里填写 `ASR_CLOUD=dashscope,siliconflow`、`DASHSCOPE_API_KEY`、`SILICONFLOW_API_KEY`，重启 Web 和 worker。确认云端识别正常后，删除服务器上的 `~/.cache/huggingface/hub/models--Systran--faster-whisper-medium`。
+- 修复术语校正把正确的新产品名改错的问题（`HyperFrames → Remotion`、`Hermes → Harness`），另开任务处理。
 
-## 边界
+---
 
-- 只动：`extension/background.js`、新建的 `extension/bilibili-subtitles.js`、`extension/manifest.json`（只改 version）、`extension/tests/`、`videotranscriber/api/schemas.py`、`videotranscriber/api/routes/intake.py`、`videotranscriber/infrastructure/storage.py`、`videotranscriber/services/transcription.py`、`tests/`。确实需要改弹窗文案时，允许动 `extension/popup.js`，并写明原因。
-- 不改 `permissions`、`host_permissions`、`content_scripts`。
-- 不读取、不打印、不保存任何 Cookie；不记录字幕地址。
-- 不动前端 `frontend/`、`static/`、部署文件、`.env*`，不碰 `data/`。
-- 本文件没写清楚、需要拍板的地方：停下来写进本文件，不要自己猜。
+## Codex 完成回报（2026-09-17，本轮追加）
 
-## Codex 接手检查：暂停，待确认来源标签页传递方式
+本轮实现与自动验收完成，保留上轮已验收但尚未提交的改动。分支仍为 `feat/cloud-asr`，未 commit、push 或部署。本节追加在原交接说明之后。
 
-- 已读取 `CLAUDE.md` 与本文件；当前分支确认为 `feat/bili-subtitles`。接手时已有的未提交改动只有本文件，已保留；未 commit、未 push、未部署。
-- 发现要求与允许修改范围之间的冲突：要求三规定只注入发起请求的那个 B 站标签页，但 `extension/popup.js` 的 `startBackgroundImport`（当前第 461–466 行）只发送 `type`、`url`、`jobId`、`entry`，没有传递弹窗已持有的 `activeTab.id`。`extension/background.js` 的 `launchContext` 将弹窗识别为 `launchSource: 'popup'`，也没有来源视频标签页 ID。
-- 后台重新查询当前活动标签页只能知道查询时的活动页，无法严格证明它就是发起请求的标签页；即使 BV 号和 `p` 相同，也可能是另一个标签页。因此没有自行采用这个替代方案。
-- 建议的最小修改：允许在 `popup.js` 的消息逻辑中，仅为 B 站 `entry === 'current'` 请求增加 `tabId: activeTab.id`；后台验证它是合法整数，用 `chrome.tabs.get(tabId)` 核对规范化后的 BV 号和 `p`，随后仅向该 ID 注入；缺失、不匹配或标签页已关闭时直接沿用 URL 导入。这不涉及扩展权限变更。
-- **待拍板：是否允许上述 `popup.js` 消息逻辑修改？** 当前「仅在确实需要改弹窗文案时允许动 `popup.js`」的边界没有授权这项修改，因此按用户要求在实现前暂停。
-- 本次实际修改：仅在 `HANDOFF.md` 末尾追加接手检查与待决策事项，尚未修改业务代码、版本或测试。
-- 测试结果：未运行交接要求的测试，因实现尚未开始；未进行突变检查。接手时本地 `127.0.0.1:8765/api/health` 无法连接，未启动或重启服务。
-- 未验证：全部新增功能、真实 B 站浏览器流程、扩展重载、服务器迁移及端到端导入；未尝试打开 B 站。
+### 实现结果与文件
 
-## Claude 决定（2026-09-17）：批准上面提出的 `popup.js` 修改，继续实现
+- 云端适配器与安全分类：新增 `videotranscriber/domain/asr_errors.py`、`videotranscriber/integrations/siliconflow_asr.py`，修改 `videotranscriber/integrations/dashscope_asr.py`。统一异常字段为 `provider` / `kind` / `code`；百炼最多读取 16KB 错误体，仅保留合规 code。硅基流动按 VAD 小段在内存生成 WAV，四路并发，按非空白字符权重分配句子时间；保持整文件失败、禁止重定向及调用线程中的进度回调。
+- 调用链：修改 `videotranscriber/services/transcription.py`。`ASR_CLOUD` 按严格、不重复的有序列表执行；未配置 Key 不计失败。返回 `TranscriptionResult(segments, language, reference_segments, engine, fallbacks)`；所有调用方同步接入。配置云端且本地引擎为 SenseVoice 时直接使用其结果，不走原有语种/拉丁字母门槛或 Whisper；关闭云端时保留旧路由。分类日志及告警更新不携带原始异常文字。
+- 任务来源：修改 `videotranscriber/integrations/bilibili.py`，增加可选 `with_origin=True`，让服务端字幕分支保存真实的 AI/人工来源，原有默认返回值兼容不变。音频与字幕各入口均写入转录方式，临时音频删除的 `finally` 保持不变。
+- 持久化与通知：新增 `videotranscriber/domain/asr_metadata.py`、`videotranscriber/repositories/asr_notices.py`、`videotranscriber/services/asr_notices.py`；修改 `videotranscriber/infrastructure/storage.py`、`videotranscriber/api/routes/admin.py`。完成两列迁移、白名单校验、租约保护和不改变正文 revision 的元数据写入；重试/重排队清空上一轮转录方式。两条站长接口复用现有鉴权；他人标题在 SQL 选择时即置空；最近记录限量，未读计数不受此限量影响。告警持久化失败只输出固定安全日志，不中断任务。
+- 前端：新增 `frontend/src/api/notifications.ts`、`frontend/src/notifications/` 下的组件、映射函数和样式；修改 `frontend/src/workbench/TopBar.tsx`、`frontend/src/detail/DetailTopBar.tsx`、`frontend/src/detail/detail.module.css` 以及 `frontend/src/api/{tasks,detail}.ts`。提供站长专用铃铛、数字角标、两栏通知面板、可见页定时刷新和回到标签页刷新；打开面板写入已读。详情仅显示模型/字幕名称，不显示回退原因；旧任务没有记录时不显示。使用已有 BellIcon 和 Dialog，没有新增 UI 库。
+- 配置：修改 `deploy/env.example`，说明有序服务商列表和 SenseVoice 兜底的配置条件，新增 `SILICONFLOW_API_KEY`；`conftest.py` 在收集前无条件清除该变量，原有临时数据目录保护不变。
+- 测试：新增 `tests/test_cloud_asr_errors.py`、`tests/test_siliconflow_asr.py`、`tests/test_asr_routing.py`、`tests/test_asr_notices.py`、`frontend/tests/asr-notifications.test.ts`。同步更新 `tests/test_dashscope_asr.py`、`tests/test_transcription_engines.py`、`tests/test_backend_pipeline.py`、`tests/test_bili_zero_storage.py`、`tests/test_shared_ai.py`、`tests/test_shared_ai_config.py`、`tests/test_term_correction_pipeline.py` 的返回值契约及相关断言。
+- 构建：`static/app/` 已用 Vite 重新生成，包括入口 HTML 与对应哈希资源；新产物保留在工作区，按要求没有提交。
 
-批准范围只限于以下内容，其余边界不变：
+### 本次验证
 
-- `extension/popup.js` 只能在 **B 站、`entry === 'current'`** 的启动消息里增加 `tabId: activeTab.id`，别的平台、别的入口、别的弹窗逻辑一律不动。
-- `background.js` 收到后：确认 `tabId` 是正整数，再用 `chrome.tabs.get(tabId)` 取标签页。标签页地址拿不到（包括没有权限读取 `url`）、已关闭、规范化后 BV 号或 `p` 与要提交的链接不一致，**任何一种情况都不注入，直接走原来的 `/api/tasks/url`**。
-- 只向这个 `tabId` 注入，绝不改为「查询当前活动标签页」。
-- 为「标签页不匹配 → 不注入、回退」补测试。如果现有测试方式覆盖不了，写明原因。
+- `.venv/bin/python -m pytest -q`：完整通过。在允许本机端口监听的环境运行，包含旧 HTTP 集成测试；仍由 `conftest.py` 强制使用临时数据并清除云端凭据。
+- `( cd frontend && node --test tests/*.test.ts )`：完整通过。
+- `node --test extension/tests/*.test.js`：完整通过。
+- TypeScript `--noEmit`、新增相关 `.ts` 的 `node --check`、`npx --no-install vite build`：通过。
+- `git diff --check`：通过。
+- 使用 `START_LOCAL_CONFIG=/dev/null`、云端/AI Key 为空和临时数据目录，运行 `bash start_local.sh --check` 后启动 Web 与 worker；`/api/health` 确认整体及 worker 均正常。检查后停止本次临时进程并清理临时文件。
+- 测试仍有既有 FastAPI 生命周期弃用提示与 Node 模块类型提示；没有相关测试失败。
 
-## Codex 实现结果（2026-09-17）：实现与自动验证完成，交还验收
+### 实际突变检查
 
-已按上面的「Claude 决定」完成实现，来源标签页传递问题已解决，没有剩余待拍板事项。仍在 `feat/bili-subtitles`，未 commit、未 push、未部署。
+所有突变均临时修改实现、运行行为测试、确认测试失败，再恢复源码；最终完整验收使用恢复后的实现。
 
-### 改动文件与行为
+- 适配器：改变 billing/credential/transient 分类、放宽 code 校验、改变错误体读取上限或忽略服务商 code、错误退避、错误 WAV 采样率、放宽小段时长、错误字符权重或丢字、丢弃结果、吞进度取消、改变空文本阈值、允许部分成功结果。
+- 调用链与来源：反转/截断服务商顺序、使用错误 Key、调用未配 Key 的服务商、接受重复/含空白的配置、记录错误 provider/kind/code、清错告警、返回错误引擎/参考片段/回退记录、吞掉 `ClaimLost`、恢复云端配置下的 Whisper 路由、改变显式语言、漏写或错写各任务入口的元数据，以及误标 B 站 AI/人工字幕。
+- 存储与接口：改变告警计数/首次和最近时间/清除对象、让持久化异常向外传播或泄露原文、破坏迁移、租约或正文 revision 约束、允许危险元数据、重试沿用旧信息、暴露他人标题、错误事件排序/数量/未读统计，以及破坏已读更新。
+- 前端：改变角标零值/数字/99+、放开角色限制、错误 aria 未读值、错误引擎和字幕名称映射、旧数据强行显示，以及暴露他人标题/链接或错误编码本人任务链接。
+- 首轮调用链突变发现「去掉配置项空白」的用例覆盖不足，已补充含前后空格的合法名称场景；复查能检出该错误。
 
-- `extension/bilibili-subtitles.js`（新增）：分 P 解析、字幕轨优先级、排除 AI 翻译、字幕行转换、来源标记，以及 URL/类型/长度上限校验。人工中文优先，其次原语言 AI，再次其他人工字幕；最多输出 20000 句。
-- `extension/background.js`：加载纯逻辑模块，仅对弹窗 `entry === 'current'` 的 B 站请求尝试读字幕。逐步检查指定标签页的 BV 号和 `p`，在 MAIN 中请求 view、player、所选字幕轨；wbi 接口失败后尝试旧 player 接口，空轨继续下一候选。成功提交规范化 URL、标题、字幕和来源标记；读取或导入失败（包括 4xx）静默回退原 URL 导入。页面请求有超时，字幕地址仅用于浏览器内下载，不存储、不打印、不发送到服务器。工作台凭据在途中切换时丢弃旧响应，也不再使用旧凭据回退提交。
-- `extension/popup.js`：仅在 B 站「当前页」启动消息中附加 `tabId: activeTab.id`，其余弹窗逻辑和文案未改。
-- `extension/manifest.json`：仅将版本改为 `0.18.5`；逐字段对比确认其余配置完全不变。
-- `videotranscriber/api/schemas.py`、`videotranscriber/api/routes/intake.py`：接受限定取值的 `subtitle_origin`，只为 B 站来源保存，其他来源强制存空。
-- `videotranscriber/infrastructure/storage.py`：补齐建表、旧库迁移、创建和读取；内容更新及重新排队保持来源标记。
-- `videotranscriber/services/transcription.py`：仅 `subtitle_origin == 'ai'` 的导入字幕启用术语校正，不提供参考片段。
-- `extension/tests/bilibili-subtitles.test.js`（新增）、`extension/tests/popup-completion-gate.test.js`：覆盖纯逻辑、序列化 MAIN 函数的模拟请求流程、空轨回退、4xx/网络失败、来源标签页校验，以及弹窗只为指定入口传递标签页 ID。
-- `tests/test_transcript_import.py`、`tests/test_term_correction_pipeline.py`：覆盖来源隔离、字段校验、真实处理链中的术语校正开关及旧库迁移。
-- `tests/test_workbench_dialogs_contract.py`：移除旧的“五个字段”硬编码检查，按实际 Pydantic 模型核对允许字段，并通过真实模型校验确认额外字段仍被拒绝。
+### 独立复核补充与剩余验收
 
-### 本次验证结果
+- 复核发现 SQLite 日期函数会舍入微秒，造成记录只晚于已读时间 1 微秒时漏计。已改为规范化 UTC ISO 时间后严格比较；先用新增用例复现失败，再验证修复，并通过恢复舍入、把 `>` 改为 `>=`、移除小数规范化的突变检查。
+- 没有改变既定模型、默认关闭、任务自动回退、隐私边界或引入依赖。为准确显示服务端 B 站字幕来源，补充了可选来源返回；为避免重试展示旧结果，补充清空转录元数据，均属于本任务的必要衔接。
+- 沿用上轮缺少本地 VAD 模型文件时跳过云端的条件；未配 Key 同样跳过且不产生失败记录。要启用云端链及本地 SenseVoice 兜底，仍需准备交接指定的 VAD/SenseVoice 文件。
+- 未读取 `.env` / `.env.local`、未真实请求两家服务商、未使用真实 `data/` 做测试。两家服务商真实调用，以及铃铛/面板/详情页的桌面和手机宽度浏览器效果，按本交接说明由 Claude 验证；自动测试与构建通过不代表这些实测已经完成。
 
-- `.venv/bin/python -m pytest -q`：**1146 passed**；4 条既有 FastAPI `on_event` 弃用警告。首次执行发现旧字段契约测试未适配，同时 6 个 HTTP 测试受沙箱端口限制；修正契约后，在允许绑定本地端口的环境完整重跑通过。测试隔离仍由原有 `conftest.py` 强制执行，未修改安全夹具。
-- `node --test extension/tests/*.test.js`：**57 passed**。
-- `node --check extension/background.js extension/bilibili-subtitles.js`：通过；另逐文件检查新模块、`popup.js` 和两个修改的 JS 测试文件，均通过。
-- `bash start_local.sh --check`：通过。为遵守不读取 `.env*`、不接触真实 `data/` 的要求，使用 `START_LOCAL_CONFIG=/dev/null` 和临时数据目录；沙箱禁止端口绑定后，通过工具授权在允许绑定端口的环境完成。
-- 使用相同隔离方式启动 Web 与独立 worker，`/api/health` 返回 `ok=true`、活跃 worker 为 1；检查后已停止临时进程并删除临时运行目录。
-- `git diff --check`：通过；改动范围符合本交接及追加批准，未改扩展权限、前端、部署文件或真实数据。
+---
 
-### 突变检查结果
+## Claude 验收（2026-09-17）：通过
 
-在临时源码副本中运行，不修改工作区实现。**54 项行为突变均被测试检出**，包括：P2 错取 P1、放行 AI 翻译、颠倒选轨优先级、错误来源标记、保留空文本或非法时间、移除长度/数量限制、失去空轨回退、忽略导入接口失败、跳过标签页匹配、错误入口触发读取、传错 CID、缺失旧 player 回退、页面请求不带 credentials、丢失 URL 规范化、将字幕地址提交到服务器、弹窗漏传或错传 tabId、服务器来源隔离失效、遗漏迁移或标记读写、AI/人工校正开关颠倒、误传参考片段、schema 放行未知字段。
-
-最初有两项突变未被检出：超长 URL 样本自身格式无效、非法标签页 ID 被模拟接口提前拦截。已分别改成格式合法但超长的 URL、断言非法 ID 在调用标签页 API 前就被拒绝；这两项再次检查均失败，正常实现通过。临时突变副本和检查脚本已清理。
-
-### 没有验证的部分
-
-- 按要求未尝试真实 B 站浏览器验证，也未在 Chrome 中重新加载扩展。自动测试不能证明真实登录态、CORS、B 站接口和字幕下载当前可用，也不能证明实际导入耗时。
-- 未调用真实 AI 服务，未验证术语校正效果；仅验证是否进入校正流程及不传参考片段的契约。
-- 未迁移真实本地或生产数据库，未读取真实 `.env*` 配置；迁移与服务启动仅在临时目录验证。
-- 真实 B 站端到端验收仍由 Claude 在后续获准部署后使用用户 Chrome 完成；仍须先上线服务器，再分发扩展。
-
-## Claude 验收（2026-09-17）：通过，附一处修正；待用户批准发布
-
-### 已验证
-
-- 改动范围在授权之内（含已批准的 `popup.js` 一行，`tests/test_workbench_dialogs_contract.py` 属于 `tests/`）；`manifest.json` 只改了 version，权限没动。
-- 逐行审阅：服务端只接受限定取值，非 B 站来源强制存空；扩展对页面数据逐项校验，每一步都重新核对标签页 URL，失败一律静默回退到 `/api/tasks/url`；字幕地址不进存储、日志或请求体。
-- `.venv/bin/python -m pytest -q`：1146 passed；`node --test extension/tests/*.test.js`：57 passed；`node --check` 通过；`bash start_local.sh --check` 通过。
-
-### Claude 做的修正（发现的真实风险）
-
-原实现下载字幕 JSON 时也带了 `credentials: 'include'` 和 `redirect: 'error'`，而实测成功的读取方式是不带 Cookie 的普通请求。字幕地址本身带签名，不需要 Cookie；如果字幕 CDN 返回 `Access-Control-Allow-Origin: *`，带 Cookie 的跨域请求会被浏览器拦截，功能就会**静默地永远回退到语音识别**，自动测试发现不了。
-- `extension/background.js`：`api.bilibili.com` 的接口请求仍然用 `include` + `redirect: 'error'`；**字幕文件下载改为 `credentials: 'omit'`**，允许跳转。
-- `extension/tests/bilibili-subtitles.test.js`：分别断言接口请求为 `include`、字幕下载为 `omit`。突变检查：把字幕下载改回 `include`，测试变红；恢复后 57 passed。
-
-### 未验证
-
-- 真实 B 站端到端（登录态、字幕 CDN 的真实 CORS 行为、导入耗时）。Claude in Chrome 这次被「无法确认网站安全类别」的检查连续拦截，没有测成。需要在部署服务器、重新加载扩展之后测。
-- 已知的小问题：视频以前转过时，导入接口返回 `duplicate`，但弹窗仍显示「已读取 B 站字幕（N 句）」，而打开的是原来那个任务。不影响功能，后续再改文案。
-
-### 发布顺序（每一步先征得用户同意）
-
-1. 在 `feat/bili-subtitles` 提交，合并进 `main`，用 `deploy/ship.sh` 发布服务器（新字段向后兼容）。
-2. 用户在 `chrome://extensions` 里重新加载扩展（0.18.5），Claude 在真实 B 站视频上做端到端测试。
-3. 测试通过后，其他用户再更新扩展。
+- 测试：后端 1321、前端 403、扩展 57 全部通过；`static/app/` 重新构建后与源码一致。
+- 两家真实调用（临时数据目录，同一段 3 分 41 秒音频）：
+  - 两家 Key 都正常：用百炼，31 秒。
+  - 百炼 Key 错误：1 秒内失败，改用硅基流动，共 6 秒；提醒记为 `dashscope credential InvalidApiKey`。
+  - 两家 Key 都错误：只用 SenseVoice，日志 `gates=cloud_configured`，没有调用 whisper；两家都有提醒。
+  - 百炼 Key 恢复：只清除百炼的提醒，硅基流动的提醒保留。
+  - 日志和 `asr_alerts` 中都没有 Key、`oss://`、签名或识别文本。
+- 接口：站长能拿到通知，其他用户任务的 `title` 为空；普通用户访问返回 403。
+- 真实浏览器（临时实例，桌面、平板、手机三种宽度）：
+  - 铃铛角标数字正确；打开面板后转录记录标为已读，「需要处理」仍计入角标。
+  - 两栏文案、充值入口正确；页面上没有出现其他用户任务的标题。
+  - 手机宽度下面板无横向滚动。
+  - 详情页三种名称映射正确。
+- Claude 做的两处小修：
+  1. 窄屏（≤820px）顶栏原本被压缩成一排半，新增的「转录：…」一行会把标题挤没，所以窄屏下不显示这一行。
+  2. 去掉「硅基流动 的 API Key」中多余的空格。
+- 已知、不在本任务范围：
+  - 手机宽度下详情页顶栏原本就会把标题挤到只剩一个字（不显示模型行时也一样），另开任务处理。
+  - 百炼每次调用结果有波动：这轮 4 次里有 1 次把 Vue、PostgreSQL、Codex 听错。
+- 下一步：用户说「发布」后提交并用 `deploy/ship.sh` 上线。然后由用户在服务器 `.env` 中填写 `ASR_CLOUD`、两家 Key，重启服务，再删除 whisper medium 缓存。
+- 追加（2026-09-17，用户选定方案 D）：修复手机详情页顶栏标题被挤到只剩一个字，只改 `frontend/src/detail/detail.module.css`。
+  - ≤620px 展开时分两排：返回 + 操作；标题 + 重命名 + 状态标签。来源、时长、句数不再显示。
+  - 往下滚收成一排：返回 + 整行标题。
+  - ≤820px 的图标按钮文字改为只对读屏可见，按钮保留可读名称。
+  - 删掉了 `.titleZone:has(.asrModel)` 的换行规则：它只在窄屏生效，那里模型行本来就隐藏，这条规则会把元信息挤到下一行。
+  - 实测结果：
+    - 375px：顶栏 150 → 166px，标题 21 → 217px；收起时 72px，标题 299px。
+    - 320px：标题 162px。
+    - 其余检查：重命名、处理中状态、768px 和电脑宽度不变，都没有横向滚动。
+  - 前端 403 个测试通过，`static/app/` 已重建。

@@ -71,6 +71,9 @@ export interface TaskDetail extends DerivativeMeta {
   title_revision: number;
   title_user_edited: boolean;
   status: TaskStatus;
+  asr_engine?: string;
+  asr_fallbacks?: { provider: string; kind: string }[];
+  subtitle_origin?: string;
   source_type: string;
   source: string | null;
   duration: number | null;

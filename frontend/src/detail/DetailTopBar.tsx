@@ -1,3 +1,4 @@
+import { asrEngineName } from "../notifications/presentation";
 /**
  * 详情页顶栏 —— 全页**唯一**的全局控制区。
  *
@@ -300,6 +301,9 @@ export function DetailTopBar({
                   <span className={styles.metaNote}>正在加载任务…</span>
                 )}
               </p>
+              {asrEngineName(task?.asr_engine, task?.source_type, task?.subtitle_origin) ? (
+                <p className={styles.asrModel}>转录：{asrEngineName(task?.asr_engine, task?.source_type, task?.subtitle_origin)}</p>
+              ) : null}
             </>
           )}
         </div>

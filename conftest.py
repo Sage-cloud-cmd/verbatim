@@ -39,5 +39,5 @@ if not str(_current).startswith(str(_tmp_root)):
 
 # 3) 0.8.0 共享 AI:无条件清掉宿主机可能导出的共享 key,测试绝不带着真实凭据跑、
 #    也绝不因宿主环境差异连真实 AI 网络。需要共享态的用例自行 monkeypatch.setenv。
-for _ai_var in ("AI_API_KEY", "AI_BASE_URL", "AI_MODEL"):
+for _ai_var in ("AI_API_KEY", "AI_BASE_URL", "AI_MODEL", "ASR_CLOUD", "DASHSCOPE_API_KEY", "SILICONFLOW_API_KEY"):
     os.environ.pop(_ai_var, None)

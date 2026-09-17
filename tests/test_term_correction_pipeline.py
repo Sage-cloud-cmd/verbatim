@@ -125,9 +125,9 @@ def test_source_routes_enable_only_asr_correction(owner, isolated_db, monkeypatc
     task = create_task(owner, source_type=source_type, source='https://example.invalid/video', media_path=str(media),
                        segments=SEGS if source == 'imported' else [], imported_transcript=source == 'imported')
     monkeypatch.setattr(pipeline, 'probe_media', lambda path: 2)
-    monkeypatch.setattr(pipeline, 'transcribe_media', lambda *args, **kwargs: (SEGS, 'zh', REFS))
+    monkeypatch.setattr(pipeline, 'transcribe_media', lambda *args, **kwargs: (SEGS, 'zh', REFS, "faster-whisper", []))
     monkeypatch.setattr(bilibili, 'resolve', lambda url: {'title': '标题', 'duration': 2, 'aid': 1, 'cid': 2})
-    monkeypatch.setattr(bilibili, 'fetch_subtitle_segments', lambda *args: SEGS if source == 'bilibili_subtitle' else [])
+    monkeypatch.setattr(bilibili, 'fetch_subtitle_segments', lambda *args, **kwargs: (SEGS, 'manual') if source == 'bilibili_subtitle' else None)
     monkeypatch.setattr(bilibili, 'download_audio', lambda *args: media)
     calls = []
 

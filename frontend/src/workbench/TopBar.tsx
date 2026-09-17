@@ -1,3 +1,4 @@
+import { AdminNotifications } from "../notifications/AdminNotifications";
 /**
  * 顶栏：品牌 + 全局搜索（⌘K）+ 用户头像菜单。
  *
@@ -144,6 +145,8 @@ export function TopBar({
         {/* 等宽走 global.css 的 .mono 工具类：快捷键是一串会被逐字读的符号。 */}
         <kbd className={cx(styles.kbd, "mono")}>⌘K</kbd>
       </button>
+
+      <AdminNotifications role={user?.role} />
 
       <DropdownMenu
         align="end"

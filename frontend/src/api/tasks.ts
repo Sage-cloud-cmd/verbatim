@@ -19,6 +19,9 @@ export type SourceType =
 export interface TaskSummary {
   id: string;
   title: string;
+  asr_engine?: string;
+  asr_fallbacks?: { provider: string; kind: string }[];
+  subtitle_origin?: string;
   source_type: SourceType | string;
   status: TaskStatus;
   progress: number | null;

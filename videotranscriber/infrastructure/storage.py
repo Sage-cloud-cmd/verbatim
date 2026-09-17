@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from videotranscriber.domain.asr_metadata import validate_engine, validate_fallbacks
 from videotranscriber.domain.email import is_reachable_email, normalize_email
 from videotranscriber.domain.task_retry import retry_block_reason
 from videotranscriber.integrations.platform_urls import platform_source_key
@@ -66,6 +67,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   mindmap_revision INTEGER NOT NULL DEFAULT 0,
   imported_transcript INTEGER NOT NULL DEFAULT 0,
   subtitle_origin TEXT NOT NULL DEFAULT '',
+  asr_engine TEXT NOT NULL DEFAULT '',
+  asr_fallbacks TEXT NOT NULL DEFAULT '[]',
   summary_md TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   completed_at TEXT, owner_id TEXT NOT NULL REFERENCES users(id),
   queued_at TEXT, started_at TEXT, attempts INTEGER NOT NULL DEFAULT 0,
@@ -181,6 +184,10 @@ def init_db() -> None:
             conn.execute("ALTER TABLE tasks ADD COLUMN mindmap_revision INTEGER NOT NULL DEFAULT 0")
         if "imported_transcript" not in columns:
             conn.execute("ALTER TABLE tasks ADD COLUMN imported_transcript INTEGER NOT NULL DEFAULT 0")
+        if "asr_engine" not in columns:
+            conn.execute("ALTER TABLE tasks ADD COLUMN asr_engine TEXT NOT NULL DEFAULT ''")
+        if "asr_fallbacks" not in columns:
+            conn.execute("ALTER TABLE tasks ADD COLUMN asr_fallbacks TEXT NOT NULL DEFAULT '[]'")
         if "subtitle_origin" not in columns:
             conn.execute("ALTER TABLE tasks ADD COLUMN subtitle_origin TEXT NOT NULL DEFAULT ''")
         if "source_key" not in columns:
@@ -394,6 +401,7 @@ def update_user_status(user_id: str, status: str, approved_by: str) -> dict[str,
                 """UPDATE tasks SET status='pending', progress=0, worker_id=NULL, lease_until=NULL,
                    heartbeat=NULL, stage='排队等待处理', queued_at=COALESCE(queued_at, ?),
                    attempts=MAX(0, attempts-1), error=NULL,
+                   asr_engine='', asr_fallbacks='[]',
                    segments_json=CASE WHEN imported_transcript=1 THEN segments_json ELSE '[]' END,
                    translations_json='[]', translation_lang=NULL, translation_generation=NULL,
                    translation_visible=0, paragraphs_json='[]', terms_json='[]', summary_md='', chapters_json='[]',
@@ -786,6 +794,8 @@ def row_to_task(row: sqlite3.Row) -> dict[str, Any]:
         item["mindmap"] = {}
     item["imported_transcript"] = bool(item.get("imported_transcript"))
     item["subtitle_origin"] = item.get("subtitle_origin") or ""
+    item["asr_engine"] = validate_engine(item.get("asr_engine") or "")
+    item["asr_fallbacks"] = validate_fallbacks(json.loads(item.get("asr_fallbacks") or "[]"))
     return item
 
 
@@ -815,6 +825,8 @@ def create_task(task: dict[str, Any]) -> dict[str, Any]:
         "mindmap_revision": max(0, int(task.get("mindmap_revision", 0))),
         "imported_transcript": int(bool(task.get("imported_transcript", False))),
         "subtitle_origin": task.get("subtitle_origin") or "",
+        "asr_engine": validate_engine(task.get("asr_engine") or ""),
+        "asr_fallbacks": json.dumps(validate_fallbacks(task.get("asr_fallbacks", []))),
         "summary_md": task.get("summary_md", ""), "created_at": now, "updated_at": now,
         "completed_at": task.get("completed_at"), "owner_id": owner_id,
         "queued_at": now if task.get("status", "pending") == "pending" else task.get("queued_at"),
@@ -1086,6 +1098,12 @@ def update_task(task_id: str, *, expected_owner_id: str | None = None,
         elif key == "paragraphs": mapped["paragraphs_json"] = json.dumps(value, ensure_ascii=False)
         elif key == "terms": mapped["terms_json"] = json.dumps(value, ensure_ascii=False)
         elif key == "mindmap": mapped["mindmap_json"] = json.dumps(value, ensure_ascii=False)
+        elif key == "subtitle_origin":
+            if value not in ("", "ai", "manual"):
+                raise ValueError("Invalid subtitle origin")
+            mapped[key] = value
+        elif key == "asr_engine": mapped[key] = validate_engine(value)
+        elif key == "asr_fallbacks": mapped[key] = json.dumps(validate_fallbacks(value))
         elif key in allowed: mapped[key] = value
         else: raise ValueError(f"Unsupported task field: {key}")
     if "source" in mapped and "source_key" not in mapped:
@@ -1598,6 +1616,12 @@ def update_claim(task_id: str, worker_id: str, *, expected_content_revision: int
         elif key == "chapters": mapped["chapters_json"] = json.dumps(value, ensure_ascii=False)
         elif key == "paragraphs": mapped["paragraphs_json"] = json.dumps(value, ensure_ascii=False)
         elif key == "terms": mapped["terms_json"] = json.dumps(value, ensure_ascii=False)
+        elif key == "subtitle_origin":
+            if value not in ("", "ai", "manual"):
+                raise ValueError("Invalid subtitle origin")
+            mapped[key] = value
+        elif key == "asr_engine": mapped[key] = validate_engine(value)
+        elif key == "asr_fallbacks": mapped[key] = json.dumps(validate_fallbacks(value))
         elif key in allowed: mapped[key] = value
         else: raise ValueError(f"Unsupported claimed task field: {key}")
     if not mapped:
@@ -1699,7 +1723,7 @@ def queue_task(task_id: str, *, expected_owner_id: str | None = None,
             f"""UPDATE tasks SET status='pending', progress=0, error=NULL, attempts=0, queued_at=?,
                stage='排队等待处理',
                started_at=NULL, worker_id=NULL, lease_until=NULL, heartbeat=NULL,
-               finished_at=NULL, completed_at=NULL, segments_json='[]', translations_json='[]', translation_lang=NULL,
+               finished_at=NULL, completed_at=NULL, asr_engine='', asr_fallbacks='[]', segments_json='[]', translations_json='[]', translation_lang=NULL,
                translation_generation=NULL,
                translation_visible=0, paragraphs_json='[]', terms_json='[]', summary_md='', chapters_json='[]', mindmap_json='{{}}',
                mindmap_revision=mindmap_revision+1,
@@ -1731,6 +1755,7 @@ def requeue_expired_leases(now: str | None = None) -> int:
             """UPDATE tasks SET status='pending', progress=0, worker_id=NULL, lease_until=NULL,
                heartbeat=NULL, stage='排队等待处理', queued_at=COALESCE(queued_at, ?),
                attempts=MAX(0, attempts-1), error=NULL,
+               asr_engine='', asr_fallbacks='[]',
                segments_json=CASE WHEN imported_transcript=1 THEN segments_json ELSE '[]' END,
                translations_json='[]', translation_lang=NULL, translation_generation=NULL,
                translation_visible=0, paragraphs_json='[]', terms_json='[]', summary_md='', chapters_json='[]',
@@ -1758,6 +1783,7 @@ def requeue_expired_leases(now: str | None = None) -> int:
         cursor = conn.execute(
             """UPDATE tasks SET status='pending', progress=0, error=NULL, worker_id=NULL, lease_until=NULL,
                heartbeat=NULL, stage='排队等待处理', queued_at=COALESCE(queued_at, ?),
+               asr_engine='', asr_fallbacks='[]',
                segments_json=CASE WHEN imported_transcript=1 THEN segments_json ELSE '[]' END,
                translations_json='[]', translation_lang=NULL, translation_generation=NULL, translation_visible=0, paragraphs_json='[]', terms_json='[]',
                summary_md='', chapters_json='[]', mindmap_json='{}', mindmap_revision=mindmap_revision+1, completed_at=NULL,
@@ -2557,3 +2583,33 @@ def set_extension_download_settings(*, url: str, label: str = "", version: str =
 
 def clear_extension_download_settings() -> None:
     delete_setting(_EXTENSION_DOWNLOAD_KEY)
+
+
+def asr_notice_events(owner_id: str, read_at: str) -> tuple[list[dict], int]:
+    """Return bounded provenance history and an uncapped unread count."""
+    condition = "asr_fallbacks != '[]' AND finished_at IS NOT NULL"
+    # Both values originate from UTC ISO timestamps. Normalize the optional fractional
+    # component, then compare text: SQLite's date functions round away microseconds.
+    read_at = datetime.fromisoformat(read_at).astimezone(timezone.utc).isoformat(timespec="microseconds")
+    finished_timestamp = """CASE WHEN instr(finished_at, '.') = 0
+        THEN replace(finished_at, '+00:00', '.000000+00:00') ELSE finished_at END"""
+    with connect() as conn:
+        rows = conn.execute(
+            f"""SELECT id AS task_id, owner_id = ? AS own,
+                       CASE WHEN owner_id = ? THEN title ELSE '' END AS title,
+                       finished_at, asr_engine AS engine, asr_fallbacks
+                FROM tasks WHERE {condition} ORDER BY finished_at DESC, id DESC LIMIT 20""",
+            (owner_id, owner_id),
+        ).fetchall()
+        unread = conn.execute(
+            f"SELECT COUNT(*) FROM tasks WHERE {condition} AND ({finished_timestamp}) > ?",
+            (read_at,),
+        ).fetchone()[0]
+    events = []
+    for row in rows:
+        item = dict(row)
+        item['own'] = bool(item['own'])
+        item['engine'] = validate_engine(item['engine'])
+        item['fallbacks'] = validate_fallbacks(json.loads(item.pop('asr_fallbacks')))
+        events.append(item)
+    return events, unread

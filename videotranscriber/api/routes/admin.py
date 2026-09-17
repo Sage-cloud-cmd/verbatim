@@ -12,6 +12,8 @@ from typing import Any, Callable
 
 from fastapi import APIRouter, HTTPException, Request
 
+from videotranscriber.services import asr_notices
+
 from videotranscriber.api.schemas import (
     BulkDeleteUsersInput,
     ExtensionDownloadInput,
@@ -42,10 +44,19 @@ class AdminRouteDependencies:
     min_free_bytes: int
     # 站内防护的实时计数(内存态,进程重启归零)。见 services/abuse.py。
     abuse_snapshot: Callable[[], dict]
+    notices: Any = asr_notices
 
 
 def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
     router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+    @router.get("/notifications")
+    def admin_notifications(request: Request) -> dict:
+        return deps.notices.notifications(request.state.user["id"])
+
+    @router.post("/notifications/read")
+    def admin_notifications_read(request: Request) -> dict:
+        return deps.notices.mark_read(request.state.user["id"])
 
     def audit(
         request: Request,

@@ -994,8 +994,14 @@
     display: none;
   }
 
+  /* 窄屏只显示图标，文字对读屏保留：display:none 会让这几颗按钮失去可读名称。 */
   .actionLabel {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 
   .actionButton {
@@ -1149,15 +1155,51 @@
 /* ── ≤620px：顶栏换行成两排 ─────────────────────────────────────────────
    窄屏上「返回 + 标题 + 三个操作」挤在一行时，标题区被压到 140px 左右，
    元信息会一个字一个字地竖着断行、并钻到按钮底下（375px 实测）。
-   改成：第一排放返回与操作，第二排整行给标题与元信息。 */
+   改成：第一排放返回与操作，第二排给标题、重命名与状态；往下滚时收回一排。 */
 @media (max-width: 620px) {
-  /* ⚠ 这里曾经把顶栏拆成两排（第一排返回 + 操作，第二排标题 + 元信息）。
-     那是在「标题与元信息各占一行」的前提下做的——两者并成一排之后，
-     再拆两排就是白白多占 44px，而 375px 下一排放得下：
-     返回 44 + 标题（可省略号截断）+ 三颗图标按钮 + 头像。
-     所以这条 wrap 撤掉，只保留窄屏该有的那几处收窄。 */
+  /* 展开时两排：第一排返回 + 操作，第二排标题 + 重命名 + 状态。
+     之前以为 375px 一排放得下「返回 + 标题 + 三颗图标 + 头像」，触屏下实测不行：
+     操作区 218px、重命名 44px，标题只剩 21px，只露一个字。
+     第二排只留状态标签（来源 · 时长 · 句数让位），375px 实测标题约 217px，
+     顶栏 150 → 166px。 */
   .topbarMain {
+    flex-wrap: wrap;
     row-gap: var(--space-2);
+  }
+
+  .titleZone {
+    order: 3;
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+
+  .titleRow {
+    flex: 1 1 auto;
+  }
+
+  .meta {
+    flex: 0 0 auto;
+  }
+
+  .meta > :not(:first-child) {
+    display: none;
+  }
+
+  .topbarActions {
+    margin-left: auto;
+  }
+
+  /* 往下滚收成一排：返回 + 整行标题（操作与重命名先让位，往上滚立刻还原），
+     高度与改动前的收起态相同（72px），标题从 21px 变成约 300px。 */
+  .topbar[data-compact="true"] .topbarActions,
+  .topbar[data-compact="true"] .titleRow .iconButton {
+    display: none;
+  }
+
+  .topbar[data-compact="true"] .titleZone {
+    order: 1;
+    flex: 1 1 0;
   }
 
   /* 说明文字在窄屏隐藏，它前面那个分隔点也要一起走，否则行尾多一个孤零零的「·」。 */
@@ -1205,4 +1247,17 @@
   .workspace {
     transition: none;
   }
+}
+
+.asrModel {
+  color: var(--text-secondary);
+  font-size: var(--fs-meta);
+  line-height: var(--lh-body);
+  overflow-wrap: anywhere;
+  margin: var(--space-1) 0 0;
+}
+.topbar[data-compact="true"] .asrModel { display: none; }
+/* 窄屏顶栏被刻意压成一排半（见 820px 断点的说明）；模型名多占的几行会把标题挤没，窄屏下不显示。 */
+@media (max-width: 820px) {
+  .asrModel { display: none; }
 }

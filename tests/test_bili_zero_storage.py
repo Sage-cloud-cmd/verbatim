@@ -17,13 +17,13 @@ def _arm(monkeypatch, audio_path, transcribe=None):
     """把通路B所有外部依赖打桩:字幕为空 → 走音频转录。"""
     updates: list[dict] = []
     monkeypatch.setattr(bilibili_source, "resolve", lambda url: {"aid": 1, "cid": 2, "title": "标题", "duration": 10.0})
-    monkeypatch.setattr(bilibili_source, "fetch_subtitle_segments", lambda aid, cid: [])
+    monkeypatch.setattr(bilibili_source, "fetch_subtitle_segments", lambda aid, cid, **kwargs: None)
     monkeypatch.setattr(bilibili_source, "download_audio", lambda aid, cid, task_id, max_bytes: audio_path)
     monkeypatch.setattr(media_pipeline, "validate_media_duration", lambda d: float(d))
     monkeypatch.setattr(media_pipeline, "probe_media", lambda p: 10.0)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        transcribe or (lambda p, lang, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "你好"}], "zh", [])),
+        transcribe or (lambda p, lang, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "你好"}], "zh", [], "faster-whisper", [])),
     )
     monkeypatch.setattr(media_pipeline, "generate_notes", lambda t, s, ai_config=None: {"chapters": [], "summary_md": "# 笔记"})
     # 0.8.0 _finalize_task 会读共享配置(DB)。本测试测零存储、不测 AI:桩成 None → 走启发式降级,不碰库、不联网

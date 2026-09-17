@@ -182,7 +182,7 @@ def test_pipeline_uses_db_shared_config(admin_client, monkeypatch, tmp_path):
                          "source_type": "upload", "status": "pending", "media_path": str(media), "language": "auto"})
     storage.set_shared_ai_config("sk-db", "https://db/v1", "db-model")
     monkeypatch.setattr(media_pipeline, "probe_media", lambda p: 30.0)
-    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kw: (SEGS, "zh", []))
+    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kw: (SEGS, "zh", [], "faster-whisper", []))
     monkeypatch.setattr(media_pipeline, "generate_notes", lambda title, segments, ai_config=None: {"chapters": [], "summary_md": "# n"})
     got = {}
 
