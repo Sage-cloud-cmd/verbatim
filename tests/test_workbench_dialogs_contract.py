@@ -702,12 +702,13 @@ def test_srt_and_vtt_go_through_segments_not_text() -> None:
 
 def test_the_import_payload_stays_inside_the_forbidden_extra_schema() -> None:
     """schema 是 extra="forbid"，多送一个字段就是 422。"""
-    schemas = SERVER_SCHEMAS.read_text(encoding="utf-8")
-    block = schemas[schemas.index("class TranscriptImportInput") :]
-    block = block[: block.index("\n\n\nclass ")]
-    assert 'extra="forbid"' in block
-    allowed = set(re.findall(r"^    (\w+):", block, flags=re.M))
-    assert allowed == {"url", "title", "text", "segments", "language"}, allowed
+    import pytest
+    from pydantic import ValidationError
+    from videotranscriber.api.schemas import TranscriptImportInput
+
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        TranscriptImportInput.model_validate({"unexpected": True})
+    allowed = set(TranscriptImportInput.model_fields)
 
     tasks = _code(API_TASKS)
     body = tasks[tasks.index("export function importTranscript") :]

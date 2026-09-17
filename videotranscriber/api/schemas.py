@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -26,6 +26,7 @@ class TranscriptImportInput(BaseModel):
     text: str = Field(default="", max_length=4_000_000)
     segments: list = Field(default_factory=list, max_length=50_000)
     language: str = Field(default="auto", max_length=32)
+    subtitle_origin: Literal["", "ai", "manual"] = ""
 
 
 class DouyinAudioImportInput(BaseModel):

@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   -- replacing each other's layout/text customizations while the source summary is unchanged.
   mindmap_revision INTEGER NOT NULL DEFAULT 0,
   imported_transcript INTEGER NOT NULL DEFAULT 0,
+  subtitle_origin TEXT NOT NULL DEFAULT '',
   summary_md TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   completed_at TEXT, owner_id TEXT NOT NULL REFERENCES users(id),
   queued_at TEXT, started_at TEXT, attempts INTEGER NOT NULL DEFAULT 0,
@@ -180,6 +181,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE tasks ADD COLUMN mindmap_revision INTEGER NOT NULL DEFAULT 0")
         if "imported_transcript" not in columns:
             conn.execute("ALTER TABLE tasks ADD COLUMN imported_transcript INTEGER NOT NULL DEFAULT 0")
+        if "subtitle_origin" not in columns:
+            conn.execute("ALTER TABLE tasks ADD COLUMN subtitle_origin TEXT NOT NULL DEFAULT ''")
         if "source_key" not in columns:
             conn.execute("ALTER TABLE tasks ADD COLUMN source_key TEXT")
         if "title_revision" not in columns:
@@ -782,6 +785,7 @@ def row_to_task(row: sqlite3.Row) -> dict[str, Any]:
     except (TypeError, json.JSONDecodeError):
         item["mindmap"] = {}
     item["imported_transcript"] = bool(item.get("imported_transcript"))
+    item["subtitle_origin"] = item.get("subtitle_origin") or ""
     return item
 
 
@@ -810,6 +814,7 @@ def create_task(task: dict[str, Any]) -> dict[str, Any]:
         "mindmap_json": json.dumps(task.get("mindmap", {}), ensure_ascii=False),
         "mindmap_revision": max(0, int(task.get("mindmap_revision", 0))),
         "imported_transcript": int(bool(task.get("imported_transcript", False))),
+        "subtitle_origin": task.get("subtitle_origin") or "",
         "summary_md": task.get("summary_md", ""), "created_at": now, "updated_at": now,
         "completed_at": task.get("completed_at"), "owner_id": owner_id,
         "queued_at": now if task.get("status", "pending") == "pending" else task.get("queued_at"),

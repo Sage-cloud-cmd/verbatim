@@ -391,6 +391,7 @@ def build_intake_router(deps: IntakeRouteDependencies) -> APIRouter:
                     default=0.0,
                 ),
                 "imported_transcript": True,
+                "subtitle_origin": payload.subtitle_origin if source_type == "bilibili" else "",
             }
         )
         return {

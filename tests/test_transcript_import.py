@@ -210,3 +210,22 @@ def test_failed_task_does_not_block_reimport(client):
     storage.update_task(first, status="failed", error="AI 挂了")
     again = client.post("/api/tasks/transcript-import", json={"url": YT, "text": PASTED})
     assert again.status_code == 202 and again.json()["id"] != first
+
+
+@pytest.mark.parametrize("source, origin, expected", [
+    ("https://www.bilibili.com/video/BV1ys411472E?p=2", "ai", "ai"),
+    ("https://www.bilibili.com/video/BV1ys411472E?p=2", "manual", "manual"),
+    (YT, "ai", ""),
+    ("", "ai", ""),
+])
+def test_subtitle_origin_is_persisted_only_for_bilibili(client, source, origin, expected):
+    response = client.post("/api/tasks/transcript-import", json={
+        "url": source, "text": PASTED, "subtitle_origin": origin,
+    })
+    assert response.status_code == 202, response.text
+    assert storage.get_task(response.json()["id"])["subtitle_origin"] == expected
+
+
+def test_subtitle_origin_rejects_unknown_values(client):
+    response = client.post("/api/tasks/transcript-import", json={"text": PASTED, "subtitle_origin": "translation"})
+    assert response.status_code == 422

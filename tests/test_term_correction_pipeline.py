@@ -185,3 +185,40 @@ def test_terms_clear_where_paragraphs_clear(owner, operation):
         assert storage.requeue_expired_leases() == 1
     item = storage.get_task('terms')
     assert item['paragraphs'] == [] and item['terms'] == []
+
+
+@pytest.mark.parametrize('origin', ['ai', 'manual', ''])
+def test_imported_subtitle_origin_controls_real_correction_stage(owner, monkeypatch, ai_stages, origin):
+    task = create_task(owner, source_type='bilibili', segments=SEGS,
+                       imported_transcript=True, subtitle_origin=origin)
+    calls = []
+
+    def correct(title, segments, **kwargs):
+        calls.append(kwargs.get('reference_segments'))
+        return [{'start': 0.125, 'end': 1.875, 'text': '源码 View'}], TERMS, 0
+
+    monkeypatch.setattr(pipeline, 'correct_transcript_terms', correct)
+    assert storage.claim_next_task('worker')
+    pipeline.process_task(task['id'], 'worker')
+    item = storage.get_task(task['id'])
+    assert calls == ([None] if origin == 'ai' else [])
+    assert item['status'] == 'success'
+    assert item['segments'][0]['text'] == ('源码 View' if origin == 'ai' else '原码 View')
+
+
+def test_legacy_database_migrates_subtitle_origin_and_preserves_it_on_updates(isolated_db):
+    legacy_schema = storage.SCHEMA.replace("  subtitle_origin TEXT NOT NULL DEFAULT '',\n", '')
+    with storage.connect() as conn:
+        conn.executescript(legacy_schema)
+    user = storage.create_user('subtitle-legacy@example.com', 'fake-hash', status='approved', must_change_password=False)
+    with storage.connect() as conn:
+        conn.execute('INSERT INTO tasks (id,title,source_type,owner_id,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+                     ('legacy', 'old', 'bilibili', user['id'], storage.now_iso(), storage.now_iso()))
+    storage.init_db()
+    storage.init_db()
+    assert storage.get_task('legacy')['subtitle_origin'] == ''
+    task = create_task(user['id'], subtitle_origin='ai')
+    assert task['subtitle_origin'] == 'ai'
+    assert storage.update_task(task['id'], segments=SEGS)['subtitle_origin'] == 'ai'
+    assert storage.queue_task(task['id'])
+    assert storage.get_task(task['id'])['subtitle_origin'] == 'ai'

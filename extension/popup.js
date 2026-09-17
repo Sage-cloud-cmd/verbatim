@@ -463,6 +463,7 @@ async function startBackgroundImport(platform, url, source) {
       url,
       jobId: randomJobId(platform),
       entry: source,
+      ...(platform === 'bilibili' && fromCurrent ? { tabId: activeTab.id } : {}),
     });
     if (!result || !result.ok) throw new Error(result && result.message || '无法开始转录。');
     if (!fromCurrent) $('#link-input').value = '';

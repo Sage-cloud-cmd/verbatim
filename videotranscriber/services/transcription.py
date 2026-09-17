@@ -656,6 +656,7 @@ def _process_imported(task_id: str, worker_id: str, task: dict[str, Any]) -> Non
         task_id, worker_id, task.get("title") or "导入的字幕", segments,
         owner_id=str(task.get("owner_id") or ""), duration=duration, language=task.get("language") or "auto",
         expected_content_revision=int(task.get("content_revision") or 0),
+        correct_terms=(task.get("subtitle_origin") == "ai"),
     )
 
 

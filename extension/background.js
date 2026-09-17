@@ -1,5 +1,7 @@
 'use strict';
 
+if (typeof importScripts === 'function') importScripts('bilibili-subtitles.js');
+
 // 对外发布包的默认工作台。localhost 仍在 manifest 内，供开发时手动切换。
 const DEFAULT_WORKBENCH = 'https://vt.0798520.xyz';
 const YOUTUBE_HOSTS = new Set(['www.youtube.com', 'm.youtube.com', 'youtube.com']);
@@ -874,6 +876,109 @@ async function maybeStartYouTubeExtraction(tabId) {
   }
 }
 
+// Serialized into MAIN: no extension globals or credentials enter the page.
+async function fetchBilibiliPageData(step, expected, params) {
+  try {
+    const page = new URL(location.href);
+    const match = page.pathname.match(/^\/video\/(BV[0-9A-Za-z]{10})\/?$/);
+    if (page.protocol !== 'https:' || !['www.bilibili.com', 'm.bilibili.com', 'bilibili.com'].includes(page.hostname)
+      || !match || match[1] !== expected.bvid || Number(page.searchParams.get('p') || '1') !== expected.p) return null;
+    async function read(url, api = true) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      try {
+        // API calls need the viewer's login. The signed subtitle file does not (verified in a
+        // logged-in browser without cookies), and sending cookies to the CDN can break CORS.
+        const response = await fetch(url, api
+          ? { credentials: 'include', signal: controller.signal, redirect: 'error' }
+          : { credentials: 'omit', signal: controller.signal });
+        if (!response.ok) return null;
+        const text = await response.text();
+        if (text.length > 8_000_000) return null;
+        const json = JSON.parse(text);
+        return api ? (json && json.code === 0 ? json.data : null) : json;
+      } finally { clearTimeout(timer); }
+    }
+    if (step === 'view') return await read(`https://api.bilibili.com/x/web-interface/view?bvid=${match[1]}`);
+    if (step === 'player') {
+      const query = `aid=${params.aid}&cid=${params.cid}`;
+      let result;
+      try { result = await read(`https://api.bilibili.com/x/player/wbi/v2?${query}`); } catch (_) { /* Try the older endpoint. */ }
+      return result || await read(`https://api.bilibili.com/x/player/v2?${query}`);
+    }
+    if (step === 'subtitle') return await read(params.url, false);
+  } catch (_) { /* Never return errors containing signed subtitle addresses. */ }
+  return null;
+}
+
+async function readBilibiliSubtitles(tabId, targetUrl) {
+  const logic = globalThis.vtBilibiliSubtitles;
+  const expected = logic.videoIdentity(targetUrl);
+  if (!expected || !Number.isSafeInteger(tabId) || tabId <= 0) return null;
+  const deadline = Date.now() + 15000;
+  async function request(step, params = {}) {
+    // Recheck on every step: a tab may navigate while a request is in flight.
+    const tab = await chrome.tabs.get(tabId);
+    const current = logic.videoIdentity(tab && tab.url);
+    if (!current || current.url !== expected.url) return null;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return null;
+    let timer;
+    try {
+      const results = await Promise.race([
+        chrome.scripting.executeScript({
+          target: { tabId }, world: 'MAIN', func: fetchBilibiliPageData,
+          args: [step, { bvid: expected.bvid, p: expected.p }, params],
+        }),
+        new Promise(resolve => { timer = setTimeout(() => resolve([]), remaining); }),
+      ]);
+      return Array.isArray(results) && results.length === 1 ? results[0].result : null;
+    } finally { clearTimeout(timer); }
+  }
+  const view = await request('view');
+  if (!view || !Number.isSafeInteger(view.aid) || view.aid <= 0
+    || typeof view.title !== 'string' || view.title.length > 500) return null;
+  const cid = logic.resolveCid(view.pages, expected.p);
+  if (!cid) return null;
+  const player = await request('player', { aid: view.aid, cid });
+  const subtitles = player && player.subtitle && player.subtitle.subtitles;
+  if (!Array.isArray(subtitles) || subtitles.length > 100) return null;
+  const remaining = subtitles.slice();
+  let track;
+  while ((track = logic.chooseTrack(remaining))) {
+    remaining.splice(remaining.indexOf(track), 1);
+    const data = await request('subtitle', { url: logic.subtitleUrl(track.subtitle_url) });
+    if (!data) return null;
+    const segments = logic.toSegments(data.body);
+    if (segments.length) return {
+      url: expected.url, title: view.title.trim().slice(0, 180), segments,
+      language: 'auto', subtitle_origin: logic.subtitleOrigin(track),
+    };
+  }
+  return null;
+}
+
+async function tryBilibiliTranscript(message, targetUrl, settings, requestToken) {
+  try {
+    const payload = await readBilibiliSubtitles(message.tabId, targetUrl);
+    if (!payload || !(await credentialsStillMatch(settings.workbenchBase, requestToken))) return null;
+    const response = await fetch(`${settings.workbenchBase}/api/tasks/transcript-import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Import-Token': requestToken },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) return null;
+    const body = await response.json();
+    if (!body || typeof body.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(body.id)) return null;
+    if (!(await credentialsStillMatch(settings.workbenchBase, requestToken))) return null;
+    return {
+      ok: true, taskId: body.id, taskStatus: body.status || 'pending',
+      duplicate: Boolean(body.duplicate), workbenchBase: settings.workbenchBase,
+      message: `已读取 B 站字幕（${payload.segments.length} 句），工作台正在整理`,
+    };
+  } catch (_) { return null; }
+}
+
 async function startBilibiliImport(message, sender) {
   let settings;
   let targetUrl;
@@ -908,31 +1013,39 @@ async function startBilibiliImport(message, sender) {
   let response;
   let body = null;
   let result;
-  try {
-    response = await fetch(`${settings.workbenchBase}/api/tasks/url`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Import-Token': requestToken },
-      body: JSON.stringify({ url: targetUrl, language: 'auto' }),
-    });
-    try { body = await response.json(); } catch (_) { /* Empty errors use the status fallback. */ }
-    if (!(await credentialsStillMatch(settings.workbenchBase, requestToken))) {
-      result = { ok: false, code: 'CREDENTIAL_CHANGED', message: '工作台账号或导入令牌已切换，已丢弃旧导入响应。' };
-    } else if (!response.ok) {
-      result = importFailure(response, body);
-    } else if (!body || !body.id) {
-      result = { ok: false, code: 'EMPTY_RESPONSE', message: '工作台没有返回任务编号，请重试。' };
-    } else {
-      result = {
-        ok: true,
-        taskId: body.id,
-        taskStatus: body.status || 'pending',
-        duplicate: Boolean(body.duplicate),
-        workbenchBase: settings.workbenchBase,
-        message: body.message || 'B 站任务已创建，工作台正在解析字幕或音频。',
-      };
+  if (context.launchSource === 'popup' && message.entry === 'current') {
+    result = await tryBilibiliTranscript(message, targetUrl, settings, requestToken);
+  }
+  if (!result && !(await credentialsStillMatch(settings.workbenchBase, requestToken))) {
+    result = { ok: false, code: 'CREDENTIAL_CHANGED', message: '工作台账号或导入令牌已切换，请重新提交。' };
+  }
+  if (!result) {
+    try {
+      response = await fetch(`${settings.workbenchBase}/api/tasks/url`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Import-Token': requestToken },
+        body: JSON.stringify({ url: targetUrl, language: 'auto' }),
+      });
+      try { body = await response.json(); } catch (_) { /* Empty errors use the status fallback. */ }
+      if (!(await credentialsStillMatch(settings.workbenchBase, requestToken))) {
+        result = { ok: false, code: 'CREDENTIAL_CHANGED', message: '工作台账号或导入令牌已切换，已丢弃旧导入响应。' };
+      } else if (!response.ok) {
+        result = importFailure(response, body);
+      } else if (!body || !body.id) {
+        result = { ok: false, code: 'EMPTY_RESPONSE', message: '工作台没有返回任务编号，请重试。' };
+      } else {
+        result = {
+          ok: true,
+          taskId: body.id,
+          taskStatus: body.status || 'pending',
+          duplicate: Boolean(body.duplicate),
+          workbenchBase: settings.workbenchBase,
+          message: body.message || 'B 站任务已创建，工作台正在解析字幕或音频。',
+        };
+      }
+    } catch (_) {
+      result = { ok: false, code: 'WORKBENCH_UNREACHABLE', message: '无法连接本地工作台。请确认服务已启动。' };
     }
-  } catch (_) {
-    result = { ok: false, code: 'WORKBENCH_UNREACHABLE', message: '无法连接本地工作台。请确认服务已启动。' };
   }
 
   if (popupPrepared) {

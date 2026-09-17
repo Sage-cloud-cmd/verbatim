@@ -114,3 +114,47 @@ test('popup keeps task locked until transcription and AI notes are complete', as
   nodes['#import-current'].listeners.click();
   assert.deepEqual(openedTabs, ['http://127.0.0.1:8765/tasks/task-processing']);
 });
+
+test('popup pins the source tab only for current-page Bilibili messages', async () => {
+  const nodes = new Map();
+  const sent = [];
+  const context = {
+    URL, Promise, Math, Date,
+    crypto: { randomUUID: () => 'bili-popup-test' },
+    document: { querySelector(selector) {
+      if (!nodes.has(selector)) nodes.set(selector, node(selector));
+      return nodes.get(selector);
+    } },
+    setInterval() { return 1; }, clearInterval() {},
+    chrome: {
+      runtime: {
+        async sendMessage(message) {
+          sent.push(message);
+          if (message.type === 'VT_POPUP_CONNECTION') return { ok: true, configured: true };
+          if (message.type === 'VT_POPUP_STATE') return { ok: true, state: null };
+          if (message.type === 'VT_TASK_LOOKUP') return { ok: true, found: false };
+          return { ok: true, message: 'started' };
+        },
+        openOptionsPage() {},
+      },
+      tabs: { async query() { return [{ id: 7, url: 'https://www.bilibili.com/video/BV1ys411472E?p=2' }]; } },
+      storage: { local: { async get() { return { workbenchBase: 'http://127.0.0.1:8765' }; } } },
+    },
+  };
+  vm.createContext(context);
+  for (const file of ['popup-platforms.js', 'popup.js']) {
+    vm.runInContext(fs.readFileSync(path.join(EXTENSION, file), 'utf8'), context);
+  }
+  await flush();
+  await nodes.get('#import-current').listeners.click();
+  const bili = sent.find(message => message.type === 'VT_BILIBILI_START');
+  assert.equal(bili.tabId, 7);
+  assert.equal(bili.entry, 'current');
+  assert.equal(bili.url, 'https://www.bilibili.com/video/BV1ys411472E?p=2');
+  for (const [platform, source] of [['bilibili', 'link'], ['youtube', 'current'], ['douyin', 'current'], ['xiaoe', 'current']]) {
+    sent.length = 0;
+    await vm.runInContext(`startBackgroundImport('${platform}', 'https://example.test/', '${source}')`, context);
+    const message = sent.find(item => item.type.endsWith('_START'));
+    assert.equal(Object.hasOwn(message, 'tabId'), false);
+  }
+});
