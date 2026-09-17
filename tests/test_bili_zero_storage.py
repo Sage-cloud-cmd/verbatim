@@ -23,7 +23,7 @@ def _arm(monkeypatch, audio_path, transcribe=None):
     monkeypatch.setattr(media_pipeline, "probe_media", lambda p: 10.0)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        transcribe or (lambda p, lang, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "你好"}], "zh")),
+        transcribe or (lambda p, lang, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "你好"}], "zh", [])),
     )
     monkeypatch.setattr(media_pipeline, "generate_notes", lambda t, s, ai_config=None: {"chapters": [], "summary_md": "# 笔记"})
     # 0.8.0 _finalize_task 会读共享配置(DB)。本测试测零存储、不测 AI:桩成 None → 走启发式降级,不碰库、不联网

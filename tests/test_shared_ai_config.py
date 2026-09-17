@@ -182,7 +182,7 @@ def test_pipeline_uses_db_shared_config(admin_client, monkeypatch, tmp_path):
                          "source_type": "upload", "status": "pending", "media_path": str(media), "language": "auto"})
     storage.set_shared_ai_config("sk-db", "https://db/v1", "db-model")
     monkeypatch.setattr(media_pipeline, "probe_media", lambda p: 30.0)
-    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kw: (SEGS, "zh"))
+    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kw: (SEGS, "zh", []))
     monkeypatch.setattr(media_pipeline, "generate_notes", lambda title, segments, ai_config=None: {"chapters": [], "summary_md": "# n"})
     got = {}
 
@@ -195,3 +195,12 @@ def test_pipeline_uses_db_shared_config(admin_client, monkeypatch, tmp_path):
     media_pipeline.process_task("dbtask", "wdb")
     assert storage.get_task("dbtask")["paragraphs"] == [0, 2]
     assert got["key"] == "sk-db" and got["base_url"] == "https://db/v1"  # 用了 DB 共享配置
+
+
+@pytest.fixture(autouse=True)
+def mock_term_correction(monkeypatch):
+    # These tests cover existing pipeline stages; term correction has its own integration tests.
+    monkeypatch.setattr(
+        media_pipeline, "correct_transcript_terms",
+        lambda title, segments, **kwargs: (segments, [], 0),
+    )

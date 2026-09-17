@@ -281,6 +281,116 @@ def semantic_paragraphs(segments: list[dict[str, Any]], ai_config: dict[str, str
     return sorted(set([0] + boundaries))
 
 
+_TERM_CORRECTION_SYSTEM = """你是语音转录的术语校对器。输入是一段中文视频的自动转录，按句编号；部分句子下方附有另一个识别引擎对同一时间段的结果（记作「参考」）。两个引擎会在不同的地方出错。
+
+你的唯一任务：找出被识别错的英文单词、技术术语、产品名、文件名、代码标识符，给出更正。
+
+规则：
+1. 只修正英文、术语、产品名、文件名、代码标识符。普通中文词语即使有错别字也不要改。
+2. 如果某个汉字或中文片段明显是英文术语的误识别（技术名词被听成了同音汉字），可以把它改成英文术语。
+3. 没有把握就不改。宁可漏改，不可错改。不要添加原文没有说过的内容，不要删除内容。
+4. 结合上下文和「参考」判断：两个引擎的结果放在一起，通常能看出说话人原本说的词。
+5. 更正后使用该术语的通行写法（例如 JavaScript、MySQL、package.json 这种大小写与拼写）。
+6. from 必须是该句原文中逐字出现、且只出现一次的片段；如果目标片段太短会重复出现，就连带前后几个字一起写进 from 和 to。
+
+只输出一个 JSON 数组，每项形如 {"i": 句号, "from": "原文片段", "to": "更正后"}。没有需要修改的就输出 []。不要输出任何解释。"""
+
+_TERM_CJK = re.compile(r"[㐀-鿿豈-﫿　-〿＀-￯]")
+
+
+def _term_change_core(before: str, after: str) -> tuple[str, str, int, int]:
+    left = 0
+    while left < min(len(before), len(after)) and before[left] == after[left]:
+        left += 1
+    right = 0
+    while (right < min(len(before) - left, len(after) - left)
+           and before[len(before) - right - 1] == after[len(after) - right - 1]):
+        right += 1
+    stop = len(after) - right
+    return before[left:len(before) - right], after[left:stop], left, stop
+
+
+def _valid_term_change(before: str, after: str, text: str, reference: str, next_text: str) -> bool:
+    # Apply the handoff's local rules to the current sentence, after earlier edits.
+    if text.count(before) != 1:
+        return False
+    old_core, new_core, left, stop = _term_change_core(before, after)
+    if len(before) > 24 or len(old_core) > 12 or len(new_core) > 40:
+        return False
+    if not after.strip() or (not new_core and _TERM_CJK.search(old_core)):
+        return False
+    next_word = re.match(r"[A-Za-z0-9]+", next_text)
+    if before.endswith(".") and next_word and new_core.endswith(next_word.group()):
+        return False
+    non_space = [char for char in new_core if not char.isspace()]
+    if non_space and sum(bool(_TERM_CJK.fullmatch(char)) for char in non_space) / len(non_space) > 0.2:
+        candidates = (after, new_core, after[max(0, left - 1):stop], after[left:stop + 1])
+        if not any(len(candidate) >= 2 and candidate in reference for candidate in candidates):
+            return False
+    return True
+
+
+def correct_transcript_terms(
+    title: str, segments: list[dict[str, Any]], ai_config: dict[str, str] | None,
+    reference_segments: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """Correct terms in 80-sentence windows; timestamps stay entirely local.
+
+    Work on copies so a failed later window cannot leak partial corrections into
+    the caller's original transcript. The pipeline handles AIServiceError softly.
+    """
+    corrected = [dict(segment) for segment in segments]
+    references = sorted(reference_segments or [], key=lambda segment: segment["start"])
+    reference_texts = [
+        "".join(reference["text"] for reference in references
+                if reference["start"] < segment["end"] and reference["end"] > segment["start"])
+        for segment in segments
+    ]
+    applied: list[dict[str, Any]] = []
+    rejected = 0
+    for base in range(0, len(segments), 80):
+        window = corrected[base:base + 80]
+        lines = [f"视频标题：{title}", f"共 {len(window)} 句（编号 0~{len(window) - 1}）："]
+        previous_reference = ""
+        for i, segment in enumerate(window):
+            minutes, seconds = divmod(max(0, int(segment["start"])), 60)
+            lines.append(f"{i}|{minutes:02d}:{seconds:02d}|{segment['text']}")
+            reference = reference_texts[base + i]
+            if reference:
+                lines.append("   参考：" + ("同上" if reference == previous_reference else reference))
+            previous_reference = reference
+        data = None
+        for attempt in range(2):
+            with timing_label(f"术语校正 窗口{base // 80 + 1}" + ("(重试)" if attempt else "")):
+                raw = _api_request(_TERM_CORRECTION_SYSTEM, "\n".join(lines), ai_config)
+            data = _extract_json_array(raw)
+            if isinstance(data, list):
+                break
+        if data is None:
+            raise AIServiceError("AI 未返回有效的术语校正数组")
+        counts = [0] * len(window)
+        for change in data:
+            if not isinstance(change, dict):
+                rejected += 1
+                continue
+            i, before, after = change.get("i"), change.get("from"), change.get("to")
+            if (type(i) is not int or not 0 <= i < len(window)
+                    or not isinstance(before, str) or not isinstance(after, str)):
+                rejected += 1
+                continue
+            segment = window[i]
+            next_text = corrected[base + i + 1]["text"] if base + i + 1 < len(corrected) else ""
+            if counts[i] >= 6 or not _valid_term_change(
+                before, after, segment["text"], reference_texts[base + i], next_text,
+            ):
+                rejected += 1
+                continue
+            segment["text"] = segment["text"].replace(before, after, 1)
+            counts[i] += 1
+            applied.append({"start": segment["start"], "from": before, "to": after})
+    return corrected, applied, rejected
+
+
 def reading_paragraphs(item: dict[str, Any]) -> list[dict[str, Any]]:
     """阅读段落:任务里存了 AI 语义断点(paragraphs=每段首句下标)就按断点分,
     否则退回启发式 DP(group_segments_for_reading)。前端 groupSegments 同此优先级。"""

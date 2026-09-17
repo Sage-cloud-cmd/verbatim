@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   -- the revision they read is still current, so a slow request can never revive stale content.
   content_revision INTEGER NOT NULL DEFAULT 0,
   paragraphs_json TEXT NOT NULL DEFAULT '[]',
+  terms_json TEXT NOT NULL DEFAULT '[]',
   mindmap_json TEXT NOT NULL DEFAULT '{}',
   -- Mind-map edits are full snapshots.  A separate revision prevents two tabs from silently
   -- replacing each other's layout/text customizations while the source summary is unchanged.
@@ -171,6 +172,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE tasks ADD COLUMN content_revision INTEGER NOT NULL DEFAULT 0")
         if "paragraphs_json" not in columns:
             conn.execute("ALTER TABLE tasks ADD COLUMN paragraphs_json TEXT NOT NULL DEFAULT '[]'")
+        if "terms_json" not in columns:
+            conn.execute("ALTER TABLE tasks ADD COLUMN terms_json TEXT NOT NULL DEFAULT '[]'")
         if "mindmap_json" not in columns:
             conn.execute("ALTER TABLE tasks ADD COLUMN mindmap_json TEXT NOT NULL DEFAULT '{}'")
         if "mindmap_revision" not in columns:
@@ -390,7 +393,7 @@ def update_user_status(user_id: str, status: str, approved_by: str) -> dict[str,
                    attempts=MAX(0, attempts-1), error=NULL,
                    segments_json=CASE WHEN imported_transcript=1 THEN segments_json ELSE '[]' END,
                    translations_json='[]', translation_lang=NULL, translation_generation=NULL,
-                   translation_visible=0, paragraphs_json='[]', summary_md='', chapters_json='[]',
+                   translation_visible=0, paragraphs_json='[]', terms_json='[]', summary_md='', chapters_json='[]',
                    mindmap_json='{}', mindmap_revision=mindmap_revision+1, completed_at=NULL,
                    content_revision=content_revision+1, updated_at=?
                    WHERE owner_id=? AND status='processing'""",
@@ -773,6 +776,7 @@ def row_to_task(row: sqlite3.Row) -> dict[str, Any]:
     item["translation_generation"] = item.get("translation_generation") or None
     item["translation_visible"] = bool(item.get("translation_visible"))
     item["paragraphs"] = json.loads(item.pop("paragraphs_json", None) or "[]")
+    item["terms"] = json.loads(item.pop("terms_json", None) or "[]")
     try:
         item["mindmap"] = json.loads(item.pop("mindmap_json", None) or "{}")
     except (TypeError, json.JSONDecodeError):
@@ -802,6 +806,7 @@ def create_task(task: dict[str, Any]) -> dict[str, Any]:
         "translation_visible": int(bool(task.get("translation_visible", False))),
         "content_revision": max(0, int(task.get("content_revision", 0))),
         "paragraphs_json": json.dumps(task.get("paragraphs", []), ensure_ascii=False),
+        "terms_json": json.dumps(task.get("terms", []), ensure_ascii=False),
         "mindmap_json": json.dumps(task.get("mindmap", {}), ensure_ascii=False),
         "mindmap_revision": max(0, int(task.get("mindmap_revision", 0))),
         "imported_transcript": int(bool(task.get("imported_transcript", False))),
@@ -1074,6 +1079,7 @@ def update_task(task_id: str, *, expected_owner_id: str | None = None,
         elif key == "translation_lang": mapped["translation_lang"] = value
         elif key == "translation_generation": mapped["translation_generation"] = value
         elif key == "paragraphs": mapped["paragraphs_json"] = json.dumps(value, ensure_ascii=False)
+        elif key == "terms": mapped["terms_json"] = json.dumps(value, ensure_ascii=False)
         elif key == "mindmap": mapped["mindmap_json"] = json.dumps(value, ensure_ascii=False)
         elif key in allowed: mapped[key] = value
         else: raise ValueError(f"Unsupported task field: {key}")
@@ -1586,6 +1592,7 @@ def update_claim(task_id: str, worker_id: str, *, expected_content_revision: int
         if key == "segments": mapped["segments_json"] = json.dumps(value, ensure_ascii=False)
         elif key == "chapters": mapped["chapters_json"] = json.dumps(value, ensure_ascii=False)
         elif key == "paragraphs": mapped["paragraphs_json"] = json.dumps(value, ensure_ascii=False)
+        elif key == "terms": mapped["terms_json"] = json.dumps(value, ensure_ascii=False)
         elif key in allowed: mapped[key] = value
         else: raise ValueError(f"Unsupported claimed task field: {key}")
     if not mapped:
@@ -1607,7 +1614,7 @@ def update_claim(task_id: str, worker_id: str, *, expected_content_revision: int
         # A fresh worker transcript replaces the source for every derivative.  This is normally
         # already true after requeueing, but keeping the invariant here protects direct worker
         # writes and future worker paths as well.
-        assignments += ", translations_json = '[]', translation_lang = NULL, translation_generation = NULL, translation_visible = 0, paragraphs_json = '[]'"
+        assignments += ", translations_json = '[]', translation_lang = NULL, translation_generation = NULL, translation_visible = 0, paragraphs_json = '[]', terms_json = '[]'"
         assignments += ", summary_md = '', chapters_json = '[]', mindmap_json = '{}', mindmap_revision = mindmap_revision + 1"
     where = """id=? AND status='processing' AND worker_id=?
                AND EXISTS (SELECT 1 FROM users WHERE users.id=tasks.owner_id AND users.status='approved')"""
@@ -1689,7 +1696,7 @@ def queue_task(task_id: str, *, expected_owner_id: str | None = None,
                started_at=NULL, worker_id=NULL, lease_until=NULL, heartbeat=NULL,
                finished_at=NULL, completed_at=NULL, segments_json='[]', translations_json='[]', translation_lang=NULL,
                translation_generation=NULL,
-               translation_visible=0, paragraphs_json='[]', summary_md='', chapters_json='[]', mindmap_json='{{}}',
+               translation_visible=0, paragraphs_json='[]', terms_json='[]', summary_md='', chapters_json='[]', mindmap_json='{{}}',
                mindmap_revision=mindmap_revision+1,
                content_revision=content_revision+1, updated_at=?
                WHERE {where}""",
@@ -1721,7 +1728,7 @@ def requeue_expired_leases(now: str | None = None) -> int:
                attempts=MAX(0, attempts-1), error=NULL,
                segments_json=CASE WHEN imported_transcript=1 THEN segments_json ELSE '[]' END,
                translations_json='[]', translation_lang=NULL, translation_generation=NULL,
-               translation_visible=0, paragraphs_json='[]', summary_md='', chapters_json='[]',
+               translation_visible=0, paragraphs_json='[]', terms_json='[]', summary_md='', chapters_json='[]',
                mindmap_json='{}', mindmap_revision=mindmap_revision+1, completed_at=NULL,
                content_revision=content_revision+1, updated_at=?
                WHERE status='processing' AND lease_until IS NOT NULL AND lease_until < ?
@@ -1747,7 +1754,7 @@ def requeue_expired_leases(now: str | None = None) -> int:
             """UPDATE tasks SET status='pending', progress=0, error=NULL, worker_id=NULL, lease_until=NULL,
                heartbeat=NULL, stage='排队等待处理', queued_at=COALESCE(queued_at, ?),
                segments_json=CASE WHEN imported_transcript=1 THEN segments_json ELSE '[]' END,
-               translations_json='[]', translation_lang=NULL, translation_generation=NULL, translation_visible=0, paragraphs_json='[]',
+               translations_json='[]', translation_lang=NULL, translation_generation=NULL, translation_visible=0, paragraphs_json='[]', terms_json='[]',
                summary_md='', chapters_json='[]', mindmap_json='{}', mindmap_revision=mindmap_revision+1, completed_at=NULL,
                content_revision=content_revision+1, updated_at=?
                WHERE status='processing' AND lease_until IS NOT NULL AND lease_until < ?
@@ -1933,7 +1940,7 @@ def delete_finished_tasks(owner_id: str) -> dict[str, Any]:
 # and the owner console so both report the same number for the same account.
 _LOGICAL_TEXT_FIELDS = (
     "title", "source", "stage", "error", "language", "segments_json", "chapters_json",
-    "translations_json", "paragraphs_json", "mindmap_json", "summary_md",
+    "translations_json", "paragraphs_json", "terms_json", "mindmap_json", "summary_md",
 )
 
 

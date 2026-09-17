@@ -105,7 +105,7 @@ def _make_pending_task(user_id: str, tmp_path) -> None:
 
 def _mock_transcription(monkeypatch):
     monkeypatch.setattr(media_pipeline, "probe_media", lambda p: 50.0)
-    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kwargs: (SEGS, "zh"))
+    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kwargs: (SEGS, "zh", []))
     monkeypatch.setattr(
         media_pipeline, "generate_notes",
         lambda title, segments, ai_config=None: {"chapters": [{"start": 0, "end": 5, "title": "t", "summary": "s"}], "summary_md": "# AI 笔记"},
@@ -157,7 +157,7 @@ def test_pipeline_note_failure_keeps_transcript_but_does_not_save_fake_ai_notes(
     _, user = client
     _make_pending_task(user["id"], tmp_path)
     monkeypatch.setattr(media_pipeline, "probe_media", lambda p: 50.0)
-    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kwargs: (SEGS, "zh"))
+    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kwargs: (SEGS, "zh", []))
     monkeypatch.setattr(media_pipeline, "semantic_paragraphs", lambda *args, **kwargs: [0, 3])
     monkeypatch.setattr(
         media_pipeline,
@@ -183,3 +183,12 @@ def test_pipeline_skips_semantic_without_shared_key(client, monkeypatch, tmp_pat
     media_pipeline.process_task("en1", "w-en3")
     item = storage.get_task("en1")
     assert item["status"] == "success" and item["paragraphs"] == [] and calls == []
+
+
+@pytest.fixture(autouse=True)
+def mock_term_correction(monkeypatch):
+    # These tests cover existing pipeline stages; term correction has its own integration tests.
+    monkeypatch.setattr(
+        media_pipeline, "correct_transcript_terms",
+        lambda title, segments, **kwargs: (segments, [], 0),
+    )

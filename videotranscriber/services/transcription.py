@@ -25,7 +25,7 @@ from videotranscriber.domain.media_limits import (
     validate_media_duration, validate_media_size,
 )
 from videotranscriber.services.content import (
-    AIServiceError, generate_notes, local_notes, notes_workload, semantic_paragraphs,
+    AIServiceError, correct_transcript_terms, generate_notes, local_notes, notes_workload, semantic_paragraphs,
 )
 from videotranscriber.infrastructure.storage import (
     UPLOAD_DIR, finish_claim, get_shared_ai_config, get_summary_evidence, get_task,
@@ -187,10 +187,18 @@ def _word_span(words: list[Any]) -> dict[str, Any]:
     }
 
 
+def _sentence_boundary(text: str, next_text: str) -> bool:
+    punctuation = {p for p in _SENTENCE_PUNCT if p in text}
+    first = next_text.lstrip()[:1]
+    if punctuation == {"."} and first and ("a" <= first <= "z" or "0" <= first <= "9"):
+        return False
+    return bool(punctuation)
+
+
 def _resplit_by_punctuation(raw_segments: list[Any]) -> list[dict[str, Any]]:
     spans: list[dict[str, Any]] = []
     buffer: list[Any] = []
-    for segment in raw_segments:
+    for index, segment in enumerate(raw_segments):
         words = getattr(segment, "words", None) or []
         if not words:
             # Alignment may be missing for just one decoded segment. Keep its
@@ -205,9 +213,14 @@ def _resplit_by_punctuation(raw_segments: list[Any]) -> list[dict[str, Any]]:
                     "text": segment.text.strip(),
                 })
             continue
-        for word in words:
+        for word_index, word in enumerate(words):
             buffer.append(word)
-            if any(p in word.word for p in _SENTENCE_PUNCT):
+            next_words = words[word_index + 1 : word_index + 2]
+            if not next_words and index + 1 < len(raw_segments):
+                # An unaligned segment interrupts lookahead; never skip its text.
+                next_words = getattr(raw_segments[index + 1], "words", None) or []
+            next_text = next_words[0].word if next_words else ""
+            if _sentence_boundary(word.word, next_text):
                 spans.append(_word_span(buffer))
                 buffer = []
     if buffer:
@@ -260,7 +273,11 @@ def _transcribe_whisper(path: Path, language: str, on_progress: Any = None, tota
             # 在没有 GPU 的机器上这几乎是纯浪费——耗时约为贪心解码(=1)的 1.5~2 倍,
             # 而 turbo 模型 + VAD 的中文准确率差异很小。想换回质量优先就把这个值调回 5。
             beam_size = max(1, int(os.getenv("WHISPER_BEAM_SIZE", "1")))
-            raw, info = model.transcribe(str(path), language=None if language == "auto" else language, vad_filter=True, initial_prompt=prompt, word_timestamps=want_words, beam_size=beam_size)
+            raw, info = model.transcribe(
+                str(path), language=None if language == "auto" else language,
+                vad_filter=True, hotwords=prompt, condition_on_previous_text=False,
+                word_timestamps=want_words, beam_size=beam_size,
+            )
             raw_segments = []
             for seg in raw:  # 生成器边转边出:借机上报真实进度,进度条才不是摆设
                 raw_segments.append(seg)
@@ -334,7 +351,8 @@ def _sensevoice_spans(result, begin: float, end: float) -> list[dict[str, Any]]:
         if not buffer:
             start = at
         buffer += token.replace("▁", " ")
-        if any(p in token for p in _SENTENCE_PUNCT) or i == len(tokens) - 1:
+        next_token = tokens[i + 1].replace("▁", "") if i + 1 < len(tokens) else ""
+        if _sentence_boundary(token, next_token) or i == len(tokens) - 1:
             stop = min(end, begin + float(timestamps[i + 1])) if i + 1 < len(tokens) else end
             # Equal timestamps (often punctuation) stay in the same sentence.
             if buffer.strip() and stop > start:
@@ -386,12 +404,13 @@ def _transcribe_sensevoice(path: Path, on_progress=None, total_seconds=None):
     return segments, languages
 
 
-def transcribe_media(path: Path, language: str, on_progress: Any = None, total_seconds: float | None = None) -> tuple[list[dict[str, Any]], str]:
+def transcribe_media(path: Path, language: str, on_progress: Any = None, total_seconds: float | None = None) -> tuple[list[dict[str, Any]], str, list[dict[str, Any]]]:
     engine = os.getenv("TRANSCRIBE_ENGINE", "faster-whisper")
     if engine not in {"faster-whisper", "sensevoice"}:
         raise PipelineError("TRANSCRIBE_ENGINE 只支持 faster-whisper、sensevoice")
     gates = []
     density = None
+    reference_segments = []
     try:
         if engine == "sensevoice" and language in {"auto", "zh", "yue"}:
             limit = float(os.getenv("SENSEVOICE_LATIN_LIMIT", "0.08"))
@@ -412,12 +431,14 @@ def transcribe_media(path: Path, language: str, on_progress: Any = None, total_s
                 _logger.info("transcription task=%s engine=sensevoice latin_density=%.4f gates=none", getattr(on_progress, "task_id", "direct"), density)
                 if on_progress:
                     on_progress(1.0)
-                return segments, detected
+                return segments, detected, []
+            reference_segments = segments
         elif engine == "sensevoice":
             gates.append("explicit_language")
         _logger.info("transcription task=%s engine=faster-whisper latin_density=%s gates=%s", getattr(on_progress, "task_id", "direct"), density, ",".join(gates) or "none")
         progress = (lambda value: on_progress(0.5 + value * 0.5)) if on_progress and density is not None else on_progress
-        return _transcribe_whisper(path, language, progress, total_seconds)
+        segments, detected = _transcribe_whisper(path, language, progress, total_seconds)
+        return segments, detected, reference_segments
     except (PipelineError, ClaimLost):
         raise
     except Exception as exc:
@@ -451,10 +472,29 @@ def _transcribe_reporter(task_id: str, worker_id: str, lo: int = 55, hi: int = 6
 
 
 def _finalize_task(task_id: str, worker_id: str, title: str, segments: list[dict[str, Any]], *,
-                   owner_id: str, duration: float, language: str, expected_content_revision: int) -> bool:
+                   owner_id: str, duration: float, language: str, expected_content_revision: int,
+                   correct_terms: bool = False, reference_segments: list[dict[str, Any]] | None = None) -> bool:
     """一次性出片(0.8.0):转录完先落库(70%,页面立即可读),再用站长共享 key
     做语义分段(72~84%)与 AI 笔记+章节(86~95%)。AI 是增值层,软失败绝不砸任务:
     降级成启发式分段+确定性章节照样交付,但绝不把机械稿伪装成 AI 笔记。"""
+    shared_ai = _shared_ai_config()
+    applied = []
+    if correct_terms:
+        _claim_update(
+            task_id, worker_id, progress=69, stage="校正术语",
+            expected_content_revision=expected_content_revision,
+        )
+        if shared_ai:
+            try:
+                segments, applied, rejected = correct_transcript_terms(
+                    title, segments, ai_config=shared_ai, reference_segments=reference_segments,
+                )
+                _logger.info("term correction task=%s proposed=%d applied=%d rejected=%d",
+                             task_id, len(applied) + rejected, len(applied), rejected)
+            except AIServiceError:
+                _logger.warning("term correction failed task=%s; keeping original transcript", task_id)
+        else:
+            _logger.warning("term correction skipped task=%s; shared AI is not configured", task_id)
     _claim_update(
         task_id, worker_id, progress=70, stage="整理转录文本",
         error=None, duration=duration, language=language, segments=segments,
@@ -463,7 +503,8 @@ def _finalize_task(task_id: str, worker_id: str, title: str, segments: list[dict
     # The source write above increments the revision in the same SQL UPDATE.  Every subsequent
     # AI result below was calculated from precisely this version and must be conditionally saved.
     transcript_revision = expected_content_revision + 1
-    shared_ai = _shared_ai_config()
+    if applied:
+        _claim_update(task_id, worker_id, terms=applied, expected_content_revision=transcript_revision)
     if shared_ai:
         try:
             boundaries = semantic_paragraphs(
@@ -584,7 +625,7 @@ def _process_bilibili(task_id: str, worker_id: str, task: dict[str, Any]) -> Non
             # 退回 resolve 已验证的平台时长,文件好坏交给 Whisper 做最终裁决
             duration = source_duration
         _claim_update(task_id, worker_id, duration=duration, progress=55, stage="语音转文字")
-        segments, language = transcribe_media(
+        segments, language, reference_segments = transcribe_media(
             path, task.get("language") or "auto",
             on_progress=_transcribe_reporter(task_id, worker_id), total_seconds=duration,
         )
@@ -595,6 +636,7 @@ def _process_bilibili(task_id: str, worker_id: str, task: dict[str, Any]) -> Non
     _finalize_task(
         task_id, worker_id, info["title"], segments, owner_id=str(task.get("owner_id") or ""),
         duration=duration, language=language,
+        correct_terms=True, reference_segments=reference_segments,
         expected_content_revision=int(task.get("content_revision") or 0),
     )
 
@@ -641,7 +683,7 @@ def _process_douyin_audio(task_id: str, worker_id: str, task: dict[str, Any]) ->
             except MediaLimitError as exc:
                 raise PipelineError(str(exc)) from probe_error
         _claim_update(task_id, worker_id, duration=duration, progress=50, stage="语音转文字")
-        segments, language = transcribe_media(
+        segments, language, reference_segments = transcribe_media(
             path, task.get("language") or "auto",
             on_progress=_transcribe_reporter(task_id, worker_id), total_seconds=duration,
         )
@@ -655,6 +697,7 @@ def _process_douyin_audio(task_id: str, worker_id: str, task: dict[str, Any]) ->
     _finalize_task(
         task_id, worker_id, task.get("title") or "抖音视频", segments,
         owner_id=str(task.get("owner_id") or ""), duration=duration, language=language,
+        correct_terms=True, reference_segments=reference_segments,
         expected_content_revision=int(task.get("content_revision") or 0),
     )
 
@@ -684,7 +727,7 @@ def process_task(task_id: str, worker_id: str) -> None:
             _claim_update(task_id, worker_id, progress=35, stage="校验媒体")
             duration = probe_media(path)
             _claim_update(task_id, worker_id, duration=duration, progress=50, stage="语音转文字")
-            segments, language = transcribe_media(
+            segments, language, reference_segments = transcribe_media(
                 path, task.get("language") or "auto",
                 on_progress=_transcribe_reporter(task_id, worker_id), total_seconds=duration,
             )
@@ -693,6 +736,7 @@ def process_task(task_id: str, worker_id: str) -> None:
             _finalize_task(
                 task_id, worker_id, title, segments, owner_id=str(task.get("owner_id") or ""),
                 duration=duration, language=language,
+                correct_terms=True, reference_segments=reference_segments,
                 expected_content_revision=int(task.get("content_revision") or 0),
             )
         finish_claim(task_id, worker_id, "success")

@@ -48,7 +48,9 @@ def test_launcher_does_not_impose_mandarin_and_preserves_custom_hints(tmp_path, 
         return iter([]), NS(language='en')
     monkeypatch.setattr(pipeline, '_load_whisper_model', lambda: ('faster-whisper', NS(transcribe=transcribe)))
     pipeline._transcribe_whisper(Path('fake.wav'), language)
-    assert seen['initial_prompt'] == (hint or None)
+    assert seen['hotwords'] == (hint or None)
+    assert seen['condition_on_previous_text'] is False
+    assert 'initial_prompt' not in seen
     assert seen['language'] == ('en' if language == 'en' else None)
     # Removing the language hint must not remove the launcher's word alignment.
     assert seen['word_timestamps'] is True

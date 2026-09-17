@@ -86,7 +86,7 @@ def test_process_task_success_uses_adapter_output(monkeypatch, tmp_path: Path) -
     monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 12.5)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.2, "text": "真实适配器输出"}], "zh"),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.2, "text": "真实适配器输出"}], "zh", []),
     )
     claimed = storage.claim_next_task("test-success")
     assert claimed and claimed["id"] == "success"
@@ -110,7 +110,7 @@ def test_worker_discards_ai_derivatives_when_transcript_changes_mid_generation(m
     monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 12.5)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.2, "text": "worker transcript"}], "zh"),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.2, "text": "worker transcript"}], "zh", []),
     )
     monkeypatch.setattr(media_pipeline, "_shared_ai_config", lambda: {"key": "shared"})
 
@@ -148,7 +148,7 @@ def test_worker_discards_notes_and_chapters_when_transcript_changes_mid_generati
     monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 5.0)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh"),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh", []),
     )
     # Skip the paragraph call so this test specifically exercises the later notes/chapters save.
     monkeypatch.setattr(media_pipeline, "_shared_ai_config", lambda: None)
@@ -214,7 +214,7 @@ def test_process_task_dispatches_supported_sources_and_preserves_owner(
     monkeypatch.setattr(
         media_pipeline,
         "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": source_type}], "zh"),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": source_type}], "zh", []),
     )
     monkeypatch.setattr(
         media_pipeline,
@@ -246,7 +246,7 @@ def test_douyin_browser_audio_is_transcribed_then_deleted(monkeypatch) -> None:
     monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 9.5)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "抖音完整转录"}], "zh"),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "抖音完整转录"}], "zh", []),
     )
     claimed = storage.claim_next_task("douyin-worker")
     assert claimed and claimed["id"] == task_id
@@ -288,7 +288,7 @@ def test_failed_auto_notes_leave_a_readable_reason_on_the_task(monkeypatch, tmp_
     monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 5.0)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh"),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh", []),
     )
     monkeypatch.setattr(media_pipeline, "_shared_ai_config", lambda: {"key": "shared"})
     monkeypatch.setattr(media_pipeline, "semantic_paragraphs", lambda segments, **kwargs: [0])
@@ -319,7 +319,7 @@ def test_successful_auto_notes_record_no_failure(monkeypatch, tmp_path: Path) ->
     monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 5.0)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh"),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh", []),
     )
     monkeypatch.setattr(media_pipeline, "_shared_ai_config", lambda: None)
     monkeypatch.setattr(
@@ -331,3 +331,12 @@ def test_successful_auto_notes_record_no_failure(monkeypatch, tmp_path: Path) ->
 
     assert storage.get_task("worker-notes-ok")["summary_md"] == "# 笔记"
     assert storage.latest_summary_job("worker-notes-ok", OWNER_ID) is None
+
+
+@pytest.fixture(autouse=True)
+def mock_term_correction(monkeypatch):
+    # These tests cover existing pipeline stages; term correction has its own integration tests.
+    monkeypatch.setattr(
+        media_pipeline, "correct_transcript_terms",
+        lambda title, segments, **kwargs: (segments, [], 0),
+    )
