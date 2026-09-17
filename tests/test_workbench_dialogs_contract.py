@@ -48,15 +48,7 @@ BUILD_DIR = ROOT / "static" / "app"
 # 五个弹窗各自的内容样式）混在一起。
 DIALOG_COMPONENT_CSS = FRONTEND / "components" / "Dialog.module.css"
 
-# ── 老弹窗留下的基准值 ──────────────────────────────────────────────────
-# static/ai-settings.js 已随「旧页面下线」一批删除（见 git 历史）。下面这两项
-# 原先是从那个文件里现读现比的，它们必须继续与用户浏览器里已经存着的数据、
-# 以及用户已经读过的报错文案对齐，所以固化在这里并注明来源。
-LEGACY_AI_KEY_PREFIX = "vt_ai_config:"  # ai-settings.js 的 PERSONAL_KEY_PREFIX
-LEGACY_AI_VALIDATION_MESSAGES = (
-    "Key 为空。如需删除已保存的配置请点「清除」",
-    "接口地址要以 http:// 或 https:// 开头",
-)
+# 模型设置的预设、密钥显示、迁移与请求行为由 frontend/tests/model-settings.test.ts 覆盖。
 
 SERVER_CORE = ROOT / "videotranscriber" / "api" / "routes" / "core.py"
 SERVER_INTAKE = ROOT / "videotranscriber" / "api" / "routes" / "intake.py"
@@ -66,9 +58,6 @@ SERVER_IMPORT = ROOT / "videotranscriber" / "services" / "transcript_import.py"
 
 # 会写服务端或写浏览器存储的调用。页面上每一处都必须落在互斥闸里。
 MUTATING = (
-    "savePersonalAIConfig",
-    "clearPersonalAIConfig",
-    "testAIConnection",
     "setRetentionDays",
     "cleanupStorage",
     "issueImportToken",
@@ -77,7 +66,7 @@ MUTATING = (
 )
 
 # 破坏性 / 不可撤销的，必须是行内二次确认。
-NEEDS_CONFIRM = ("clearPersonalAIConfig", "revokeImportToken")
+NEEDS_CONFIRM = ("revokeImportToken",)
 
 
 def _code(path: Path) -> str:
@@ -237,7 +226,7 @@ def test_every_contract_function_is_actually_used() -> None:
 
 
 def test_destructive_actions_require_an_inline_second_click() -> None:
-    """清除个人 AI 配置、吊销令牌都不可撤销，必须两步。"""
+    """吊销令牌不可撤销，必须两步。"""
     for name in NEEDS_CONFIRM:
         placed = False
         for path in _sources():
@@ -309,19 +298,6 @@ def test_no_bare_fetch_in_the_dialogs() -> None:
 # ── 3. API Key：只写不回显 ──────────────────────────────────────────────
 
 
-def test_the_personal_ai_storage_contract_is_byte_identical_to_the_old_page() -> None:
-    """键名与 JSON 形状必须与老弹窗完全一致。
-
-    不一致的后果是静默的：用户在旧页面填过的 key 在新页面「不存在」，
-    于是所有 AI 功能悄悄退回站长共享额度，而界面上什么都不会说。基准值见
-    文件抬头的 LEGACY_AI_KEY_PREFIX（来源 static/ai-settings.js，已删除）。
-    """
-    ai = _code(API_AI)
-    assert f'const PERSONAL_KEY_PREFIX = "{LEGACY_AI_KEY_PREFIX}";' in ai
-    # 三个字段名一个不能少、一个不能多。
-    payload = ai[ai.index("const payload = {") :]
-    payload = payload[: payload.index("};")]
-    assert re.search(r"\bkey,", payload) and "base_url:" in payload and "model:" in payload
 
 
 def test_the_new_pages_never_touch_the_legacy_global_key() -> None:
@@ -338,37 +314,8 @@ def test_the_new_pages_never_touch_the_legacy_global_key() -> None:
             )
 
 
-def test_the_api_layer_exposes_no_plaintext_key_getter() -> None:
-    """明文只允许以「可以直接交给 fetch 的请求头」的形态离开这个模块。"""
-    ai = _code(API_AI)
-    exported = re.findall(r"export (?:function|const) (\w+)", ai)
-    assert exported, "api/ai.ts 一个导出都没有？"
-    for name in exported:
-        assert not re.search(r"key", name, flags=re.I) or name in {
-            "savePersonalAIConfig",
-            "clearPersonalAIConfig",
-        }, f"api/ai.ts 导出了一个名字里带 key 的东西：{name}"
-    # 读存储的那个函数必须是模块私有的。
-    assert "function readStored(" in ai
-    assert "export function readStored" not in ai
-    # 对外的元信息里没有 key 这个字段。
-    meta = ai[ai.index("export interface PersonalAIMeta") :]
-    meta = meta[: meta.index("}")]
-    assert "has_key" in meta, "PersonalAIMeta 没有说清楚「有没有密钥」"
-    assert not re.search(r"(?<![\w])key\s*:", meta), "PersonalAIMeta 把明文带出来了"
 
 
-def test_the_dialog_never_prefills_the_saved_key() -> None:
-    """输入框里的值只可能是用户这一次现敲的。"""
-    dialog = _code(DIALOGS / "AiSettingsDialog.tsx")
-    assert _has(dialog, "readPersonalAIMeta")
-    # 预填只取地址与模型，不取 key。
-    prefill = dialog[dialog.index("const current = readPersonalAIMeta(user);") :]
-    prefill = prefill[: prefill.index("setDraft(next);")]
-    assert 'key: ""' in prefill, "打开弹窗时把已存的密钥填回输入框了"
-    assert "current.key" not in prefill
-    assert '占位' not in prefill
-    assert "已保存密钥，留空表示不改" in dialog, "缺少「只写不回显」的占位说明"
 
 
 def test_the_ai_dialog_cannot_be_dismissed_by_clicking_the_scrim() -> None:
@@ -386,57 +333,14 @@ def test_the_ai_dialog_cannot_be_dismissed_by_clicking_the_scrim() -> None:
     assert component.count("if (!dismissible) event.preventDefault();") == 2
 
 
-def test_unsaved_changes_take_two_steps_to_discard() -> None:
-    dialog = _code(DIALOGS / "AiSettingsDialog.tsx")
-    assert "放弃修改" in dialog
-    assert _has(dialog, "draftFingerprint"), "没有指纹就判断不出「有没有改过」"
-    # 「脏」必须真的由指纹算出来，不能是一个恒假的占位。
-    assert "const dirty = draftFingerprint(draft) !== snapshot.current;" in dialog
-    # 关闭时：不脏就直接走，脏了且还没布防就只布防。
-    close = dialog[dialog.index("const attemptClose = useCallback(") :]
-    close = close[: close.index("}, [dirty, discardArmed, onOpenChange]);")]
-    assert "if (!dirty || discardArmed) {" in close, "关闭没有按「脏 + 已布防」两个条件判定"
-    assert "setDiscardArmed(true);" in close
 
 
-def test_enter_submits_through_the_shared_ime_guard() -> None:
-    """中文输入法组字期间按 Enter 是「确认候选词」，不是提交。"""
-    dialog = _code(DIALOGS / "AiSettingsDialog.tsx")
-    assert dialog.count("onSubmit={() => void save.run()}") >= 3, "三个字段都要能回车保存"
-    field = _code(FRONTEND / "components" / "Field.tsx")
-    assert _has(field, "useEnterSubmit")
 
 
-def test_the_cleaning_helpers_live_in_a_pure_module_and_match_the_old_page() -> None:
-    """normalizeBase / cleanKey 必须与老弹窗同解，否则同一份配置两边算出两个地址。"""
-    state = _code(DIALOGS / "aiSettings.ts")
-    assert _has(state, "export function cleanKey")
-    assert _has(state, "export function normalizeBase")
-    assert "/^bearer\\s+/i" in state, "没有剥 Bearer 前缀"
-    assert "/\\/chat\\/completions$/i" in state, "没有剥误粘的 /chat/completions"
-    assert '"/v1"' in state, "裸域名没有补 /v1"
-    # 校验文案沿用老弹窗，一字不改（基准见 LEGACY_AI_VALIDATION_MESSAGES）。
-    for message in LEGACY_AI_VALIDATION_MESSAGES:
-        assert message in state, f"新弹窗改了校验文案：{message}"
 
 
-def test_the_admin_is_sent_to_the_console_instead_of_a_useless_form() -> None:
-    """站长没有个人配置，给他一个填不出效果的表单是骗人。"""
-    dialog = _code(DIALOGS / "AiSettingsDialog.tsx")
-    assert 'user?.role === "admin"' in dialog
-    assert "/admin#shared-ai" in dialog
 
 
-def test_the_test_button_talks_to_the_endpoint_that_exists() -> None:
-    ai = _code(API_AI)
-    assert '"/api/ai/test"' in ai
-    server = SERVER_CONTENT.read_text(encoding="utf-8")
-    assert '@router.post("/api/ai/test")' in server
-    # 三个头名与服务端读的完全一致。
-    app = (ROOT / "videotranscriber" / "web" / "application.py").read_text(encoding="utf-8")
-    for header, lowered in (("X-AI-Key", "x-ai-key"), ("X-AI-Base-URL", "x-ai-base-url"), ("X-AI-Model", "x-ai-model")):
-        assert f'"{header}"' in ai, f"契约层没有发 {header}"
-        assert f'"{lowered}"' in app, f"服务端不读 {lowered}"
 
 
 # ── 4. 导入令牌 ─────────────────────────────────────────────────────────

@@ -32,6 +32,7 @@ const ARM_DWELL_MS = 400;
 export function SharedAiSection() {
   const client = useQueryClient();
   const shared = useSharedAI();
+  const [sharedForAll, setSharedForAll] = useState<boolean | null>(null);
   const [key, setKey] = useState("");
   const [baseUrl, setBaseUrl] = useState<string | null>(null);
   const [model, setModel] = useState<string | null>(null);
@@ -48,7 +49,7 @@ export function SharedAiSection() {
     async () => {
       setError(null);
       setProbe(null);
-      return saveSharedAI({ key, base_url: baseUrlValue.trim(), model: modelValue.trim() });
+      return saveSharedAI({ shared_for_all: sharedForAll ?? data?.shared_for_all ?? false, key, base_url: baseUrlValue.trim(), model: modelValue.trim() });
     },
     {
       silent: true,
@@ -57,6 +58,7 @@ export function SharedAiSection() {
         setKey("");
         setBaseUrl(null);
         setModel(null);
+        setSharedForAll(null);
         invalidateAfterSharedAIAction(client);
       },
       onError: (caught) => setError(describeError(caught)),
@@ -97,7 +99,7 @@ export function SharedAiSection() {
       <div className={styles.sectionHead}>
         <h2 className={styles.sectionTitle}>共享 AI</h2>
         <span className={styles.sectionNote}>
-          没有配置自己密钥的会员，AI 笔记与问答就走这一份配置。
+          关闭共享时仅用于你自己的任务。
         </span>
       </div>
 
@@ -123,6 +125,8 @@ export function SharedAiSection() {
             <span>{data.has_key ? "已保存 Key" : "尚未保存 Key"}</span>
           </div>
 
+          <label><input type="checkbox" checked={sharedForAll ?? data.shared_for_all ?? false} onChange={event => setSharedForAll(event.target.checked)} /> 共享给全站用户</label>
+          <p>关闭时只用于你自己的任务；打开后，没有配置自己 AI 的用户也会使用这份配置，费用由你承担</p>
           <Field
             label="密钥"
             type="password"
@@ -188,6 +192,7 @@ export function SharedAiSection() {
                   setKey("");
                   setBaseUrl(null);
                   setModel(null);
+                  setSharedForAll(null);
                   invalidateAfterSharedAIAction(client);
                 }}
                 actionOptions={{ successMessage: "已取消全站共享 AI 配置" }}

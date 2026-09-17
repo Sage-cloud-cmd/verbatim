@@ -67,6 +67,13 @@ else
   echo "requirements.txt 未变，跳过。"
 fi
 
+# 由服务账号准备独立主密钥；读取 EnvironmentFile 的路径设置，绝不覆盖已有密钥。
+APP_USER="${APP_USER:-${SUDO_USER:-$(id -un)}}"
+HOME_DIR="$(getent passwd "$APP_USER" | cut -d: -f6)"
+[ -n "$HOME_DIR" ] || die "取不到服务账号家目录"
+sudo -u "$APP_USER" env HOME="$HOME_DIR" VT_SECRET_KEY_FILE="${VT_SECRET_KEY_FILE:-}" \
+  "$PROJECT_DIR/.venv/bin/python" "$PROJECT_DIR/scripts/prepare_secret_key.py" --env-file "$PROJECT_DIR/.env"
+
 # ── 4. 按改动范围决定重启什么 ───────────────────────────────
 # 页面 HTML 是每次请求现读磁盘的(web/static_site.py 的 render_page),资源指纹按
 # mtime 重算。所以「只改了前端」时 pull 完就生效,重启纯属白等 worker 重新加载模型。

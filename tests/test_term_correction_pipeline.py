@@ -33,9 +33,10 @@ def create_task(owner, **kwargs):
 
 
 @pytest.fixture
-def ai_stages(monkeypatch):
+def ai_stages(monkeypatch, owner):
     observed = []
-    monkeypatch.setattr(pipeline, '_shared_ai_config', lambda: {'key': 'test-only'})
+    monkeypatch.setattr(pipeline.user_models, 'get_user_ai_config',
+                        lambda user_id: {'key': 'test-only'} if user_id == owner else None)
 
     def paragraphs(segments, **kwargs):
         observed.append(segments)
@@ -88,12 +89,14 @@ def test_correction_soft_failure_keeps_original(owner, monkeypatch, ai_stages, f
     monkeypatch.setattr(content, '_api_request', request)
     monkeypatch.setattr(pipeline._logger, 'warning', lambda *args: warnings.append(args))
     if failure == 'unconfigured':
-        monkeypatch.setattr(pipeline, '_shared_ai_config', lambda: None)
+        monkeypatch.setattr(pipeline.user_models, 'get_user_ai_config', lambda user_id: None)
     assert finalize(owner, correct_terms=True, reference_segments=REFS)
     item = storage.get_task('terms')
     assert item['segments'] == SEGS and item['terms'] == []
     assert len(calls) == {'api': 1, 'parse': 2, 'unconfigured': 0}[failure]
-    assert len(warnings) == 1
+    assert sum(str(args[0]).startswith('term correction') for args in warnings) == 1
+    if failure == 'unconfigured':
+        assert ai_stages == []
 
 
 def test_disabled_correction_calls_no_ai(owner, monkeypatch, ai_stages):
@@ -125,7 +128,7 @@ def test_source_routes_enable_only_asr_correction(owner, isolated_db, monkeypatc
     task = create_task(owner, source_type=source_type, source='https://example.invalid/video', media_path=str(media),
                        segments=SEGS if source == 'imported' else [], imported_transcript=source == 'imported')
     monkeypatch.setattr(pipeline, 'probe_media', lambda path: 2)
-    monkeypatch.setattr(pipeline, 'transcribe_media', lambda *args, **kwargs: (SEGS, 'zh', REFS, "faster-whisper", []))
+    monkeypatch.setattr(pipeline, 'transcribe_media', lambda *args, **kwargs: (SEGS, 'zh', REFS, "faster-whisper", [], ""))
     monkeypatch.setattr(bilibili, 'resolve', lambda url: {'title': '标题', 'duration': 2, 'aid': 1, 'cid': 2})
     monkeypatch.setattr(bilibili, 'fetch_subtitle_segments', lambda *args, **kwargs: (SEGS, 'manual') if source == 'bilibili_subtitle' else None)
     monkeypatch.setattr(bilibili, 'download_audio', lambda *args: media)

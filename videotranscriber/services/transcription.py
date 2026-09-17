@@ -21,9 +21,9 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from videotranscriber.domain.transcript_sentences import _sentence_boundary
-from videotranscriber.integrations import dashscope_asr, siliconflow_asr
+from videotranscriber.integrations import dashscope_asr, openai_asr
 from videotranscriber.domain.asr_errors import CloudASRError
-from videotranscriber.services import asr_notices
+from videotranscriber.services import asr_notices, user_models, model_access
 from videotranscriber.domain.media_limits import (
     MAX_MEDIA_BYTES, MediaLimitError, ensure_disk_capacity,
     validate_media_duration, validate_media_size,
@@ -403,20 +403,21 @@ class TranscriptionResult(NamedTuple):
     reference_segments: list[dict[str, Any]]
     engine: str
     fallbacks: list[dict[str, str]]
+    model: str = ""
 
 
-def transcribe_media(path: Path, language: str, on_progress: Any = None, total_seconds: float | None = None) -> TranscriptionResult:
-    cloud = os.getenv("ASR_CLOUD", "")
-    providers = cloud.split(",") if cloud else []
-    if any(provider not in {"dashscope", "siliconflow"} for provider in providers) or len(providers) != len(set(providers)):
-        raise PipelineError("ASR_CLOUD 只支持 dashscope、siliconflow 的不重复逗号列表或留空")
+def transcribe_media(path: Path, language: str, on_progress: Any = None, total_seconds: float | None = None, *, owner_id: str = "") -> TranscriptionResult:
     fallbacks = []
     vad_model = Path(os.getenv("SENSEVOICE_DIR", "data/models/sensevoice")).expanduser() / "silero_vad.onnx"
-    adapters = {"dashscope": dashscope_asr, "siliconflow": siliconflow_asr}
-    for provider in providers:
-        api_key = os.getenv(f"{provider.upper()}_API_KEY", "").strip()
-        if not api_key or not vad_model.is_file():
-            continue
+    configs = user_models.get_user_asr_configs(owner_id) if owner_id else []
+    if configs and not vad_model.is_file():
+        # 云端识别靠 VAD 切段；模型缺失时不能悄悄跳过用户的配置，记入转录记录让本人看得到。
+        _logger.warning("transcription task=%s cloud ASR skipped: VAD model unavailable",
+                        getattr(on_progress, "task_id", "direct"))
+        fallbacks = [{"slot": config["slot"], "provider": config["provider"], "kind": "invalid"} for config in configs]
+        configs = []
+    for config in configs:
+        provider, slot = config["provider"], config["slot"]
         began = time.monotonic()
         chunks = 0
 
@@ -427,7 +428,11 @@ def transcribe_media(path: Path, language: str, on_progress: Any = None, total_s
                 on_progress(fraction)
 
         try:
-            segments = adapters[provider].transcribe(path, api_key, vad_model=vad_model, on_progress=cloud_progress)
+            options = {"model": config["model"], "vad_model": vad_model, "on_progress": cloud_progress}
+            adapter = dashscope_asr if provider == "dashscope" else openai_asr
+            if provider == "openai_compatible":
+                options["base_url"] = config["base_url"]
+            segments = adapter.transcribe(path, config["key"], **options)
             detected = language
             if language == "auto":
                 body = [c for segment in segments for c in segment["text"] if c.isalnum()]
@@ -439,59 +444,32 @@ def transcribe_media(path: Path, language: str, on_progress: Any = None, total_s
             error = exc if isinstance(exc, CloudASRError) else CloudASRError(provider)
             _logger.info("transcription task=%s engine=%s fallback=%s:%s",
                          getattr(on_progress, "task_id", "direct"), provider, error.kind, error.code)
-            fallbacks.append({"provider": provider, "kind": error.kind})
-            asr_notices.record_failure(provider, error.kind, error.code)
+            fallbacks.append({"slot": slot, "provider": provider, "kind": error.kind})
+            asr_notices.record_failure(owner_id, slot, provider, error.kind, error.code)
             continue
-        asr_notices.record_success(provider)
+        asr_notices.record_success(owner_id, slot)
         _logger.info("transcription task=%s engine=%s chunks=%d seconds=%.1f",
                      getattr(on_progress, "task_id", "direct"), provider, chunks, time.monotonic() - began)
-        return TranscriptionResult(segments, detected, [], provider, fallbacks)
+        return TranscriptionResult(segments, detected, [], provider, fallbacks, config["model"])
     engine = os.getenv("TRANSCRIBE_ENGINE", "faster-whisper")
     if engine not in {"faster-whisper", "sensevoice"}:
         raise PipelineError("TRANSCRIBE_ENGINE 只支持 faster-whisper、sensevoice")
-    gates = []
-    density = None
-    reference_segments = []
     try:
-        if providers and engine == "sensevoice":
+        if engine == "sensevoice":
             segments, languages = _transcribe_sensevoice(path, on_progress, total_seconds)
             detected = language if language != "auto" else (max(languages, key=languages.get) if languages else "auto")
-            _logger.info("transcription task=%s engine=sensevoice gates=cloud_configured",
+            _logger.info("transcription task=%s engine=sensevoice gates=local_only",
                          getattr(on_progress, "task_id", "direct"))
             if on_progress:
                 on_progress(1.0)
             return TranscriptionResult(segments, detected, [], "sensevoice", fallbacks)
-        if engine == "sensevoice" and language in {"auto", "zh", "yue"}:
-            limit = float(os.getenv("SENSEVOICE_LATIN_LIMIT", "0.08"))
-            if not math.isfinite(limit) or not 0 <= limit <= 1:
-                raise PipelineError("SENSEVOICE_LATIN_LIMIT 必须是 0 到 1 之间的比例")
-            # Reserve half the progress range until routing is settled.
-            progress = (lambda value: on_progress(value * 0.5)) if on_progress and language == "auto" else on_progress
-            segments, languages = _transcribe_sensevoice(path, progress, total_seconds)
-            body = [c for s in segments for c in s["text"] if c.isalnum()]
-            density = sum("LATIN" in unicodedata.name(c, "") and c.isalpha() for c in body) / max(1, len(body))
-            if language == "auto":
-                if languages.get("zh", 0) + languages.get("yue", 0) <= sum(languages.values()) / 2:
-                    gates.append("language")
-                if density > limit:
-                    gates.append("latin_density")
-            if not gates:
-                detected = max(languages, key=languages.get) if languages else language
-                _logger.info("transcription task=%s engine=sensevoice latin_density=%.4f gates=none", getattr(on_progress, "task_id", "direct"), density)
-                if on_progress:
-                    on_progress(1.0)
-                return TranscriptionResult(segments, detected, [], "sensevoice", fallbacks)
-            reference_segments = segments
-        elif engine == "sensevoice":
-            gates.append("explicit_language")
-        _logger.info("transcription task=%s engine=faster-whisper latin_density=%s gates=%s", getattr(on_progress, "task_id", "direct"), density, ",".join(gates) or "none")
-        progress = (lambda value: on_progress(0.5 + value * 0.5)) if on_progress and density is not None else on_progress
-        segments, detected = _transcribe_whisper(path, language, progress, total_seconds)
-        return TranscriptionResult(segments, detected, reference_segments, "faster-whisper", fallbacks)
+        _logger.info("transcription task=%s engine=faster-whisper gates=none", getattr(on_progress, "task_id", "direct"))
+        segments, detected = _transcribe_whisper(path, language, on_progress, total_seconds)
+        return TranscriptionResult(segments, detected, [], "faster-whisper", fallbacks)
     except (PipelineError, ClaimLost):
         raise
-    except Exception as exc:
-        raise PipelineError("转录失败；请检查引擎依赖、模型、内存或媒体格式") from exc
+    except Exception:
+        raise PipelineError("转录失败；请检查引擎依赖、模型、内存或媒体格式") from None
 
 def _shared_ai_config() -> dict[str, str] | None:
     """全站共享 AI:站长在网页设的(DB)优先,回落环境变量 .env.local(bootstrap)。
@@ -523,10 +501,10 @@ def _transcribe_reporter(task_id: str, worker_id: str, lo: int = 55, hi: int = 6
 def _finalize_task(task_id: str, worker_id: str, title: str, segments: list[dict[str, Any]], *,
                    owner_id: str, duration: float, language: str, expected_content_revision: int,
                    correct_terms: bool = False, reference_segments: list[dict[str, Any]] | None = None) -> bool:
-    """一次性出片(0.8.0):转录完先落库(70%,页面立即可读),再用站长共享 key
+    """一次性出片(0.8.0):转录完先落库(70%,页面立即可读),再用任务主人的 AI（或获准共享配置）
     做语义分段(72~84%)与 AI 笔记+章节(86~95%)。AI 是增值层,软失败绝不砸任务:
     降级成启发式分段+确定性章节照样交付,但绝不把机械稿伪装成 AI 笔记。"""
-    shared_ai = _shared_ai_config()
+    shared_ai = model_access.resolve_ai_config(owner_id, _shared_ai_config)
     applied = []
     if correct_terms:
         _claim_update(
@@ -596,6 +574,8 @@ def _finalize_task(task_id: str, worker_id: str, title: str, segments: list[dict
             ):
                 raise ClaimLost("task content changed while saving summary evidence")
 
+        if not shared_ai:
+            raise AIServiceError("未配置可用的 AI，已保留转录稿；可在模型设置中配置")
         if notes_workload(segments)["background"]:
             notes = generate_notes(
                 title, segments, ai_config=shared_ai, on_progress=notes_progress,
@@ -652,7 +632,7 @@ def _process_bilibili(task_id: str, worker_id: str, task: dict[str, Any]) -> Non
     subtitle = fetch_subtitle_segments(info["aid"], info["cid"], with_origin=True)
     if subtitle:
         segments, origin = subtitle
-        _claim_update(task_id, worker_id, asr_engine="subtitle", asr_fallbacks=[], subtitle_origin=origin)
+        _claim_update(task_id, worker_id, asr_engine="subtitle", asr_fallbacks=[], asr_model="", subtitle_origin=origin)
         _finalize_task(
             task_id, worker_id, info["title"], segments, owner_id=str(task.get("owner_id") or ""),
             duration=float(info["duration"]), language="zh",
@@ -673,18 +653,18 @@ def _process_bilibili(task_id: str, worker_id: str, task: dict[str, Any]) -> Non
             duration = probe_media(path)
         except PipelineError:
             # 探测偶发失败(高负载下 ffprobe 超时等)不再一票否决:
-            # 退回 resolve 已验证的平台时长,文件好坏交给 Whisper 做最终裁决
+            # 退回 resolve 已验证的平台时长,文件好坏交给所选转录引擎做最终裁决
             duration = source_duration
         _claim_update(task_id, worker_id, duration=duration, progress=55, stage="语音转文字")
-        segments, language, reference_segments, asr_engine, asr_fallbacks = transcribe_media(
+        segments, language, reference_segments, asr_engine, asr_fallbacks, asr_model = transcribe_media(
             path, task.get("language") or "auto",
-            on_progress=_transcribe_reporter(task_id, worker_id), total_seconds=duration,
+            on_progress=_transcribe_reporter(task_id, worker_id), total_seconds=duration, owner_id=str(task.get("owner_id") or ""),
         )
     finally:
         path.unlink(missing_ok=True)
     if not segments:
         raise PipelineError("转录未产生文本；请确认媒体包含清晰语音")
-    _claim_update(task_id, worker_id, asr_engine=asr_engine, asr_fallbacks=asr_fallbacks)
+    _claim_update(task_id, worker_id, asr_engine=asr_engine, asr_fallbacks=asr_fallbacks, asr_model=asr_model)
     _finalize_task(
         task_id, worker_id, info["title"], segments, owner_id=str(task.get("owner_id") or ""),
         duration=duration, language=language,
@@ -704,7 +684,7 @@ def _process_imported(task_id: str, worker_id: str, task: dict[str, Any]) -> Non
         raise PipelineError("导入的字幕为空")
     duration = max((float(segment.get("end") or 0) for segment in segments), default=0.0)
     _claim_update(task_id, worker_id, progress=60, stage="整理导入的字幕", duration=duration,
-                  asr_engine="subtitle", asr_fallbacks=[])
+                  asr_engine="subtitle", asr_fallbacks=[], asr_model="")
     _finalize_task(
         task_id, worker_id, task.get("title") or "导入的字幕", segments,
         owner_id=str(task.get("owner_id") or ""), duration=duration, language=task.get("language") or "auto",
@@ -737,9 +717,9 @@ def _process_douyin_audio(task_id: str, worker_id: str, task: dict[str, Any]) ->
             except MediaLimitError as exc:
                 raise PipelineError(str(exc)) from probe_error
         _claim_update(task_id, worker_id, duration=duration, progress=50, stage="语音转文字")
-        segments, language, reference_segments, asr_engine, asr_fallbacks = transcribe_media(
+        segments, language, reference_segments, asr_engine, asr_fallbacks, asr_model = transcribe_media(
             path, task.get("language") or "auto",
-            on_progress=_transcribe_reporter(task_id, worker_id), total_seconds=duration,
+            on_progress=_transcribe_reporter(task_id, worker_id), total_seconds=duration, owner_id=str(task.get("owner_id") or ""),
         )
     finally:
         path.unlink(missing_ok=True)
@@ -748,7 +728,7 @@ def _process_douyin_audio(task_id: str, worker_id: str, task: dict[str, Any]) ->
         update_claim(task_id, worker_id, media_path=None)
     if not segments:
         raise PipelineError("转录未产生文本；请确认视频包含清晰语音")
-    _claim_update(task_id, worker_id, asr_engine=asr_engine, asr_fallbacks=asr_fallbacks)
+    _claim_update(task_id, worker_id, asr_engine=asr_engine, asr_fallbacks=asr_fallbacks, asr_model=asr_model)
     _finalize_task(
         task_id, worker_id, task.get("title") or "抖音视频", segments,
         owner_id=str(task.get("owner_id") or ""), duration=duration, language=language,
@@ -782,13 +762,13 @@ def process_task(task_id: str, worker_id: str) -> None:
             _claim_update(task_id, worker_id, progress=35, stage="校验媒体")
             duration = probe_media(path)
             _claim_update(task_id, worker_id, duration=duration, progress=50, stage="语音转文字")
-            segments, language, reference_segments, asr_engine, asr_fallbacks = transcribe_media(
+            segments, language, reference_segments, asr_engine, asr_fallbacks, asr_model = transcribe_media(
                 path, task.get("language") or "auto",
-                on_progress=_transcribe_reporter(task_id, worker_id), total_seconds=duration,
+                on_progress=_transcribe_reporter(task_id, worker_id), total_seconds=duration, owner_id=str(task.get("owner_id") or ""),
             )
             if not segments:
                 raise PipelineError("转录未产生文本；请确认媒体包含清晰语音")
-            _claim_update(task_id, worker_id, asr_engine=asr_engine, asr_fallbacks=asr_fallbacks)
+            _claim_update(task_id, worker_id, asr_engine=asr_engine, asr_fallbacks=asr_fallbacks, asr_model=asr_model)
             _finalize_task(
                 task_id, worker_id, title, segments, owner_id=str(task.get("owner_id") or ""),
                 duration=duration, language=language,

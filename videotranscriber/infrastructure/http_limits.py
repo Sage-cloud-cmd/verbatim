@@ -1,0 +1,32 @@
+"""Bounded response reads for provider calls.
+
+Users choose their own endpoints, so a slow-dripping or oversized response must never stall a
+worker slot or exhaust memory. `read1` returns as soon as any bytes arrive, which lets the
+deadline be checked between socket reads instead of only at the socket idle timeout.
+"""
+from __future__ import annotations
+
+import time
+
+
+class ResponseDeadline(TimeoutError):
+    """The provider kept the response open past the total read deadline."""
+
+
+class ResponseTooLarge(ValueError):
+    """The provider response exceeded the size budget."""
+
+
+def read_limited(response, *, max_bytes: int, deadline: float) -> bytes:
+    reader = getattr(response, "read1", None) or response.read
+    chunks, total = [], 0
+    while True:
+        if time.monotonic() > deadline:
+            raise ResponseDeadline("response read deadline exceeded")
+        chunk = reader(64 * 1024)
+        if not chunk:
+            return b"".join(chunks)
+        total += len(chunk)
+        if total > max_bytes:
+            raise ResponseTooLarge("response too large")
+        chunks.append(chunk)

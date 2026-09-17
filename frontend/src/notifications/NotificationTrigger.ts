@@ -9,7 +9,7 @@ export function NotificationTrigger({ role, unread, onClick, className, badgeCla
   badgeClassName?: string | undefined;
   children?: ReactNode;
 }) {
-  if (role !== "admin") return null;
+  if (!role) return null;
   const badge = unreadBadge(unread);
   return createElement("button", {
     type: "button", className, onClick,

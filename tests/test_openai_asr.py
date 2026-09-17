@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from videotranscriber.integrations import siliconflow_asr as sf
+from videotranscriber.integrations import openai_asr as sf
 
 
 def compact(value):
@@ -28,15 +28,15 @@ def test_sentence_proportions_and_lossless_nonwhitespace():
 
 def test_request_contains_only_model_and_inmemory_wav(monkeypatch):
     def request(req):
-        assert req.full_url==sf._URL and req.get_header('Authorization')=='Bearer mock-key'
-        assert sf._MODEL.encode() in req.data
+        assert req.full_url=='https://api.example.com/v1/audio/transcriptions' and req.get_header('Authorization')=='Bearer mock-key'
+        assert b'custom-asr' in req.data
         audio=req.data.split(b'Content-Type: audio/wav\r\n\r\n')[1].split(b'\r\n--')[0]
         with wave.open(io.BytesIO(audio),'rb') as wav:
             assert (wav.getnchannels(),wav.getsampwidth(),wav.getframerate())==(1,2,16000)
             assert wav.readframes(10)==b'\x01\x02'*10
         return json.dumps({'text':'测试。'}).encode()
     monkeypatch.setattr(sf,'_request',request)
-    result=sf._transcribe_chunk(b'\x01\x02'*20,5,15,'mock-key')
+    result=sf._transcribe_chunk(b'\x01\x02'*20,5,15,'mock-key','https://api.example.com/v1','custom-asr')
     assert result==[{'start':5/16000,'end':15/16000,'text':'测试。'}]
 
 
@@ -47,13 +47,13 @@ def setup_chunks(monkeypatch):
 def test_ordered_results_and_caller_thread_progress(monkeypatch):
     setup_chunks(monkeypatch)
     barrier=threading.Barrier(2)
-    def chunk(pcm,begin,end,key):
+    def chunk(pcm,begin,end,key,base_url,model):
         barrier.wait(timeout=5)
         return sf._sentences(str(begin),begin/sf._RATE,end/sf._RATE)
     monkeypatch.setattr(sf,'_transcribe_chunk',chunk)
     calls=[]
     caller=threading.get_ident()
-    result=sf.transcribe(Path('private'), 'mock',vad_model=Path('vad'),on_progress=lambda n:calls.append((threading.get_ident(),n)))
+    result=sf.transcribe(Path('private'), 'mock',base_url='https://api.example.com/v1',model='custom-asr',vad_model=Path('vad'),on_progress=lambda n:calls.append((threading.get_ident(),n)))
     assert [s['text'] for s in result]==['0','32000']
     assert calls==[(caller,.5),(caller,1.0)]
 
@@ -64,28 +64,28 @@ def test_progress_cancellation_propagates(monkeypatch):
     class ClaimLost(Exception): pass
     def cancel(n): raise ClaimLost()
     with pytest.raises(ClaimLost):
-        sf.transcribe(Path('x'),'mock',vad_model=Path('vad'),on_progress=cancel)
+        sf.transcribe(Path('x'),'mock',base_url='https://api.example.com/v1',model='custom-asr',vad_model=Path('vad'),on_progress=cancel)
 
 
 @pytest.mark.parametrize('seconds,fail',[(5,False),(5.01,True)])
 def test_empty_audio_threshold(monkeypatch,seconds,fail):
     monkeypatch.setattr(sf,'_prepare',lambda *a:(b'\0'*int(sf._RATE*2*seconds),[]))
     if fail:
-        with pytest.raises(sf.SiliconFlowError) as caught:
-            sf.transcribe(Path('x'),'mock',vad_model=Path('vad'))
+        with pytest.raises(sf.OpenAIASRError) as caught:
+            sf.transcribe(Path('x'),'mock',base_url='https://api.example.com/v1',model='custom-asr',vad_model=Path('vad'))
         assert caught.value.kind=='invalid' and caught.value.code=='EmptyText'
     else:
-        assert sf.transcribe(Path('x'),'mock',vad_model=Path('vad'))==[]
+        assert sf.transcribe(Path('x'),'mock',base_url='https://api.example.com/v1',model='custom-asr',vad_model=Path('vad'))==[]
 
 
 def test_one_failed_chunk_discards_success(monkeypatch):
     setup_chunks(monkeypatch)
-    def chunk(pcm,begin,end,key):
+    def chunk(pcm,begin,end,key,base_url,model):
         if begin: raise ValueError('PRIVATE KEY TEXT')
         return sf._sentences('成功',0,1)
     monkeypatch.setattr(sf,'_transcribe_chunk',chunk)
-    with pytest.raises(sf.SiliconFlowError) as caught:
-        sf.transcribe(Path('x'),'mock',vad_model=Path('vad'))
+    with pytest.raises(sf.OpenAIASRError) as caught:
+        sf.transcribe(Path('x'),'mock',base_url='https://api.example.com/v1',model='custom-asr',vad_model=Path('vad'))
     assert str(caught.value)=='InvalidResponse'
 
 
@@ -116,3 +116,26 @@ def test_prepare_enforces_twenty_second_chunks(monkeypatch):
     monkeypatch.setattr(sf.subprocess,'run',lambda *a,**kw:SimpleNamespace(stdout=pcm))
     actual,spans=sf._prepare(Path('x'),Path('vad'))
     assert actual==pcm and spans==[(0,20*sf._RATE),(20*sf._RATE,21*sf._RATE),(22*sf._RATE,23*sf._RATE)]
+
+
+@pytest.mark.parametrize('error_name,code,kind', [('ResponseDeadline', 'ReadDeadline', 'transient'),
+                                                  ('ResponseTooLarge', 'ResponseTooLarge', 'invalid')])
+def test_slow_or_oversized_response_fails_once_without_retry(monkeypatch, error_name, code, kind):
+    from videotranscriber.infrastructure import http_limits
+
+    class Response(io.BytesIO):
+        status = 200
+
+    opens, sleeps, budgets = [], [], []
+    monkeypatch.setattr(sf.urllib.request.OpenerDirector, 'open',
+                        lambda self, req, timeout: opens.append(timeout) or Response(b'{"text":""}'))
+
+    def limited(response, *, max_bytes, deadline):
+        budgets.append(max_bytes)
+        raise getattr(http_limits, error_name)('stalled')
+
+    monkeypatch.setattr(sf, 'read_limited', limited)
+    monkeypatch.setattr(sf.time, 'sleep', sleeps.append)
+    with pytest.raises(sf.OpenAIASRError) as caught:
+        sf._request(sf.urllib.request.Request('https://api.example.com/v1/audio/transcriptions'))
+    assert (caught.value.code, caught.value.kind, opens, sleeps, budgets) == (code, kind, [60], [], [5 * 1024 * 1024])

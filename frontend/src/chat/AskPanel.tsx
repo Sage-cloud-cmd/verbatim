@@ -125,7 +125,7 @@ export function AskPanel({ task, user, onOpenAI, followUp, active }: AskPanelPro
           setLocalModeIds((current) => new Set(current).add(id));
           setFallbackReasons((current) => ({ ...current, [id]: result.fallback_reason || "AI 暂不可用，已使用转录检索" }));
           toast.show({ title: "已使用转录检索", description: result.fallback_reason,
-            variant: "info", action: { label: "打开 AI 设置", onClick: onOpenAI } });
+            variant: "info", action: { label: "打开 模型设置", onClick: onOpenAI } });
         }
         setPartialAnswer("");
         setPendingQuestion(null);

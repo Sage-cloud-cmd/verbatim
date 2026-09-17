@@ -16,6 +16,9 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from videotranscriber.infrastructure.http_limits import read_limited
+from videotranscriber.services.model_urls import validate_base_url
+
 
 class AIServiceError(Exception):
     """An expected, safe AI-provider failure."""
@@ -533,21 +536,26 @@ def _content_text(value: Any) -> str:
     return ""
 
 
-def _provider_error_text(error: Any) -> str:
+def _redact_ai_key(text: str, key: str = "") -> str:
+    """Remove the actual request credential before any truncation or whitespace cleanup."""
+    return text.replace(key, "[redacted]") if key else text
+
+
+def _provider_error_text(error: Any, key: str = "") -> str:
     """把上游 SSE 里的 error 事件压成一句可读的原因，**只取 message/code 两个字段**。
 
     整包回显是危险的：中转站会把上游请求（含 Authorization 回声）塞进 error 里。
     """
     if isinstance(error, dict):
-        message = " ".join(str(error.get("message") or "").split())[:200]
-        code = " ".join(str(error.get("code") or error.get("type") or "").split())[:60]
+        message = " ".join(_redact_ai_key(str(error.get("message") or ""), key).split())[:200]
+        code = " ".join(_redact_ai_key(str(error.get("code") or error.get("type") or ""), key).split())[:60]
         if message and code and code not in message:
             return f"{message}（{code}）"
         return message or code
-    return " ".join(str(error or "").split())[:200]
+    return " ".join(_redact_ai_key(str(error or ""), key).split())[:200]
 
 
-def _streamed_chat_content(response: Any, total_timeout: float, on_delta: Callable[[str], None] | None = None) -> str:
+def _streamed_chat_content(response: Any, total_timeout: float, on_delta: Callable[[str], None] | None = None, *, key: str = "") -> str:
     """Read OpenAI-compatible SSE without persisting reasoning or provider metadata.
 
     ⚠ 上游中断时**不丢已经收到的正文**。实测（2026-09-15，共享 AI 走某中转站的
@@ -566,7 +574,7 @@ def _streamed_chat_content(response: Any, total_timeout: float, on_delta: Callab
     while True:
         if time.monotonic() - started > total_timeout:
             raise AIServiceError(f"AI API 总耗时超过 {int(total_timeout)} 秒，本次已停止")
-        raw = response.readline()
+        raw = response.readline(_MAX_AI_LINE_BYTES)
         if not raw:
             break
         line = raw.decode("utf-8", "replace").strip()
@@ -581,7 +589,7 @@ def _streamed_chat_content(response: Any, total_timeout: float, on_delta: Callab
         except (ValueError, json.JSONDecodeError):
             continue
         if isinstance(payload, dict) and payload.get("error"):
-            provider_error = _provider_error_text(payload["error"])
+            provider_error = _provider_error_text(payload["error"], key)
             break
         try:
             choice = payload["choices"][0]
@@ -623,18 +631,30 @@ def _api_request(system: str, user: str, ai_config: dict[str, str] | None = None
     return result
 
 
+_MAX_AI_RESPONSE_BYTES = 8 * 1024 * 1024
+_MAX_AI_LINE_BYTES = 1024 * 1024
+
+
+def _checked_base(value: str | None) -> str:
+    """发送 Key 前再校验一次接口地址；保存时校验过也不能省（旧数据、请求头 BYOK）。"""
+    try:
+        return validate_base_url((value or "").strip()) or "https://api.openai.com/v1"
+    except ValueError:
+        raise AIServiceError("AI 接口地址无效或指向本机/内网") from None
+
+
 def _api_request_uncounted(system: str, user: str, ai_config: dict[str, str] | None = None,
                            on_delta: Callable[[str], None] | None = None) -> str:
-    """调用 OpenAI 兼容接口。ai_config 为使用者自带配置(BYOK),缺省回落到服务器环境变量。
+    """调用 OpenAI 兼容接口。ai_config 必须已经过用户配置及共享权限解析；这里不读取全站凭据。
 
     自带 key 只在本次请求内存中使用:不落库、不写日志、异常信息不含凭据。
     """
     config = ai_config or {}
-    key = (config.get("key") or os.getenv("AI_API_KEY", "")).strip()
+    key = (config.get("key") or "").strip()
     if not key:
         raise AIServiceError("未配置 AI API（可返回首页，在侧栏「AI 设置」中填写个人 Key）")
-    base = (config.get("base_url") or os.getenv("AI_BASE_URL", "") or "https://api.openai.com/v1").strip().rstrip("/")
-    model = (config.get("model") or os.getenv("AI_MODEL", "") or "gpt-4o-mini").strip()
+    base = _checked_base(config.get("base_url"))
+    model = (config.get("model") or "gpt-4o-mini").strip()
     stream = str(config.get("_stream") or "").lower() in {"1", "true", "yes", "on"}
     try:
         timeout = max(0.1, min(float(os.getenv("AI_TIMEOUT_SECONDS", "30")), 180.0))
@@ -654,8 +674,10 @@ def _api_request_uncounted(system: str, user: str, ai_config: dict[str, str] | N
             headers = getattr(response, "headers", None)
             content_type = str(headers.get("content-type") or "").lower() if headers is not None else ""
             if stream and "text/event-stream" in content_type:
-                return _streamed_chat_content(response, total_timeout, on_delta)
-            response_payload = json.loads(response.read())
+                return _streamed_chat_content(response, total_timeout, on_delta, key=key)
+            # 非流式整段读取也要有总时长和大小上限：worker 会调用用户自选的接口。
+            response_payload = json.loads(read_limited(response, max_bytes=_MAX_AI_RESPONSE_BYTES,
+                                                       deadline=time.monotonic() + total_timeout))
         return _content_text(response_payload["choices"][0]["message"]["content"]).strip()
     # ⚠ 下面这几条消息的措辞被 _question_fallback_reason 按子串匹配，用来给问答降级
     #   分类出「可行动的原因」。改文案就要同步改那边，否则会静默退回泛化的兜底文案：
@@ -664,19 +686,21 @@ def _api_request_uncounted(system: str, user: str, ai_config: dict[str, str] | N
     #   A2 流式中断/格式不完整目前归到该函数的通用服务不可用分支；细分时同步两处。
     except (TimeoutError, socket.timeout) as exc:  # Python 3.9 的 socket.timeout 还不是 TimeoutError,必须双写
         if stream:
-            raise AIServiceError(f"AI API 连续 {int(timeout)} 秒没有返回数据，本次已停止") from exc
-        raise AIServiceError(f"AI API 超时（{int(timeout)} 秒无响应）：站点太慢或不可达") from exc
+            raise AIServiceError(f"AI API 连续 {int(timeout)} 秒没有返回数据，本次已停止") from None
+        raise AIServiceError(f"AI API 超时（{int(timeout)} 秒无响应）：站点太慢或不可达") from None
     except urllib.error.HTTPError as exc:
-        raise AIServiceError(f"AI API 返回 HTTP {exc.code}（返回首页，到「AI 设置」点「测试连接」查看原因）") from exc
+        raise AIServiceError(f"AI API 返回 HTTP {exc.code}（返回首页，到「AI 设置」点「测试连接」查看原因）") from None
     except urllib.error.URLError as exc:
         reason = getattr(exc, "reason", exc)
         if isinstance(reason, (TimeoutError, socket.timeout)):
             if stream:
-                raise AIServiceError(f"AI API 连续 {int(timeout)} 秒没有返回数据，本次已停止") from exc
-            raise AIServiceError(f"AI API 超时（{int(timeout)} 秒无响应）：站点太慢或不可达") from exc
-        raise AIServiceError(f"AI API 无法连接：{reason}") from exc
+                raise AIServiceError(f"AI API 连续 {int(timeout)} 秒没有返回数据，本次已停止") from None
+            raise AIServiceError(f"AI API 超时（{int(timeout)} 秒无响应）：站点太慢或不可达") from None
+        raise AIServiceError("AI API 无法连接：网络连接失败，请稍后重试") from None
+    except OSError:
+        raise AIServiceError("AI API 无法连接：网络连接失败，请稍后重试") from None
     except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
-        raise AIServiceError("AI API 返回的不是 OpenAI 兼容格式") from exc
+        raise AIServiceError("AI API 返回的不是 OpenAI 兼容格式") from None
 
 
 _STREAM_PROBE_MIN_CHARS = 600
@@ -719,7 +743,7 @@ def _stream_probe(base: str, key: str, model: str) -> dict[str, Any]:
                 if time.monotonic() - started > 90:
                     provider_error = "读取超过 90 秒仍未结束"
                     break
-                raw = response.readline()
+                raw = response.readline(_MAX_AI_LINE_BYTES)
                 if not raw:
                     break
                 line = raw.decode("utf-8", "replace").strip()
@@ -734,7 +758,7 @@ def _stream_probe(base: str, key: str, model: str) -> dict[str, Any]:
                 except (ValueError, json.JSONDecodeError):
                     continue
                 if isinstance(payload, dict) and payload.get("error"):
-                    provider_error = _provider_error_text(payload["error"])
+                    provider_error = _provider_error_text(payload["error"], key)
                     break
                 try:
                     choice = payload["choices"][0]
@@ -752,7 +776,7 @@ def _stream_probe(base: str, key: str, model: str) -> dict[str, Any]:
         return {"ok": False, "chars": 0, "detail": f"流式请求被拒：HTTP {exc.code}"}
     except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
         reason = getattr(exc, "reason", exc)
-        return {"ok": False, "chars": 0, "detail": f"流式请求失败：{str(reason)[:120]}"}
+        return {"ok": False, "chars": 0, "detail": "流式请求失败：网络连接失败或超时"}
     if finished and chars >= _STREAM_PROBE_MIN_CHARS:
         return {"ok": True, "chars": chars, "detail": ""}
     if provider_error:
@@ -768,11 +792,22 @@ def ai_connectivity_test(ai_config: dict[str, str] | None) -> dict[str, Any]:
     与 _api_request 分开实现:那边为了稳把一切异常揉成一句降级提示,
     这里恰恰要区分 401/404/超时/格式不对,让使用者知道该改哪一项。
     """
+    from videotranscriber.domain.asr_errors import classify_error
+
+    def failure(message: str, kind: str, code: str) -> AIServiceError:
+        error = AIServiceError(message)
+        error.kind = kind
+        error.code = code
+        return error
+
     config = ai_config or {}
     key = (config.get("key") or "").strip()
     if not key:
         raise AIServiceError("未填写 API Key")
-    base = (config.get("base_url") or "https://api.openai.com/v1").strip().rstrip("/")
+    try:
+        base = _checked_base(config.get("base_url"))
+    except AIServiceError:
+        raise failure("AI 接口地址无效或指向本机/内网", "invalid", "InvalidEndpoint") from None
     model = (config.get("model") or "gpt-4o-mini").strip()
     body = json.dumps({
         "model": model,
@@ -788,29 +823,35 @@ def ai_connectivity_test(ai_config: dict[str, str] | None) -> dict[str, Any]:
     )
     try:
         with urllib.request.build_opener(_NoRedirect).open(request, timeout=30) as response:
-            payload = json.loads(response.read())
+            payload = json.loads(read_limited(response, max_bytes=_MAX_AI_RESPONSE_BYTES, deadline=time.monotonic() + 30))
         reply = str(payload["choices"][0]["message"]["content"]).strip()
     except urllib.error.HTTPError as exc:
         detail = ""
+        code = None
         try:
-            raw = exc.read(500).decode("utf-8", "replace")
-            parsed = json.loads(raw)
-            error = parsed.get("error") if isinstance(parsed, dict) else None
-            detail = str(error.get("message", ""))[:160] if isinstance(error, dict) else raw[:160]
+            parsed = json.loads(exc.read(16 * 1024).decode("utf-8", "replace"))
+            if isinstance(parsed, dict):
+                upstream = parsed.get("error")
+                code = upstream.get("code") if isinstance(upstream, dict) else None
+                code = code or parsed.get("code")
+                if isinstance(code, str) and key in code:
+                    code = None
+                if isinstance(upstream, dict):
+                    detail = _redact_ai_key(str(upstream.get("message") or ""), key)[:160]
         except (OSError, ValueError):
-            detail = ""  # 上游错误体啥样都有,解析不动就只报状态码
-        hint = {401: "key 无效或已过期", 403: "key 没有权限", 404: "接口地址或模型名不对", 429: "限流或额度用完"}.get(exc.code, "")
+            pass
+        classified = classify_error("openai_compatible", exc.code, code)
+        hint = {401: "key 无效或已过期", 402: "余额不足", 403: "key 没有权限", 404: "接口地址或模型名不对", 429: "限流或额度用完"}.get(exc.code, "")
         parts = [f"HTTP {exc.code}"] + ([hint] if hint else []) + ([detail] if detail else [])
-        raise AIServiceError("，".join(parts)) from exc
+        raise failure("，".join(parts), classified.kind, classified.code) from None
     except urllib.error.URLError as exc:
         reason = getattr(exc, "reason", exc)
-        if isinstance(reason, (TimeoutError, socket.timeout)):
-            raise AIServiceError("连接超时（30 秒）：站点太慢（思考型模型/过载）或不可达，也可能代理没生效") from exc
-        raise AIServiceError(f"无法连接：{reason}") from exc
-    except (TimeoutError, socket.timeout) as exc:  # Python 3.9 的 socket.timeout 还不是 TimeoutError,必须双写
-        raise AIServiceError("连接超时（30 秒）：站点太慢（思考型模型/过载）或不可达，也可能代理没生效") from exc
-    except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as exc:
-        raise AIServiceError("返回的不是 OpenAI 兼容格式——检查接口地址是否需要以 /v1 结尾") from exc
+        message = "连接超时（30 秒）：站点太慢（思考型模型/过载）或不可达，也可能代理没生效" if isinstance(reason, (TimeoutError, socket.timeout)) else "无法连接：网络连接失败，请稍后重试"
+        raise failure(message, "transient", "NetworkError") from None
+    except (TimeoutError, socket.timeout, OSError):
+        raise failure("连接超时或网络连接失败，请稍后重试", "transient", "NetworkError") from None
+    except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError):
+        raise failure("返回的不是 OpenAI 兼容格式——检查接口地址是否需要以 /v1 结尾", "invalid", "InvalidResponse") from None
     stream = _stream_probe(base, key, model)
     return {
         "model": model,
@@ -832,7 +873,7 @@ _NOTES_NON_RETRYABLE = re.compile(r"未配置|HTTP (?:400|401|403|404)|超时|�
 
 
 def _notes_ai_configured(ai_config: dict[str, str] | None) -> bool:
-    return bool(str((ai_config or {}).get("key") or os.getenv("AI_API_KEY", "")).strip())
+    return bool(str((ai_config or {}).get("key") or "").strip())
 
 
 def _request_notes_ai(system: str, user: str, ai_config: dict[str, str] | None) -> str:

@@ -47,7 +47,7 @@ from videotranscriber.infrastructure.storage import capabilities
 if not capabilities()["whisper"]:
     sys.exit("转录依赖未就绪：请安装 requirements.txt；sensevoice 还需在 SENSEVOICE_DIR "
              "准备 2024-07-17 版 model.int8.onnx、tokens.txt 和 silero_vad.onnx，"
-             "并保留 Whisper 依赖用于语种回退。可运行 .venv/bin/python scripts/prepare_sensevoice.py。")
+             "可运行 .venv/bin/python scripts/prepare_sensevoice.py。")
 PY
 
 # bind 探针只检测冲突，绝不终止端口所有者。

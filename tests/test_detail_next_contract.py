@@ -334,14 +334,6 @@ def test_optimistic_lock_fields_are_all_represented() -> None:
         assert field in code, field
 
 
-def test_ai_key_never_leaves_the_header_channel() -> None:
-    """BYOK 的 key 只能作为请求头发出，绝不能进 URL、日志或提示文案。"""
-    ai = _code(ROOT / "frontend" / "src" / "api" / "ai.ts")
-    assert '"X-AI-Key"' in ai
-    assert "console." not in ai
-    # 不提供「读出明文 key」的导出面。
-    assert "export function aiHeaders" in ai
-    assert re.search(r"export\s+(function|const)\s+\w*[Kk]ey\b", ai) is None
 
 
 # ── 8. 产物与旧页面 ─────────────────────────────────────────────────────

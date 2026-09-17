@@ -16,6 +16,7 @@ tests/ 下所有用例。这里无条件把数据目录改写为全新临时目�
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -37,7 +38,19 @@ if not str(_current).startswith(str(_tmp_root)):
         f"{_current}(临时根:{_tmp_root})"
     )
 
+# A custom runner may import storage before pytest. Its cached paths do not follow
+# the environment override above: abort before any fixture can touch that DB.
+_loaded_storage = sys.modules.get("videotranscriber.infrastructure.storage")
+if _loaded_storage is not None:
+    for _name, _expected in (("DATA_DIR", _current), ("DB_PATH", _current / "app.db"),
+                             ("UPLOAD_DIR", _current / "uploads"), ("EXPORT_DIR", _current / "exports")):
+        if Path(getattr(_loaded_storage, _name)).resolve() != _expected:
+            raise RuntimeError("存储模块在测试隔离前已加载，为防误写真实数据已中止")
+
 # 3) 0.8.0 共享 AI:无条件清掉宿主机可能导出的共享 key,测试绝不带着真实凭据跑、
 #    也绝不因宿主环境差异连真实 AI 网络。需要共享态的用例自行 monkeypatch.setenv。
-for _ai_var in ("AI_API_KEY", "AI_BASE_URL", "AI_MODEL", "ASR_CLOUD", "DASHSCOPE_API_KEY", "SILICONFLOW_API_KEY"):
+for _ai_var in ("AI_API_KEY", "AI_BASE_URL", "AI_MODEL"):
     os.environ.pop(_ai_var, None)
+
+# Keep encryption tests away from the real master key.
+os.environ["VT_SECRET_KEY_FILE"] = str(Path(_SAFE_TEST_DATA_DIR) / "test-secret.key")

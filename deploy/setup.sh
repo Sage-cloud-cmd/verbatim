@@ -9,7 +9,7 @@ if [ ! -f videotranscriber/web/application.py ]; then
 fi
 
 PROJECT_DIR="$(pwd -P)"
-APP_USER="${SUDO_USER:-$(id -un)}"
+APP_USER="${APP_USER:-${SUDO_USER:-$(id -un)}}"
 # 单元里的 ReadWritePaths 要放行 faster-whisper 的模型缓存,它在运行账号的家目录下。
 HOME_DIR="$(getent passwd "${APP_USER}" | cut -d: -f6)"
 [ -n "${HOME_DIR}" ] || { echo "取不到 ${APP_USER} 的家目录" >&2; exit 1; }
@@ -113,7 +113,12 @@ if errors:
     raise SystemExit(2)
 PY
 
-echo "==> [4/5] 预下载转录模型（Whisper 同时用于 SenseVoice 的语种回退）"
+# 在服务账号下创建主密钥；ProtectHome=read-only 的服务不能首次写入家目录。
+# 脚本只读取路径配置、不输出密钥；已有文件绝不覆盖。
+sudo -u "$APP_USER" env HOME="$HOME_DIR" VT_SECRET_KEY_FILE="${VT_SECRET_KEY_FILE:-}" \
+  "$PROJECT_DIR/.venv/bin/python" "$PROJECT_DIR/scripts/prepare_secret_key.py" --env-file "$PROJECT_DIR/.env"
+
+echo "==> [4/5] 预下载所选转录模型"
 .venv/bin/python - .env <<'PY'
 from pathlib import Path
 import os
@@ -138,9 +143,10 @@ for raw in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
 engine = values.get("TRANSCRIBE_ENGINE", "faster-whisper")
 if engine not in {"faster-whisper", "sensevoice"}:
     raise SystemExit("TRANSCRIBE_ENGINE 只支持 faster-whisper|sensevoice")
-from faster_whisper import WhisperModel
-WhisperModel(values.get("WHISPER_MODEL") or "small", device="cpu", compute_type="int8")
-print("Whisper 模型已就绪", flush=True)
+if engine == "faster-whisper":
+    from faster_whisper import WhisperModel
+    WhisperModel(values.get("WHISPER_MODEL") or "small", device="cpu", compute_type="int8")
+    print("Whisper 模型已就绪", flush=True)
 if engine == "sensevoice":
     subprocess.run([
         sys.executable, "scripts/prepare_sensevoice.py", "--directory",

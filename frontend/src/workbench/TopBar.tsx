@@ -5,7 +5,7 @@ import { AdminNotifications } from "../notifications/AdminNotifications";
  * 老工作台有三套外壳（顶栏 / 侧栏 / 移动顶栏）并存，同一个功能最多 5 个入口，
  * 而侧栏在桌面端从来不显示。这里只有一套，每个功能一个入口。
  *
- * 菜单里那五个低频功能（录音 / 粘贴字幕 / AI 设置 / 数据与空间 / 浏览器扩展）
+ * 菜单里那五个低频功能（录音 / 粘贴字幕 / 模型设置 / 数据与空间 / 浏览器扩展）
  * 现在各自是一个新版弹窗，由页面层持有开关状态（见 WorkbenchPage）。
  * 顶栏只负责「点了哪一项」，不知道弹窗长什么样，也不再往旧版页面跳。
  */
@@ -146,7 +146,7 @@ export function TopBar({
         <kbd className={cx(styles.kbd, "mono")}>⌘K</kbd>
       </button>
 
-      <AdminNotifications role={user?.role} />
+      <AdminNotifications role={user?.role} onOpenSettings={() => onOpenDialog("ai")} />
 
       <DropdownMenu
         align="end"
@@ -219,7 +219,7 @@ export function TopBar({
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => onOpenDialog("ai")}>
           <SparkIcon size={16} />
-          AI 设置
+          模型设置
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onOpenDialog("storage")}>
           <DatabaseIcon size={16} />

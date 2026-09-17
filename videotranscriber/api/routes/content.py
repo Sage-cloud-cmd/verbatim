@@ -283,7 +283,7 @@ def build_content_router(d: ContentRouteDependencies) -> APIRouter:
             if not updated:
                 d.raise_write_conflict(owner, "字幕已被修改，本次生成基于旧内容，未保存；请重新生成")
             return {**notes, **_meta(updated, d)}
-        config = d.client_ai_config(request) or d.shared_ai_config()
+        config = d.client_ai_config(request) or d.shared_ai_config(request)
         try:
             workload = d.notes_workload(item["segments"])
         except ValueError as error:
@@ -375,7 +375,7 @@ def build_content_router(d: ContentRouteDependencies) -> APIRouter:
                 "translations": [],
                 "done": True,
             }
-        config = d.client_ai_config(request) or d.shared_ai_config()
+        config = d.client_ai_config(request) or d.shared_ai_config(request)
         if not config:
             raise HTTPException(
                 400, "翻译需要 AI：本站未配置共享 AI，请返回首页，在侧栏「AI 设置」中填写个人 API Key"
@@ -444,7 +444,7 @@ def build_content_router(d: ContentRouteDependencies) -> APIRouter:
             raise HTTPException(404, "任务不存在")
         if item["status"] != "success" or not item.get("segments"):
             raise HTTPException(409, "任务尚无成功转录，不能分段")
-        config = d.client_ai_config(request) or d.shared_ai_config()
+        config = d.client_ai_config(request) or d.shared_ai_config(request)
         if not config:
             raise HTTPException(400, "智能分段需要 AI：本站未配置共享 AI，请返回首页，在侧栏「AI 设置」中填写个人 API Key")
         try:
@@ -475,7 +475,7 @@ def build_content_router(d: ContentRouteDependencies) -> APIRouter:
         config = d.client_ai_config(request)
         shared = False
         if not config:
-            config = d.shared_ai_config()
+            config = d.shared_ai_config(request)
             if not config:
                 raise HTTPException(400, "请先填写 API Key 再测试（本站未配置共享 AI）")
             shared = True
@@ -531,7 +531,7 @@ def build_content_router(d: ContentRouteDependencies) -> APIRouter:
             else None
         )
         try:
-            config = d.client_ai_config(request) or d.shared_ai_config()
+            config = d.client_ai_config(request) or d.shared_ai_config(request)
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
 

@@ -20,7 +20,8 @@ export interface TaskSummary {
   id: string;
   title: string;
   asr_engine?: string;
-  asr_fallbacks?: { provider: string; kind: string }[];
+  asr_model?: string;
+  asr_fallbacks?: { slot?: string; provider: string; kind: string }[];
   subtitle_origin?: string;
   source_type: SourceType | string;
   status: TaskStatus;

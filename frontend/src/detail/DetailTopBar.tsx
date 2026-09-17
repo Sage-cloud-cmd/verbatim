@@ -301,8 +301,8 @@ export function DetailTopBar({
                   <span className={styles.metaNote}>正在加载任务…</span>
                 )}
               </p>
-              {asrEngineName(task?.asr_engine, task?.source_type, task?.subtitle_origin) ? (
-                <p className={styles.asrModel}>转录：{asrEngineName(task?.asr_engine, task?.source_type, task?.subtitle_origin)}</p>
+              {asrEngineName(task?.asr_engine, task?.source_type, task?.subtitle_origin, task?.asr_model) ? (
+                <p className={styles.asrModel}>转录：{asrEngineName(task?.asr_engine, task?.source_type, task?.subtitle_origin, task?.asr_model)}</p>
               ) : null}
             </>
           )}
@@ -399,7 +399,7 @@ export function DetailTopBar({
           >
             <DropdownMenuLabel>{user?.email ?? "已登录"}</DropdownMenuLabel>
             <DropdownMenuItem onSelect={() => setPasswordOpen(true)}>修改密码</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onAISettingsChange(true)}>AI 设置</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onAISettingsChange(true)}>模型设置</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuLabel>外观 · {THEME_LABEL[preference]}</DropdownMenuLabel>
             <DropdownMenuRadioGroup

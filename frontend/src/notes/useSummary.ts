@@ -170,9 +170,9 @@ export function useSummary(
         if (status === 429) setCooling(true);
         toast.show({
           title: status === 429 ? "生成任务排满了" : "笔记没有生成",
-          description: (error instanceof Error ? error.message : "请稍后重试").replace(/返回首页[^）]*查看原因/g, "打开 AI 设置检查连接"),
+          description: (error instanceof Error ? error.message : "请稍后重试").replace(/返回首页[^）]*查看原因/g, "打开 模型设置检查连接"),
           variant: "error",
-          ...(onOpenAI ? { action: { label: "打开 AI 设置", onClick: onOpenAI } } : {}),
+          ...(onOpenAI ? { action: { label: "打开 模型设置", onClick: onOpenAI } } : {}),
         });
       },
     },

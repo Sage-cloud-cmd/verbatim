@@ -45,8 +45,8 @@ def summary_owner(monkeypatch: pytest.MonkeyPatch):
         "chapters": [{"title": "原章节", "start": 0, "end": 50, "summary": "原内容"}],
     })
     monkeypatch.setattr(
-        app_module, "_shared_ai_config",
-        lambda: {"key": "shared-fixture-key", "base_url": "https://provider.example/v1", "model": "fixture"},
+        app_module.user_models, "get_user_ai_config",
+        lambda user_id: {"key": "shared-fixture-key", "base_url": "https://provider.example/v1", "model": "fixture"},
     )
     return owner
 

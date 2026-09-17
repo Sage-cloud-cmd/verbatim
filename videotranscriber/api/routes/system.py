@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 
@@ -20,7 +20,8 @@ class SystemRouteDependencies:
     export_dir: Path
     expected_workers: Callable[[], int]
     worker_health: Callable[[], dict]
-    shared_ai_config: Callable[[], dict[str, str] | None]
+    shared_ai_config: Callable[[str], dict[str, str] | None]
+    current_user: Callable[[Request], dict | None]
     # 只回布尔。适配器负责把「库目录存不存在」折算成 True/False，
     # 路由层拿不到、也就不可能泄漏 Obsidian 库的绝对路径。
     obsidian_configured: Callable[[], bool]
@@ -31,7 +32,7 @@ def build_system_router(deps: SystemRouteDependencies) -> APIRouter:
     router = APIRouter(tags=["system"])
 
     @router.get("/api/health")
-    def health() -> JSONResponse:
+    def health(request: Request) -> JSONResponse:
         caps = deps.capabilities()
         gates = []
         if not caps["ffmpeg"]:
@@ -55,7 +56,8 @@ def build_system_router(deps: SystemRouteDependencies) -> APIRouter:
         dependencies_ok = all(caps.values())
         if not activity["ok"]:
             gates.append(f"启动独立转录 worker（活跃 {activity['active_workers']}/{expected_workers}）")
-        shared = deps.shared_ai_config()
+        user = deps.current_user(request)
+        shared = deps.shared_ai_config(user["id"]) if user else None
         return JSONResponse({
             "ok": dependencies_ok and all(storage_health.values()) and activity["ok"],
             "version": deps.version,

@@ -23,8 +23,7 @@
  *      否则下一次写必然 409。为此本文件用 `DerivativeMeta` 把这四个派生字段
  *      收成一个类型，凡是会更新它们的响应都 extends 它，漏接就编译不过。
  *
- *   3. **AI 类端点要带用户自己的 key**。`aiHeaders(user)` 见 api/ai.ts，
- *      本文件里凡是参数含 `ai` 的函数都要求调用方传进来。
+ *   3. AI 配置由服务器按当前用户解析，浏览器不再从本地存储发送 Key。
  */
 import { api, download, type RequestOptions } from "./client";
 import type { TaskStatus } from "./tasks";
@@ -72,7 +71,8 @@ export interface TaskDetail extends DerivativeMeta {
   title_user_edited: boolean;
   status: TaskStatus;
   asr_engine?: string;
-  asr_fallbacks?: { provider: string; kind: string }[];
+  asr_model?: string;
+  asr_fallbacks?: { slot?: string; provider: string; kind: string }[];
   subtitle_origin?: string;
   source_type: string;
   source: string | null;

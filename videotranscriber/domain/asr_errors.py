@@ -1,7 +1,7 @@
 """Safe cloud ASR failure metadata, without provider messages or request details."""
 import re
 
-_PROVIDERS = {"dashscope", "siliconflow"}
+_PROVIDERS = {"dashscope", "openai_compatible"}
 _KINDS = {"billing", "credential", "transient", "invalid"}
 _CODE = re.compile(r"[A-Za-z][A-Za-z0-9._]{0,63}", re.ASCII)
 
@@ -26,7 +26,7 @@ class CloudASRError(Exception):
 def classify_error(provider: str, status=None, code=None) -> CloudASRError:
     code = safe_code(code, status)
     if (provider == "dashscope" and code in {"Arrearage", "AllocationQuota.FreeTierOnly"}) or (
-        provider == "siliconflow" and status == 402
+        provider == "openai_compatible" and (status == 402 or (status == 429 and code == "insufficient_quota"))
     ):
         kind = "billing"
     elif status in {401, 403} or (provider == "dashscope" and code == "InvalidApiKey"):

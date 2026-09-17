@@ -44,6 +44,7 @@ def _seed_success_task(user_id: str) -> None:
 def test_health_reports_shared_ai_off_and_on(client, monkeypatch):
     test_client, _ = client
     assert test_client.get("/api/health").json()["shared_ai"] == {"enabled": False, "model": ""}
+    storage.set_setting("shared_ai_for_all", "true")
     monkeypatch.setenv("AI_API_KEY", "sk-server")
     monkeypatch.setenv("AI_MODEL", "grok-4.5")
     assert test_client.get("/api/health").json()["shared_ai"] == {"enabled": True, "model": "grok-4.5"}
@@ -54,6 +55,7 @@ def test_health_reports_shared_ai_off_and_on(client, monkeypatch):
 def test_paragraphs_falls_back_to_shared_key(client, monkeypatch):
     test_client, user = client
     _seed_success_task(user["id"])
+    storage.set_setting("shared_ai_for_all", "true")
     monkeypatch.setenv("AI_API_KEY", "sk-server")
     monkeypatch.setattr(app_module, "semantic_paragraphs", lambda segments, ai_config: [0, 4])
     response = test_client.post("/api/tasks/s1/paragraphs")
@@ -64,6 +66,7 @@ def test_paragraphs_falls_back_to_shared_key(client, monkeypatch):
 def test_translate_falls_back_to_shared_key(client, monkeypatch):
     test_client, user = client
     _seed_success_task(user["id"])
+    storage.set_setting("shared_ai_for_all", "true")
     monkeypatch.setenv("AI_API_KEY", "sk-server")
     monkeypatch.setattr(
         app_module, "translate_segments",
@@ -76,6 +79,7 @@ def test_translate_falls_back_to_shared_key(client, monkeypatch):
 
 def test_ai_test_uses_shared_config_without_personal_key(client, monkeypatch):
     test_client, _ = client
+    storage.set_setting("shared_ai_for_all", "true")
     monkeypatch.setenv("AI_API_KEY", "sk-server")
     monkeypatch.setenv("AI_MODEL", "grok-4.5")
     captured = {}
@@ -105,7 +109,7 @@ def _make_pending_task(user_id: str, tmp_path) -> None:
 
 def _mock_transcription(monkeypatch):
     monkeypatch.setattr(media_pipeline, "probe_media", lambda p: 50.0)
-    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kwargs: (SEGS, "zh", [], "faster-whisper", []))
+    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kwargs: (SEGS, "zh", [], "faster-whisper", [], ""))
     monkeypatch.setattr(
         media_pipeline, "generate_notes",
         lambda title, segments, ai_config=None: {"chapters": [{"start": 0, "end": 5, "title": "t", "summary": "s"}], "summary_md": "# AI 笔记"},
@@ -126,6 +130,7 @@ def test_pipeline_auto_semantic_paragraphs_with_shared_key(client, monkeypatch, 
         return [0, 3]
 
     monkeypatch.setattr(media_pipeline, "semantic_paragraphs", fake_semantic)
+    storage.set_setting("shared_ai_for_all", "true")
     monkeypatch.setenv("AI_API_KEY", "sk-server")
     claimed = storage.claim_next_task("w-en")
     assert claimed and claimed["id"] == "en1"
@@ -145,6 +150,7 @@ def test_pipeline_semantic_soft_failure_keeps_task_success(client, monkeypatch, 
         raise se.AIServiceError("共享站抽风")
 
     monkeypatch.setattr(media_pipeline, "semantic_paragraphs", boom)
+    storage.set_setting("shared_ai_for_all", "true")
     monkeypatch.setenv("AI_API_KEY", "sk-server")
     assert storage.claim_next_task("w-en2")["id"] == "en1"
     media_pipeline.process_task("en1", "w-en2")
@@ -157,13 +163,14 @@ def test_pipeline_note_failure_keeps_transcript_but_does_not_save_fake_ai_notes(
     _, user = client
     _make_pending_task(user["id"], tmp_path)
     monkeypatch.setattr(media_pipeline, "probe_media", lambda p: 50.0)
-    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kwargs: (SEGS, "zh", [], "faster-whisper", []))
+    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kwargs: (SEGS, "zh", [], "faster-whisper", [], ""))
     monkeypatch.setattr(media_pipeline, "semantic_paragraphs", lambda *args, **kwargs: [0, 3])
     monkeypatch.setattr(
         media_pipeline,
         "generate_notes",
         lambda *args, **kwargs: (_ for _ in ()).throw(se.AIServiceError("共享站超时")),
     )
+    storage.set_setting("shared_ai_for_all", "true")
     monkeypatch.setenv("AI_API_KEY", "sk-server")
     assert storage.claim_next_task("w-note-fail")["id"] == "en1"
     media_pipeline.process_task("en1", "w-note-fail")
@@ -192,3 +199,70 @@ def mock_term_correction(monkeypatch):
         media_pipeline, "correct_transcript_terms",
         lambda title, segments, **kwargs: (segments, [], 0),
     )
+
+
+def test_shared_ai_is_private_by_default_and_health_is_user_scoped(client, monkeypatch):
+    test_client, user = client
+    monkeypatch.setenv('AI_API_KEY', 'owner-only-key')
+    monkeypatch.setenv('AI_MODEL', 'owner-model')
+    assert test_client.get('/api/health').json()['shared_ai']['enabled'] is False
+    assert test_client.get('/api/me/model-settings').json()['shared_ai_available'] is False
+    assert test_client.post('/api/ai/test').status_code == 400
+    with TestClient(app_module.app) as anonymous:
+        assert anonymous.get('/api/health').json()['shared_ai']['enabled'] is False
+    storage.set_setting('shared_ai_for_all', 'true')
+    assert test_client.get('/api/me/model-settings').json()['shared_ai_available'] is True
+    assert test_client.get('/api/health').json()['shared_ai']['model'] == 'owner-model'
+
+
+def test_personal_ai_precedes_shared_and_header_precedes_personal(client, monkeypatch):
+    test_client, user = client
+    storage.set_setting('shared_ai_for_all', 'true')
+    monkeypatch.setenv('AI_API_KEY', 'shared-test-key')
+    saved = {'provider': 'openai_compatible', 'key': 'personal-test-key',
+             'base_url': 'https://personal.example/v1', 'model': 'personal-model'}
+    assert test_client.put('/api/me/model-settings/ai', json=saved).status_code == 200
+    seen = []
+    def probe(cfg):
+        seen.append(cfg)
+        return {'model': cfg['model'], 'base_url': cfg['base_url'], 'reply': 'OK'}
+    monkeypatch.setattr(app_module, 'ai_connectivity_test', probe)
+    assert test_client.post('/api/ai/test').json()['shared'] is False
+    assert seen[-1]['key'] == 'personal-test-key'
+    assert test_client.get('/api/health').json()['shared_ai']['model'] == 'personal-model'
+    assert test_client.post('/api/ai/test', headers={'X-AI-Key': 'header-test-key'}).status_code == 200
+    assert seen[-1]['key'] == 'header-test-key'
+
+
+@pytest.mark.parametrize('role,shared,personal,expected', [
+    ('user', False, False, None), ('admin', False, False, 'shared'),
+    ('user', True, False, 'shared'), ('user', True, True, 'personal'),
+    ('admin', False, True, 'personal'),
+])
+def test_automatic_ai_owner_policy(client, monkeypatch, tmp_path, role, shared, personal, expected):
+    test_client, user = client
+    if role == 'admin':
+        with storage.connect() as conn:
+            conn.execute('UPDATE users SET role=? WHERE id=?', (role, user['id']))
+    if shared:
+        storage.set_setting('shared_ai_for_all', 'true')
+    monkeypatch.setenv('AI_API_KEY', 'shared')
+    if personal:
+        assert test_client.put('/api/me/model-settings/ai', json={
+            'provider': 'openai_compatible', 'key': 'personal',
+            'base_url': 'https://personal.example/v1', 'model': 'personal-model',
+        }).status_code == 200
+    _make_pending_task(user['id'], tmp_path)
+    _mock_transcription(monkeypatch)
+    calls = []
+    monkeypatch.setattr(media_pipeline, 'semantic_paragraphs', lambda *a, **kw: [])
+    def notes(*args, ai_config=None):
+        calls.append(ai_config['key'])
+        return {'summary_md': '# notes', 'chapters': []}
+    monkeypatch.setattr(media_pipeline, 'generate_notes', notes)
+    assert storage.claim_next_task('policy-worker')
+    media_pipeline.process_task('en1', 'policy-worker')
+    assert storage.get_task('en1')['status'] == 'success'
+    assert calls == ([] if expected is None else [expected])
+    if expected is None:
+        assert storage.get_task('en1')['summary_md'] == ''

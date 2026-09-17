@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from videotranscriber.domain.asr_metadata import validate_engine, validate_fallbacks
+from videotranscriber.domain.asr_metadata import validate_engine, validate_fallbacks, validate_model
 from videotranscriber.domain.email import is_reachable_email, normalize_email
 from videotranscriber.domain.task_retry import retry_block_reason
 from videotranscriber.integrations.platform_urls import platform_source_key
@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   imported_transcript INTEGER NOT NULL DEFAULT 0,
   subtitle_origin TEXT NOT NULL DEFAULT '',
   asr_engine TEXT NOT NULL DEFAULT '',
+  asr_model TEXT NOT NULL DEFAULT '',
   asr_fallbacks TEXT NOT NULL DEFAULT '[]',
   summary_md TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   completed_at TEXT, owner_id TEXT NOT NULL REFERENCES users(id),
@@ -78,6 +79,13 @@ CREATE TABLE IF NOT EXISTS worker_heartbeats (
   worker_id TEXT PRIMARY KEY, heartbeat TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_worker_heartbeats_time ON worker_heartbeats(heartbeat);
+CREATE TABLE IF NOT EXISTS user_model_configs (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  slot TEXT NOT NULL CHECK(slot IN ('asr_primary', 'asr_backup', 'ai')),
+  provider TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
+  key_ciphertext TEXT NOT NULL, key_hint TEXT NOT NULL, updated_at TEXT NOT NULL,
+  PRIMARY KEY(user_id, slot)
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL
 );
@@ -184,6 +192,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE tasks ADD COLUMN mindmap_revision INTEGER NOT NULL DEFAULT 0")
         if "imported_transcript" not in columns:
             conn.execute("ALTER TABLE tasks ADD COLUMN imported_transcript INTEGER NOT NULL DEFAULT 0")
+        if "asr_model" not in columns:
+            conn.execute("ALTER TABLE tasks ADD COLUMN asr_model TEXT NOT NULL DEFAULT ''")
         if "asr_engine" not in columns:
             conn.execute("ALTER TABLE tasks ADD COLUMN asr_engine TEXT NOT NULL DEFAULT ''")
         if "asr_fallbacks" not in columns:
@@ -239,10 +249,12 @@ def capabilities() -> dict[str, bool]:
     ffprobe = shutil.which("ffprobe") is not None
     ffmpeg = shutil.which("ffmpeg") is not None
     engine = os.getenv("TRANSCRIBE_ENGINE", "faster-whisper")
+    whisper = False
     try:
-        import faster_whisper  # noqa: F401
-        whisper = engine in {"faster-whisper", "sensevoice"}
-        if engine == "sensevoice":
+        if engine == "faster-whisper":
+            import faster_whisper  # noqa: F401
+            whisper = True
+        elif engine == "sensevoice":
             import sherpa_onnx  # noqa: F401
             directory = Path(os.getenv("SENSEVOICE_DIR", "data/models/sensevoice")).expanduser()
             whisper = all((directory / name).is_file() for name in (
@@ -401,7 +413,7 @@ def update_user_status(user_id: str, status: str, approved_by: str) -> dict[str,
                 """UPDATE tasks SET status='pending', progress=0, worker_id=NULL, lease_until=NULL,
                    heartbeat=NULL, stage='排队等待处理', queued_at=COALESCE(queued_at, ?),
                    attempts=MAX(0, attempts-1), error=NULL,
-                   asr_engine='', asr_fallbacks='[]',
+                   asr_engine='', asr_model='', asr_fallbacks='[]',
                    segments_json=CASE WHEN imported_transcript=1 THEN segments_json ELSE '[]' END,
                    translations_json='[]', translation_lang=NULL, translation_generation=NULL,
                    translation_visible=0, paragraphs_json='[]', terms_json='[]', summary_md='', chapters_json='[]',
@@ -448,6 +460,8 @@ def delete_user(user_id: str) -> dict[str, Any] | None:
     with connect() as conn:
         conn.execute("DELETE FROM tasks WHERE owner_id=?", (user_id,))
         conn.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+        conn.execute("DELETE FROM settings WHERE key IN (?, ?)",
+                     (f"asr_alerts:{user_id}", f"asr_notice_read_at:{user_id}"))
         conn.execute("DELETE FROM users WHERE id=?", (user_id,))
     return {"id": user_id, "email": user.get("email"), "deleted_tasks": len(rows), "freed_bytes": freed_bytes}
 
@@ -485,6 +499,9 @@ def delete_users_bulk(targets: list[dict[str, str]], *, actor_id: str) -> dict[s
             artifacts.update(_task_artifacts(task))
         conn.execute(f"DELETE FROM tasks WHERE owner_id IN ({placeholders})", ids)
         conn.execute(f"DELETE FROM sessions WHERE user_id IN ({placeholders})", ids)
+        for user_id in ids:
+            conn.execute("DELETE FROM settings WHERE key IN (?, ?)",
+                         (f"asr_alerts:{user_id}", f"asr_notice_read_at:{user_id}"))
         conn.execute(f"DELETE FROM users WHERE id IN ({placeholders})", ids)
     freed = failed = 0
     for path in artifacts:
@@ -794,8 +811,9 @@ def row_to_task(row: sqlite3.Row) -> dict[str, Any]:
         item["mindmap"] = {}
     item["imported_transcript"] = bool(item.get("imported_transcript"))
     item["subtitle_origin"] = item.get("subtitle_origin") or ""
-    item["asr_engine"] = validate_engine(item.get("asr_engine") or "")
-    item["asr_fallbacks"] = validate_fallbacks(json.loads(item.get("asr_fallbacks") or "[]"))
+    item["asr_engine"] = validate_engine(item.get("asr_engine") or "", legacy=True)
+    item["asr_model"] = validate_model(item.get("asr_model") or "")
+    item["asr_fallbacks"] = validate_fallbacks(json.loads(item.get("asr_fallbacks") or "[]"), legacy=True)
     return item
 
 
@@ -826,6 +844,7 @@ def create_task(task: dict[str, Any]) -> dict[str, Any]:
         "imported_transcript": int(bool(task.get("imported_transcript", False))),
         "subtitle_origin": task.get("subtitle_origin") or "",
         "asr_engine": validate_engine(task.get("asr_engine") or ""),
+        "asr_model": validate_model(task.get("asr_model") or ""),
         "asr_fallbacks": json.dumps(validate_fallbacks(task.get("asr_fallbacks", []))),
         "summary_md": task.get("summary_md", ""), "created_at": now, "updated_at": now,
         "completed_at": task.get("completed_at"), "owner_id": owner_id,
@@ -1102,6 +1121,7 @@ def update_task(task_id: str, *, expected_owner_id: str | None = None,
             if value not in ("", "ai", "manual"):
                 raise ValueError("Invalid subtitle origin")
             mapped[key] = value
+        elif key == "asr_model": mapped[key] = validate_model(value)
         elif key == "asr_engine": mapped[key] = validate_engine(value)
         elif key == "asr_fallbacks": mapped[key] = json.dumps(validate_fallbacks(value))
         elif key in allowed: mapped[key] = value
@@ -1620,6 +1640,7 @@ def update_claim(task_id: str, worker_id: str, *, expected_content_revision: int
             if value not in ("", "ai", "manual"):
                 raise ValueError("Invalid subtitle origin")
             mapped[key] = value
+        elif key == "asr_model": mapped[key] = validate_model(value)
         elif key == "asr_engine": mapped[key] = validate_engine(value)
         elif key == "asr_fallbacks": mapped[key] = json.dumps(validate_fallbacks(value))
         elif key in allowed: mapped[key] = value
@@ -1723,7 +1744,7 @@ def queue_task(task_id: str, *, expected_owner_id: str | None = None,
             f"""UPDATE tasks SET status='pending', progress=0, error=NULL, attempts=0, queued_at=?,
                stage='排队等待处理',
                started_at=NULL, worker_id=NULL, lease_until=NULL, heartbeat=NULL,
-               finished_at=NULL, completed_at=NULL, asr_engine='', asr_fallbacks='[]', segments_json='[]', translations_json='[]', translation_lang=NULL,
+               finished_at=NULL, completed_at=NULL, asr_engine='', asr_model='', asr_fallbacks='[]', segments_json='[]', translations_json='[]', translation_lang=NULL,
                translation_generation=NULL,
                translation_visible=0, paragraphs_json='[]', terms_json='[]', summary_md='', chapters_json='[]', mindmap_json='{{}}',
                mindmap_revision=mindmap_revision+1,
@@ -1755,7 +1776,7 @@ def requeue_expired_leases(now: str | None = None) -> int:
             """UPDATE tasks SET status='pending', progress=0, worker_id=NULL, lease_until=NULL,
                heartbeat=NULL, stage='排队等待处理', queued_at=COALESCE(queued_at, ?),
                attempts=MAX(0, attempts-1), error=NULL,
-               asr_engine='', asr_fallbacks='[]',
+               asr_engine='', asr_model='', asr_fallbacks='[]',
                segments_json=CASE WHEN imported_transcript=1 THEN segments_json ELSE '[]' END,
                translations_json='[]', translation_lang=NULL, translation_generation=NULL,
                translation_visible=0, paragraphs_json='[]', terms_json='[]', summary_md='', chapters_json='[]',
@@ -1783,7 +1804,7 @@ def requeue_expired_leases(now: str | None = None) -> int:
         cursor = conn.execute(
             """UPDATE tasks SET status='pending', progress=0, error=NULL, worker_id=NULL, lease_until=NULL,
                heartbeat=NULL, stage='排队等待处理', queued_at=COALESCE(queued_at, ?),
-               asr_engine='', asr_fallbacks='[]',
+               asr_engine='', asr_model='', asr_fallbacks='[]',
                segments_json=CASE WHEN imported_transcript=1 THEN segments_json ELSE '[]' END,
                translations_json='[]', translation_lang=NULL, translation_generation=NULL, translation_visible=0, paragraphs_json='[]', terms_json='[]',
                summary_md='', chapters_json='[]', mindmap_json='{}', mindmap_revision=mindmap_revision+1, completed_at=NULL,
@@ -2482,22 +2503,42 @@ _SHARED_AI_KEY = "shared_ai"
 
 
 def get_shared_ai_config() -> dict[str, str] | None:
-    """站长设的全站共享 AI 配置(JSON)。无 key 视为未配置,返回 None。"""
+    """Decrypt shared AI credentials; migrate legacy plaintext only after encryption succeeds."""
+    from videotranscriber.infrastructure.secrets import decrypt, encrypt
+
     raw = get_setting(_SHARED_AI_KEY)
     if not raw:
         return None
     try:
         data = json.loads(raw)
-    except (ValueError, json.JSONDecodeError):
+        if not isinstance(data, dict):
+            return None
+        base_url = str(data.get("base_url") or "").strip()
+        model = str(data.get("model") or "").strip()
+        if "key_ciphertext" in data:
+            key = decrypt(data["key_ciphertext"]) if isinstance(data["key_ciphertext"], str) else None
+        else:
+            key = data.get("key")
+            key = key.strip() if isinstance(key, str) else None
+            if key:
+                encrypted = json.dumps({"key_ciphertext": encrypt(key), "base_url": base_url, "model": model}, ensure_ascii=False)
+                # Another writer may save/delete while the legacy credential is encrypted.
+                # Do not restore the old settings over that newer value.
+                with connect() as conn:
+                    conn.execute("UPDATE settings SET value=?, updated_at=? WHERE key=? AND value=?",
+                                 (encrypted, now_iso(), _SHARED_AI_KEY, raw))
+                    conn.commit()
+        if not key:
+            return None
+        return {"key": key, "base_url": base_url, "model": model}
+    except (ValueError, TypeError, OSError, sqlite3.Error):
         return None
-    key = (data.get("key") or "").strip()
-    if not key:
-        return None
-    return {"key": key, "base_url": (data.get("base_url") or "").strip(), "model": (data.get("model") or "").strip()}
 
 
 def set_shared_ai_config(key: str, base_url: str, model: str) -> None:
-    """写共享配置。key 传空则保留原 key(仅改 base_url/model),便于站长改模型时不必重填 key。"""
+    """New writes contain ciphertext only; blank input keeps the decrypted existing key."""
+    from videotranscriber.infrastructure.secrets import encrypt
+
     key = (key or "").strip()
     if not key:
         existing = get_shared_ai_config()
@@ -2505,7 +2546,7 @@ def set_shared_ai_config(key: str, base_url: str, model: str) -> None:
     if not key:
         raise ValueError("首次设置共享 AI 必须提供 API Key")
     set_setting(_SHARED_AI_KEY, json.dumps(
-        {"key": key, "base_url": (base_url or "").strip(), "model": (model or "").strip()},
+        {"key_ciphertext": encrypt(key), "base_url": (base_url or "").strip(), "model": (model or "").strip()},
         ensure_ascii=False,
     ))
 
@@ -2587,7 +2628,7 @@ def clear_extension_download_settings() -> None:
 
 def asr_notice_events(owner_id: str, read_at: str) -> tuple[list[dict], int]:
     """Return bounded provenance history and an uncapped unread count."""
-    condition = "asr_fallbacks != '[]' AND finished_at IS NOT NULL"
+    condition = "owner_id = ? AND asr_fallbacks != '[]' AND finished_at IS NOT NULL"
     # Both values originate from UTC ISO timestamps. Normalize the optional fractional
     # component, then compare text: SQLite's date functions round away microseconds.
     read_at = datetime.fromisoformat(read_at).astimezone(timezone.utc).isoformat(timespec="microseconds")
@@ -2595,21 +2636,41 @@ def asr_notice_events(owner_id: str, read_at: str) -> tuple[list[dict], int]:
         THEN replace(finished_at, '+00:00', '.000000+00:00') ELSE finished_at END"""
     with connect() as conn:
         rows = conn.execute(
-            f"""SELECT id AS task_id, owner_id = ? AS own,
-                       CASE WHEN owner_id = ? THEN title ELSE '' END AS title,
-                       finished_at, asr_engine AS engine, asr_fallbacks
+            f"""SELECT id AS task_id, title,
+                       finished_at, asr_engine AS engine, asr_model AS model, asr_fallbacks
                 FROM tasks WHERE {condition} ORDER BY finished_at DESC, id DESC LIMIT 20""",
-            (owner_id, owner_id),
+            (owner_id,),
         ).fetchall()
         unread = conn.execute(
             f"SELECT COUNT(*) FROM tasks WHERE {condition} AND ({finished_timestamp}) > ?",
-            (read_at,),
+            (owner_id, read_at),
         ).fetchone()[0]
     events = []
     for row in rows:
         item = dict(row)
-        item['own'] = bool(item['own'])
-        item['engine'] = validate_engine(item['engine'])
-        item['fallbacks'] = validate_fallbacks(json.loads(item.pop('asr_fallbacks')))
+        item['engine'] = validate_engine(item['engine'], legacy=True)
+        item['fallbacks'] = validate_fallbacks(json.loads(item.pop('asr_fallbacks')), legacy=True)
         events.append(item)
     return events, unread
+
+
+def list_user_model_configs(user_id: str) -> list[dict]:
+    with connect() as conn:
+        return [dict(row) for row in conn.execute('SELECT * FROM user_model_configs WHERE user_id=?', (user_id,))]
+
+
+def save_user_model_config(user_id: str, slot: str, config: dict) -> None:
+    with connect() as conn:
+        conn.execute('''INSERT INTO user_model_configs
+            (user_id, slot, provider, base_url, model, key_ciphertext, key_hint, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, slot) DO UPDATE SET provider=excluded.provider,
+            base_url=excluded.base_url, model=excluded.model, key_ciphertext=excluded.key_ciphertext,
+            key_hint=excluded.key_hint, updated_at=excluded.updated_at''',
+            (user_id, slot, config['provider'], config['base_url'], config['model'],
+             config['key_ciphertext'], config['key_hint'], now_iso()))
+
+
+def delete_user_model_config(user_id: str, slot: str) -> None:
+    with connect() as conn:
+        conn.execute('DELETE FROM user_model_configs WHERE user_id=? AND slot=?', (user_id, slot))

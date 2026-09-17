@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from fastapi import APIRouter, HTTPException, Request
 
-from videotranscriber.services import asr_notices
+
 
 from videotranscriber.api.schemas import (
     BulkDeleteUsersInput,
@@ -44,19 +44,10 @@ class AdminRouteDependencies:
     min_free_bytes: int
     # 站内防护的实时计数(内存态,进程重启归零)。见 services/abuse.py。
     abuse_snapshot: Callable[[], dict]
-    notices: Any = asr_notices
 
 
 def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
     router = APIRouter(prefix="/api/admin", tags=["admin"])
-
-    @router.get("/notifications")
-    def admin_notifications(request: Request) -> dict:
-        return deps.notices.notifications(request.state.user["id"])
-
-    @router.post("/notifications/read")
-    def admin_notifications_read(request: Request) -> dict:
-        return deps.notices.mark_read(request.state.user["id"])
 
     def audit(
         request: Request,
@@ -325,6 +316,7 @@ def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
             "base_url": cfg["base_url"] if cfg else "",
             "model": cfg["model"] if cfg else "",
             "has_key": cfg is not None,
+            "shared_for_all": deps.settings.get_setting("shared_ai_for_all") == "true",
         }
 
     @router.put("/shared-ai")
@@ -340,17 +332,19 @@ def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
             deps.settings.set_shared_ai_config(payload.key, base_url, payload.model.strip())
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        deps.settings.set_setting("shared_ai_for_all", "true" if payload.shared_for_all else "false")
         cfg = deps.settings.get_shared_ai_config()
         audit(
             request,
             "shared_ai.update",
-            detail=f"共享 AI 模型设为 {cfg['model'] or '默认'}",
+            detail=f"共享 AI 模型设为 {cfg['model'] or '默认'}；共享给全站用户：{'开启' if payload.shared_for_all else '关闭'}",
         )
         return {
             "enabled": True,
             "base_url": cfg["base_url"],
             "model": cfg["model"],
             "has_key": True,
+            "shared_for_all": payload.shared_for_all,
         }
 
     @router.post("/shared-ai/test")
@@ -387,8 +381,9 @@ def build_admin_router(deps: AdminRouteDependencies) -> APIRouter:
     @router.delete("/shared-ai")
     def admin_clear_shared_ai(request: Request) -> dict:
         deps.settings.clear_shared_ai_config()
+        deps.settings.set_setting("shared_ai_for_all", "false")
         audit(request, "shared_ai.clear", detail="已取消全站共享 AI 配置")
-        return {"enabled": False, "base_url": "", "model": "", "has_key": False}
+        return {"enabled": False, "base_url": "", "model": "", "has_key": False, "shared_for_all": False}
 
     # ── 浏览器扩展的下载地址 ───────────────────────────────────────────
     # 扩展包不由本站托管：站长把它传到网盘，再把分享链接填在这儿，工作台的

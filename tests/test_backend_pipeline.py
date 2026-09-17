@@ -86,7 +86,7 @@ def test_process_task_success_uses_adapter_output(monkeypatch, tmp_path: Path) -
     monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 12.5)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.2, "text": "真实适配器输出"}], "zh", [], "faster-whisper", []),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.2, "text": "真实适配器输出"}], "zh", [], "faster-whisper", [], ""),
     )
     claimed = storage.claim_next_task("test-success")
     assert claimed and claimed["id"] == "success"
@@ -110,9 +110,10 @@ def test_worker_discards_ai_derivatives_when_transcript_changes_mid_generation(m
     monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 12.5)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.2, "text": "worker transcript"}], "zh", [], "faster-whisper", []),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.2, "text": "worker transcript"}], "zh", [], "faster-whisper", [], ""),
     )
-    monkeypatch.setattr(media_pipeline, "_shared_ai_config", lambda: {"key": "shared"})
+    monkeypatch.setattr(media_pipeline.user_models, "get_user_ai_config",
+                        lambda user_id: {"key": "personal"} if user_id == OWNER_ID else None)
 
     def change_transcript_after_ai_started(segments, **kwargs):
         assert segments[0]["text"] == "worker transcript"
@@ -148,10 +149,12 @@ def test_worker_discards_notes_and_chapters_when_transcript_changes_mid_generati
     monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 5.0)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh", [], "faster-whisper", []),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh", [], "faster-whisper", [], ""),
     )
-    # Skip the paragraph call so this test specifically exercises the later notes/chapters save.
-    monkeypatch.setattr(media_pipeline, "_shared_ai_config", lambda: None)
+    # Supply personal AI while keeping paragraph output empty to isolate the later notes/chapters save.
+    monkeypatch.setattr(media_pipeline.user_models, "get_user_ai_config",
+                        lambda user_id: {"key": "personal"} if user_id == OWNER_ID else None)
+    monkeypatch.setattr(media_pipeline, "semantic_paragraphs", lambda segments, **kwargs: [])
 
     def stale_notes(title, segments, **kwargs):
         storage.update_task("worker-notes-race", segments=[
@@ -214,7 +217,7 @@ def test_process_task_dispatches_supported_sources_and_preserves_owner(
     monkeypatch.setattr(
         media_pipeline,
         "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": source_type}], "zh", [], "faster-whisper", []),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": source_type}], "zh", [], "faster-whisper", [], ""),
     )
     monkeypatch.setattr(
         media_pipeline,
@@ -246,7 +249,7 @@ def test_douyin_browser_audio_is_transcribed_then_deleted(monkeypatch) -> None:
     monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 9.5)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "抖音完整转录"}], "zh", [], "faster-whisper", []),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "抖音完整转录"}], "zh", [], "faster-whisper", [], ""),
     )
     claimed = storage.claim_next_task("douyin-worker")
     assert claimed and claimed["id"] == task_id
@@ -288,9 +291,10 @@ def test_failed_auto_notes_leave_a_readable_reason_on_the_task(monkeypatch, tmp_
     monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 5.0)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh", [], "faster-whisper", []),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh", [], "faster-whisper", [], ""),
     )
-    monkeypatch.setattr(media_pipeline, "_shared_ai_config", lambda: {"key": "shared"})
+    monkeypatch.setattr(media_pipeline.user_models, "get_user_ai_config",
+                        lambda user_id: {"key": "personal"} if user_id == OWNER_ID else None)
     monkeypatch.setattr(media_pipeline, "semantic_paragraphs", lambda segments, **kwargs: [0])
     monkeypatch.setattr(
         media_pipeline, "generate_notes",
@@ -319,9 +323,11 @@ def test_successful_auto_notes_record_no_failure(monkeypatch, tmp_path: Path) ->
     monkeypatch.setattr(media_pipeline, "probe_media", lambda path: 5.0)
     monkeypatch.setattr(
         media_pipeline, "transcribe_media",
-        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh", [], "faster-whisper", []),
+        lambda path, language, **kwargs: ([{"start": 0.0, "end": 1.0, "text": "worker transcript"}], "zh", [], "faster-whisper", [], ""),
     )
-    monkeypatch.setattr(media_pipeline, "_shared_ai_config", lambda: None)
+    monkeypatch.setattr(media_pipeline.user_models, "get_user_ai_config",
+                        lambda user_id: {"key": "personal"} if user_id == OWNER_ID else None)
+    monkeypatch.setattr(media_pipeline, "semantic_paragraphs", lambda segments, **kwargs: [])
     monkeypatch.setattr(
         media_pipeline, "generate_notes",
         lambda *args, **kwargs: {"summary_md": "# 笔记", "chapters": [{"title": "章"}]},
@@ -335,6 +341,8 @@ def test_successful_auto_notes_record_no_failure(monkeypatch, tmp_path: Path) ->
 
 @pytest.fixture(autouse=True)
 def mock_term_correction(monkeypatch):
+    monkeypatch.setattr(media_pipeline.user_models, "get_user_ai_config", lambda user_id: None)
+    monkeypatch.setattr(media_pipeline.model_access, "shared_allowed", lambda user_id: False)
     # These tests cover existing pipeline stages; term correction has its own integration tests.
     monkeypatch.setattr(
         media_pipeline, "correct_transcript_terms",

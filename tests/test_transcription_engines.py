@@ -45,7 +45,6 @@ def sensevoice(monkeypatch, tmp_path):
     monkeypatch.setattr(pipeline, '_load_sensevoice_model', lambda: (Recognizer(), tmp_path))
     monkeypatch.setattr(pipeline.subprocess, 'run', lambda *a, **kw: NS(stdout=b'\0\0' * 160000))
     monkeypatch.setenv('TRANSCRIBE_ENGINE', 'sensevoice')
-    monkeypatch.setenv('SENSEVOICE_LATIN_LIMIT', '0.08')
     return state
 
 
@@ -67,7 +66,7 @@ def test_sensevoice_splits_sentences_with_absolute_timestamps(sensevoice):
     sensevoice.chunks = [NS(start=16000, samples=[0] * 32000), NS(start=80000, samples=[0] * 32000)]
     sensevoice.results = [result('你好，世界。'), result('第二段！尾句')]
     progress = []
-    segments, language, references, _, _ = pipeline.transcribe_media('fake.wav', 'auto', progress.append, 10)
+    segments, language, references, _, _, _ = pipeline.transcribe_media('fake.wav', 'auto', progress.append, 10)
     assert_contract(segments)
     assert [s['text'] for s in segments] == ['你好，', '世界。', '第二段！', '尾句']
     assert segments[0]['start'] == 1.0 and segments[2]['start'] == 5.0
@@ -76,12 +75,12 @@ def test_sensevoice_splits_sentences_with_absolute_timestamps(sensevoice):
     assert progress == sorted(progress) and progress[-1] == 1
 
 
-@pytest.mark.parametrize('texts,durations,langs,fallback', [
-    (['嗯。', '好。', '长句。'], [1, 1, 7], ['en', 'en', 'zh'], False),
-    (['你好。', '你好。', 'hello.'], [1, 1, 7], ['zh', 'zh', 'en'], True),
-    (['这是技术API接口。'], [9], ['zh'], True),
+@pytest.mark.parametrize('texts,durations,langs', [
+    (['嗯。', '好。', '长句。'], [1, 1, 7], ['en', 'en', 'zh']),
+    (['你好。', '你好。', 'hello.'], [1, 1, 7], ['zh', 'zh', 'en']),
+    (['这是技术API接口。'], [9], ['zh']),
 ])
-def test_auto_routes_by_duration_and_latin_density(monkeypatch, sensevoice, texts, durations, langs, fallback):
+def test_auto_keeps_sensevoice_for_all_languages_and_latin_density(monkeypatch, sensevoice, texts, durations, langs):
     offset = 0
     for text, duration, lang in zip(texts, durations, langs):
         sensevoice.chunks.append(NS(start=offset * 16000, samples=[0] * (duration * 16000)))
@@ -94,20 +93,23 @@ def test_auto_routes_by_duration_and_latin_density(monkeypatch, sensevoice, text
         return [{'start': 0.0, 'end': 9.0, 'text': 'Whisper.'}], 'en'
     monkeypatch.setattr(pipeline, '_transcribe_whisper', whisper)
     progress = []
-    segments, _, references, _, _ = pipeline.transcribe_media('fake.wav', 'auto', progress.append, 10)
-    assert bool(calls) == fallback
-    assert bool(references) == fallback
-    if fallback:
-        assert "".join(s["text"] for s in references) == "".join(texts)
+    segments, _, references, _, _, _ = pipeline.transcribe_media('fake.wav', 'auto', progress.append, 10)
+    assert calls == [] and references == []
+    assert "".join(s["text"] for s in segments) == "".join(texts)
     assert_contract(segments)
     assert progress == sorted(progress)
 
 
-def test_explicit_english_skips_sensevoice(monkeypatch, sensevoice):
-    expected = ([{'start': 0.0, 'end': 1.0, 'text': 'Hello.'}], 'en')
-    monkeypatch.setattr(pipeline, '_transcribe_whisper', lambda *a: expected)
-    assert pipeline.transcribe_media('fake.wav', 'en') == (*expected, [], 'faster-whisper', [])
-    assert sensevoice.calls == 0
+def test_explicit_english_keeps_sensevoice(monkeypatch, sensevoice):
+    sensevoice.chunks = [NS(start=0, samples=[0] * 16000)]
+    sensevoice.results = [result('Hello.', 'en')]
+    def whisper(*a):
+        raise AssertionError('SenseVoice must not route to Whisper')
+    monkeypatch.setattr(pipeline, '_transcribe_whisper', whisper)
+    actual = pipeline.transcribe_media('fake.wav', 'en')
+    assert actual.engine == 'sensevoice' and actual.language == 'en'
+    assert actual.reference_segments == [] and actual.model == ''
+    assert sensevoice.calls == 1
 
 
 @pytest.mark.parametrize('mode,prompt,want_words', [('on', '', True), ('off', '提示', False), ('auto', '', False), ('auto', '提示', True)])
@@ -123,7 +125,7 @@ def test_whisper_word_splitting_is_independent_of_prompt(monkeypatch, mode, prom
     monkeypatch.setenv('WHISPER_WORD_TIMESTAMPS', mode)
     monkeypatch.setenv('WHISPER_INITIAL_PROMPT', prompt)
     monkeypatch.setattr(pipeline, '_load_whisper_model', lambda: ('faster-whisper', NS(transcribe=transcribe)))
-    segments, _, references, _, _ = pipeline.transcribe_media('fake.wav', 'zh')
+    segments, _, references, _, _, _ = pipeline.transcribe_media('fake.wav', 'zh')
     assert_contract(segments)
     assert len(segments) == (2 if want_words else 1)
 
@@ -140,7 +142,7 @@ def test_word_splitting_keeps_segments_without_word_alignment(monkeypatch, unali
     monkeypatch.setattr(pipeline, '_load_whisper_model', lambda: (
         'faster-whisper', NS(transcribe=lambda *a, **kw: (iter(raw), NS(language='en'))),
     ))
-    segments, language, references, _, _ = pipeline.transcribe_media('fake.wav', 'en')
+    segments, language, references, _, _, _ = pipeline.transcribe_media('fake.wav', 'en')
     assert_contract(segments)
     assert language == 'en'
     assert references == []

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import http.client
+import io
+import wave
 import json
 import math
 import subprocess
@@ -15,11 +17,18 @@ from pathlib import Path
 
 from videotranscriber.domain.transcript_sentences import _sentence_boundary
 from videotranscriber.domain.asr_errors import CloudASRError, classify_error
+from videotranscriber.infrastructure.http_limits import ResponseDeadline, ResponseTooLarge, read_limited
 
 _MODEL = "qwen-audio-3.0-asr-flash"
 _BASE = "https://dashscope.aliyuncs.com"
 _RATE = 16000
 _MAX_CHUNK_SAMPLES = 280 * _RATE
+# 百炼给块尾最后几个词的时间会略超出本块时长（实测约 0.1 秒，mp3 编码补白）。
+# 超出不多就截到块尾；超出更多仍按返回异常处理。
+_END_SLACK_SECONDS = 0.5
+_SOCKET_TIMEOUT = 60
+_READ_DEADLINE_SECONDS = 240
+_MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 
 
 class DashScopeError(CloudASRError):
@@ -41,11 +50,17 @@ def _request(request: urllib.request.Request) -> bytes:
         status = None
         provider_code = None
         try:
-            with opener.open(request, timeout=180) as response:
+            with opener.open(request, timeout=_SOCKET_TIMEOUT) as response:
                 status = response.status
                 if status == 200:
-                    return response.read()
+                    return read_limited(response, max_bytes=_MAX_RESPONSE_BYTES,
+                                        deadline=time.monotonic() + _READ_DEADLINE_SECONDS)
                 provider_code = _error_code(response)
+        except ResponseTooLarge:
+            raise DashScopeError("ResponseTooLarge", kind="invalid") from None
+        except ResponseDeadline:
+            # 故意慢速吐数据的接口不重试，免得一个用户配置拖住 worker 十几分钟。
+            raise DashScopeError("ReadDeadline", kind="transient") from None
         except urllib.error.HTTPError as exc:
             status = exc.code
             provider_code = _error_code(exc)
@@ -79,9 +94,9 @@ def _upload_host(value: str) -> str:
     return value
 
 
-def _upload(audio: bytes, api_key: str) -> str:
+def _upload(audio: bytes, api_key: str, model: str = _MODEL, audio_format: str = "mp3") -> str:
     policy = json.loads(_request(urllib.request.Request(
-        f"{_BASE}/api/v1/uploads?action=getPolicy&model={_MODEL}",
+        f"{_BASE}/api/v1/uploads?action=getPolicy&model={urllib.parse.quote(model, safe='')}",
         headers={"Authorization": f"Bearer {api_key}"},
     )))["data"]
     required = ("policy", "signature", "upload_dir", "upload_host", "oss_access_key_id",
@@ -92,7 +107,7 @@ def _upload(audio: bytes, api_key: str) -> str:
     if policy["x_oss_object_acl"] != "private":
         raise DashScopeError("InvalidUploadPolicy")
     # A random name carries no local filename, title, task ID, or user metadata.
-    filename = uuid.uuid4().hex + ".mp3"
+    filename = uuid.uuid4().hex + "." + audio_format
     key = policy["upload_dir"].rstrip("/") + "/" + filename
     fields = {
         "OSSAccessKeyId": policy["oss_access_key_id"], "Signature": policy["signature"],
@@ -106,7 +121,7 @@ def _upload(audio: bytes, api_key: str) -> str:
         body.extend((f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'
                      f'{value}\r\n').encode())
     body.extend((f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
-                 f'filename="{filename}"\r\nContent-Type: audio/mpeg\r\n\r\n').encode())
+                 f'filename="{filename}"\r\nContent-Type: audio/{"mpeg" if audio_format == "mp3" else "wav"}\r\n\r\n').encode())
     body.extend(audio)
     body.extend(f"\r\n--{boundary}--\r\n".encode())
     _request(urllib.request.Request(host, data=bytes(body), headers={
@@ -180,25 +195,26 @@ def _words(payload: dict, begin: float, duration: float) -> list[dict]:
                 or not isinstance(start, (float, int)) or not isinstance(end, (float, int))):
             raise DashScopeError("InvalidTimestamp")
         start, end = float(start) / 1000, float(end) / 1000
-        if not math.isfinite(start) or not math.isfinite(end) or not previous <= start <= end <= duration:
+        if (not math.isfinite(start) or not math.isfinite(end)
+                or not previous <= start <= end <= duration + _END_SLACK_SECONDS):
             raise DashScopeError("InvalidTimestamp")
         if not isinstance(word["text"], str) or not isinstance(word["punctuation"], str):
             raise DashScopeError("InvalidResponse")
-        result.append({"start": begin + start, "end": begin + end,
+        result.append({"start": begin + min(start, duration), "end": begin + min(end, duration),
                        "text": word["text"], "punctuation": word["punctuation"]})
         previous = end
     return result
 
 
-def _transcribe_chunk(pcm: bytes, begin: int, end: int, api_key: str) -> list[dict]:
+def _transcribe_chunk(pcm: bytes, begin: int, end: int, api_key: str, model: str = _MODEL) -> list[dict]:
     audio = subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "s16le", "-ac", "1", "-ar", "16000", "-i", "pipe:0",
          "-f", "mp3", "-ac", "1", "-ar", "16000", "-b:a", "48k", "pipe:1"],
         input=pcm[begin * 2:end * 2], check=True, capture_output=True,
     ).stdout
-    resource = _upload(audio, api_key)
+    resource = _upload(audio, api_key, model)
     payload = {
-        "model": _MODEL,
+        "model": model,
         "input": {"messages": [{"role": "user", "content": [
             {"type": "input_audio", "input_audio": {"data": resource}},
         ]}]},
@@ -227,6 +243,12 @@ def _sentences(words: list[dict]) -> list[dict]:
             elif word["end"] > buffer[0]["start"]:
                 segments.append({"start": float(buffer[0]["start"]), "end": float(word["end"]), "text": body})
                 buffer = []
+            elif segments and buffer[0]["start"] >= segments[-1]["end"] and index == len(words) - 1:
+                # 截到块尾后长度为零的最后一句：并进上一句，不丢字。
+                tail = "".join(w["text"] + w["punctuation"] for w in buffer)
+                segments[-1]["text"] = (segments[-1]["text"] + tail).strip()
+                segments[-1]["end"] = max(segments[-1]["end"], float(word["end"]))
+                buffer = []
     if buffer:
         # Never silently drop nonempty text with unusable zero-length alignment.
         raise DashScopeError("InvalidTimestamp")
@@ -243,7 +265,7 @@ def _safe_call(function, *args):
         raise DashScopeError("CloudASRError") from None
 
 
-def transcribe(path: Path, api_key: str, *, vad_model: Path, on_progress=None) -> list[dict]:
+def transcribe(path: Path, api_key: str, *, model: str = _MODEL, vad_model: Path, on_progress=None) -> list[dict]:
     """Return ordered sentence spans in seconds; cloud failures raise DashScopeError.
 
     Progress callbacks run on the caller's thread, outside error conversion, so
@@ -255,7 +277,7 @@ def transcribe(path: Path, api_key: str, *, vad_model: Path, on_progress=None) -
     results = [None] * len(chunks)
     executor = ThreadPoolExecutor(max_workers=4)
     try:
-        futures = {executor.submit(_safe_call, _transcribe_chunk, pcm, begin, end, api_key): index
+        futures = {executor.submit(_safe_call, _transcribe_chunk, pcm, begin, end, api_key, model): index
                    for index, (begin, end) in enumerate(chunks)}
         for completed, future in enumerate(as_completed(futures), 1):
             results[futures[future]] = _safe_call(future.result)
@@ -264,3 +286,36 @@ def transcribe(path: Path, api_key: str, *, vad_model: Path, on_progress=None) -
     finally:
         executor.shutdown(wait=True, cancel_futures=True)
     return _safe_call(_sentences, [word for result in results for word in result])
+
+
+def test_connection(api_key: str, *, model: str = _MODEL) -> None:
+    """Check authorization with one second of silence; HTTP 200 needs no words."""
+    def send():
+        audio = io.BytesIO()
+        with wave.open(audio, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(_RATE)
+            wav.writeframes(b"\0" * _RATE * 2)
+        resource = _upload(audio.getvalue(), api_key, model, "wav")
+        payload = {
+            "model": model,
+            "input": {"messages": [{"role": "user", "content": [
+                {"type": "input_audio", "input_audio": {"data": resource}},
+            ]}]},
+            "parameters": {"format": "wav", "sample_rate": "16000"},
+        }
+        try:
+            _request(urllib.request.Request(
+                f"{_BASE}/api/v1/services/aigc/multimodal-generation/generation",
+                data=json.dumps(payload).encode(), headers={
+                    "Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
+                    "X-DashScope-SSE": "disable", "X-DashScope-OssResourceResolve": "enable",
+                },
+            ))
+        except DashScopeError as exc:
+            # 实测：百炼对 1 秒无人声音频一律返回 400 CLIENT_ERROR。能走到识别这一步，
+            # 说明 Key 已通过上传鉴权、账户没有欠费（欠费会返回 Arrearage），视为连通。
+            if exc.code != "CLIENT_ERROR":
+                raise
+    _safe_call(send)

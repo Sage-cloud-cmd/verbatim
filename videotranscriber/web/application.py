@@ -57,6 +57,9 @@ from videotranscriber.repositories.conversations import (
     delete_task_chat_threads, get_chat_thread, list_chat_messages, list_chat_threads,
 )
 from videotranscriber.repositories.settings import get_shared_ai_config
+from videotranscriber.services import model_access, user_models, model_urls
+from videotranscriber.api.routes.model_settings import build_model_settings_router
+from videotranscriber.api.routes.notifications import build_notifications_router
 from videotranscriber.repositories.tasks import (
     cleanup_expired_tasks, clear_import_token, create_import_token, create_task,
     delete_finished_tasks, delete_task, find_task_by_source, get_task, has_import_token,
@@ -454,23 +457,7 @@ def _shared_ai_enabled() -> bool:
 
 
 def _host_points_internal(host: str) -> bool:
-    """host 是否指向本机/内网/元数据。纯解析、不做 DNS(尊重 Clash Fake-IP 定案:域名一律放行,
-    出站方向再用禁重定向 opener 兜底)。除规范 IP 字面量外,还用 inet_aton 规范化整数/十六进制/
-    八进制/短式 IPv4(如 2130706433、127.1、0x7f.1),堵住绕过内网白名单打到 127/169.254 元数据。"""
-    import socket
-    import ipaddress
-    host = host.strip().strip("[]").lower()
-    if not host:
-        return False
-    try:
-        return not ipaddress.ip_address(host).is_global
-    except ValueError:
-        pass
-    try:
-        return not ipaddress.ip_address(socket.inet_aton(host)).is_global
-    except (OSError, ValueError):
-        pass
-    return host == "localhost" or host.endswith(".local")
+    return model_urls.host_points_internal(host)
 
 
 app.include_router(build_admin_router(AdminRouteDependencies(
@@ -496,7 +483,7 @@ def _client_ai_config(request: Request) -> dict[str, str] | None:
     """读取使用者自带的 AI 配置(BYOK)。key 只在本次请求内使用,不落库不记日志。"""
     key = (request.headers.get("x-ai-key") or "").strip()
     if not key:
-        return None
+        return user_models.get_user_ai_config(str(request.state.user["id"]))
     base_url = (request.headers.get("x-ai-base-url") or "").strip()
     if base_url:
         parsed = urllib.parse.urlsplit(base_url)
@@ -512,6 +499,18 @@ def _client_ai_config(request: Request) -> dict[str, str] | None:
         "base_url": base_url,
         "model": (request.headers.get("x-ai-model") or "").strip(),
     }
+
+
+def _request_shared_ai_config(request: Request):
+    return _shared_ai_config() if model_access.shared_allowed(request.state.user["id"]) else None
+
+
+app.include_router(build_model_settings_router(
+    shared_ai_available=model_access.shared_ai_available,
+    ai_connectivity_test=lambda config: ai_connectivity_test(config),
+    guard=_guard,
+))
+app.include_router(build_notifications_router())
 
 
 def ensure_intake_capacity(owner_id: str | None = None) -> None:
@@ -787,7 +786,8 @@ app.include_router(
             export_dir=EXPORT_DIR,
             expected_workers=_expected_workers,
             worker_health=_worker_health,
-            shared_ai_config=_shared_ai_config,
+            shared_ai_config=lambda user_id: model_access.resolve_ai_config(user_id, _shared_ai_config),
+            current_user=lambda request: auth.user_for_token(request.cookies.get(AUTH_COOKIE, "")),
             # 折算成布尔后再交出去：健康检查只需要「能不能存」，不需要知道存到哪里。
             obsidian_configured=lambda: _obsidian_target_dir() is not None,
             version=VERSION,
@@ -801,7 +801,7 @@ _content_dependencies = ContentRouteDependencies(
     update_task=lambda *args, **kwargs: update_task(*args, **kwargs),
     raise_write_conflict=lambda *args, **kwargs: _raise_write_conflict(*args, **kwargs),
     client_ai_config=lambda request: _client_ai_config(request),
-    shared_ai_config=lambda: _shared_ai_config(),
+    shared_ai_config=lambda request: _request_shared_ai_config(request),
     summary_templates=lambda: SUMMARY_TEMPLATES,
     local_notes=lambda *args, **kwargs: local_notes(*args, **kwargs),
     notes_workload=lambda *args, **kwargs: notes_workload(*args, **kwargs),

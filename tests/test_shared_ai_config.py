@@ -80,10 +80,10 @@ def test_non_admin_forbidden(admin_client):
 
 
 def test_admin_set_get_delete_never_leaks_key(admin_client):
-    assert admin_client.get("/api/admin/shared-ai").json() == {"enabled": False, "base_url": "", "model": "", "has_key": False}
+    assert admin_client.get("/api/admin/shared-ai").json() == {"enabled": False, "base_url": "", "model": "", "has_key": False, "shared_for_all": False}
     resp = admin_client.put("/api/admin/shared-ai", json={"key": "sk-secret-XYZ", "base_url": "https://relay/v1", "model": "gpt-x"})
     assert resp.status_code == 200
-    assert resp.json() == {"enabled": True, "base_url": "https://relay/v1", "model": "gpt-x", "has_key": True}
+    assert resp.json() == {"enabled": True, "base_url": "https://relay/v1", "model": "gpt-x", "has_key": True, "shared_for_all": False}
     assert "sk-secret-XYZ" not in resp.text  # 【PUT 响应不含明文 key】
     got = admin_client.get("/api/admin/shared-ai")
     assert "sk-secret" not in got.text  # 【GET 永不回显 key】
@@ -182,7 +182,7 @@ def test_pipeline_uses_db_shared_config(admin_client, monkeypatch, tmp_path):
                          "source_type": "upload", "status": "pending", "media_path": str(media), "language": "auto"})
     storage.set_shared_ai_config("sk-db", "https://db/v1", "db-model")
     monkeypatch.setattr(media_pipeline, "probe_media", lambda p: 30.0)
-    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kw: (SEGS, "zh", [], "faster-whisper", []))
+    monkeypatch.setattr(media_pipeline, "transcribe_media", lambda p, lang, **kw: (SEGS, "zh", [], "faster-whisper", [], ""))
     monkeypatch.setattr(media_pipeline, "generate_notes", lambda title, segments, ai_config=None: {"chapters": [], "summary_md": "# n"})
     got = {}
 

@@ -84,7 +84,7 @@ def test_pcm_vad_and_memory_encoding(monkeypatch, tmp_path):
 
     monkeypatch.setattr(cloud.subprocess, 'run', run)
     uploaded = []
-    monkeypatch.setattr(cloud, '_upload', lambda audio, key: uploaded.append((audio, key)) or 'oss://fake')
+    monkeypatch.setattr(cloud, '_upload', lambda audio, key, model: uploaded.append((audio, key)) or 'oss://fake')
     monkeypatch.setattr(cloud, '_request', lambda req: json.dumps(payload()).encode())
     segments = cloud.transcribe(tmp_path / 'private-title.wav', KEY, vad_model=tmp_path / 'vad.onnx')
     config, kwargs = configs[0]
@@ -108,7 +108,7 @@ def test_concurrent_chunks_reassemble_in_source_order_and_report_completion(monk
     state = NS(active=0, peak=0)
     release_first = threading.Event()
 
-    def recognize(pcm, begin, end, key):
+    def recognize(pcm, begin, end, key, model):
         index = begin // (300 * 16000)
         with lock:
             state.active += 1
@@ -253,7 +253,7 @@ def test_retry_count_backoff_timeout_and_success(monkeypatch, failure):
     monkeypatch.setattr(cloud.urllib.request.OpenerDirector, 'open', lambda self, req, timeout: open_request(req, timeout))
     monkeypatch.setattr(cloud.time, 'sleep', waits.append)
     assert cloud._request(cloud.urllib.request.Request(HOST)) == b'ok'
-    assert waits == [2, 4] and timeouts == [180, 180, 180]
+    assert waits == [2, 4] and timeouts == [60, 60, 60]
 
 
 @pytest.mark.parametrize('status,retries', [(401, 0), (402, 0), (201, 0), (302, 0), (429, 2), (503, 2)])
@@ -275,8 +275,10 @@ def test_network_failure_including_response_read_retries_then_fails_safely(monke
     class BrokenResponse(io.BytesIO):
         status = 200
 
-        def read(self):
+        def read(self, *args):
             raise OSError(SIGNED + KEY)
+
+        read1 = read
 
     open_request = Mock(return_value=BrokenResponse()) if during_read else Mock(side_effect=OSError(SIGNED + KEY))
     if during_read:
@@ -321,8 +323,8 @@ def test_redirect_does_not_create_a_followup_request():
 
 @pytest.fixture
 def route(monkeypatch, tmp_path, caplog):
-    monkeypatch.setenv('ASR_CLOUD', 'dashscope')
-    monkeypatch.setenv('DASHSCOPE_API_KEY', KEY)
+    monkeypatch.setattr(pipeline.user_models, 'get_user_asr_configs', Mock(return_value=[dict(
+        slot='asr_primary', provider='dashscope', key=KEY, model='chosen-model', base_url='')]))
     monkeypatch.setenv('SENSEVOICE_DIR', str(tmp_path))
     monkeypatch.setenv('TRANSCRIBE_ENGINE', 'faster-whisper')
     (tmp_path / 'silero_vad.onnx').touch()
@@ -335,32 +337,28 @@ def route(monkeypatch, tmp_path, caplog):
     return local
 
 
-@pytest.mark.parametrize('setting', ['no-key', 'blank-mode', 'no-vad'])
+@pytest.mark.parametrize('setting', ['unconfigured', 'no-vad'])
 def test_disabled_cloud_preserves_local_route(monkeypatch, route, setting, tmp_path):
-    if setting == 'no-key':
-        monkeypatch.setenv('DASHSCOPE_API_KEY', ' ')
-    elif setting == 'blank-mode':
-        monkeypatch.setenv('ASR_CLOUD', '')
+    if setting == 'unconfigured':
+        pipeline.user_models.get_user_asr_configs.return_value = []
     else:
         (tmp_path / 'silero_vad.onnx').unlink()
     recognize = Mock(side_effect=AssertionError('cloud must be disabled'))
     monkeypatch.setattr(cloud, 'transcribe', recognize)
-    assert pipeline.transcribe_media(Path('fake.wav'), 'auto') == (*route.return_value, [], 'faster-whisper', [])
+    # 缺 VAD 模型时不能悄悄跳过用户配置：记进转录记录，本人能在铃铛里看到。
+    skipped = [] if setting == 'unconfigured' else [
+        {'slot': c['slot'], 'provider': c['provider'], 'kind': 'invalid'}
+        for c in pipeline.user_models.get_user_asr_configs.return_value]
+    assert skipped or setting == 'unconfigured'
+    assert pipeline.transcribe_media(Path('fake.wav'), 'auto', owner_id='owner') == (*route.return_value, [], 'faster-whisper', skipped, '')
     recognize.assert_not_called()
     route.assert_called_once()
-
-
-def test_unknown_cloud_mode_is_rejected(monkeypatch, route):
-    monkeypatch.setenv('ASR_CLOUD', 'other')
-    with pytest.raises(pipeline.PipelineError, match='ASR_CLOUD 只支持'):
-        pipeline.transcribe_media(Path('fake.wav'), 'auto')
-    route.assert_not_called()
 
 
 def test_unexpected_cloud_error_falls_back_without_logging_its_message(monkeypatch, route, caplog):
     recognize = Mock(side_effect=RuntimeError(KEY + ' oss://private ' + SIGNED + TEXT))
     monkeypatch.setattr(cloud, 'transcribe', recognize)
-    assert pipeline.transcribe_media(Path('fake.wav'), 'auto') == (*route.return_value, [], 'faster-whisper', [{'provider': 'dashscope', 'kind': 'invalid'}])
+    assert pipeline.transcribe_media(Path('fake.wav'), 'auto', owner_id='owner') == (*route.return_value, [], 'faster-whisper', [{'slot': 'asr_primary', 'provider': 'dashscope', 'kind': 'invalid'}], '')
     assert 'engine=dashscope fallback=invalid:InvalidResponse' in caplog.text
     assert all(secret not in caplog.text for secret in (KEY, 'oss://', SIGNED, TEXT))
 
@@ -373,7 +371,7 @@ def test_any_chunk_failure_discards_completed_cloud_results(monkeypatch, route, 
     monkeypatch.setattr(cloud, '_prepare', lambda *a: (b'', chunks((0, 10), (300, 310))))
     first_reported = threading.Event()
 
-    def recognize(pcm, begin, end, key):
+    def recognize(pcm, begin, end, key, model):
         if begin:
             assert first_reported.wait(5)
             raise ValueError(KEY + ' oss://private ' + SIGNED + TEXT)
@@ -384,8 +382,8 @@ def test_any_chunk_failure_discards_completed_cloud_results(monkeypatch, route, 
     def report(value):
         progress.append(value)
         first_reported.set()
-    result = pipeline.transcribe_media(Path('fake.wav'), 'zh', report, 310)
-    expected = (*route.return_value, [], engine, [{'provider': 'dashscope', 'kind': 'invalid'}]) if engine == 'faster-whisper' else (sensevoice.return_value[0], 'zh', [], engine, [{'provider': 'dashscope', 'kind': 'invalid'}])
+    result = pipeline.transcribe_media(Path('fake.wav'), 'zh', report, 310, owner_id='owner')
+    expected = (*route.return_value, [], engine, [{'slot': 'asr_primary', 'provider': 'dashscope', 'kind': 'invalid'}], '') if engine == 'faster-whisper' else (sensevoice.return_value[0], 'zh', [], engine, [{'slot': 'asr_primary', 'provider': 'dashscope', 'kind': 'invalid'}], '')
     assert result == expected
     (route if engine == 'faster-whisper' else sensevoice).assert_called_once_with(Path('fake.wav'), *(
         ('zh', report, 310) if engine == 'faster-whisper' else (report, 310)))
@@ -399,13 +397,13 @@ def test_any_chunk_failure_discards_completed_cloud_results(monkeypatch, route, 
                                                    ('en', '你好世界', 'en'), ('yue', 'hello', 'yue')])
 def test_cloud_success_language_references_and_safe_logs(monkeypatch, route, caplog, language, text, detected):
     expected = [{'start': 0.0, 'end': 2.0, 'text': text}]
-    def recognize(path, key, *, vad_model, on_progress):
-        assert key == KEY and vad_model.name == 'silero_vad.onnx'
+    def recognize(path, key, *, model, vad_model, on_progress):
+        assert key == KEY and model == 'chosen-model' and vad_model.name == 'silero_vad.onnx'
         on_progress(0.5)
         on_progress(1)
         return expected
     monkeypatch.setattr(cloud, 'transcribe', recognize)
-    assert pipeline.transcribe_media(Path('private-title.wav'), language) == (expected, detected, [], 'dashscope', [])
+    assert pipeline.transcribe_media(Path('private-title.wav'), language, owner_id='owner') == (expected, detected, [], 'dashscope', [], 'chosen-model')
     route.assert_not_called()
     assert 'engine=dashscope chunks=2 seconds=' in caplog.text
     assert all(secret not in caplog.text for secret in (KEY, 'oss://', SIGNED, text, 'private-title'))
@@ -418,6 +416,32 @@ def test_claim_lost_from_real_progress_path_is_not_wrapped_or_swallowed(monkeypa
     def report(value):
         raise lost
     with pytest.raises(pipeline.ClaimLost) as caught:
-        pipeline.transcribe_media(Path('fake.wav'), 'auto', report)
+        pipeline.transcribe_media(Path('fake.wav'), 'auto', report, owner_id='owner')
     assert caught.value is lost
     route.assert_not_called()
+
+
+def test_block_end_overshoot_is_clamped_and_never_drops_text():
+    # 实测百炼块尾最后几个词会超出块时长约 0.1 秒；截到块尾，零长度的尾句并进上一句。
+    raw = [word(' Hello', 0, 9800, ','), word(' tail', 10050, 10300, '.')]
+    assert cloud._sentences(cloud._words(payload(raw), 20, 10)) == [
+        {'start': 20.0, 'end': 30.0, 'text': 'Hello, tail.'}]
+    with pytest.raises(cloud.DashScopeError):
+        cloud._words(payload([word(' late', 0, 10600, '.')]), 0, 10)
+
+
+@pytest.mark.parametrize('code, kind, passes', [('CLIENT_ERROR', 'invalid', True), ('Arrearage', 'billing', False)])
+def test_connection_probe_accepts_speechless_audio_rejection_only(monkeypatch, code, kind, passes):
+    def request(req):
+        if 'getPolicy' in req.full_url:
+            return json.dumps({'data': POLICY}).encode()
+        if req.full_url == POLICY['upload_host']:
+            return b''
+        raise cloud.DashScopeError(code, kind=kind)
+    monkeypatch.setattr(cloud, '_request', request)
+    if passes:
+        assert cloud.test_connection(KEY) is None
+    else:
+        with pytest.raises(cloud.DashScopeError) as caught:
+            cloud.test_connection(KEY)
+        assert caught.value.kind == 'billing'

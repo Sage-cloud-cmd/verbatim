@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "../components/Button";
 import { Dialog } from "../components/Dialog";
 import { BellIcon } from "../design/icons";
 import { fetchNotifications, readNotifications, type Notifications } from "../api/notifications";
-import { asrEngineName, eventTask, failureReason, providerName } from "./presentation";
+import { asrEngineName, eventTask, failureReason, providerName, slotName } from "./presentation";
 import { NotificationTrigger } from "./NotificationTrigger";
 import styles from "./notifications.module.css";
 
@@ -11,12 +12,12 @@ function time(value: string): string {
   return Number.isNaN(date.getTime()) ? "时间未知" : date.toLocaleString("zh-CN", { hour12: false });
 }
 
-/** Mount the polling component only for admins, so ordinary users make no admin requests. */
-export function AdminNotifications({ role }: { role?: string | undefined }) {
-  return role === "admin" ? <AdminNotificationPanel /> : null;
+/** Poll only after the current user has loaded. */
+export function AdminNotifications({ role, onOpenSettings }: { role?: string | undefined; onOpenSettings: () => void }) {
+  return role ? <AdminNotificationPanel role={role} onOpenSettings={onOpenSettings} /> : null;
 }
 
-function AdminNotificationPanel() {
+function AdminNotificationPanel({ role, onOpenSettings }: { role: string; onOpenSettings: () => void }) {
   const [data, setData] = useState<Notifications>({ alerts: [], events: [], unread: 0 });
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
@@ -80,7 +81,7 @@ function AdminNotificationPanel() {
 
   return <>
     <div ref={triggerRef}>
-      <NotificationTrigger role="admin" unread={data.unread} className={styles.trigger}
+      <NotificationTrigger role={role} unread={data.unread} className={styles.trigger}
         badgeClassName={styles.badge} onClick={() => void openPanel()}>
         <BellIcon size={19} />
       </NotificationTrigger>
@@ -94,16 +95,9 @@ function AdminNotificationPanel() {
       <div className={styles.columns}>
         <section className={styles.section} aria-label="需要处理">
           <h3>需要处理</h3>
-          {data.alerts.length === 0 ? <p className={styles.empty}>暂无</p> : data.alerts.map(alert => <article className={styles.item} key={alert.provider}>
-            <p>{alert.kind === "credential"
-              ? `${providerName(alert.provider)}的 API Key 无效或没有权限，请检查服务器配置。`
-              : alert.provider === "dashscope"
-                ? "阿里百炼余额不足或免费额度已用完，语音识别已自动改用备用模型。"
-                : "硅基流动余额不足，已无法作为备用模型。"}</p>
-            {alert.kind === "billing" ? <p>
-              <a href={alert.provider === "dashscope" ? "https://bailian.console.aliyun.com/" : "https://cloud.siliconflow.cn/"} target="_blank" rel="noreferrer">前往{providerName(alert.provider)}控制台</a>
-              {alert.provider === "dashscope" ? <span className={styles.hint}>充值：阿里云控制台 → 费用与成本 → 充值汇款</span> : null}
-            </p> : null}
+          {data.alerts.length === 0 ? <p className={styles.empty}>暂无</p> : data.alerts.map(alert => <article className={styles.item} key={alert.slot}>
+            <p>你的{slotName(alert.slot)}（{providerName(alert.provider)}）{failureReason(alert.kind)}，已自动改用备用/本地识别。</p>
+            <Button onClick={() => { setOpen(false); window.requestAnimationFrame(onOpenSettings); }}>打开模型设置</Button>
             <div className={styles.hint}>首次：{time(alert.first_at)}<br />最近：{time(alert.last_at)}<br />受影响任务：{alert.affected}</div>
           </article>)}
         </section>
@@ -113,7 +107,7 @@ function AdminNotificationPanel() {
             const task = eventTask(event);
             return <article className={styles.item} key={event.task_id}>
               {task.href ? <a href={task.href}>{task.title}</a> : <p>{task.title}</p>}
-              <p className={styles.hint}>{time(event.finished_at)} · 用 {asrEngineName(event.engine) || "未知模型"} 转录 · {event.fallbacks.map(fallback => `${providerName(fallback.provider)}：${failureReason(fallback.kind)}`).join("；")}</p>
+              <p className={styles.hint}>{time(event.finished_at)} · 用 {asrEngineName(event.engine, undefined, undefined, event.model) || "未知模型"} 转录 · {event.fallbacks.map(fallback => `${slotName(fallback.slot)}（${providerName(fallback.provider)}）：${failureReason(fallback.kind)}`).join("；")}</p>
             </article>;
           })}
         </section>

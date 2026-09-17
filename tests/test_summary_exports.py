@@ -47,7 +47,7 @@ def test_api_error_falls_back_without_leaking_key(monkeypatch) -> None:
     monkeypatch.setattr(se, "_api_request", fail)
     monkeypatch.setattr(se.time, "sleep", lambda _: None)
     with pytest.raises(AIServiceError) as exc_info:
-        generate_notes("火星任务", SEGMENTS)
+        generate_notes("火星任务", SEGMENTS, ai_config={"key": "fixture-secret-must-not-appear"})
     result = answer_question("轨道校准？", SEGMENTS)
     assert result["mode"] == "local"
     assert "fixture-secret-must-not-appear" not in str(exc_info.value) + str(result)
@@ -63,7 +63,7 @@ def test_stream_reader_joins_content_and_discards_reasoning_metadata() -> None:
                 b'data: [DONE]\n',
             ])
 
-        def readline(self):
+        def readline(self, limit=-1):
             return next(self.lines, b"")
 
     assert se._streamed_chat_content(Response(), 30) == "结构化笔记"

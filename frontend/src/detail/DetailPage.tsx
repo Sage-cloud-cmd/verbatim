@@ -21,7 +21,6 @@ import { AskPanel } from "../chat/AskPanel";
 import { MindmapPanel } from "../mindmap/MindmapPanel";
 import { RetainedPanel } from "../notes/RetainedPanel";
 import { useSummary } from "../notes/useSummary";
-import { hasPersonalAIConfig } from "../api/ai";
 import { NO_AI_NOTICE, readRightTab, rightTabKey } from "../notes/workspaceState";
 import aiStyles from "../notes/workspace.module.css";
 import { NotesPanel } from "../notes/NotesPanel";
@@ -102,7 +101,7 @@ export function DetailPage() {
     window.addEventListener("storage", refresh);
     return () => { window.removeEventListener("pageshow", refresh); window.removeEventListener("storage", refresh); };
   }, [health.refetch]);
-  const noAI = health.data?.shared_ai?.enabled === false && !hasPersonalAIConfig(user);
+  const noAI = health.data?.shared_ai?.enabled === false;
 
   useRefreshOnVisible(taskId);
 

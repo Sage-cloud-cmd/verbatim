@@ -7,17 +7,17 @@ import pytest
 
 from videotranscriber.domain.asr_errors import CloudASRError, classify_error
 from videotranscriber.integrations import dashscope_asr as ds
-from videotranscriber.integrations import siliconflow_asr as sf
+from videotranscriber.integrations import openai_asr as sf
 
 
 @pytest.mark.parametrize('provider,status,code,kind', [
     ('dashscope',400,'Arrearage','billing'),
     ('dashscope',403,'AllocationQuota.FreeTierOnly','billing'),
     ('dashscope',400,'InvalidApiKey','credential'),
-    *[(p,s,None,k) for p in ('dashscope','siliconflow') for s,k in (
+    *[(p,s,None,k) for p in ('dashscope','openai_compatible') for s,k in (
         (401,'credential'),(403,'credential'),(429,'transient'),(500,'transient'),
         (503,'transient'),(599,'transient'),(400,'invalid'),(302,'invalid'),(None,'transient'))],
-    ('siliconflow',402,None,'billing'),
+    ('openai_compatible',402,None,'billing'),
 ])
 def test_classification(provider,status,code,kind):
     error = classify_error(provider,status,code)
@@ -53,28 +53,28 @@ def test_dashscope_reads_bounded_error_code(monkeypatch,payload,expected):
 
 
 @pytest.mark.parametrize('status,kind,calls',[(402,'billing',1),(401,'credential',1),(403,'credential',1),(429,'transient',3),(503,'transient',3),(302,'invalid',1)])
-def test_siliconflow_http_errors_and_retry(monkeypatch,status,kind,calls):
+def test_openai_compatible_http_errors_and_retry(monkeypatch,status,kind,calls):
     opener=Mock()
-    opener.open.side_effect=lambda *a,**kw: (_ for _ in ()).throw(urllib.error.HTTPError(sf._URL,status,'PRIVATE',{},io.BytesIO(b'PRIVATE')))
+    opener.open.side_effect=lambda *a,**kw: (_ for _ in ()).throw(urllib.error.HTTPError('https://api.example.com/v1/audio/transcriptions',status,'PRIVATE',{},io.BytesIO(b'PRIVATE')))
     monkeypatch.setattr(sf.urllib.request,'build_opener',lambda *a:opener)
     delays=[]
     monkeypatch.setattr(sf.time,'sleep',delays.append)
-    with pytest.raises(sf.SiliconFlowError) as caught:
-        sf._request(sf.urllib.request.Request(sf._URL))
-    assert (caught.value.provider,caught.value.kind,caught.value.code)==('siliconflow',kind,str(status))
+    with pytest.raises(sf.OpenAIASRError) as caught:
+        sf._request(sf.urllib.request.Request('https://api.example.com/v1/audio/transcriptions'))
+    assert (caught.value.provider,caught.value.kind,caught.value.code)==('openai_compatible',kind,str(status))
     assert opener.open.call_count==calls
     assert delays==([2,4] if calls==3 else [])
     assert 'PRIVATE' not in str(caught.value)
 
 
-def test_siliconflow_network_retry_and_safe_error(monkeypatch):
+def test_openai_compatible_network_retry_and_safe_error(monkeypatch):
     opener=Mock()
     opener.open.side_effect=OSError('PRIVATE KEY')
     monkeypatch.setattr(sf.urllib.request,'build_opener',lambda *a:opener)
     sleeps=[]
     monkeypatch.setattr(sf.time,'sleep',sleeps.append)
-    with pytest.raises(sf.SiliconFlowError) as caught:
-        sf._request(sf.urllib.request.Request(sf._URL))
+    with pytest.raises(sf.OpenAIASRError) as caught:
+        sf._request(sf.urllib.request.Request('https://api.example.com/v1/audio/transcriptions'))
     assert (caught.value.kind,caught.value.code)==('transient','NetworkError')
     assert opener.open.call_count==3 and sleeps==[2,4]
     assert 'PRIVATE' not in str(caught.value)

@@ -8,6 +8,14 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class ModelSettingsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    provider: str = Field(default="openai_compatible", max_length=32)
+    base_url: str = Field(default="", max_length=4096)
+    model: str = Field(default="", max_length=100)
+    key: str = Field(default="", max_length=512)
+
+
 # 每一个上限都只为一件事:**没有反代时应用也不会被一个请求体撑爆**。
 # 生产前面确实有 nginx 的 client_max_body_size,但那是部署配置,会漂、会被换掉;
 # 字段长度跟着代码走,换谁在前面都还在。数值取「真实内容的几倍」,不卡正常使用。
@@ -144,6 +152,7 @@ class SharedAIInput(BaseModel):
     key: str = ""
     base_url: str = ""
     model: str = ""
+    shared_for_all: bool = False
 
 
 class QuestionInput(BaseModel):

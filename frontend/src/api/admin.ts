@@ -242,6 +242,7 @@ export function revokeInvite(inviteId: string): Promise<{ ok: boolean }> {
  * 所以页面上的密钥输入框永远是空的，保存时留空表示「沿用已存的那把」。
  */
 export interface SharedAIState {
+  shared_for_all: boolean;
   enabled: boolean;
   base_url: string;
   model: string;
@@ -249,6 +250,7 @@ export interface SharedAIState {
 }
 
 export interface SharedAIInput {
+  shared_for_all?: boolean;
   key: string;
   base_url: string;
   model: string;
