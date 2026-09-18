@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import time
 
+# Cloudflare 会按 UA 签名封禁 python-urllib 默认 UA(403 error 1010),公益中转站几乎都套 CF——出站必须带正常 UA(2026-07-23 在 ark717 实测)。
+OUTBOUND_UA = "Mozilla/5.0 (compatible; VideoTranscriber/1.0)"
+
 
 class ResponseDeadline(TimeoutError):
     """The provider kept the response open past the total read deadline."""

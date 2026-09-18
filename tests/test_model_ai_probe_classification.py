@@ -6,6 +6,7 @@ import urllib.error
 import pytest
 from videotranscriber.services import content, user_models
 from videotranscriber.domain.asr_errors import CloudASRError
+from videotranscriber.integrations import openai_asr
 
 KEY = "FixturePrivateCredential"
 PAYLOAD = {"provider": "openai_compatible", "base_url": "https://example.com/v1", "model": "test-model", "key": KEY}
@@ -20,21 +21,22 @@ def no_saved_configs(monkeypatch):
     (500, None, "transient"), (400, KEY, "invalid"),
 ])
 def test_real_ai_probe_preserves_safe_classification(monkeypatch, status, code, kind):
-    reads = []
-    class Body(io.BytesIO):
-        def read(self, size=-1):
-            reads.append(size)
-            return super().read(size)
+    budgets = []
+    original_read = openai_asr.read_limited
+    def limited(response, *, max_bytes, deadline):
+        budgets.append(max_bytes)
+        return original_read(response, max_bytes=max_bytes, deadline=deadline)
     class Opener:
         def open(self, request, timeout):
-            body = Body(json.dumps({"error": {"code": code, "message": f"reflected {KEY}"}}).encode())
+            body = io.BytesIO(json.dumps({"error": {"code": code, "message": f"reflected {KEY}"}}).encode())
             raise urllib.error.HTTPError("https://example.com", status, KEY, {}, body)
-    monkeypatch.setattr(content.urllib.request, "build_opener", lambda *args: Opener())
+    monkeypatch.setattr(openai_asr.urllib.request, "build_opener", lambda *args: Opener())
+    monkeypatch.setattr(openai_asr, "read_limited", limited)
     with pytest.raises(CloudASRError) as caught:
         user_models.test_config("fixture-user", "ai", PAYLOAD, content.ai_connectivity_test)
     assert caught.value.kind == kind
     assert caught.value.code == (code if code and code != KEY else str(status))
-    assert reads == [16 * 1024]
+    assert budgets == [16 * 1024]
     assert caught.value.__cause__ is None
     assert KEY not in "".join(traceback.format_exception(type(caught.value), caught.value, caught.value.__traceback__))
 
@@ -45,7 +47,7 @@ def test_probe_network_and_response_categories(monkeypatch, broken, kind):
             if broken == "network":
                 raise urllib.error.URLError(KEY)
             return io.BytesIO(b'{"unexpected":true}')
-    monkeypatch.setattr(content.urllib.request, "build_opener", lambda *args: Opener())
+    monkeypatch.setattr(openai_asr.urllib.request, "build_opener", lambda *args: Opener())
     with pytest.raises(CloudASRError) as caught:
         user_models.test_config("fixture-user", "ai", PAYLOAD, content.ai_connectivity_test)
     assert caught.value.kind == kind

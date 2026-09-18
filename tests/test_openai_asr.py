@@ -2,6 +2,7 @@ import io
 import json
 import threading
 import wave
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -139,3 +140,55 @@ def test_slow_or_oversized_response_fails_once_without_retry(monkeypatch, error_
     with pytest.raises(sf.OpenAIASRError) as caught:
         sf._request(sf.urllib.request.Request('https://api.example.com/v1/audio/transcriptions'))
     assert (caught.value.code, caught.value.kind, opens, sleeps, budgets) == (code, kind, [60], [], [5 * 1024 * 1024])
+
+
+def test_probe_request_is_single_attempt_with_ten_second_socket_budget(monkeypatch):
+    calls = []
+    def fail(self, request, timeout):
+        calls.append(timeout)
+        raise urllib.error.URLError('offline')
+    monkeypatch.setattr(sf.urllib.request.OpenerDirector, 'open', fail)
+    with pytest.raises(sf.OpenAIASRError) as caught:
+        sf._probe_request(sf.urllib.request.Request('https://api.example.com/v1/models'),
+                          deadline=sf.time.monotonic() + 20)
+    assert caught.value.kind == 'transient'
+    assert len(calls) == 1 and 0 < calls[0] <= 10
+
+
+
+def test_provider_requests_send_browser_user_agent(monkeypatch):
+    seen = []
+    def fail(self, request, timeout):
+        seen.append(request.get_header('User-agent'))
+        raise urllib.error.URLError('offline')
+    monkeypatch.setattr(sf.urllib.request.OpenerDirector, 'open', fail)
+    monkeypatch.setattr(sf.time, 'sleep', lambda _: None)
+    with pytest.raises(sf.OpenAIASRError):
+        sf._probe_request(sf.urllib.request.Request('https://api.example.com/v1/models'),
+                          deadline=sf.time.monotonic() + 20)
+    with pytest.raises(sf.OpenAIASRError):
+        sf._request(sf.urllib.request.Request('https://api.example.com/v1/audio/transcriptions'))
+    assert len(seen) == 4 and all(agent and 'urllib' not in agent.lower() for agent in seen)
+
+def test_models_probe_reports_missing_model_and_404_falls_back_to_silence(monkeypatch):
+    monkeypatch.setattr(sf, '_probe_request', lambda request, *, deadline: json.dumps({
+        'data': [{'id': 'provider-model'}],
+    }).encode())
+    assert sf.test_connection('fixture-key', base_url='https://api.example.com/v1', model='missing') == {
+        'model_missing': True,
+    }
+
+    calls = []
+    def fallback(request, *, deadline):
+        calls.append(request)
+        if request.full_url.endswith('/models'):
+            raise sf.OpenAIASRError('404')
+        return b'{"text":""}'
+    monkeypatch.setattr(sf, '_probe_request', fallback)
+    assert sf.test_connection('fixture-key', base_url='https://api.example.com/v1', model='legacy') == {
+        'model_missing': False,
+    }
+    assert [request.full_url for request in calls] == [
+        'https://api.example.com/v1/models',
+        'https://api.example.com/v1/audio/transcriptions',
+    ]

@@ -29,6 +29,9 @@ _END_SLACK_SECONDS = 0.5
 _SOCKET_TIMEOUT = 60
 _READ_DEADLINE_SECONDS = 240
 _MAX_RESPONSE_BYTES = 5 * 1024 * 1024
+_PROBE_SOCKET_TIMEOUT = 10
+_PROBE_TOTAL_SECONDS = 20
+_PROBE_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
 class DashScopeError(CloudASRError):
@@ -77,6 +80,42 @@ def _request(request: urllib.request.Request) -> bytes:
     raise DashScopeError("NetworkError", kind="transient")
 
 
+def _probe_request(request: urllib.request.Request, *, deadline: float) -> bytes:
+    """One bounded settings-page request; formal transcription keeps _request."""
+    opener = urllib.request.build_opener(_NoRedirect)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise DashScopeError("ReadDeadline", kind="transient")
+    try:
+        with opener.open(request, timeout=min(_PROBE_SOCKET_TIMEOUT, remaining)) as response:
+            status = response.status
+            if status == 200:
+                return read_limited(response, max_bytes=_PROBE_MAX_RESPONSE_BYTES, deadline=deadline)
+            provider_code = _probe_error_code(response, deadline, request.get_header("Authorization"))
+    except ResponseTooLarge:
+        raise DashScopeError("ResponseTooLarge", kind="invalid") from None
+    except ResponseDeadline:
+        raise DashScopeError("ReadDeadline", kind="transient") from None
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+        provider_code = _probe_error_code(exc, deadline, request.get_header("Authorization"))
+        exc.close()
+    except (OSError, urllib.error.URLError, http.client.HTTPException):
+        raise DashScopeError("NetworkError", kind="transient") from None
+    error = classify_error("dashscope", status, provider_code)
+    raise DashScopeError(error.code, kind=error.kind) from None
+
+
+def _probe_error_code(response, deadline: float, authorization: str | None = None):
+    try:
+        payload = json.loads(read_limited(response, max_bytes=16 * 1024, deadline=deadline))
+        code = payload.get("code") if isinstance(payload, dict) else None
+        secret = authorization.removeprefix("Bearer ") if authorization else ""
+        return None if secret and code == secret else code
+    except Exception:
+        return None
+
+
 
 def _error_code(response):
     try:
@@ -94,8 +133,9 @@ def _upload_host(value: str) -> str:
     return value
 
 
-def _upload(audio: bytes, api_key: str, model: str = _MODEL, audio_format: str = "mp3") -> str:
-    policy = json.loads(_request(urllib.request.Request(
+def _upload(audio: bytes, api_key: str, model: str = _MODEL, audio_format: str = "mp3", request_func=None) -> str:
+    requester = request_func or _request
+    policy = json.loads(requester(urllib.request.Request(
         f"{_BASE}/api/v1/uploads?action=getPolicy&model={urllib.parse.quote(model, safe='')}",
         headers={"Authorization": f"Bearer {api_key}"},
     )))["data"]
@@ -124,7 +164,7 @@ def _upload(audio: bytes, api_key: str, model: str = _MODEL, audio_format: str =
                  f'filename="{filename}"\r\nContent-Type: audio/{"mpeg" if audio_format == "mp3" else "wav"}\r\n\r\n').encode())
     body.extend(audio)
     body.extend(f"\r\n--{boundary}--\r\n".encode())
-    _request(urllib.request.Request(host, data=bytes(body), headers={
+    requester(urllib.request.Request(host, data=bytes(body), headers={
         "Content-Type": f"multipart/form-data; boundary={boundary}",
     }))
     return "oss://" + key
@@ -290,6 +330,8 @@ def transcribe(path: Path, api_key: str, *, model: str = _MODEL, vad_model: Path
 
 def test_connection(api_key: str, *, model: str = _MODEL) -> None:
     """Check authorization with one second of silence; HTTP 200 needs no words."""
+    deadline = time.monotonic() + _PROBE_TOTAL_SECONDS
+    probe = lambda request: _probe_request(request, deadline=deadline)
     def send():
         audio = io.BytesIO()
         with wave.open(audio, "wb") as wav:
@@ -297,7 +339,7 @@ def test_connection(api_key: str, *, model: str = _MODEL) -> None:
             wav.setsampwidth(2)
             wav.setframerate(_RATE)
             wav.writeframes(b"\0" * _RATE * 2)
-        resource = _upload(audio.getvalue(), api_key, model, "wav")
+        resource = _upload(audio.getvalue(), api_key, model, "wav", probe)
         payload = {
             "model": model,
             "input": {"messages": [{"role": "user", "content": [
@@ -306,7 +348,7 @@ def test_connection(api_key: str, *, model: str = _MODEL) -> None:
             "parameters": {"format": "wav", "sample_rate": "16000"},
         }
         try:
-            _request(urllib.request.Request(
+            probe(urllib.request.Request(
                 f"{_BASE}/api/v1/services/aigc/multimodal-generation/generation",
                 data=json.dumps(payload).encode(), headers={
                     "Authorization": f"Bearer {api_key}", "Content-Type": "application/json",

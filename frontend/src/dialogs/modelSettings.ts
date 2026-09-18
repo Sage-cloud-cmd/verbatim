@@ -1,16 +1,43 @@
 import type { ModelDraft, ModelMeta } from "../api/modelSettings.ts";
+import type { ModelSlot } from "../api/modelSettings.ts";
 export type AsrPreset = "dashscope" | "siliconflow" | "custom";
-export function presetDraft(preset: AsrPreset): ModelDraft {
+export type AiPreset = "siliconflow" | "bailian" | "deepseek" | "custom";
+export type ModelPreset = AsrPreset | AiPreset;
+export interface RecommendedModel { id: string; note: string }
+export function presetDraft(preset: ModelPreset, slot: ModelSlot = "asr_primary"): ModelDraft {
   if (preset === "dashscope") return { provider: "dashscope", base_url: "https://dashscope.aliyuncs.com", model: "qwen-audio-3.0-asr-flash", key: "" };
-  if (preset === "siliconflow") return { provider: "openai_compatible", base_url: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen3-ASR-1.7B", key: "" };
+  if (preset === "siliconflow") return { provider: "openai_compatible", base_url: "https://api.siliconflow.cn/v1", model: slot === "ai" ? "" : "Qwen/Qwen3-ASR-1.7B", key: "" };
+  if (preset === "bailian") return { provider: "openai_compatible", base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "", key: "" };
+  if (preset === "deepseek") return { provider: "openai_compatible", base_url: "https://api.deepseek.com", model: "", key: "" };
   return { provider: "openai_compatible", base_url: "", model: "", key: "" };
 }
-export function draftFromMeta(meta: ModelMeta | null, ai = false): ModelDraft {
-  return meta ? { provider: meta.provider, base_url: meta.base_url, model: meta.model, key: "" } : presetDraft(ai ? "custom" : "dashscope");
+export function draftFromMeta(meta: ModelMeta | null, slot: ModelSlot = "asr_primary"): ModelDraft {
+  if (meta) return { provider: meta.provider, base_url: meta.base_url, model: meta.model, key: "" };
+  return presetDraft(slot === "asr_primary" ? "dashscope" : "siliconflow", slot);
 }
-export function presetFor(draft: ModelDraft): AsrPreset {
+export function presetFor(draft: ModelDraft, slot: ModelSlot = "asr_primary"): ModelPreset {
   if (draft.provider === "dashscope") return "dashscope";
-  return draft.base_url.replace(/\/+$/, "") === "https://api.siliconflow.cn/v1" ? "siliconflow" : "custom";
+  const base = draft.base_url.replace(/\/+$/, "");
+  if (base === "https://api.siliconflow.cn/v1") return "siliconflow";
+  if (slot === "ai" && base === "https://dashscope.aliyuncs.com/compatible-mode/v1") return "bailian";
+  if (slot === "ai" && base === "https://api.deepseek.com") return "deepseek";
+  return "custom";
+}
+export function recommendedModels(slot: ModelSlot, draft: ModelDraft): RecommendedModel[] {
+  if (slot === "ai") return [];
+  const preset = presetFor(draft, slot);
+  if (preset === "dashscope") return [{ id: "qwen-audio-3.0-asr-flash", note: "英文术语最准" }];
+  if (preset === "siliconflow") return [{ id: "Qwen/Qwen3-ASR-1.7B", note: "速度快" }];
+  return [];
+}
+export function savedKeyReusable(draft: ModelDraft, meta: ModelMeta | null): boolean {
+  return Boolean(meta?.usable && meta.provider === draft.provider && meta.base_url.replace(/\/+$/, "") === draft.base_url.trim().replace(/\/+$/, ""));
+}
+export function keyHelpUrl(draft: ModelDraft, slot: ModelSlot): string | null {
+  const preset = presetFor(draft, slot);
+  if (preset === "dashscope" || preset === "bailian") return "https://help.aliyun.com/zh/model-studio/get-api-key";
+  if (preset === "siliconflow") return "https://cloud.siliconflow.cn/account/ak";
+  return null;
 }
 export function keyPlaceholder(meta: ModelMeta | null): string {
   if (meta && !meta.usable) return "已保存的 Key 不可用，请重新填写";
@@ -28,7 +55,6 @@ export function draftProblem(draft: ModelDraft, meta: ModelMeta | null): string 
   return null;
 }
 
-export function modelCloseAction(dirty: boolean, armed: boolean, busy: boolean): "wait" | "arm" | "close" {
-  if (busy) return "wait";
+export function modelCloseAction(dirty: boolean, armed: boolean, _busy = false): "wait" | "arm" | "close" {
   return dirty && !armed ? "arm" : "close";
 }

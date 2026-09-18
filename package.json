@@ -5,6 +5,7 @@
   "//": "刻意不写 \"type\": \"module\"。根 package.json 的 type 会决定整个仓库里 .js 的解析方式,设成 module 会让 extension/tests/*.test.js(CommonJS)全部报 ReferenceError: require is not defined。前端源码是 .ts/.tsx,由 Vite 处理,不依赖这个字段。",
   "scripts": {
     "dev": "vite",
+    "test": "node --test frontend/tests/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview"

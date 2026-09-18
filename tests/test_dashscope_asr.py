@@ -438,10 +438,22 @@ def test_connection_probe_accepts_speechless_audio_rejection_only(monkeypatch, c
         if req.full_url == POLICY['upload_host']:
             return b''
         raise cloud.DashScopeError(code, kind=kind)
-    monkeypatch.setattr(cloud, '_request', request)
+    monkeypatch.setattr(cloud, '_probe_request', lambda req, *, deadline: request(req))
     if passes:
         assert cloud.test_connection(KEY) is None
     else:
         with pytest.raises(cloud.DashScopeError) as caught:
             cloud.test_connection(KEY)
         assert caught.value.kind == 'billing'
+
+
+def test_probe_request_is_single_attempt_with_ten_second_socket_budget(monkeypatch):
+    calls = []
+    def fail(self, request, timeout):
+        calls.append(timeout)
+        raise urllib.error.URLError('offline')
+    monkeypatch.setattr(cloud.urllib.request.OpenerDirector, 'open', fail)
+    with pytest.raises(cloud.DashScopeError) as caught:
+        cloud._probe_request(cloud.urllib.request.Request(HOST), deadline=cloud.time.monotonic() + 20)
+    assert caught.value.kind == 'transient'
+    assert len(calls) == 1 and 0 < calls[0] <= 10

@@ -1,11 +1,16 @@
 """Owner-scoped model configuration and write-only API credentials."""
 import logging
+import re
 from videotranscriber.domain.asr_metadata import validate_model
 from videotranscriber.infrastructure import secrets
 from videotranscriber.repositories import user_models as repository
 
 logger = logging.getLogger(__name__)
 SLOTS = ('asr_primary', 'asr_backup', 'ai')
+_MODEL_ID = re.compile(r'[\x20-\x7e]{1,100}\Z')
+_ASR_MODEL = re.compile(r'asr|whisper|transcri|sensevoice|paraformer|stt', re.IGNORECASE)
+_AI_EXCLUDED = re.compile(r'embed|rerank|tts|whisper|asr|image|video|moderation', re.IGNORECASE)
+_SILICONFLOW_BASE = 'https://api.siliconflow.cn/v1'
 
 
 def _slot(slot):
@@ -36,7 +41,7 @@ def get_settings(user_id):
     return result
 
 
-def _draft(user_id, slot, payload):
+def _draft(user_id, slot, payload, *, require_model=True):
     from videotranscriber.services.model_urls import validate_base_url
     _slot(slot)
     provider = payload.get('provider', '')
@@ -48,8 +53,8 @@ def _draft(user_id, slot, payload):
         model = model or 'qwen-audio-3.0-asr-flash'
     else:
         base_url = validate_base_url(payload.get('base_url', '').strip())
-        if not base_url or not model:
-            raise ValueError('请填写接口地址和模型')
+        if not base_url or (require_model and not model):
+            raise ValueError('请填写接口地址和模型' if require_model else '请填写接口地址')
     key = payload.get('key', '').strip()
     if len(key) > 512:
         raise ValueError('Key 不能超过 512 个字符')
@@ -109,11 +114,16 @@ def test_config(user_id, slot, payload, ai_connectivity_test):
     import urllib.error
     try:
         if slot == 'ai':
-            ai_connectivity_test({field: config[field] for field in ('base_url', 'model', 'key')})
+            ai_connectivity_test({field: config[field] for field in ('base_url', 'model', 'key')} | {'_settings_probe': '1'})
+            return {}
         elif config['provider'] == 'dashscope':
             dashscope_asr.test_connection(config['key'], model=config['model'])
+            return {}
         else:
-            openai_asr.test_connection(config['key'], base_url=config['base_url'], model=config['model'])
+            # 硅基流动不带 sub_type 的列表未必含语音模型，会误报「平台上没有这个模型」。
+            sub_type = _siliconflow_sub_type(slot, config['base_url'])
+            return openai_asr.test_connection(config['key'], base_url=config['base_url'], model=config['model'],
+                                              **({'sub_type': sub_type} if sub_type else {}))
     except CloudASRError:
         raise
     except Exception as error:
@@ -125,3 +135,29 @@ def test_config(user_id, slot, payload, ai_connectivity_test):
         if isinstance(cause, (urllib.error.URLError, TimeoutError, OSError)):
             raise CloudASRError(config['provider'], 'transient', 'NetworkError') from None
         raise CloudASRError(config['provider'], 'invalid', 'InvalidResponse') from None
+
+
+def _siliconflow_sub_type(slot, base_url):
+    if base_url.rstrip('/') != _SILICONFLOW_BASE:
+        return None
+    return 'chat' if slot == 'ai' else 'speech-to-text'
+
+
+def _clean_model_ids(values):
+    return sorted({value for value in values if isinstance(value, str) and _MODEL_ID.fullmatch(value)})
+
+
+def list_config_models(user_id, slot, payload):
+    from videotranscriber.integrations import openai_asr
+    config = _draft(user_id, slot, payload, require_model=False)
+    if config['provider'] == 'dashscope':
+        return {'models': ['qwen-audio-3.0-asr-flash'], 'filtered': True}
+
+    base_url = config['base_url']
+    sub_type = _siliconflow_sub_type(slot, base_url)
+    models = _clean_model_ids(openai_asr.list_models(config['key'], base_url=base_url, sub_type=sub_type))
+    if sub_type:
+        return {'models': models[:1000], 'filtered': True}
+
+    matching = [model for model in models if (_AI_EXCLUDED.search(model) is None if slot == 'ai' else _ASR_MODEL.search(model))]
+    return {'models': (matching or models)[:1000], 'filtered': bool(matching)}

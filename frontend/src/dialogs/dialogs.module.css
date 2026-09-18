@@ -738,5 +738,12 @@
 .modelSlot legend { font-weight: var(--fw-title); padding-inline: var(--space-2); }
 .modelSelectLabel { display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--fs-support); }
 .modelSelect { width: 100%; min-width: 0; background: var(--surface-raised); color: var(--text-primary); border: var(--line-width) solid var(--line-default); border-radius: var(--radius-control); padding: var(--space-2); font: inherit; }
+.modelLabelRow { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--fs-support); }
+.keyLink { align-self: flex-start; color: var(--text-primary); font-size: var(--fs-support); font-weight: var(--fw-medium); text-underline-offset: 0.18em; }
 
 .modelSlot .actions { flex-wrap: wrap; }
+
+@media (max-width: 420px) {
+  .modelLabelRow { align-items: stretch; flex-direction: column; }
+  .modelLabelRow button { width: 100%; }
+}

@@ -16,7 +16,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from videotranscriber.infrastructure.http_limits import read_limited
+from videotranscriber.infrastructure.http_limits import OUTBOUND_UA as _OUTBOUND_UA, read_limited
 from videotranscriber.services.model_urls import validate_base_url
 
 
@@ -516,10 +516,6 @@ def classify_notes_summary(title: str, segments: list[dict[str, Any]], summary_m
     return "ai_or_edited"
 
 
-# Cloudflare 会按 UA 签名封禁 python-urllib 默认 UA(403 error 1010),公益中转站几乎都套 CF——出站必须带正常 UA(2026-07-23 在 ark717 实测)。
-_OUTBOUND_UA = "Mozilla/5.0 (compatible; VideoTranscriber/1.0)"
-
-
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None  # 禁止跟随 3xx 重定向,防 base_url 经 302 跳内网(SSRF)
@@ -804,6 +800,10 @@ def ai_connectivity_test(ai_config: dict[str, str] | None) -> dict[str, Any]:
     key = (config.get("key") or "").strip()
     if not key:
         raise AIServiceError("未填写 API Key")
+    if config.get("_settings_probe") == "1":
+        from videotranscriber.integrations.openai_asr import test_chat_connection
+        test_chat_connection(key, base_url=config.get("base_url") or "", model=config.get("model") or "")
+        return {"model": config.get("model") or "", "base_url": config.get("base_url") or "", "reply": "OK"}
     try:
         base = _checked_base(config.get("base_url"))
     except AIServiceError:

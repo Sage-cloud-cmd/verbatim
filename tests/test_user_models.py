@@ -206,7 +206,8 @@ def test_test_endpoint_guard_runs_before_provider(context):
                       ai_connectivity_test=lambda _: pytest.fail('must not call provider'), guard=guard))
     with TestClient(app) as client:
         assert client.post('/api/me/model-settings/ai/test', json=DRAFT).status_code == 429
-    assert calls == [('ai-test', owner['id'])]
+        assert client.post('/api/me/model-settings/ai/models', json=DRAFT).status_code == 429
+    assert calls == [('ai-test', owner['id']), ('ai-test', owner['id'])]
 
 
 @pytest.mark.parametrize('change', [dict(base_url='https://attacker.example/v1'),
@@ -220,10 +221,69 @@ def test_saved_key_never_follows_a_changed_provider_or_endpoint(context, monkeyp
     monkeypatch.setattr(dashscope_asr, 'test_connection', lambda key, **kwargs: sent.append(key))
     changed = {**DRAFT, **change, 'key': ''}
     assert client.post('/api/me/model-settings/asr_primary/test', json=changed).status_code == 400
+    assert client.post('/api/me/model-settings/asr_primary/models', json=changed).status_code == 400
     assert client.put('/api/me/model-settings/asr_primary', json=changed).status_code == 400
     assert sent == []
     assert client.post('/api/me/model-settings/asr_primary/test', json={**DRAFT, 'key': ''}).status_code == 200
     assert sent == [KEY]
+
+
+def test_model_list_siliconflow_subtypes_cleaning_sorting_and_limit(context, monkeypatch):
+    from videotranscriber.integrations import openai_asr
+    _, _, client, _ = context
+    calls = []
+    values = [f'model-{index:04d}' for index in range(1005)] + ['model-0001', '中文', 'bad\nmodel', 'x' * 101]
+    monkeypatch.setattr(openai_asr, 'list_models', lambda key, **kwargs: calls.append((key, kwargs)) or values)
+    asr = client.post('/api/me/model-settings/asr_primary/models', json={
+        **DRAFT, 'base_url': 'https://api.siliconflow.cn/v1', 'model': 'Qwen/Qwen3-ASR-1.7B',
+    })
+    ai = client.post('/api/me/model-settings/ai/models', json={
+        **DRAFT, 'base_url': 'https://api.siliconflow.cn/v1', 'model': '',
+    })
+    assert asr.status_code == ai.status_code == 200
+    assert asr.json() == {'models': values[:1000], 'filtered': True}
+    assert ai.json() == {'models': values[:1000], 'filtered': True}
+    assert calls == [
+        (KEY, {'base_url': 'https://api.siliconflow.cn/v1', 'sub_type': 'speech-to-text'}),
+        (KEY, {'base_url': 'https://api.siliconflow.cn/v1', 'sub_type': 'chat'}),
+    ]
+
+
+
+def test_siliconflow_connection_test_checks_speech_models(context, monkeypatch):
+    from videotranscriber.integrations import openai_asr
+    _, _, client, _ = context
+    calls = []
+    monkeypatch.setattr(openai_asr, 'test_connection', lambda key, **kwargs: calls.append(kwargs) or {'model_missing': False})
+    response = client.post('/api/me/model-settings/asr_backup/test', json={
+        **DRAFT, 'base_url': 'https://api.siliconflow.cn/v1', 'model': 'Qwen/Qwen3-ASR-1.7B',
+    })
+    assert response.status_code == 200
+    assert calls == [dict(base_url='https://api.siliconflow.cn/v1', model='Qwen/Qwen3-ASR-1.7B', sub_type='speech-to-text')]
+
+def test_custom_model_filters_and_empty_filter_falls_back_to_all(context, monkeypatch):
+    from videotranscriber.integrations import openai_asr
+    _, _, client, _ = context
+    values = ['chat-main', 'text-embed', 'Whisper-Large', 'sensevoice-small', 'reranker', 'vision-chat']
+    monkeypatch.setattr(openai_asr, 'list_models', lambda *args, **kwargs: values)
+    asr = client.post('/api/me/model-settings/asr_primary/models', json=DRAFT).json()
+    ai = client.post('/api/me/model-settings/ai/models', json=DRAFT).json()
+    assert asr == {'models': ['Whisper-Large', 'sensevoice-small'], 'filtered': True}
+    assert ai == {'models': ['chat-main', 'sensevoice-small', 'vision-chat'], 'filtered': True}
+
+    monkeypatch.setattr(openai_asr, 'list_models', lambda *args, **kwargs: ['chat-main', 'general-model'])
+    fallback = client.post('/api/me/model-settings/asr_primary/models', json=DRAFT).json()
+    assert fallback == {'models': ['chat-main', 'general-model'], 'filtered': False}
+
+
+def test_dashscope_model_list_is_built_in_and_never_calls_network(context, monkeypatch):
+    from videotranscriber.integrations import openai_asr
+    _, _, client, _ = context
+    monkeypatch.setattr(openai_asr, 'list_models', lambda *args, **kwargs: pytest.fail('must not call provider'))
+    response = client.post('/api/me/model-settings/asr_primary/models', json={
+        **DRAFT, 'provider': 'dashscope', 'base_url': '', 'model': '',
+    })
+    assert response.json() == {'models': ['qwen-audio-3.0-asr-flash'], 'filtered': True}
 
 
 @pytest.mark.parametrize('url', ['https://api.example.com/v1?x=1', 'https://api.example.com/v1?',

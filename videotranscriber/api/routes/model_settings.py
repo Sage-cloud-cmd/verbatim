@@ -53,7 +53,7 @@ def build_model_settings_router(*, shared_ai_available, ai_connectivity_test, gu
             guard(request, 'ai-test', identity=request.state.user['id'],
                   identity_rule=abuse.AI_TEST_PER_ACCOUNT, global_rule=abuse.AI_TEST_GLOBAL)
         try:
-            user_models.test_config(request.state.user['id'], slot, payload.model_dump(), ai_connectivity_test)
+            result = user_models.test_config(request.state.user['id'], slot, payload.model_dump(), ai_connectivity_test) or {}
         except CloudASRError as error:
             raise HTTPException(502, dict(kind=error.kind, code=error.code, message=_MESSAGES[error.kind])) from None
         except ValueError as error:
@@ -62,6 +62,21 @@ def build_model_settings_router(*, shared_ai_available, ai_connectivity_test, gu
             raise HTTPException(400, str(error)) from None
         except Exception:
             raise HTTPException(502, dict(kind='invalid', code='InvalidResponse', message=_MESSAGES['invalid'])) from None
-        return {'ok': True}
+        return {'ok': True, **result}
+
+    @router.post('/{slot}/models')
+    def list_models(slot: str, payload: ModelSettingsInput, request: Request):
+        if guard is not None:
+            from videotranscriber.services import abuse
+            guard(request, 'ai-test', identity=request.state.user['id'],
+                  identity_rule=abuse.AI_TEST_PER_ACCOUNT, global_rule=abuse.AI_TEST_GLOBAL)
+        try:
+            return user_models.list_config_models(request.state.user['id'], slot, payload.model_dump())
+        except CloudASRError as error:
+            raise HTTPException(502, dict(kind=error.kind, code=error.code, message=_MESSAGES[error.kind])) from None
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+        except Exception:
+            raise HTTPException(502, dict(kind='invalid', code='InvalidResponse', message=_MESSAGES['invalid'])) from None
 
     return router

@@ -14,8 +14,8 @@ function readStored(user: CurrentUser | undefined): { key: string; base_url: str
 }
 export function aiHeaders(_user: CurrentUser | undefined): Record<string, string> { return {}; }
 export function hasLegacyAIConfig(user: CurrentUser | undefined): boolean { return readStored(user) !== null; }
-export async function syncLegacyAIConfig(user: CurrentUser | undefined): Promise<void> {
-  const saved = await fetchModelSettings();
+export async function syncLegacyAIConfig(user: CurrentUser | undefined, signal?: AbortSignal): Promise<void> {
+  const saved = await fetchModelSettings(signal);
   if (saved.ai) throw new Error("服务器上已有 AI 配置，请勿覆盖。");
   const legacy = readStored(user);
   if (!legacy) throw new Error("本浏览器没有可同步的配置。");
@@ -25,6 +25,6 @@ export async function syncLegacyAIConfig(user: CurrentUser | undefined): Promise
     key: legacy.key,
     base_url: legacy.base_url.trim() || "https://api.openai.com/v1",
     model: legacy.model.trim() || "gpt-4o-mini",
-  });
+  }, signal);
   window.localStorage.removeItem(storageKey(user));
 }
