@@ -276,8 +276,8 @@ def main() -> None:
     print(f"邀请码 2（{invite_view_2['label']}）: {invite_code_2}")
     print("=" * 60)
 
-    # A2 导图专用夹具放在 probes/；复制到临时harness后同样可以被找到。
-    sys.path.insert(0, str(HARNESS_DIR / "probes"))
+    # 思维导图专用夹具与本脚本同目录；复制到临时 harness 后同样可以被找到。
+    sys.path.insert(0, str(HARNESS_DIR))
     try:
         import seed_mindmap
     except ModuleNotFoundError:
