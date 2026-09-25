@@ -45,7 +45,7 @@ scripts/                 维护脚本
 deploy/                  服务器部署：systemd 单元、备份、setup/update/ship 脚本、反向代理与 fail2ban 配置；说明见 DEPLOY.md
 
 data/                    运行数据（数据库、上传、导出、模型、备份），不入库，测试不得指向这里
-dist/  logs/             打包产物与本机服务日志，不入库
+dist/                    扩展打包产物，不入库
 ```
 
 根目录的 `AGENTS.md` / `CLAUDE.md`（内容相同）是给编码代理的协作与目录规则，`HANDOFF.md` 记录当前任务的交接状态。
