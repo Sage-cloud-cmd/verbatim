@@ -18,6 +18,7 @@ import { asrEngineName } from "../notifications/presentation";
  */
 import { ChangePasswordDialog } from "../dialogs/ChangePasswordDialog";
 import { useEffect, useRef, useState } from "react";
+import { useBackToWorkbench } from "../app/navigation";
 
 import {
   DropdownMenu,
@@ -103,6 +104,7 @@ export function DetailTopBar({
   onMobilePane,
   onRenamed,
 }: DetailTopBarProps) {
+  const backToWorkbench = useBackToWorkbench();
   const { preference, setPreference } = useTheme();
   const [renaming, setRenaming] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
@@ -211,7 +213,7 @@ export function DetailTopBar({
   return (
     <header className={styles.topbar} data-compact={compact ? "true" : undefined}>
       <div className={styles.topbarMain}>
-        <a className={styles.back} href="/" data-press="lift" aria-label="返回工作台">
+        <a className={styles.back} href="/" onClick={backToWorkbench} data-press="lift" aria-label="返回工作台">
           <ArrowLeftIcon size={17} />
         </a>
         <span className={styles.brandMark} aria-hidden="true">

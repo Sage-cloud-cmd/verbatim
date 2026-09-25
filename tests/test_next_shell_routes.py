@@ -59,9 +59,14 @@ def _client_for(email: str) -> TestClient:
 
 def test_build_output_is_present_and_committed() -> None:
     """产物入库是部署前提:服务器上没有 Node,拉不到产物就只有 404。"""
+    assert (BUILD_DIR / "index.html").is_file(), "缺少构建产物 index.html,请先执行 npm run build"
     for name in ("workbench.html", "detail.html", "login.html", "admin.html"):
-        assert (BUILD_DIR / name).is_file(), f"缺少构建产物 {name},请先执行 npm run build"
-    assert list((BUILD_DIR / "assets").glob("*.js")), "缺少带 content hash 的 JS 产物"
+        assert not (BUILD_DIR / name).exists(), f"多页时代的 {name} 还在,会被当成现行入口"
+    html = (BUILD_DIR / "index.html").read_text(encoding="utf-8")
+    assert '<div id="root"></div>' in html
+    for asset in re.findall(r'(?:src|href)="/static/app/(assets/[^"]+)"', html):
+        assert (BUILD_DIR / asset).is_file(), f"{asset} 没有入库，服务器上会 404"
+    assert re.search(r'src="/static/app/assets/index-[^"]+\.js"', html), "外壳没有引用入口 chunk"
 
 
 def test_the_primary_paths_render_the_react_shell() -> None:
@@ -84,8 +89,12 @@ def test_the_primary_paths_render_the_react_shell() -> None:
         assert "?v=" not in response.text, route
 
 
-def test_each_primary_path_loads_its_own_entry_chunk() -> None:
-    """四条地址必须各自挂到自己的入口 chunk 上,不能全指向同一份。"""
+def test_the_four_paths_share_one_shell_and_nothing_else_does() -> None:
+    """单页应用:四条正式地址返回同一个外壳,由前端路由决定渲染哪一页。
+
+    只认这四条。任意路径都回外壳会把真正的 404(拼错的地址、已删除的老文件、
+    不存在的 API)掩盖成一张能打开的空页面。
+    """
     _reset()
     owner = _user("entry-owner@example.com", role="admin")
     storage.create_task({
@@ -93,12 +102,19 @@ def test_each_primary_path_loads_its_own_entry_chunk() -> None:
         "title": "demo.mp4", "source_type": "upload", "status": "pending",
     })
     client = _client_for("entry-owner@example.com")
-    for route, entry in (
-        ("/", "workbench-"), ("/admin", "admin-"),
-        ("/login", "login-"), ("/tasks/entry-chunk-task", "detail-"),
-    ):
-        html = client.get(route, follow_redirects=False).text
-        assert f'src="/static/app/assets/{entry}' in html, f"{route} 没有引用 {entry}* 入口"
+    shells = {
+        route: client.get(route, follow_redirects=False).text
+        for route in ("/", "/admin", "/login", "/tasks/entry-chunk-task")
+    }
+    assert len(set(shells.values())) == 1, "四条地址返回的外壳不一致"
+    assert 'src="/static/app/assets/index-' in shells["/"]
+    for route in ("/workbench", "/tasks", "/tasks/entry-chunk-task/extra", "/settings"):
+        response = client.get(route, follow_redirects=False)
+        assert response.status_code == 404, route
+        assert '<div id="root"></div>' not in response.text, route
+    api_missing = client.get("/api/definitely-not-a-route")
+    assert api_missing.status_code == 404
+    assert api_missing.headers["content-type"].startswith("application/json")
 
 
 def test_next_paths_are_compatibility_redirects_that_keep_the_query() -> None:
@@ -232,15 +248,6 @@ def test_the_frontend_never_links_to_the_compat_prefix() -> None:
     assert not offenders, f"这些文件还指着兼容跳转前缀:{offenders}"
 
 
-def test_the_shells_send_people_back_to_the_workbench_at_the_root() -> None:
-    """四处「回工作台」的落点都是 /。写成 /next 不会报错,只会安静地多跳一次。"""
-    src = app_module.STATIC_DIR.parent / "frontend" / "src"
-    assert '<a className={styles.brand} href="/">' in (src / "workbench" / "TopBar.tsx").read_text("utf-8")
-    assert 'className={styles.back} href="/"' in (src / "detail" / "DetailTopBar.tsx").read_text("utf-8")
-    assert 'className={styles.backLink} href="/"' in (src / "admin" / "AdminPage.tsx").read_text("utf-8")
-    assert 'window.location.assign("/")' in (src / "detail" / "DetailPage.tsx").read_text("utf-8")
-
-
 def test_the_detail_page_no_longer_offers_the_legacy_one() -> None:
     """`/tasks/<id>` 现在就是这一页自己,那条「打开旧版详情页」会把人原地送回自己。"""
     topbar = (app_module.STATIC_DIR.parent / "frontend" / "src" / "detail" / "DetailTopBar.tsx").read_text("utf-8")
@@ -259,7 +266,7 @@ def test_the_primary_paths_serve_the_new_shell_and_the_old_files_are_gone() -> N
     _user("legacy-check@example.com")
     client = _client_for("legacy-check@example.com")
     home = client.get("/", follow_redirects=False).text
-    assert 'src="/static/app/assets/workbench-' in home, "/ 没有服务新工作台"
+    assert 'src="/static/app/assets/index-' in home, "/ 没有服务单页应用的外壳"
     assert 'src="/static/app.js' not in home, "/ 还在服务老工作台"
     for name in ("index.html", "app.js", "styles.css", "detail.html", "detail.js", "detail.css",
                  "login.html", "login.js", "login.css", "admin.html", "admin.js", "admin.css",
@@ -354,7 +361,7 @@ def test_media_is_never_gzipped() -> None:
     assert len(static_range.content) == 1024
 
 
-@pytest.mark.parametrize("page", ["workbench", "detail", "login", "admin"])
+@pytest.mark.parametrize("page", ["index"])
 def test_source_shells_disallow_search_indexing(page: str) -> None:
     """检查源 HTML; 构建产物由正式构建同步。"""
     from html.parser import HTMLParser

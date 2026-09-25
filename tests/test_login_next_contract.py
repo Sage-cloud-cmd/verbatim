@@ -30,7 +30,6 @@ LOGIN_PAGE = AUTH_SRC / "LoginPage.tsx"
 LOGIN_CSS = AUTH_SRC / "login.module.css"
 API_AUTH = ROOT / "frontend" / "src" / "api" / "auth.ts"
 CLIENT = ROOT / "frontend" / "src" / "api" / "client.ts"
-ENTRY = ROOT / "frontend" / "src" / "pages" / "login.tsx"
 BUILD_DIR = ROOT / "static" / "app"
 
 
@@ -459,15 +458,9 @@ def test_press_offsets_are_declared_so_reduced_motion_can_cancel_them() -> None:
 
 
 def test_the_entry_mounts_the_real_page_not_a_notice() -> None:
-    entry = _code(ENTRY)
-    assert "LoginPage" in entry
-    assert "ShellNotice" not in entry, "登录页已经实现，不该再挂占位外壳"
-    # /admin 也已经实现，占位外壳整个删掉了：全仓不许再出现它。
+    # 占位外壳整个删掉了：全仓不许再出现它。
     # （留着一个没人引的组件，下一次「先挂个壳」就会从它开始。）
     assert not (ROOT / "frontend" / "src" / "shell").exists(), "占位外壳目录应该已经删除"
-    admin_entry = _code(ROOT / "frontend" / "src" / "pages" / "admin.tsx")
-    assert "ShellNotice" not in admin_entry
-    assert "AdminPage" in admin_entry
 
 
 def test_login_url_points_at_the_login_route_the_server_also_uses() -> None:
@@ -525,11 +518,4 @@ def test_the_login_page_is_still_the_anonymous_entry() -> None:
 
 # ── 7. 产物与老页面 ─────────────────────────────────────────────────────
 
-
-def test_login_build_output_is_committed() -> None:
-    html = (BUILD_DIR / "login.html").read_text(encoding="utf-8")
-    assert '<div id="root"></div>' in html
-    entry = re.search(r'src="/static/app/(assets/login-[^"]+\.js)"', html)
-    assert entry, "login.html 没有引用自己的入口 chunk"
-    assert (BUILD_DIR / entry.group(1)).is_file(), "入口 chunk 没有入库，服务器上会 404"
 

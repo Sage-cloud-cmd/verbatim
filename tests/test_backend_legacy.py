@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 import http.cookiejar
 import uuid
@@ -373,13 +374,12 @@ class HTTPTests(unittest.TestCase):
         with urllib.request.urlopen(self.base + "/") as response:
             home = response.read().decode()
             self.assertEqual(response.status, 200)
-            self.assertIn("/static/app/assets/workbench-", home)
-        # 不存在的任务在中间件里就被弹回工作台(302),所以这里读到的是工作台,不是详情页。
+            self.assertIn('<div id="root"></div>', home)
+        # 不存在的任务在中间件里就被弹回工作台(302),落点是 /,不是详情页地址。
         with urllib.request.urlopen(self.base + "/tasks/missing-detail") as response:
-            missing_shell = response.read().decode()
+            response.read()
             self.assertEqual(response.status, 200)
-            self.assertIn("/static/app/assets/workbench-", missing_shell)
-            self.assertNotIn("/static/app/assets/detail-", missing_shell)
+            self.assertEqual(urllib.parse.urlsplit(response.geturl()).path, "/")
         self.assertEqual(request("GET", self.base + "/api/tasks/missing-detail")[0], 404)
 
         storage.create_task({
@@ -405,7 +405,9 @@ class HTTPTests(unittest.TestCase):
             with urllib.request.urlopen(self.base + "/tasks/detail-fixture") as response:
                 html = response.read().decode()
                 self.assertEqual(response.status, 200)
-                self.assertIn("/static/app/assets/detail-", html)
+                # 自己的任务:不被弹走,落在详情地址上,拿到的是单页应用的外壳。
+                self.assertEqual(urllib.parse.urlsplit(response.geturl()).path, "/tasks/detail-fixture")
+                self.assertIn('<div id="root"></div>', html)
                 # AI 不可用时的降级必须**如实说明**（回答来自转录检索），而且
                 # 界面一个字都不许提是哪家 provider。旧详情页 static/detail.js
                 # 已删除，这两条改钉新详情页的问答面板。

@@ -9,6 +9,7 @@
  *          右栏三个 tab 全部是真面板，页面上不再有跳回旧详情页的分支。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "../components/Button";
@@ -44,20 +45,14 @@ import {
 } from "./Workspace";
 import styles from "./detail.module.css";
 
-/** `/tasks/<id>` 的最后一段。服务端已经做过归属校验，这里只负责取值。 */
-function taskIdFromLocation(): string {
-  const parts = window.location.pathname.split("/").filter(Boolean);
-  return decodeURIComponent(parts[parts.length - 1] ?? "");
-}
-
 const RIGHT_TABS = [
   { value: "notes", label: "AI 笔记", icon: <NoteIcon size={14} /> },
   { value: "ask", label: "问 AI", icon: <ChatIcon size={14} /> },
   { value: "mindmap", label: "思维导图", icon: <MindmapIcon size={14} /> },
 ] as const;
 
-export function DetailPage() {
-  const taskId = useMemo(taskIdFromLocation, []);
+/** taskId 由路由从 `/tasks/<id>` 取出（已解码）。归属校验在服务端。 */
+export function DetailPage({ taskId }: { taskId: string }) {
   const client = useQueryClient();
   const toast = useToast();
 
@@ -339,6 +334,7 @@ export function DetailPage() {
 }
 
 function FatalCard({ message, onRetry }: { message: string; onRetry?: (() => void) | undefined }) {
+  const navigate = useNavigate();
   return (
     <div className={cx(styles.page, styles.fatalPage)}>
       <div className={styles.fatal} role="alert">
@@ -350,7 +346,7 @@ function FatalCard({ message, onRetry }: { message: string; onRetry?: (() => voi
               重试
             </Button>
           ) : null}
-          <Button onClick={() => window.location.assign("/")}>回到工作台</Button>
+          <Button onClick={() => void navigate("/")}>回到工作台</Button>
         </div>
       </div>
     </div>

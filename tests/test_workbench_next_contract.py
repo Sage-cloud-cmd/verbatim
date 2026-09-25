@@ -212,9 +212,8 @@ def test_next_pages_use_their_own_icon_and_leave_the_legacy_one_alone() -> None:
     assert not re.search(r'href="(?!#)', markup), "图标里出现了外部引用"
     assert not re.search(r"url\((?!#)", markup), "图标里出现了外部 url()"
 
-    for name in ("workbench.html", "detail.html", "login.html", "admin.html"):
-        html = (BUILD_DIR / name).read_text(encoding="utf-8")
-        assert f'href="/static/app/{NEXT_FAVICON}"' in html, name
+    html = (BUILD_DIR / "index.html").read_text(encoding="utf-8")
+    assert f'href="/static/app/{NEXT_FAVICON}"' in html
 
 
 # ── 主按钮：面色走 token，且只有一处实现 ──────────────────────────────────
@@ -817,8 +816,8 @@ def test_the_filter_survives_a_refresh() -> None:
     assert "export function filterSearch" in mapping
 
     page = _code(WORKBENCH_PAGE)
-    assert "parseFilter(window.location.search)" in page, "初值没有从地址栏读"
-    assert "history.replaceState" in page
+    assert "parseFilter(location.search)" in page, "初值没有从地址栏读"
+    assert "replace: true" in page
     # pushState 会让四个筛选值都压进历史栈，真正想回去的那一页要按四下。
     assert "pushState" not in page
 

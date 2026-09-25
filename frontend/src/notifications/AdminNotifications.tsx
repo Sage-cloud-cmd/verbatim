@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { Button } from "../components/Button";
 import { Dialog } from "../components/Dialog";
 import { BellIcon } from "../design/icons";
@@ -106,7 +107,7 @@ function AdminNotificationPanel({ role, onOpenSettings }: { role: string; onOpen
           {data.events.length === 0 ? <p className={styles.empty}>暂无</p> : data.events.map(event => {
             const task = eventTask(event);
             return <article className={styles.item} key={event.task_id}>
-              {task.href ? <a href={task.href}>{task.title}</a> : <p>{task.title}</p>}
+              {task.href ? <Link to={task.href}>{task.title}</Link> : <p>{task.title}</p>}
               <p className={styles.hint}>{time(event.finished_at)} · 用 {asrEngineName(event.engine, undefined, undefined, event.model) || "未知模型"} 转录 · {event.fallbacks.map(fallback => `${slotName(fallback.slot)}（${providerName(fallback.provider)}）：${failureReason(fallback.kind)}`).join("；")}</p>
             </article>;
           })}

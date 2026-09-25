@@ -54,7 +54,7 @@
 - Web 版本读取 `videotranscriber/web/application.py` 顶部的 `VERSION`；扩展版本读取 `extension/manifest.json`，不要在文档中写死快照值。
 - `TRANSCRIBE_WORKERS` 只允许 `1..3`，默认值以当前代码和启动脚本为准。
 - `QUEUE_LIMIT`、每用户活动任务限制、排队位次和 worker 领取顺序必须保持一致；修改队列逻辑时同时检查 Web 应用、`videotranscriber/infrastructure/storage.py`、转录 worker 和相关测试。
-- 前端源码在 `frontend/`，`static/app/` 是 Vite 构建产物且必须入库（服务器上没有 Node，不会在部署时构建）；正式路径是 `/`、`/tasks/{id}`、`/login`、`/admin`，`/next/*` 只是 302 兼容跳转。
+- 前端源码在 `frontend/`，是单页应用（React Router，路由表在 `frontend/src/app/router.tsx`，入口 `frontend/index.html`）；`static/app/` 是 Vite 构建产物且必须入库（服务器上没有 Node，不会在部署时构建）。正式路径是 `/`、`/tasks/{id}`、`/login`、`/admin`，服务端对这四条返回同一个 `static/app/index.html`，鉴权仍由中间件在整页加载时先做；站内切换不经过服务端，前端路由要补上同样的权限门。`/next/*` 只是 302 兼容跳转。
 
 ## 目录与文件放置规则
 

@@ -15,6 +15,9 @@
  * 的位置，不需要先把输入框清空再去顶栏找菜单。
  */
 import { useEffect, useRef, useState, type DragEvent, type RefObject } from "react";
+import { useNavigate } from "react-router";
+
+import { taskPath } from "../app/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "../components/Button";
@@ -72,6 +75,7 @@ export function Composer({
   onOpenDialog,
   autoFocus,
 }: ComposerProps) {
+  const navigate = useNavigate();
   const [value, setValue] = useState("");
   const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -132,7 +136,7 @@ export function Composer({
     },
     {
       onSuccess: (result) => {
-        const href = `/tasks/${encodeURIComponent(result.id)}`;
+        const href = taskPath(result.id);
         if (result.duplicate) {
           // 重复不是错误，也不该是死路：把原任务指出来，并且**滚到它那一行**
           // （由 onCreated 的 "duplicate" 分支负责），而不是只弹一句话。
@@ -142,7 +146,7 @@ export function Composer({
             variant: "info",
             action: {
               label: DUPLICATE_TASK_ACTION,
-              onClick: () => window.location.assign(href),
+              onClick: () => void navigate(href),
             },
           });
           onCreated(result.id, "duplicate");
@@ -155,7 +159,7 @@ export function Composer({
             variant: "success",
             action: {
               label: "打开任务",
-              onClick: () => window.location.assign(href),
+              onClick: () => void navigate(href),
             },
           });
           onCreated(result.id, "new");

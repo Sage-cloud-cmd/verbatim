@@ -85,19 +85,29 @@ class _FingerprintedStatic(StaticFiles):
         return response
 
 
-# ── 正式路径:React 重构版页面 ───────────────────────────────────────────
-# 四条正式地址现在服务 static/app/ 下的 Vite 产物。产物文件名自带 content hash,
-# 因此关掉 `?v=` 注入(理由见 render_page 的 fingerprint 参数),HTML 仍旧是
-# no-cache,带 hash 的 JS/CSS 由 _FingerprintedStatic 按路径判定为永久缓存。
-# 鉴权不在这里做:由 application.py 的中间件统一判定。
+# ── 正式路径:单页应用的外壳 ─────────────────────────────────────────────
+# 前端是单页应用(SPA),四条正式地址返回同一个 static/app/index.html,
+# 进来之后由前端路由(frontend/src/app/router.tsx)决定渲染哪一页。
+# 只认这四条,不做「任意路径都回外壳」的兜底:未知地址照旧 404,不会被空壳掩盖。
+# 产物文件名自带 content hash,因此关掉 `?v=` 注入(理由见 render_page 的
+# fingerprint 参数),HTML 仍旧是 no-cache,带 hash 的 JS/CSS 永久缓存。
+# 鉴权不在这里做:直接打开或刷新时由 application.py 的中间件统一判定;
+# 站内切换不经过服务端,由前端路由补上同样的站长门,数据接口仍由服务端把关。
 #
 # 地址保持不变是硬约束:Chrome 扩展与已发布的 `detail_url` 字段都写死了
 # `/tasks/{id}`,所以是新页面搬到老地址,不是把用户迁到新地址。
 
 
+SPA_SHELL = "app/index.html"
+
+
+def spa_shell() -> HTMLResponse:
+    return render_page(SPA_SHELL, fingerprint=False)
+
+
 @router.get("/login")
 def login_page() -> HTMLResponse:
-    return render_page("app/login.html", fingerprint=False)
+    return spa_shell()
 
 
 @router.get("/favicon.ico", include_in_schema=False)
@@ -109,17 +119,17 @@ def legacy_favicon() -> RedirectResponse:
 @router.get("/admin")
 def admin_page() -> HTMLResponse:
     """Return the owner console shell; authorization remains in the app middleware."""
-    return render_page("app/admin.html", fingerprint=False)
+    return spa_shell()
 
 
 @router.get("/tasks/{task_id}")
 def detail_page(task_id: str) -> HTMLResponse:
-    return render_page("app/detail.html", fingerprint=False)
+    return spa_shell()
 
 
 @router.get("/")
 def index() -> HTMLResponse:
-    return render_page("app/workbench.html", fingerprint=False)
+    return spa_shell()
 
 
 # 发给别人的安装入口。它**不是**一个独立页面：安装说明和下载按钮都在工作台的

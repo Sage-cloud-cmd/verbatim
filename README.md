@@ -26,8 +26,8 @@ videotranscriber/        后端 Python 包（FastAPI）
   web/                   应用组装、中间件、生命周期、静态页面服务（入口 application.py）
 
 frontend/                前端源码（React + TypeScript + Vite）
-  *.html                 各页面入口：workbench（工作台）、detail（任务详情）、login、admin；kitchen 只在 npm run dev 下出现
-  src/                   按功能分目录：workbench、detail、player、transcript、notes、mindmap、chat、admin、dialogs、api 等
+  index.html             单页应用入口；工作台、任务详情、登录、后台四页由 src/app/router.tsx 切换（kitchen.html 是只在 npm run dev 下出现的组件预览页）
+  src/                   按功能分目录：app（路由与底座）、workbench、detail、player、transcript、notes、mindmap、chat、admin、dialogs、api 等
   tests/                 前端纯逻辑测试（node --test）
 static/app/              前端构建产物，必须入库（服务器上不构建）
 static/favicon.svg       站点图标

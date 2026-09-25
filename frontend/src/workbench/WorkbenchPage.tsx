@@ -14,6 +14,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useLocation, useNavigate } from "react-router";
 
 import { useToast } from "../components/Toast";
 import { describeError } from "../hooks/useAsyncAction";
@@ -35,7 +36,7 @@ import { ClockIcon } from "../design/icons";
 import { intakeBlockReason } from "./capacity";
 import { Composer, type ComposerHandle } from "./Composer";
 import { createDeleteQueue, UNDO_WINDOW_MS, type DeleteQueue } from "./deleteQueue";
-import { DEFAULT_FILTER, filterSearch, parseFilter } from "./filterUrl";
+import { filterSearch, parseFilter } from "./filterUrl";
 import { mediaLimitsOf } from "./mediaDuration";
 import { workbenchView } from "./optimisticView";
 import { extractUrl } from "./platform";
@@ -90,15 +91,15 @@ function isTypingTarget(target: EventTarget | null): boolean {
 export function WorkbenchPage() {
   const client = useQueryClient();
   const toast = useToast();
+  const location = useLocation();
+  const navigate = useNavigate();
   // 筛选值的**初值来自地址栏**：刷新、从详情页按后退、别人发过来的链接，
   // 三条路径拿到的都该是同一份视图。
-  const [filter, setFilter] = useState<TaskFilter>(() =>
-    typeof window === "undefined" ? DEFAULT_FILTER : parseFilter(window.location.search),
-  );
+  const [filter, setFilter] = useState<TaskFilter>(() => parseFilter(location.search));
   const [searchOpen, setSearchOpen] = useState(false);
   /** 头像菜单里那五个弹窗。同一时刻只开一个：它们各自都是一屏完整的设置。 */
   const [dialog, setDialog] = useState<WorkbenchDialog | null>(() =>
-    typeof window === "undefined" ? null : dialogFromQuery(window.location.search),
+    dialogFromQuery(location.search),
   );
   const [freshId, setFreshId] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
@@ -161,35 +162,35 @@ export function WorkbenchPage() {
   const refresh = useCallback(() => invalidateWorkbench(client), [client]);
 
   /* ── 筛选值 ↔ 地址栏 ─────────────────────────────────────────────────── */
+  // 地址栏归路由管：直接改 history 会让路由手里的 location 过期，前进后退就对不上。
   useEffect(() => {
-    const search = filterSearch(window.location.search, filter);
-    const next = `${window.location.pathname}${search}${window.location.hash}`;
-    const now = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    // replaceState 而不是 pushState：筛选不是一次导航。压进历史栈之后，
+    const search = filterSearch(location.search, filter);
+    // replace 而不是 push：筛选不是一次导航。压进历史栈之后，
     // 按后退会在四个筛选值之间来回跳，真正想回去的那一页要按四下。
-    if (next !== now) window.history.replaceState(window.history.state, "", next);
+    if (search !== location.search) {
+      void navigate({ search, hash: location.hash }, { replace: true, preventScrollReset: true });
+    }
+    // 只在筛选变化时写地址；地址变化反过来由下一个 effect 同步到筛选。
   }, [filter]);
 
   useEffect(() => {
     // 用户按浏览器后退回到一个带 ?status= 的地址时，把筛选跟上。
-    const onPopState = () => setFilter(parseFilter(window.location.search));
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, []);
+    setFilter(parseFilter(location.search));
+  }, [location.search]);
 
   useEffect(() => {
     // `?dialog=` 是一次性的入场指令，不是视图状态（`?status=` 才是），读完就抹掉。
     // 留着它有两个坏处：用户关掉弹窗后刷新会再弹一次；把地址复制给别人时，
     // 对方也会莫名其妙地被弹一个扩展安装窗。
-    if (!dialogFromQuery(window.location.search)) return;
-    const params = new URLSearchParams(window.location.search);
+    if (!dialogFromQuery(location.search)) return;
+    const params = new URLSearchParams(location.search);
     params.delete("dialog");
     const search = params.toString();
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
+    void navigate(
+      { search: search ? `?${search}` : "", hash: location.hash },
+      { replace: true, preventScrollReset: true },
     );
+    // 只在进入页面时读一次。
   }, []);
 
   /* ── 键盘与粘贴：不用先把手移回输入框 ─────────────────────────────────── */

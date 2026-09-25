@@ -339,15 +339,6 @@ def test_optimistic_lock_fields_are_all_represented() -> None:
 # ── 8. 产物与旧页面 ─────────────────────────────────────────────────────
 
 
-def test_detail_build_output_is_committed() -> None:
-    html = (BUILD_DIR / "detail.html").read_text(encoding="utf-8")
-    assert '<div id="root"></div>' in html
-    entry = re.search(r'src="/static/app/(assets/detail-[^"]+\.js)"', html)
-    assert entry, "detail.html 没有引用自己的入口 chunk"
-    assert (BUILD_DIR / entry.group(1)).is_file(), "入口 chunk 没有入库，服务器上会 404"
-    assert list(BUILD_DIR.glob("assets/detail-*.css")), "详情页样式没有产出"
-
-
 def test_the_top_bar_does_not_say_the_status_twice() -> None:
     """成功任务的副标题曾经是「已完成 · 抖音 · 3 分钟 · 转录完成」。
 

@@ -26,6 +26,9 @@
  * 之后才轮到跃迁检测。这个顺序不能倒过来。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+
+import { taskPath } from "../app/navigation";
 
 import { isActive, type TaskSummary } from "../api/tasks";
 
@@ -73,7 +76,7 @@ const DONE_TITLE: Record<"success" | "failed", string> = {
   failed: "转录失败",
 };
 
-function notify(task: TaskSummary, status: "success" | "failed"): void {
+function notify(task: TaskSummary, status: "success" | "failed", open: (path: string) => void): void {
   try {
     const note = new Notification(DONE_TITLE[status], {
       // 通知里必须有「是哪一条」和「结果怎样」，否则用户还得回来自己找。
@@ -87,7 +90,7 @@ function notify(task: TaskSummary, status: "success" | "failed"): void {
     });
     note.addEventListener("click", () => {
       window.focus();
-      window.location.assign(`/tasks/${encodeURIComponent(task.id)}`);
+      open(taskPath(task.id));
       note.close();
     });
   } catch {
@@ -141,6 +144,8 @@ export function useCompletionNotice(): CompletionNotice {
 export function useNotifyOnFinish(tasks: TaskSummary[] | undefined, enabled: boolean): void {
   const live = useRef(enabled);
   live.current = enabled;
+  // 通知可能在用户已经切到别的页面之后才被点，跳转走路由而不是整页刷新。
+  const navigate = useNavigate();
 
   const previous = useRef<Map<string, TaskSummary["status"]> | null>(null);
   useEffect(() => {
@@ -159,8 +164,8 @@ export function useNotifyOnFinish(tasks: TaskSummary[] | undefined, enabled: boo
       if (!was || isActive(task)) continue;
       const wasRunning = was === "pending" || was === "processing";
       if (wasRunning && (task.status === "success" || task.status === "failed")) {
-        notify(task, task.status);
+        notify(task, task.status, (path) => void navigate(path));
       }
     }
-  }, [tasks]);
+  }, [navigate, tasks]);
 }

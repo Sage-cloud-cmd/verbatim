@@ -6,8 +6,9 @@ import react from "@vitejs/plugin-react";
 const page = (name: string): string =>
   decodeURIComponent(new URL(`./frontend/${name}.html`, import.meta.url).pathname);
 
-// 多页构建（MPA）：服务端已有 4 条真实路由（工作台 / 详情 / 登录 / 管理后台），
-// 每页各打一个入口，服务端路由一行不用改，也不需要客户端路由去兜 404。
+// 单页应用（SPA）：一个入口 index.html，四条地址（工作台 / 详情 / 登录 / 管理后台）
+// 由 src/app/router.tsx 在前端切换，每页按路由拆包。服务端对这四条地址返回同一个
+// index.html（见 videotranscriber/web/static_site.py），鉴权仍由服务端中间件先做。
 //
 // 产物落在 static/app/，由 FastAPI 现成的 /static 挂载直接提供；
 // base 必须是 /static/app/，否则 HTML 里的资源路径会指向站点根目录而 404。
@@ -34,10 +35,7 @@ export default defineConfig(({ command }) => ({
     sourcemap: false,
     rollupOptions: {
       input: {
-        workbench: page("workbench"),
-        detail: page("detail"),
-        login: page("login"),
-        admin: page("admin"),
+        index: page("index"),
         ...(command === "serve" ? { kitchen: page("kitchen") } : {}),
       },
     },

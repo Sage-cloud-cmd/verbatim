@@ -37,7 +37,7 @@ export interface ToastOptions {
    *     toast.show({
    *       title: "已提交转录",
    *       variant: "success",
-   *       action: { label: "打开任务", onClick: () => { location.href = href; } },
+   *       action: { label: "打开任务", onClick: () => void navigate(href) },
    *     });
    *
    * 点击后先执行 `onClick`，再自动关闭这条 toast（不需要自己调 dismiss）。

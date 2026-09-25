@@ -11,6 +11,7 @@ import { AdminNotifications } from "../notifications/AdminNotifications";
  */
 import { ChangePasswordDialog } from "../dialogs/ChangePasswordDialog";
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { Link, useNavigate } from "react-router";
 
 import {
   DropdownMenu,
@@ -77,6 +78,7 @@ export function TopBar({
   searchTriggerRef,
   avatarTriggerRef: providedAvatarTriggerRef,
 }: TopBarProps) {
+  const navigate = useNavigate();
   const [passwordOpen, setPasswordOpen] = useState(false);
   const fallbackAvatarRef = useRef<HTMLButtonElement>(null);
   const avatarTriggerRef = providedAvatarTriggerRef ?? fallbackAvatarRef;
@@ -126,12 +128,12 @@ export function TopBar({
 
   return (
     <header className={styles.topbar}>
-      <a className={styles.brand} href="/">
+      <Link className={styles.brand} to="/">
         <span className={styles.brandMark}>
           <BrandMark size={22} />
         </span>
         <span className={styles.brandName}>VideoTranscriber</span>
-      </a>
+      </Link>
       <div className={styles.spacer} />
 
       <button
@@ -230,7 +232,7 @@ export function TopBar({
           浏览器扩展
         </DropdownMenuItem>
         {user?.role === "admin" ? (
-          <DropdownMenuItem onSelect={() => window.location.assign("/admin")}>
+          <DropdownMenuItem onSelect={() => void navigate("/admin")}>
             <ShieldIcon size={16} />
             站长后台
           </DropdownMenuItem>

@@ -14,6 +14,9 @@
  */
 import { ChangePasswordDialog } from "../dialogs/ChangePasswordDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
+
+import { useBackToWorkbench } from "../app/navigation";
 
 import { logout } from "../api/session";
 import { BrandMark } from "../brand/BrandMark";
@@ -47,20 +50,16 @@ export function AdminPage() {
   const accountRef = useRef<HTMLButtonElement>(null);
   const me = useMe();
   const users = useUsers();
-  const [section, setSection] = useState<SectionId>(() =>
-    sectionFromHash(window.location.hash),
-  );
+  const location = useLocation();
+  const navigate = useNavigate();
+  const backToWorkbench = useBackToWorkbench();
+  // 分区写在 #hash 里，由路由统一管理：前进 / 后退、刷新、分享链接都落在同一处。
+  const section = sectionFromHash(location.hash);
   /**
    * 「渲染完之后把焦点放到这里」。与登录页的 focusTarget 同一条理由：
    * 方向键换分区时不能在事件处理器里直接 focus()，那时目标药丸还没重渲染完。
    */
   const [focusTarget, setFocusTarget] = useState<string | null>(null);
-
-  useEffect(() => {
-    const onHashChange = () => setSection(sectionFromHash(window.location.hash));
-    window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
-  }, []);
 
   useEffect(() => {
     if (!focusTarget) return;
@@ -70,19 +69,12 @@ export function AdminPage() {
 
   useRefreshOverviewOnVisible();
 
-  const go = useCallback((next: SectionId) => {
-    setSection(next);
-    if (window.location.hash !== `#${next}`) {
-      window.history.pushState({ section: next }, "", `#${next}`);
-    }
-  }, []);
-
-  // 浏览器的前进 / 后退。pushState 不会触发 hashchange，必须自己听 popstate。
-  useEffect(() => {
-    const onPop = () => setSection(sectionFromHash(window.location.hash));
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  const go = useCallback(
+    (next: SectionId) => {
+      if (location.hash !== `#${next}`) void navigate({ hash: `#${next}` }, { preventScrollReset: true });
+    },
+    [location.hash, navigate],
+  );
 
   const signOut = useAsyncAction(
     async () => {
@@ -111,7 +103,7 @@ export function AdminPage() {
             与宽屏时的位置关系一致；断点交给浏览器，不用再猜一个像素值。 */}
         <div className={styles.topbarActions}>
           {/* 真链接：中键新开、复制链接、读屏的 link 角色都靠它。 */}
-          <a className={styles.backLink} href="/" data-press="lift">
+          <a className={styles.backLink} href="/" onClick={backToWorkbench} data-press="lift">
             <ArrowLeftIcon size={14} />
             返回工作台
           </a>

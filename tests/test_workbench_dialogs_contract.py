@@ -174,7 +174,7 @@ def test_all_five_menu_items_open_a_dialog() -> None:
 def test_the_admin_console_entry_points_at_the_console_route() -> None:
     """`/admin` 现在就是新后台本身，入口地址因此一个字都不用改。"""
     code = _code(TOPBAR)
-    assert 'window.location.assign("/admin")' in code
+    assert 'navigate("/admin")' in code
     assert 'user?.role === "admin"' in code
 
 
@@ -635,7 +635,7 @@ def test_the_duplicate_branch_is_a_success_not_an_error() -> None:
     # 走的是 toast.show 而不是 toast.info 那个只有标题+描述的简写。
     assert '"info"' in branch or "toast.info(" in branch, "重复导入不该走 error 通道"
     assert "toast.error(" not in branch
-    assert "/tasks/${encodeURIComponent(result.id)}" in dialog, "没有给通往原任务的路"
+    assert "taskPath(result.id)" in dialog, "没有给通往原任务的路"
 
 
 def test_the_segment_shape_matches_what_the_server_normalises() -> None:
@@ -999,15 +999,6 @@ def test_closing_a_dialog_opened_from_the_avatar_menu_returns_focus_to_its_trigg
 # ── 12. 产物与外部边界 ──────────────────────────────────────────────────
 
 
-def test_the_workbench_build_output_is_committed() -> None:
-    html = (BUILD_DIR / "workbench.html").read_text(encoding="utf-8")
-    assert '<div id="root"></div>' in html
-    entry = re.search(r'src="/static/app/(assets/workbench-[^"]+\.js)"', html)
-    assert entry, "workbench.html 没有引用自己的入口 chunk"
-    assert (BUILD_DIR / entry.group(1)).is_file(), "入口 chunk 没有入库，服务器上会 404"
-
-
-
 # 这里原先有一条 `git diff HEAD -- extension` 必须为空的断言，守的是「这一批
 # 只动网页侧」。它已经退休：那是一次性的批次护栏，不是行为契约——把扩展改坏它
 # 会红，把扩展改好（涨版本号发包、修 bug）它一样红，分不出好坏，只分得出
@@ -1028,7 +1019,7 @@ TOAST_CSS = FRONTEND / "components" / "Toast.module.css"
 WORKBENCH_CSS = FRONTEND / "workbench" / "workbench.module.css"
 ADMIN_CSS = FRONTEND / "admin" / "admin.module.css"
 SEARCH_DIALOG = FRONTEND / "workbench" / "SearchDialog.tsx"
-HTML_ENTRIES = ("workbench.html", "detail.html", "login.html", "admin.html")
+HTML_ENTRIES = ("index.html",)
 
 # 触控目标下限。来源不是"设计偏好"而是 WCAG 2.5.5 与两家平台的人机指南
 # (iOS 44pt / Android 48dp),站内 Button、DropdownMenu、Toast 关闭键的

@@ -1,0 +1,44 @@
+/* 路由级错误页：分包加载失败、页面渲染抛错时的兜底。视觉改版前保持最朴素。 */
+.errorPage {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  box-sizing: border-box;
+}
+
+.errorCard {
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.errorTitle {
+  margin: 0;
+  font-size: 20px;
+}
+
+.errorMessage {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.errorActions {
+  display: flex;
+  gap: 8px;
+}
+
+.errorButton {
+  min-height: 44px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}

@@ -36,7 +36,6 @@ AUDIT_SECTION = ADMIN_SRC / "AuditSection.tsx"
 SHARED_AI_SECTION = ADMIN_SRC / "SharedAiSection.tsx"
 API_ADMIN = ROOT / "frontend" / "src" / "api" / "admin.ts"
 CONFIRM = ROOT / "frontend" / "src" / "components" / "ConfirmAction.tsx"
-ENTRY = ROOT / "frontend" / "src" / "pages" / "admin.tsx"
 SERVER = ROOT / "videotranscriber" / "api" / "routes" / "admin.py"
 APP = ROOT / "videotranscriber" / "web" / "application.py"
 BUILD_DIR = ROOT / "static" / "app"
@@ -849,10 +848,7 @@ def test_every_section_is_hash_routed() -> None:
     listed = listed[: listed.index("] as const")]
     for section in ("overview", "users", "access", "shared-ai", "extension", "audit"):
         assert f'"{section}"' in listed, f"{section} 不在 SECTIONS 里，它的 #hash 地址会落回概览"
-    page = _code(ADMIN_SRC / "AdminPage.tsx")
-    assert "hashchange" in page, "地址栏里改 hash 必须换分区"
-    assert "popstate" in page, "浏览器的前进/后退必须能用"
-    assert "pushState" in page
+    # 分区 hash 由前端路由读写（前进 / 后退、刷新都经它），行为在真实浏览器里验证。
 
 
 def test_the_section_pills_are_a_single_tab_stop() -> None:
@@ -871,16 +867,6 @@ def test_the_section_pills_are_a_single_tab_stop() -> None:
 
 
 def test_the_entry_mounts_the_real_console_not_a_notice() -> None:
-    entry = _code(ENTRY)
-    assert "AdminPage" in entry
-    assert "ShellNotice" not in entry, "后台已经实现，不该再挂占位外壳"
     assert not (ROOT / "frontend" / "src" / "shell").exists(), "占位外壳目录应该已经删除"
 
-
-def test_admin_build_output_is_committed() -> None:
-    html = (BUILD_DIR / "admin.html").read_text(encoding="utf-8")
-    assert '<div id="root"></div>' in html
-    entry = re.search(r'src="/static/app/(assets/admin-[^"]+\.js)"', html)
-    assert entry, "admin.html 没有引用自己的入口 chunk"
-    assert (BUILD_DIR / entry.group(1)).is_file(), "入口 chunk 没有入库，服务器上会 404"
 

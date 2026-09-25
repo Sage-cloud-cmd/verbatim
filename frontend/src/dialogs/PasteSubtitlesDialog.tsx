@@ -11,6 +11,9 @@
  * 并给一条通往原任务的路（与 Composer 的 duplicate 分支同一个处理方式）。
  */
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router";
+
+import { taskPath } from "../app/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "../components/Button";
@@ -41,6 +44,7 @@ export function PasteSubtitlesDialog({
   onCreated,
   onOpenExtension,
 }: PasteSubtitlesDialogProps) {
+  const navigate = useNavigate();
   const client = useQueryClient();
   const toast = useToast();
   const [url, setUrl] = useState("");
@@ -85,7 +89,7 @@ export function PasteSubtitlesDialog({
             action: {
               label: DUPLICATE_TASK_ACTION,
               onClick: () => {
-                window.location.assign(`/tasks/${encodeURIComponent(result.id)}`);
+                void navigate(taskPath(result.id));
               },
             },
           });

@@ -8,6 +8,9 @@
  * 所有操作在任何指针类型下都可见可点，绝不用 :hover 显形收纳。
  */
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Link, useNavigate } from "react-router";
+
+import { taskPath } from "../app/navigation";
 
 import { ConfirmAction } from "../components/ConfirmAction";
 import {
@@ -77,6 +80,7 @@ export function TaskRow({
   onRename,
   onReupload,
 }: TaskRowProps) {
+  const navigate = useNavigate();
   const [mode, setMode] = useState<RowMode>("idle");
   const rowRef = useRef<HTMLLIElement | null>(null);
 
@@ -111,7 +115,7 @@ export function TaskRow({
     rowRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [highlight]);
   const platform = platformOf(task);
-  const detailHref = `/tasks/${encodeURIComponent(task.id)}`;
+  const detailHref = taskPath(task.id);
   const progress = Math.max(0, Math.min(100, Math.round(task.progress ?? 0)));
 
   const retry = useAsyncAction(async () => onRetry(task), {
@@ -167,9 +171,9 @@ export function TaskRow({
             }}
           />
         ) : (
-          <a className={cx(styles.taskTitle, styles.taskTitleLink)} href={detailHref}>
+          <Link className={cx(styles.taskTitle, styles.taskTitleLink)} to={detailHref}>
             {task.title}
-          </a>
+          </Link>
         )}
 
         {task.status === "processing" ? (
@@ -292,7 +296,7 @@ export function TaskRow({
               </button>
             }
           >
-            <DropdownMenuItem onSelect={() => window.location.assign(detailHref)}>
+            <DropdownMenuItem onSelect={() => void navigate(detailHref)}>
               <OpenIcon size={16} />
               打开详情页
             </DropdownMenuItem>
@@ -357,9 +361,9 @@ function PrimaryRowAction({
 }) {
   if (task.status !== "failed") {
     return (
-      <a className={styles.rowButton} data-press="lift" href={detailHref}>
+      <Link className={styles.rowButton} data-press="lift" to={detailHref}>
         {task.status === "success" ? "查看文稿" : "查看详情"}
-      </a>
+      </Link>
     );
   }
 

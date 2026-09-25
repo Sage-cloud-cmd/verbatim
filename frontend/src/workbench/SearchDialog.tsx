@@ -8,6 +8,9 @@
  * 不再像老代码那样每个弹层各写一套（其中扩展弹窗干脆没有）。
  */
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
+
+import { taskPath } from "../app/navigation";
 
 import { Dialog } from "../components/Dialog";
 import { Spinner } from "../components/Spinner";
@@ -92,21 +95,18 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
         <div className={styles.searchResults}>
           {results.map((item) => (
             <div className={styles.searchGroup} key={item.task_id}>
-              <a
-                className={styles.searchGroupTitle}
-                href={`/tasks/${encodeURIComponent(item.task_id)}`}
-              >
+              <Link className={styles.searchGroupTitle} to={taskPath(item.task_id)}>
                 {item.title}
-              </a>
+              </Link>
               {item.hits.map((hit, index) => (
-                <a
+                <Link
                   key={`${item.task_id}-${index}`}
                   className={styles.searchHit}
-                  href={`/tasks/${encodeURIComponent(item.task_id)}#t=${Math.floor(hit.start)}`}
+                  to={taskPath(item.task_id, hit.start)}
                 >
                   <span className={styles.searchHitTime}>{formatDuration(hit.start) || "0:00"}</span>
                   <span>{hit.text}</span>
-                </a>
+                </Link>
               ))}
             </div>
           ))}

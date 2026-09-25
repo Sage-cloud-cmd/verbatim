@@ -11,6 +11,7 @@
  * 也会拒绝第二次调用（ref 判定，同一帧内连点也拦得住）。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useToast } from "../components/Toast";
@@ -22,6 +23,7 @@ import {
   type TaskSummary,
   type UploadHandle,
 } from "../api/tasks";
+import { taskPath } from "../app/navigation";
 import { durationVerdict, oversizeReason, probeDuration } from "./mediaDuration";
 import { insertTaskAtTop, optimisticTask, restoreTasks } from "./useTasks";
 
@@ -68,8 +70,9 @@ export function useUpload({
   const toast = useToast();
 
   // 回调放进 ref，让 startUpload 的身份稳定（录音弹窗会把它放进 effect 依赖）。
-  const latest = useRef({ capacityReason, limits, onCreated, onSuccess });
-  latest.current = { capacityReason, limits, onCreated, onSuccess };
+  const navigate = useNavigate();
+  const latest = useRef({ capacityReason, limits, onCreated, onSuccess, navigate });
+  latest.current = { capacityReason, limits, onCreated, onSuccess, navigate };
 
   // 组件卸载时把还在飞的上传断掉：留着它只会在没人看的页面上继续占带宽，
   // 成功回调也会落在一个已经卸载的组件上。
@@ -135,7 +138,7 @@ export function useUpload({
               action: {
                 label: "打开任务",
                 onClick: () => {
-                  window.location.assign(`/tasks/${encodeURIComponent(task.id)}`);
+                  void latest.current.navigate(taskPath(task.id));
                 },
               },
             });
