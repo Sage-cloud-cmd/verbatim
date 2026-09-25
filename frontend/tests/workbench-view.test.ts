@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { workbenchView, isSubmittingTask } from '../src/workbench/optimisticView.ts';
 import { optimisticTask } from '../src/workbench/useTasks.ts';
 import { MAX_MEDIA_SECONDS, MAX_UPLOAD_BYTES, type CapacitySnapshot } from "../src/api/tasks.ts";
-import { describeBytesLimit, describeMinutesLimit, durationVerdict, mediaLimitsOf } from "../src/workbench/mediaDuration.ts";
+import { describeBytesLimit, describeMinutesLimit, durationVerdict, mediaLimitsOf, oversizeReason } from "../src/workbench/mediaDuration.ts";
 
 test('待撤销行在新轮询里仍隐藏，撤销后恢复最新服务端内容', () => {
   const a = optimisticTask({id:'a'});
@@ -57,4 +57,11 @@ test("上限文案按整小时/分钟分别成句", () => {
   assert.equal(describeMinutesLimit(10800), "3 小时");
   assert.equal(describeMinutesLimit(2700), "45 分钟");
   assert.equal(describeBytesLimit(4 * 1024 ** 3), "4 GiB");
+  assert.equal(describeBytesLimit(500 * 1024 ** 2), "500 MiB");
+});
+
+test("超过大小上限的说明写的是服务端配置的上限，不是默认的 4 GiB", () => {
+  const reason = oversizeReason(3 * 1024 ** 3, 2 * 1024 ** 3);
+  assert.ok(reason.includes("不能超过 2 GiB"), reason);
+  assert.ok(reason.includes("3.0 GB"), reason);
 });

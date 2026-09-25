@@ -14,6 +14,7 @@
  *   · Infinity / NaN / 0 → 当成读不到，放行（流式 webm 的时长常常是 Infinity）。
  */
 import { MAX_MEDIA_SECONDS, MAX_UPLOAD_BYTES, type CapacitySnapshot } from "../api/tasks.ts";
+import { formatBytes } from "./format.ts";
 
 export type DurationVerdict =
   | { ok: true; reason: null }
@@ -48,10 +49,16 @@ export function describeMinutesLimit(seconds: number): string {
   return `${minutes} 分钟`;
 }
 
-/** 上限字节 → 「4 GiB」。只给提示文案用，不参与判定。 */
+/** 上限字节 → 「4 GiB」/「500 MiB」。只给提示文案用，不参与判定。 */
 export function describeBytesLimit(bytes: number): string {
+  if (bytes < 1024 ** 3) return `${Math.round(bytes / 1024 ** 2)} MiB`;
   const gib = bytes / 1024 ** 3;
   return `${Number.isInteger(gib) ? gib : gib.toFixed(1)} GiB`;
+}
+
+/** 超过大小上限时的说明。上限跟着服务端配置走，不写死。 */
+export function oversizeReason(fileBytes: number, maxBytes: number): string {
+  return `单文件不能超过 ${describeBytesLimit(maxBytes)}，这个文件是 ${formatBytes(fileBytes)}`;
 }
 
 /**

@@ -2,7 +2,7 @@
  * 上传一个文件并创建任务：容量预检 → 进度 → 取消 → 结果反馈。
  *
  * 从 Composer 里抽出来，因为**录音弹窗要走同一条路**。录完的音频就是一个
- * `File`，与用户从磁盘选的没有任何区别：同样要过 4 GiB 上限、同样要过容量三闸、
+ * `File`，与用户从磁盘选的没有任何区别：同样要过大小上限、同样要过容量三闸、
  * 同样要能中途取消、失败时同样要显示后端的 detail。这些如果在录音弹窗里再写
  * 一遍，两份实现就会从第一次改动开始漂移（老代码里录音走的 `uploadFile()`
  * 和链接提交走的另一条路，正是这么漂开的：录音那条没有任何容量预检）。
@@ -22,8 +22,7 @@ import {
   type TaskSummary,
   type UploadHandle,
 } from "../api/tasks";
-import { formatBytes } from "./format";
-import { durationVerdict, probeDuration } from "./mediaDuration";
+import { durationVerdict, oversizeReason, probeDuration } from "./mediaDuration";
 import { insertTaskAtTop, optimisticTask, restoreTasks } from "./useTasks";
 
 export interface UploadProgress {
@@ -96,10 +95,7 @@ export function useUpload({
 
       const maxBytes = latest.current.limits?.bytes ?? MAX_UPLOAD_BYTES;
       if (file.size > maxBytes) {
-        toast.error(
-          "文件超过大小上限",
-          `单文件不能超过 4 GiB，这个文件是 ${formatBytes(file.size)}`,
-        );
+        toast.error("文件超过大小上限", oversizeReason(file.size, maxBytes));
         return give();
       }
       const reason = latest.current.capacityReason;
