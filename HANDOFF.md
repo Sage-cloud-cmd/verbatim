@@ -1,34 +1,45 @@
-# 当前阶段：第 1 阶段，四条线并行开发
+# 当前阶段：第 2 阶段，真实环境验证与上线
 
-地基已经就位，`bun run check` 全绿：契约（`packages/contract`）、端口（`packages/core/src/ports`）、表结构（`packages/db/src/schema.ts`）、时间线纯函数（`packages/core/src/domain/timeline.ts`）、`/mcp` 挂载点（`apps/api/src/mcp/index.ts`）、边界检查。各线依赖已预装。
+第 1 阶段（四条线并行开发）已在 2026-09-29 全部合入 `main`，`bun run check` 全绿。
 
-## 开发线
+## 已经验证的
 
-| 线 | 拥有的文件夹 | 说明 | 状态 |
-|---|---|---|---|
-| A 页面 | `apps/web` | [handoff/lane-a-web.md](handoff/lane-a-web.md) | 未开始 |
-| B 服务端 | `apps/api`（除 `src/mcp`）、`apps/worker`、`packages/core`（除 `src/ports`）、`packages/db` | [handoff/lane-b-server.md](handoff/lane-b-server.md) | 未开始 |
-| C 平台适配 | `packages/platforms` | [handoff/lane-c-platforms.md](handoff/lane-c-platforms.md) | 未开始 |
-| D 扩展与 MCP | `apps/extension`、`apps/api/src/mcp` | [handoff/lane-d-extension-mcp.md](handoff/lane-d-extension-mcp.md) | 未开始 |
+- **服务端 + 真实平台适配**（本机）：
+  - 粘贴分享文字提交 B 站链接后，服务器真实下载并处理音频，标题和时长立即写入。
+  - `b23.tv` 短链复用已有视频。
+  - 扩展令牌导入字幕；中文全文搜索带时刻链接；导出 Markdown。
+- **MCP**：旧式无状态 JSON 连接；6 个工具的列出和调用；不带令牌返回 401。
+- **页面 + 真实服务端**（本机，假平台适配）：
+  - 登录 → 配置服务商 → 提交 → 自动走完转录和笔记 → 详情页（真 B 站播放器、转录、笔记）→ 搜索 → 管理页。
+  - 手机宽度没有横向滚动。
+- **敏感数据**：日志和数据库里查不到 Key、令牌或密码。
 
-`packages/contract`、`packages/core/src/ports`、`scripts/`、根目录配置归 Claude。四条线互不依赖对方的实现：A、D 对着契约开发，B、C 在端口处碰头，各自用假实现测试。
+## 下一步（按顺序）
 
-## 怎么并行
+1. **真实 Key 冒烟**（需要用户）：用自己的百炼 / 硅基流动 Key 跑 `packages/platforms/scripts/smoke.ts`，确认识别和笔记的真实返回。命令见 `handoff/lane-c-platforms.md` 的交还。
+2. **部署**（改服务器前先征得用户同意）：
+   - 定新域名。
+   - 在 Oracle 服务器上装 Bun。
+   - api 和 worker 各配一个 systemd 服务，共用 `VERBATIM_DATA_DIR` 和 `VERBATIM_SECRET_FILE`。
+   - nginx 托管 `apps/web/dist`，并把 `/api`、`/mcp` 反代到 api。
+   - 数据目录纳入备份。
+   - 环境变量和运行命令见 `handoff/lane-b-server.md` 的交还。
+3. **扩展真机**：在用户的 Chrome 里加载 `apps/extension/.output/chrome-mv3`，对 B 站、抖音、小鹅通、YouTube 真页面各走一次。
+4. **DeepTutor**：开 `AUTH_ENABLED`，给朋友建号；每人在「学习空间 → MCP 服务」里配自己的 Verbatim MCP 令牌；实测对话调用。
+5. **切换**：旧 VT 下线、数据存档；朋友改用新地址。
+6. **视觉**：用户在 Claude Design 出稿后，给 `apps/web` 换正式样式。
 
-- 每条线在自己的 git worktree 和分支上工作（`lane/a-web`、`lane/b-server`、`lane/c-platforms`、`lane/d-extension-mcp`），从 `main` 拉出。
-- 进度、交还说明、契约变更请求都写在**本线自己的说明文件**末尾，不改本文件，避免冲突。本表的状态由 Claude 更新。
-- 完成后交 Claude 验收，合并回 `main`。
+`handoff/lane-*.md` 的交还部分记录了各线的决定、配置和未验证项，是第 2 阶段的参考。第 2 阶段结束时，把仍然有用的运行说明并进对应的 `AGENTS.md`，然后删除这些文件。
 
 ## 仍然有效的决策
 
-- 多用户：管理员建号，不开放注册，无邀请码。每人各自的视频库、令牌、服务商 Key，互相不可见。
-- 语音识别只用云端：`asr_primary` 失败再试 `asr_backup`；没有本地模型。没配 LLM 就不生成笔记。
-- 平台：B 站和公开媒体链接由服务器抓；抖音、小鹅通由扩展递音频地址；YouTube 由扩展递字幕；本地上传。
-- 文字永久保留；音频保留 7 天（供播放和重试），到期只删音频。
-- 默认上限：单个视频 3 小时、上传 4 GiB、每人同时 3 个转录任务、worker 并发 2、单个任务墙钟 90 分钟。都可用环境变量调整。
-- 同一来源再次提交返回已有视频（`reused: true`）；如果它的转录失败了，顺带重新排队。
-- 旧 VT 不迁移数据，线上旧版照常运行到切换那天。
-
-## 第 2 阶段（四条线都合并后，Claude 负责）
-
-端到端联调；部署到服务器（Bun + systemd + nginx）；DeepTutor 开多用户、每人配自己的 MCP 令牌；切换域名；旧版下线存档。
+- **账号**：多用户，管理员建号，不开放注册。每人各自的视频库、令牌、服务商 Key，互相看不到。
+- **语音识别**：只用云端，主服务失败再用备用服务。没配 LLM 就不生成笔记，之后配上可以手动生成。
+- **来源**：
+  - B 站和公开媒体链接由服务器抓取。
+  - 抖音、小鹅通由扩展递来音频地址。
+  - YouTube 由扩展递来字幕。
+  - 也可以本地上传。
+- **保留期**：文字永久保留；音频保留 7 天，到期只删音频。
+- **默认上限**（都可以用环境变量调）：单个视频 3 小时，上传 4 GiB，每人同时 3 个转录任务，worker 并发 2，单个任务最长 90 分钟。
+- **迁移**：旧 VT 不迁移数据。
