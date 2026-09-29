@@ -79,9 +79,14 @@ export function createWorker(deps: WorkerDeps) {
     let lost = false;
     let timedOut = false;
     const renew = setInterval(() => {
-      if (!renewLease(db, job.id, settings.workerId, settings.leaseMs, now())) {
-        lost = true;
-        controller.abort(new Error("lease lost"));
+      try {
+        if (!renewLease(db, job.id, settings.workerId, settings.leaseMs, now())) {
+          lost = true;
+          controller.abort(new Error("lease lost"));
+        }
+      } catch (error) {
+        // A busy database is transient; the next renewal (well inside the lease) tries again.
+        log(`lease renewal for ${job.id} failed: ${(error as Error)?.message ?? error}`);
       }
     }, settings.renewEveryMs);
     const deadline = setTimeout(() => {
@@ -139,13 +144,26 @@ export function createWorker(deps: WorkerDeps) {
           done: Promise.resolve(),
           shutdown: false,
         };
-        entry.done = run(job, entry).finally(() => running.delete(job.id));
+        entry.done = run(job, entry)
+          .catch((error) =>
+            log(`job ${job.id} could not be recorded: ${(error as Error)?.message}`),
+          )
+          .finally(() => running.delete(job.id));
         running.set(job.id, entry);
         claimed++;
       }
       return claimed;
     } finally {
       ticking = false;
+    }
+  }
+
+  /** Timer callbacks must never throw: an uncaught error would take the whole worker down. */
+  function safely(what: string, work: () => unknown): void {
+    try {
+      work();
+    } catch (error) {
+      log(`${what} failed: ${(error as Error)?.message ?? error}`);
     }
   }
 
@@ -170,8 +188,8 @@ export function createWorker(deps: WorkerDeps) {
       beat();
       housekeep();
       tick();
-      timers.push(setInterval(tick, settings.pollEveryMs));
-      timers.push(setInterval(beat, settings.heartbeatEveryMs));
+      timers.push(setInterval(() => safely("poll", tick), settings.pollEveryMs));
+      timers.push(setInterval(() => safely("heartbeat", beat), settings.heartbeatEveryMs));
       timers.push(setInterval(housekeep, settings.cleanupEveryMs));
     },
 
