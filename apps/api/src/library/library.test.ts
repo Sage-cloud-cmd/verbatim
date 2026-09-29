@@ -331,5 +331,6 @@ test("paging through videos and transcripts visits every item exactly once", asy
     toMs: 4_000,
     limit: 10,
   });
-  expect(window.segments.map((s) => s.index)).toEqual([3]);
+  // Segments overlapping [fromMs, toMs): #2 (2.0–2.9 s) is still being spoken at 2.5 s.
+  expect(window.segments.map((s) => s.index)).toEqual([2, 3]);
 });
