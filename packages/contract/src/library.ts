@@ -169,6 +169,8 @@ export const SearchHit = z.object({
   videoId: Id,
   title: z.string(),
   platform: Platform,
+  /** Lets clients build `timestampLink(platform, sourceUrl, startMs)` without another request. */
+  sourceUrl: z.url().nullable(),
   match: z.enum(["title", "transcript"]),
   /** Where the match starts in the video; null for title matches. */
   startMs: Milliseconds.nullable(),
