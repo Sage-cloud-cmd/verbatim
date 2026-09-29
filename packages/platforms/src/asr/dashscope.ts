@@ -1,0 +1,224 @@
+import type { Credentials } from "@verbatim/core";
+import { HttpFailure, invalidResponse } from "../failures";
+import { type CallPolicy, callProvider, type Fetch, isRecord, parseJson } from "../net/http";
+import type { Word } from "./sentences";
+
+/** 阿里云百炼 native API. The model below returns per-word timestamps. */
+export const DASHSCOPE_BASE = "https://dashscope.aliyuncs.com";
+export const DASHSCOPE_ASR_MODEL = "qwen-audio-3.0-asr-flash";
+/** Longest chunk sent in one request. */
+export const DASHSCOPE_MAX_CHUNK_MS = 280_000;
+/**
+ * The last words of a chunk may end a little past it (about 0.1 s of MP3 padding in practice).
+ * Up to this much is clamped to the chunk end; more is a broken response.
+ */
+const END_SLACK_MS = 500;
+
+export type DashscopeContext = { fetch: Fetch; userAgent: string };
+
+function authHeaders(ctx: DashscopeContext, credentials: Credentials): Record<string, string> {
+  return { Authorization: `Bearer ${credentials.apiKey}`, "User-Agent": ctx.userAgent };
+}
+
+/** The OSS host from an upload policy: https on `*.aliyuncs.com`, nothing else. */
+function uploadHost(value: unknown): string {
+  if (typeof value !== "string") throw invalidResponse();
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw invalidResponse();
+  }
+  const valid =
+    url.protocol === "https:" &&
+    url.hostname.endsWith(".aliyuncs.com") &&
+    url.username === "" &&
+    url.password === "" &&
+    url.port === "" &&
+    url.search === "" &&
+    url.hash === "";
+  if (!valid) throw invalidResponse();
+  return url.toString();
+}
+
+/**
+ * Uploads audio to 百炼's temporary OSS space and returns its `oss://` address. The key goes only
+ * to the policy request; the OSS upload is authorised by the policy's signature. The object gets
+ * a random name: no filename, title or user id leaves the server.
+ */
+async function upload(
+  ctx: DashscopeContext,
+  credentials: Credentials,
+  audio: Uint8Array,
+  format: "mp3" | "wav",
+  policy: CallPolicy,
+  signal: AbortSignal,
+): Promise<string> {
+  const policyUrl = `${DASHSCOPE_BASE}/api/v1/uploads?action=getPolicy&model=${encodeURIComponent(credentials.model)}`;
+  const payload = parseJson(
+    await callProvider({
+      fetch: ctx.fetch,
+      url: policyUrl,
+      init: { headers: authHeaders(ctx, credentials) },
+      policy,
+      signal,
+      secret: credentials.apiKey,
+    }),
+  );
+  const data = isRecord(payload) && isRecord(payload.data) ? payload.data : {};
+  const fields = [
+    "policy",
+    "signature",
+    "upload_dir",
+    "oss_access_key_id",
+    "x_oss_object_acl",
+    "x_oss_forbid_overwrite",
+  ] as const;
+  const value = (name: (typeof fields)[number]) => {
+    const field = data[name];
+    if (typeof field !== "string" || field === "") throw invalidResponse();
+    return field;
+  };
+  if (value("x_oss_object_acl") !== "private") throw invalidResponse();
+  const host = uploadHost(data.upload_host);
+  const name = `${crypto.randomUUID().replaceAll("-", "")}.${format}`;
+  const key = `${value("upload_dir").replace(/\/+$/, "")}/${name}`;
+  const form = new FormData();
+  form.append("OSSAccessKeyId", value("oss_access_key_id"));
+  form.append("Signature", value("signature"));
+  form.append("policy", value("policy"));
+  form.append("x-oss-object-acl", value("x_oss_object_acl"));
+  form.append("x-oss-forbid-overwrite", value("x_oss_forbid_overwrite"));
+  form.append("key", key);
+  form.append("success_action_status", "200");
+  // OSS requires the file to be the last field.
+  form.append(
+    "file",
+    new Blob([audio], { type: format === "mp3" ? "audio/mpeg" : "audio/wav" }),
+    name,
+  );
+  await callProvider({
+    fetch: ctx.fetch,
+    url: host,
+    init: { method: "POST", body: form, headers: { "User-Agent": ctx.userAgent } },
+    policy,
+    signal,
+    secret: credentials.apiKey,
+  });
+  return `oss://${key}`;
+}
+
+async function recognize(
+  ctx: DashscopeContext,
+  credentials: Credentials,
+  resource: string,
+  format: "mp3" | "wav",
+  policy: CallPolicy,
+  signal: AbortSignal,
+): Promise<unknown> {
+  const body = JSON.stringify({
+    model: credentials.model,
+    input: {
+      messages: [
+        { role: "user", content: [{ type: "input_audio", input_audio: { data: resource } }] },
+      ],
+    },
+    parameters: { format, sample_rate: "16000" },
+  });
+  return parseJson(
+    await callProvider({
+      fetch: ctx.fetch,
+      url: `${DASHSCOPE_BASE}/api/v1/services/aigc/multimodal-generation/generation`,
+      init: {
+        method: "POST",
+        body,
+        headers: {
+          ...authHeaders(ctx, credentials),
+          "Content-Type": "application/json",
+          "X-DashScope-SSE": "disable",
+          "X-DashScope-OssResourceResolve": "enable",
+        },
+      },
+      policy,
+      signal,
+      secret: credentials.apiKey,
+    }),
+  );
+}
+
+/**
+ * Words from one chunk's response, moved to absolute time. Word times (ms, relative to the chunk)
+ * must never go backwards; ends up to `END_SLACK_MS` past the chunk are clamped to it. A chunk
+ * with more than 5 s of speech, or with text, must come with words.
+ */
+export function wordsFromResponse(
+  payload: unknown,
+  chunk: { startMs: number; endMs: number; speechMs: number },
+): Word[] {
+  const output = isRecord(payload) && isRecord(payload.output) ? payload.output : null;
+  const sentence = output && isRecord(output.sentence) ? output.sentence : null;
+  const words = sentence?.words;
+  if (output === null || typeof output.text !== "string" || !Array.isArray(words)) {
+    throw invalidResponse();
+  }
+  if (words.length === 0 && (chunk.speechMs > 5_000 || output.text.trim() !== "")) {
+    throw invalidResponse();
+  }
+  const durationMs = chunk.endMs - chunk.startMs;
+  const result: Word[] = [];
+  let previous = 0;
+  for (const word of words) {
+    if (!isRecord(word)) throw invalidResponse();
+    const { begin_time: begin, end_time: end, text, punctuation } = word;
+    if (typeof begin !== "number" || typeof end !== "number") throw invalidResponse();
+    if (!Number.isFinite(begin) || !Number.isFinite(end)) throw invalidResponse();
+    if (!(previous <= begin && begin <= end && end <= durationMs + END_SLACK_MS)) {
+      throw invalidResponse();
+    }
+    if (typeof text !== "string" || typeof punctuation !== "string") throw invalidResponse();
+    result.push({
+      startMs: chunk.startMs + Math.round(Math.min(begin, durationMs)),
+      endMs: chunk.startMs + Math.round(Math.min(end, durationMs)),
+      text,
+      punctuation,
+    });
+    previous = end;
+  }
+  return result;
+}
+
+/** One chunk of MP3 through upload and recognition. */
+export async function transcribeDashscopeChunk(
+  ctx: DashscopeContext,
+  credentials: Credentials,
+  mp3: Uint8Array,
+  chunk: { startMs: number; endMs: number; speechMs: number },
+  policy: CallPolicy,
+  signal: AbortSignal,
+): Promise<Word[]> {
+  const resource = await upload(ctx, credentials, mp3, "mp3", policy, signal);
+  const payload = await recognize(ctx, credentials, resource, "mp3", policy, signal);
+  return wordsFromResponse(payload, chunk);
+}
+
+/**
+ * Uploads one second of silence and asks for recognition. 百炼 answers silence with
+ * `400 CLIENT_ERROR`; reaching that point proves the key, the account balance and the model.
+ */
+export async function probeDashscope(
+  ctx: DashscopeContext,
+  credentials: Credentials,
+  silenceWav: Uint8Array,
+  policy: CallPolicy,
+  signal: AbortSignal,
+): Promise<void> {
+  const resource = await upload(ctx, credentials, silenceWav, "wav", policy, signal);
+  try {
+    await recognize(ctx, credentials, resource, "wav", policy, signal);
+  } catch (error) {
+    const problem = error instanceof HttpFailure ? error.problem : null;
+    const clientError =
+      problem?.kind === "status" && problem.status === 400 && problem.code === "CLIENT_ERROR";
+    if (!clientError) throw error;
+  }
+}

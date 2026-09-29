@@ -1,0 +1,86 @@
+import { describe, expect, test } from "bun:test";
+import { type PlannedChunk, parseSilences, planChunks, type Silences, type Span } from "./chunks";
+
+const inside = (ms: number, spans: readonly Span[]) =>
+  spans.some((s) => s.startMs <= ms && ms < s.endMs);
+
+/** Every millisecond outside a real silence is in exactly one chunk, and no chunk is too long. */
+function expectSound(
+  chunks: PlannedChunk[],
+  durationMs: number,
+  silences: Silences,
+  maxMs: number,
+) {
+  for (const chunk of chunks) expect(chunk.endMs - chunk.startMs).toBeLessThanOrEqual(maxMs);
+  for (let ms = 0; ms < durationMs; ms += 10) {
+    if (inside(ms, silences.silent)) continue;
+    expect([ms, chunks.filter((c) => c.startMs <= ms && ms < c.endMs).length]).toEqual([ms, 1]);
+  }
+}
+
+describe("planChunks", () => {
+  const silences: Silences = {
+    silent: [
+      { startMs: 0, endMs: 2_000 },
+      { startMs: 14_000, endMs: 14_600 },
+      { startMs: 17_000, endMs: 17_400 },
+      { startMs: 31_000, endMs: 36_000 },
+      { startMs: 58_000, endMs: 60_000 },
+    ],
+    quiet: [{ startMs: 45_000, endMs: 45_300 }],
+  };
+
+  test("covers all speech, cuts in pauses, and trims leading and trailing silence", () => {
+    const chunks = planChunks(60_000, silences, 20_000);
+    expectSound(chunks, 60_000, silences, 20_000);
+    expect(chunks.at(0)?.startMs).toBe(1_850);
+    expect(chunks.at(-1)?.endMs).toBe(58_150);
+    // The first cut goes into the longest pause in the chunk's second half.
+    expect(chunks.at(0)?.endMs).toBeGreaterThanOrEqual(14_000);
+    expect(chunks.at(0)?.endMs).toBeLessThanOrEqual(14_600);
+    // With no real pause in reach, a quiet moment is used instead of a hard cut.
+    expect(chunks.some((c) => c.endMs >= 45_000 && c.endMs <= 45_300)).toBe(true);
+  });
+
+  test("continuous sound is cut at the maximum length", () => {
+    const none = { silent: [], quiet: [] };
+    const chunks = planChunks(50_000, none, 20_000);
+    expect(chunks.map((c) => [c.startMs, c.endMs])).toEqual([
+      [0, 20_000],
+      [20_000, 40_000],
+      [40_000, 50_000],
+    ]);
+  });
+
+  test("silence throughout sends nothing", () => {
+    expect(
+      planChunks(30_000, { silent: [{ startMs: 0, endMs: 30_000 }], quiet: [] }, 20_000),
+    ).toEqual([]);
+  });
+
+  test("speech time excludes the pauses inside a chunk", () => {
+    const [chunk] = planChunks(
+      10_000,
+      { silent: [{ startMs: 4_000, endMs: 5_000 }], quiet: [] },
+      280_000,
+    );
+    expect(chunk).toEqual({ startMs: 0, endMs: 10_000, speechMs: 9_000 });
+  });
+});
+
+describe("parseSilences", () => {
+  test("reads one named detector, clamps to the audio and closes an open silence at the end", () => {
+    const log = [
+      "[silencedetect@silent @ 0x1] silence_start: -0.02",
+      "[silencedetect@quiet @ 0x2] silence_start: 1",
+      "[silencedetect@silent @ 0x1] silence_end: 0.5 | silence_duration: 0.52",
+      "[silencedetect@quiet @ 0x2] silence_end: 2 | silence_duration: 1",
+      "[silencedetect@silent @ 0x1] silence_start: 9.25",
+    ].join("\n");
+    expect(parseSilences(log, "silent", 10_000)).toEqual([
+      { startMs: 0, endMs: 500 },
+      { startMs: 9_250, endMs: 10_000 },
+    ]);
+    expect(parseSilences(log, "quiet", 10_000)).toEqual([{ startMs: 1_000, endMs: 2_000 }]);
+  });
+});

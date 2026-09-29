@@ -1,0 +1,89 @@
+import { describe, expect, test } from "bun:test";
+import type { JobErrorCode, ProviderTestFailure } from "@verbatim/contract";
+import { JobFailure } from "@verbatim/core";
+import {
+  abortFailure,
+  HttpFailure,
+  type HttpProblem,
+  providerFailure,
+  safeCode,
+  testFailureReason,
+} from "./failures";
+
+const status = (s: number, code: string | null = null): HttpProblem => ({
+  kind: "status",
+  status: s,
+  code,
+});
+
+describe("providerFailure", () => {
+  test.each([
+    [status(400, "Arrearage"), "asr_quota_exceeded"],
+    [status(403, "AllocationQuota.FreeTierOnly"), "asr_quota_exceeded"],
+    [status(402), "asr_quota_exceeded"],
+    [status(429, "insufficient_quota"), "asr_quota_exceeded"],
+    [status(401), "asr_auth_failed"],
+    [status(403), "asr_auth_failed"],
+    [status(400, "InvalidApiKey"), "asr_auth_failed"],
+    [status(429), "asr_failed"],
+    [status(503), "asr_failed"],
+    [status(400, "InvalidParameter"), "asr_failed"],
+    [{ kind: "network" }, "asr_failed"],
+    [{ kind: "stream_error", code: "insufficient_quota" }, "asr_quota_exceeded"],
+  ] as [HttpProblem, JobErrorCode][])("%j → %s", (problem, code) => {
+    const failure = providerFailure("asr", "百炼", new HttpFailure(problem));
+    expect(failure instanceof JobFailure && failure.code).toBe(code);
+  });
+
+  test("the LLM stage gets llm_* codes", () => {
+    const failure = providerFailure("llm", "接口", new HttpFailure(status(401)));
+    expect(failure instanceof JobFailure && failure.code).toBe("llm_auth_failed");
+  });
+
+  test("errors that are not HTTP problems are left alone", () => {
+    const bug = new TypeError("boom");
+    expect(providerFailure("asr", "百炼", bug)).toBe(bug);
+  });
+});
+
+describe("testFailureReason", () => {
+  test.each([
+    [status(401), "auth_failed"],
+    [status(400, "InvalidApiKey"), "auth_failed"],
+    [status(400, "Arrearage"), "quota_exceeded"],
+    [status(429), "quota_exceeded"],
+    [status(404), "not_found"],
+    [status(400, "model_not_found"), "not_found"],
+    [status(502), "unreachable"],
+    [status(400), "invalid_response"],
+    [{ kind: "network" }, "unreachable"],
+    [{ kind: "timeout" }, "timeout"],
+    [{ kind: "deadline" }, "timeout"],
+    [{ kind: "invalid" }, "invalid_response"],
+  ] as [HttpProblem, ProviderTestFailure][])("%j → %s", (problem, reason) => {
+    expect(testFailureReason(new HttpFailure(problem))).toBe(reason);
+  });
+});
+
+describe("safeCode", () => {
+  test("keeps machine codes and drops messages and anything echoing the key", () => {
+    expect(safeCode("InvalidApiKey")).toBe("InvalidApiKey");
+    expect(safeCode("Invalid API key provided")).toBeNull();
+    expect(safeCode("sk1234567890abcdef", "sk1234567890abcdef")).toBeNull();
+    expect(safeCode(42)).toBeNull();
+  });
+});
+
+describe("abortFailure", () => {
+  test("keeps the caller's reason, maps timeouts, and calls the rest a cancellation", () => {
+    const own = new AbortController();
+    own.abort(new JobFailure("timed_out", "90 分钟"));
+    expect(abortFailure(own.signal).detail).toBe("90 分钟");
+    const timeout = new AbortController();
+    timeout.abort(new DOMException("t", "TimeoutError"));
+    expect(abortFailure(timeout.signal).code).toBe("timed_out");
+    const plain = new AbortController();
+    plain.abort();
+    expect(abortFailure(plain.signal).code).toBe("canceled");
+  });
+});
