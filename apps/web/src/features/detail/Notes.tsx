@@ -16,7 +16,7 @@ type Draft = { text: string; baseRevision: number };
 export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: number) => void }) {
   const queryClient = useQueryClient();
   const n = video.notes;
-  const hasAny = n.state !== "waiting" && n.state !== "unconfigured";
+  const hasAny = n.state !== "waiting" && n.state !== "unconfigured" && n.state !== "none";
   const notes = useQuery({ ...notesQuery(video.id), enabled: hasAny });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -123,6 +123,23 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
         <Link to="/settings" hash="providers" className="button small">
           去配置 LLM
         </Link>
+      </section>
+    );
+  }
+
+  if (n.state === "none") {
+    return (
+      <section className="notes card" aria-label="笔记">
+        {header}
+        <p>转录完成时还没有配置 LLM，所以还没有笔记。</p>
+        <button
+          type="button"
+          className="button small"
+          onClick={() => regenerate.mutate()}
+          disabled={regenerate.isPending}
+        >
+          生成笔记
+        </button>
       </section>
     );
   }

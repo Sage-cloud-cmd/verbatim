@@ -1,6 +1,7 @@
 import type {
   ModelList,
   ProviderDraft,
+  ProviderModelsRequest,
   ProviderSettings,
   ProviderSlot,
   ProviderTestResult,
@@ -132,8 +133,13 @@ export function createProviders(deps: {
       }
     },
 
-    async models(userId: string, slot: ProviderSlot, draft: ProviderDraft): Promise<ModelList> {
-      const creds = credentials(userId, slot, draft);
+    async models(
+      userId: string,
+      slot: ProviderSlot,
+      draft: ProviderModelsRequest,
+    ): Promise<ModelList> {
+      // No model is chosen yet; adapters list models without one.
+      const creds = credentials(userId, slot, { ...draft, model: "" });
       admitCall(userId);
       const signal = AbortSignal.timeout(CALL_TIMEOUT_MS);
       try {

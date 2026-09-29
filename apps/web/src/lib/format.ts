@@ -73,6 +73,8 @@ export function notesLabel(n: NotesState): string {
       return "笔记：转录完成后生成";
     case "unconfigured":
       return "笔记：未配置 LLM";
+    case "none":
+      return "笔记：还没生成";
     case "queued":
       return "笔记排队中";
     case "generating":

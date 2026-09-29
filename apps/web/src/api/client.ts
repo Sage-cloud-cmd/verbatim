@@ -22,6 +22,8 @@ export class ApiError extends Error {
     message: string,
     /** HTTP status, or null when the request never got a response. */
     readonly status: number | null,
+    /** `message` is the server's own wording from a contract error body. */
+    readonly fromServer = false,
   ) {
     super(message);
   }
@@ -111,7 +113,7 @@ export function errorFromBody(status: number, text: string, statusText = ""): Ap
   if (!parsed.success && gatewayStatuses.has(status))
     return new ApiError("network", statusText || `HTTP ${status}`, status);
   if (parsed.success)
-    return new ApiError(parsed.data.error.code, parsed.data.error.message, status);
+    return new ApiError(parsed.data.error.code, parsed.data.error.message, status, true);
   return new ApiError(
     statusToCode.get(status) ?? "internal",
     statusText || `HTTP ${status}`,

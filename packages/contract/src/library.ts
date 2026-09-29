@@ -96,7 +96,8 @@ export const CreateUploadRequest = z.object({
 });
 export const CreateUploadResponse = z.object({
   uploadId: Id,
-  putPath: z.string(),
+  /** Same-origin path, e.g. `/api/uploads/<id>`. */
+  putPath: z.string().startsWith("/"),
   expiresAt: IsoDateTime,
 });
 

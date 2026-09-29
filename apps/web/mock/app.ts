@@ -437,7 +437,11 @@ export function createMockApp(options: MockOptions = {}) {
   }
 
   /** The key a draft would use: its own, or the stored one while provider and baseUrl are unchanged. */
-  function keyFor(userId: string, slot: ProviderSlot, draft: ProviderDraft): string {
+  function keyFor(
+    userId: string,
+    slot: ProviderSlot,
+    draft: Pick<ProviderDraft, "provider" | "baseUrl" | "apiKey">,
+  ): string {
     if (draft.provider === "openai_compatible" && !draft.baseUrl)
       fail("validation_failed", "OpenAI 兼容接口需要填写接口地址");
     if (draft.apiKey) return draft.apiKey;
@@ -612,6 +616,7 @@ export function createMockApp(options: MockOptions = {}) {
             videoId: v.id,
             title: v.title,
             platform: v.platform,
+            sourceUrl: v.sourceUrl,
             match: "title",
             startMs: null,
             snippet: v.title,
@@ -625,6 +630,7 @@ export function createMockApp(options: MockOptions = {}) {
             videoId: v.id,
             title: v.title,
             platform: v.platform,
+            sourceUrl: v.sourceUrl,
             match: "transcript",
             startMs: s.startMs,
             snippet,

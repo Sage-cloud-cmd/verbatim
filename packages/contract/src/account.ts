@@ -29,6 +29,10 @@ export const ProviderDraft = z.object({
 });
 export type ProviderDraft = z.infer<typeof ProviderDraft>;
 
+/** Listing models happens before a model is chosen. */
+export const ProviderModelsRequest = ProviderDraft.omit({ model: true });
+export type ProviderModelsRequest = z.infer<typeof ProviderModelsRequest>;
+
 /** The stored key is never returned; `keyHint` is its last four characters. */
 export const ProviderSetting = z.object({
   slot: ProviderSlot,

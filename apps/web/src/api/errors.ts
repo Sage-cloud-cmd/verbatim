@@ -15,12 +15,31 @@ const defaults: Record<ErrorCode, string> = {
   invalid_response: "服务器返回的数据异常，请刷新页面重试",
 };
 
-/** A Chinese sentence for any error; `overrides` gives context-specific wording per code. */
+/**
+ * Codes whose server message already says exactly what went wrong ("转录还没有完成",
+ * "至少要保留一个可用的管理员"); the page's guess per code would be less precise.
+ */
+const serverWorded = new Set<ErrorCode>([
+  "conflict",
+  "not_found",
+  "forbidden",
+  "limit_reached",
+  "unsupported_source",
+  "payload_too_large",
+]);
+
+/**
+ * A Chinese sentence for any error: the server's own words for `serverWorded` codes, otherwise
+ * `overrides` (context-specific wording per code), otherwise a default.
+ */
 export function describeError(
   error: unknown,
   overrides: Partial<Record<ErrorCode, string>> = {},
 ): string {
-  if (error instanceof ApiError) return overrides[error.code] ?? defaults[error.code];
+  if (error instanceof ApiError) {
+    if (error.fromServer && serverWorded.has(error.code)) return error.message;
+    return overrides[error.code] ?? defaults[error.code];
+  }
   if (error instanceof DOMException && error.name === "AbortError") return "已取消";
   return defaults.internal;
 }

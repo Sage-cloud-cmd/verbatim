@@ -10,6 +10,7 @@ import {
   Me,
   ModelList,
   ProviderDraft,
+  ProviderModelsRequest,
   ProviderSettings,
   ProviderSlot,
   ProviderTestResult,
@@ -124,6 +125,7 @@ export const routes = {
     query: TranscriptQuery,
     response: TranscriptPage,
   }),
+  /** Fails with `conflict` while there is no transcript to export. */
   exportVideo: route({
     method: "GET",
     path: "/api/videos/:id/export",
@@ -139,6 +141,7 @@ export const routes = {
     params: IdParams,
     response: "stream",
   }),
+  /** `not_found` while the video has no notes yet. */
   getNotes: route({
     method: "GET",
     path: "/api/videos/:id/notes",
@@ -154,7 +157,7 @@ export const routes = {
     body: UpdateNotesRequest,
     response: Notes,
   }),
-  /** Queue a fresh AI version. Fails with `conflict` while the transcript is not ready. */
+  /** Queue a fresh AI version. `conflict` while the transcript is not ready or no LLM is configured. */
   regenerateNotes: route({
     method: "POST",
     path: "/api/videos/:id/notes/regenerate",
@@ -235,7 +238,7 @@ export const routes = {
     path: "/api/settings/providers/:slot/models",
     access: "session",
     params: SlotParams,
-    body: ProviderDraft,
+    body: ProviderModelsRequest,
     response: ModelList,
   }),
 
@@ -261,6 +264,7 @@ export const routes = {
     access: "admin",
     response: AdminUserList,
   }),
+  /** `conflict` when the email already has an account. */
   createUser: route({
     method: "POST",
     path: "/api/admin/users",
@@ -268,6 +272,7 @@ export const routes = {
     body: CreateUserRequest,
     response: AdminUser,
   }),
+  /** `conflict` when disabling yourself or demoting / disabling the last active admin. */
   updateUser: route({
     method: "PATCH",
     path: "/api/admin/users/:id",
@@ -284,6 +289,7 @@ export const routes = {
     body: SetPasswordRequest,
     response: "empty",
   }),
+  /** `conflict` when deleting yourself or the last active admin. */
   deleteUser: route({
     method: "DELETE",
     path: "/api/admin/users/:id",

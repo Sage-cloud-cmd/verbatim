@@ -33,7 +33,6 @@ const emptyForm = (): Form => ({ provider: "dashscope", baseUrl: "", model: "", 
 const formFrom = (s: ProviderSetting | undefined): Form =>
   s ? { provider: s.provider, baseUrl: s.baseUrl ?? "", model: s.model, apiKey: "" } : emptyForm();
 
-const MODEL_PLACEHOLDER = "any";
 const tooMany = "操作太频繁：每分钟最多测试或获取模型列表 10 次，请稍后再试";
 
 function SlotCard({ slot, saved }: { slot: ProviderSlot; saved: ProviderSetting | undefined }) {
@@ -60,11 +59,11 @@ function SlotCard({ slot, saved }: { slot: ProviderSlot; saved: ProviderSetting 
     (saved.baseUrl ?? "") === (needsBaseUrl ? form.baseUrl.trim() : "");
 
   /**
-   * The form as a contract draft, or a message saying what is missing. Listing models does not
-   * need a model yet, but the contract requires one, so a placeholder is sent (see handoff).
+   * The form as a contract draft, or a message saying what is missing. Listing models happens
+   * before a model is chosen, so `requireModel = false` skips that check (the field is not sent).
    */
   function draft(requireModel = true): ProviderDraft | string {
-    const model = form.model.trim() || (requireModel ? "" : MODEL_PLACEHOLDER);
+    const model = form.model.trim();
     const baseUrl = form.baseUrl.trim();
     if (needsBaseUrl) {
       try {
@@ -73,7 +72,7 @@ function SlotCard({ slot, saved }: { slot: ProviderSlot; saved: ProviderSetting 
         return "请填写完整的接口地址，例如 https://api.example.com/v1";
       }
     }
-    if (!/^[\x20-\x7e]{1,100}$/.test(model))
+    if (requireModel && !/^[\x20-\x7e]{1,100}$/.test(model))
       return "请填写模型名称（英文、数字和符号，最多 100 个字符）";
     if (!form.apiKey && !keyReusable)
       return saved ? "换了服务商或接口地址，需要重新填写 Key" : "请填写 Key";
@@ -134,7 +133,8 @@ function SlotCard({ slot, saved }: { slot: ProviderSlot; saved: ProviderSetting 
       return;
     }
     void run("models", async () => {
-      const result = await api("listProviderModels", { params: { slot }, body });
+      const { model: _unused, ...withoutModel } = body;
+      const result = await api("listProviderModels", { params: { slot }, body: withoutModel });
       setModels(result.models);
       setMessage(
         result.models.length === 0
