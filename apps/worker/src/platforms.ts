@@ -1,9 +1,10 @@
-import { JobFailure, type Platforms } from "@verbatim/core";
+import type { Platforms } from "@verbatim/core";
+import { intFromEnv, runtimeConfig } from "@verbatim/db";
 import { fakePlatforms } from "@verbatim/db/testing";
+import { createPlatforms } from "@verbatim/platforms";
 
 /**
- * Production adapters. Until the platforms lane is merged this is a stub whose every call fails;
- * the integrator replaces the stub with `createPlatforms(...)` from `@verbatim/platforms`.
+ * The real adapters, with limits read from the same env vars the API reports in `/api/limits`.
  * `VERBATIM_FAKE_PLATFORMS=1` swaps in the offline fake for local development (never in production).
  */
 export function loadPlatforms(env: Record<string, string | undefined> = process.env): Platforms {
@@ -11,16 +12,10 @@ export function loadPlatforms(env: Record<string, string | undefined> = process.
     console.warn("VERBATIM_FAKE_PLATFORMS=1: using fake platforms; no real transcription happens");
     return fakePlatforms();
   }
-  const notWired = async (): Promise<never> => {
-    throw new JobFailure("internal", "platforms not wired yet");
-  };
-  return {
-    recognize: notWired,
-    downloadEphemeral: notWired,
-    fetchMedia: notWired,
-    transcribe: notWired,
-    writeNotes: notWired,
-    testProvider: notWired,
-    listModels: notWired,
-  };
+  return createPlatforms({
+    maxDurationMs: runtimeConfig(env).maxDurationMs,
+    maxDownloadBytes: intFromEnv(env, "VERBATIM_MAX_UPLOAD_MB", 4096) * 1024 * 1024,
+    ffmpegPath: env.VERBATIM_FFMPEG || "ffmpeg",
+    ffprobePath: env.VERBATIM_FFPROBE || "ffprobe",
+  });
 }

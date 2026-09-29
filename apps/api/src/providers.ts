@@ -23,6 +23,7 @@ import {
   type SecretBox,
   saveProviderRow,
 } from "@verbatim/db";
+import { checkBaseUrl } from "@verbatim/platforms";
 import { RateLimiter } from "./rate-limit";
 
 /** Tests and model lists answer within this, whatever the provider does. */
@@ -59,9 +60,18 @@ export function createProviders(deps: {
     };
   }
 
+  /** Refused before any save or call, so a key is never pointed at an internal address. */
+  function publicBaseUrl(draft: ProviderDraft): string | null {
+    const base = effectiveBaseUrl(draft);
+    if (base === null) return null;
+    const checked = checkBaseUrl(base);
+    if (!checked.ok) throw new DomainError("validation_failed", checked.reason);
+    return checked.base;
+  }
+
   function credentials(userId: string, slot: ProviderSlot, draft: ProviderDraft): Credentials {
     const stored = providerRow(db, userId, slot);
-    const baseUrl = effectiveBaseUrl(draft);
+    const baseUrl = publicBaseUrl(draft);
     const apiKey =
       keySource(stored ?? null, draft) === "draft"
         ? (draft.apiKey as string)

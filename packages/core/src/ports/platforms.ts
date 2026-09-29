@@ -61,12 +61,15 @@ export type Recognized = {
 /**
  * Every external system Verbatim talks to: video platforms, speech recognition, LLMs.
  * Implemented by packages/platforms. Adapters fail by throwing `JobFailure`; any other error
- * is treated as `internal`. Each call honours `signal` and stops promptly when it aborts.
+ * is treated as `internal`. Each call honours `signal` and stops promptly when it aborts:
+ * aborting with a `JobFailure` as the reason rethrows that failure; any other abort becomes
+ * `canceled`.
  */
 export interface Platforms {
   /**
    * Accepts pasted share text too: the first URL an adapter recognises wins. Short links
-   * (b23.tv) are resolved here, so the result is always canonical. Null = unsupported.
+   * (b23.tv, v.douyin.com) are resolved here, so the result is always canonical.
+   * Null = unsupported; a short link that cannot be resolved throws `source_unavailable`.
    */
   recognize(input: string, signal: AbortSignal): Promise<RecognizedSource | null>;
   /**
