@@ -23,7 +23,8 @@
    - nginx 站点：`verbatim.0798520.xyz`。
    - 管理员账号已建好，初始密码在服务器 `/etc/verbatim/admin-initial.txt`（仅 root 可读）。
    - 以后发布：在 Mac 上跑 `bash deploy/ship.sh`。
-   - **还差**：用户在 DNS 控制台加 A 记录 `verbatim → <server-ip>`，之后执行 `sudo certbot --nginx -d verbatim.0798520.xyz`。
+   - HTTPS 已开（Let's Encrypt，certbot 自动续期；HTTP 自动跳 HTTPS）。DNS 在 atrustdns，新记录刚加时 Let's Encrypt 可能报 SERVFAIL，先用 `certbot --dry-run` 试到通过再签正式证书。
+   - 用户待办：用 `sudo cat /etc/verbatim/admin-initial.txt` 取初始密码登录，改密码后删掉该文件。
    - 待办：异地备份（数据库和 `secret.key` 都要）。
 3. **扩展真机**：在用户的 Chrome 里加载 `apps/extension/.output/chrome-mv3`，对 B 站、抖音、小鹅通、YouTube 真页面各走一次。
 4. **DeepTutor**：开 `AUTH_ENABLED`，给朋友建号；每人在「学习空间 → MCP 服务」里配自己的 Verbatim MCP 令牌；实测对话调用。
