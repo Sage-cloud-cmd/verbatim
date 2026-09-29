@@ -3,10 +3,10 @@
 
 /**
  * The Verbatim server the extension talks to until the person picks another one in the options
- * page. The production origin is not decided yet; changing this one constant moves the default
- * server, its host permission and the pairing bridge together.
+ * page. Changing this one constant moves the default server, its host permission and the pairing
+ * bridge together; local development picks `http://localhost:5320` in the options page.
  */
-export const DEFAULT_SERVER = "http://localhost:5320";
+export const DEFAULT_SERVER = "https://verbatim.0798520.xyz";
 
 /** `http://localhost:5320` → `http://localhost/*` (match patterns cannot name a port). */
 export function originMatchPattern(origin: string): string {
