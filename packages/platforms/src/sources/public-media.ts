@@ -1,0 +1,93 @@
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import type { FetchedMedia, Progress, RecognizedSource } from "@verbatim/core";
+import { JobFailure } from "@verbatim/core";
+import { prepareAudio } from "../media/prepare";
+import type { MediaTools } from "../media/tools";
+import { download } from "../net/download";
+import type { Fetch } from "../net/http";
+import { checkPublicUrl } from "../net/url-safety";
+import { MEDIA_EXTENSIONS } from "../recognize";
+import { clipTitle } from "../title";
+
+export type PublicMediaContext = {
+  fetch: Fetch;
+  userAgent: string;
+  tools: MediaTools;
+  maxDurationMs: number;
+  maxDownloadBytes: number;
+};
+
+/** Error pages come back as text/html; everything that could be media is let through to ffprobe. */
+function looksLikeMedia(type: string): boolean {
+  return (
+    type.startsWith("audio/") ||
+    type.startsWith("video/") ||
+    type.endsWith("octet-stream") ||
+    type === "application/ogg" ||
+    type === "application/mp4"
+  );
+}
+
+function titleFrom(url: URL): string | null {
+  const name = url.pathname.split("/").at(-1) ?? "";
+  let decoded = name;
+  try {
+    decoded = decodeURIComponent(name);
+  } catch {}
+  const stem = decoded.replace(/\.[^.]+$/, "").trim();
+  return stem === "" ? null : clipTitle(stem);
+}
+
+/**
+ * Any public audio/video URL. Redirects are followed by hand, each hop checked again (at most 6),
+ * so a public link cannot bounce the server into a private network.
+ */
+export async function fetchPublicMedia(
+  ctx: PublicMediaContext,
+  source: RecognizedSource,
+  workDir: string,
+  signal: AbortSignal,
+  onProgress: Progress,
+): Promise<FetchedMedia> {
+  const checked = checkPublicUrl(source.canonicalUrl);
+  if (!checked.ok) throw new JobFailure("source_unsupported", checked.reason);
+  const name = checked.url.pathname.split("/").at(-1) ?? "";
+  const extension = name.slice(name.lastIndexOf(".")).toLowerCase();
+  if (!MEDIA_EXTENSIONS.has(extension)) {
+    throw new JobFailure("source_unsupported", "链接不是支持的音视频文件");
+  }
+  const dest = join(workDir, `source${extension}`);
+  try {
+    await download({
+      fetch: ctx.fetch,
+      url: checked.url,
+      headers: {
+        "User-Agent": ctx.userAgent,
+        Accept: "audio/*,video/*",
+        "Accept-Encoding": "identity",
+      },
+      followRedirect: (target) => {
+        const hop = checkPublicUrl(target);
+        if (!hop.ok) throw new JobFailure("download_failed", `媒体链接跳转被拒绝：${hop.reason}`);
+        return hop.url;
+      },
+      maxBytes: ctx.maxDownloadBytes,
+      acceptContentType: looksLikeMedia,
+      onStatus: (status) =>
+        [401, 403, 404, 410].includes(status)
+          ? new JobFailure("source_unavailable", `媒体链接无法访问（HTTP ${status}）`)
+          : new JobFailure("download_failed", `媒体下载失败（HTTP ${status}）`),
+      dest,
+      label: "媒体文件",
+      totalMs: 60 * 60_000,
+      signal,
+      onProgress: (fraction) => onProgress(Math.floor(fraction * 80)),
+    });
+    const audio = await prepareAudio(ctx.tools, dest, workDir, ctx.maxDurationMs, signal);
+    onProgress(100);
+    return { title: titleFrom(checked.url), ...audio, subtitles: null };
+  } finally {
+    await rm(dest, { force: true });
+  }
+}

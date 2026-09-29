@@ -6,7 +6,8 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "smoke": "bun scripts/smoke.ts"
   },
   "dependencies": {
     "@verbatim/contract": "workspace:*",

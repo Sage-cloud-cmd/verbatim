@@ -1,0 +1,82 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { JobFailure } from "@verbatim/core";
+import { prepareAudio } from "./prepare";
+import { detectSilences } from "./tools";
+
+const ffmpeg =
+  Bun.which("ffmpeg") ?? Bun.which("ffmpeg", { PATH: "/opt/homebrew/bin:/usr/local/bin" });
+const ffprobe =
+  Bun.which("ffprobe") ?? Bun.which("ffprobe", { PATH: "/opt/homebrew/bin:/usr/local/bin" });
+const tools = { ffmpeg: ffmpeg ?? "ffmpeg", ffprobe: ffprobe ?? "ffprobe" };
+const signal = new AbortController().signal;
+
+async function failureCode(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+    return "ok";
+  } catch (error) {
+    return error instanceof JobFailure ? error.code : String(error);
+  }
+}
+
+// Real ffmpeg on tiny generated audio: the command lines are where a typo breaks things silently.
+describe.skipIf(!ffmpeg || !ffprobe)("ffmpeg pipeline", () => {
+  let dir = "";
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "vb-media-"));
+    // 2 s tone, 1 s silence, 2 s tone, as 44.1 kHz stereo WAV.
+    const graph =
+      "sine=f=440:d=2:r=44100[a];anullsrc=r=44100:cl=mono:d=1[b];sine=f=660:d=2:r=44100[c];" +
+      "[a][b][c]concat=n=3:v=0:a=1,aformat=channel_layouts=stereo[out]";
+    const made = Bun.spawnSync([
+      tools.ffmpeg,
+      "-v",
+      "error",
+      "-filter_complex",
+      graph,
+      "-map",
+      "[out]",
+      join(dir, "in.wav"),
+    ]);
+    expect(made.exitCode).toBe(0);
+  });
+  afterAll(() => rm(dir, { recursive: true, force: true }));
+
+  test("normalises to 16 kHz mono MP3 and finds the pause", async () => {
+    const work = join(dir, "job");
+    await Bun.write(join(work, ".keep"), "");
+    const audio = await prepareAudio(tools, join(dir, "in.wav"), work, 60_000, signal);
+    expect(audio.audioPath).toBe(join(work, "audio.mp3"));
+    expect(Math.abs(audio.durationMs - 5_000)).toBeLessThan(100);
+    const probe = Bun.spawnSync([
+      tools.ffprobe,
+      ...[
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_name,sample_rate,channels",
+        "-of",
+        "csv=p=0",
+      ],
+      audio.audioPath,
+    ]);
+    expect(probe.stdout.toString().trim()).toBe("mp3,16000,1");
+    const silences = await detectSilences(tools, audio.audioPath, audio.durationMs, signal);
+    expect(silences.silent).toHaveLength(1);
+    expect(Math.abs((silences.silent[0]?.startMs ?? 0) - 2_000)).toBeLessThan(100);
+    expect(Math.abs((silences.silent[0]?.endMs ?? 0) - 3_000)).toBeLessThan(100);
+  });
+
+  test("rejects files that are not media, and media over the length limit", async () => {
+    await writeFile(join(dir, "fake.mp4"), "<html>not media</html>");
+    expect(await failureCode(prepareAudio(tools, join(dir, "fake.mp4"), dir, 60_000, signal))).toBe(
+      "source_unsupported",
+    );
+    expect(await failureCode(prepareAudio(tools, join(dir, "in.wav"), dir, 4_000, signal))).toBe(
+      "media_too_long",
+    );
+  });
+});

@@ -1,0 +1,61 @@
+import { abortFailure } from "./failures";
+
+/**
+ * Runs `task` for every item with at most `limit()` in flight (read before each start, so a
+ * caller can lower it mid-run). The first failure aborts the tasks still running and is what
+ * this throws: one failed chunk almost always means the rest would fail too, and each call costs
+ * the person money.
+ */
+export async function runPool<T, R>(
+  items: readonly T[],
+  limit: () => number,
+  signal: AbortSignal,
+  task: (item: T, index: number, signal: AbortSignal) => Promise<R>,
+): Promise<R[]> {
+  if (signal.aborted) throw abortFailure(signal);
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  let active = 0;
+  const state: { failure: { error: unknown } | null } = { failure: null };
+  let wake: (() => void)[] = [];
+
+  const acquire = async () => {
+    while (active >= Math.max(1, limit())) await new Promise<void>((resolve) => wake.push(resolve));
+    active++;
+  };
+  const release = () => {
+    active--;
+    const waiting = wake;
+    wake = [];
+    for (const resolve of waiting) resolve();
+  };
+
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      await acquire();
+      try {
+        if (state.failure !== null) return;
+        results[index] = await task(items[index] as T, index, controller.signal);
+      } catch (error) {
+        state.failure ??= { error };
+        controller.abort();
+      } finally {
+        release();
+      }
+    }
+  };
+
+  try {
+    const width = Math.min(items.length, Math.max(1, limit()));
+    await Promise.all(Array.from({ length: width }, worker));
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+  if (signal.aborted) throw abortFailure(signal);
+  if (state.failure !== null) throw state.failure.error;
+  return results;
+}
