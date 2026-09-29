@@ -1,5 +1,3 @@
-import { tmpdir } from "node:os";
-
 /** What the server passes to `createPlatforms`. Every field is optional; defaults match the project decisions. */
 export type PlatformsConfig = {
   /** ffmpeg executable. Default `"ffmpeg"` (resolved through PATH). */
@@ -26,8 +24,6 @@ export type PlatformsConfig = {
   asrConcurrency?: number;
   /** LLM requests in flight while condensing a long transcript. Default 2; drops to 1 on 429/5xx. */
   notesConcurrency?: number;
-  /** Where `transcribe` keeps scratch files. Default the OS temp directory. */
-  tempDir?: string;
   /** Replaces the global fetch; tests use it to script responses without a network. */
   fetch?: typeof fetch;
 };
@@ -46,7 +42,6 @@ export function resolveConfig(config: PlatformsConfig = {}): ResolvedConfig {
     providerUserAgent: config.providerUserAgent ?? "Mozilla/5.0 (compatible; Verbatim/1.0)",
     asrConcurrency: clampInt(config.asrConcurrency ?? 4, 1, 8),
     notesConcurrency: clampInt(config.notesConcurrency ?? 2, 1, 4),
-    tempDir: config.tempDir ?? tmpdir(),
     fetch: config.fetch ?? fetch,
   };
 }

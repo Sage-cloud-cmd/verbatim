@@ -8,6 +8,7 @@ import { download } from "../net/download";
 import type { Fetch } from "../net/http";
 import { checkPublicUrl } from "../net/url-safety";
 import { MEDIA_EXTENSIONS } from "../recognize";
+import { clipTitle } from "../title";
 
 export type PublicMediaContext = {
   fetch: Fetch;
@@ -35,7 +36,7 @@ function titleFrom(url: URL): string | null {
     decoded = decodeURIComponent(name);
   } catch {}
   const stem = decoded.replace(/\.[^.]+$/, "").trim();
-  return stem === "" ? null : stem.slice(0, 200);
+  return stem === "" ? null : clipTitle(stem);
 }
 
 /**

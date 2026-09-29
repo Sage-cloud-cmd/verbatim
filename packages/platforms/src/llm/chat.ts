@@ -121,6 +121,11 @@ async function readStream(exchange: Exchange, maxBytes: number, secret: string):
   throw invalidResponse();
 }
 
+/** Some reasoning models put their thinking inline; it is not part of the answer. */
+function withoutThinking(content: string): string {
+  return content.replace(/^\s*<think>[\s\S]*?<\/think>\s*/, "");
+}
+
 /** One chat completion for the notes, streamed, at temperature 0. */
 export function chatForNotes(
   ctx: ChatContext,
@@ -154,13 +159,15 @@ export function chatForNotes(
       try {
         const type = exchange.header("content-type") ?? "";
         if (type.includes("text/event-stream")) {
-          return await readStream(exchange, NOTES_POLICY.maxBytes, credentials.apiKey);
+          return withoutThinking(
+            await readStream(exchange, NOTES_POLICY.maxBytes, credentials.apiKey),
+          );
         }
         // Some relays ignore `stream` and answer with one JSON body.
         const choice = firstChoice(parseJson(await exchange.bytes(NOTES_POLICY.maxBytes)));
         const content = text(isRecord(choice?.message) ? choice.message.content : null).trim();
         if (content === "") throw invalidResponse();
-        return content;
+        return withoutThinking(content);
       } finally {
         exchange.close();
       }

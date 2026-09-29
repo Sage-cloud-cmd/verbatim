@@ -8,6 +8,7 @@ import { type MediaTools, probeDurationMs } from "../media/tools";
 import { download } from "../net/download";
 import { type CallPolicy, callProvider, type Fetch, isRecord, parseJson } from "../net/http";
 import { checkPublicUrl } from "../net/url-safety";
+import { clipTitle } from "../title";
 
 const API = "https://api.bilibili.com";
 const REFERER = "https://www.bilibili.com/";
@@ -135,7 +136,7 @@ async function view(
   return {
     aid: data.aid,
     cid: part.cid,
-    title: (pages.length > 1 && partName !== "" ? `${title} · ${partName}` : title).slice(0, 200),
+    title: clipTitle(pages.length > 1 && partName !== "" ? `${title} · ${partName}` : title),
     durationMs: Number.isFinite(seconds) ? Math.round(seconds * 1000) : 0,
   };
 }

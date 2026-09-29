@@ -5,6 +5,7 @@ import { transcribe } from "./asr/transcribe";
 import { type PlatformsConfig, resolveConfig } from "./config";
 import { writeNotes } from "./llm/notes";
 import { prepareAudio } from "./media/prepare";
+import { steadyProgress } from "./progress";
 import { listModels, testProvider } from "./providers/settings";
 import { createRecognizer } from "./recognize";
 import { fetchBilibili, GuestCookie } from "./sources/bilibili";
@@ -12,6 +13,8 @@ import { downloadEphemeral } from "./sources/ephemeral";
 import { fetchPublicMedia } from "./sources/public-media";
 
 export type { PlatformsConfig } from "./config";
+/** For the settings route: reject a typed provider address before saving it. */
+export { checkBaseUrl } from "./net/url-safety";
 
 /**
  * The real `Platforms`: bilibili and public media fetched by the server, douyin/xiaoe audio
@@ -43,7 +46,8 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
         signal,
       ),
 
-    async fetchMedia(input, workDir, signal, onProgress) {
+    async fetchMedia(input, workDir, signal, reportProgress) {
+      const onProgress = steadyProgress(reportProgress);
       await mkdir(workDir, { recursive: true });
       if (input.kind === "file") {
         const audio = await prepareAudio(tools, input.path, workDir, config.maxDurationMs, signal);
@@ -66,7 +70,7 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
         audio,
         credentials,
         signal,
-        onProgress,
+        steadyProgress(onProgress),
       ),
 
     writeNotes: (input, credentials, signal, onProgress) =>
@@ -75,7 +79,7 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
         input,
         credentials,
         signal,
-        onProgress,
+        steadyProgress(onProgress),
       ),
 
     testProvider: (slot, credentials, signal) =>

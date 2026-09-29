@@ -68,11 +68,9 @@ export async function download(options: DownloadOptions): Promise<{ bytes: numbe
     }
     throw new JobFailure("download_failed", `${options.label}跳转次数过多`);
   } catch (error) {
-    if (error instanceof JobFailure) throw error;
-    if (error instanceof HttpFailure && error.problem.kind === "too_large") {
-      throw tooLarge(options.label);
-    }
-    const kind = error instanceof HttpFailure ? error.problem.kind : "network";
+    // Disk errors and bugs stay as they are (the worker records them as internal).
+    if (!(error instanceof HttpFailure)) throw error;
+    const kind = error.problem.kind;
     const reason = kind === "timeout" || kind === "deadline" ? "超时" : "失败";
     throw new JobFailure("download_failed", `${options.label}下载${reason}`);
   }
