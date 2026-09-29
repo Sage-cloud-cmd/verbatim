@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Release from the Mac: check → build the web app → upload HEAD + web build → install on the server.
+# Usage: bash deploy/ship.sh     (VERBATIM_SSH overrides the target, default ubuntu@138.2.111.114)
+set -euo pipefail
+
+HOST="${VERBATIM_SSH:-ubuntu@138.2.111.114}"
+cd "$(git rev-parse --show-toplevel)"
+
+if [[ -n "$(git status --porcelain)" ]]; then
+  echo "工作区有未提交的改动，先提交再发布。" >&2
+  exit 1
+fi
+SHA=$(git rev-parse --short HEAD)
+
+bun install --frozen-lockfile
+bun run check
+(cd apps/web && bunx vite build --logLevel warn)
+
+work=$(mktemp -d)
+trap 'rm -rf "${work}"' EXIT
+git archive --format=tar --prefix="${SHA}/" HEAD >"${work}/release.tar"
+# The server has no web toolchain: ship the built pages with the source.
+tar -rf "${work}/release.tar" -s "|^|${SHA}/|" apps/web/dist
+gzip -9 "${work}/release.tar"
+
+scp -q "${work}/release.tar.gz" "${HOST}:/tmp/verbatim-${SHA}.tar.gz"
+# Unpacking into a new release directory and switching a symlink keeps a dropped SSH session
+# from leaving the running version half-replaced.
+ssh "${HOST}" "sudo tar -xzf /tmp/verbatim-${SHA}.tar.gz -C /tmp && \
+  sudo rm -rf /opt/verbatim/releases/${SHA} && sudo mkdir -p /opt/verbatim/releases && \
+  sudo mv /tmp/${SHA} /opt/verbatim/releases/${SHA} && rm -f /tmp/verbatim-${SHA}.tar.gz && \
+  sudo bash /opt/verbatim/releases/${SHA}/deploy/remote.sh"
+echo "已发布 ${SHA}"

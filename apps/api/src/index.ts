@@ -8,6 +8,7 @@ if (import.meta.main) {
   const config = apiConfig();
   const server = createServer(config, loadPlatforms());
   const http = Bun.serve({
+    hostname: config.host,
     port: config.port,
     fetch: server.app.fetch,
     // Uploads stream up to the upload limit; JSON routes cap their own bodies.
@@ -16,7 +17,7 @@ if (import.meta.main) {
     idleTimeout: 255,
   });
   console.log(
-    `Verbatim API listening on http://localhost:${http.port} (public ${config.publicOrigin})`,
+    `Verbatim API listening on http://${config.host}:${http.port} (public ${config.publicOrigin})`,
   );
   const stop = () => {
     http.stop();
