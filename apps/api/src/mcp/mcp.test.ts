@@ -1,0 +1,171 @@
+import { describe, expect, test } from "bun:test";
+import { type McpToolName, mcpTools } from "@verbatim/contract";
+import { groupParagraphs } from "@verbatim/core";
+import { fakeLibrary, fakeSegments, fakeTokens, fakeVideo } from "./fake-library";
+import { mcpEndpoint } from "./index";
+import { createRateLimiter } from "./rate-limit";
+import { toolHandlers } from "./tools";
+
+const notes = {
+  markdown: "## 要点\n- 开头 [00:05]\n- 结尾 [1:02:03]",
+  revision: 1,
+  edited: false,
+  model: "deepseek-chat",
+  stale: false,
+  updatedAt: "2026-09-01T08:00:00.000Z",
+};
+
+function library() {
+  return fakeLibrary([
+    fakeVideo("alice", "a1", {}, fakeSegments(120), notes),
+    fakeVideo("alice", "a2", {
+      platform: "douyin",
+      sourceUrl: "https://www.douyin.com/video/7400000000000000001",
+      transcript: { state: "transcribing", progress: 40 },
+      notes: { state: "waiting" },
+    }),
+    fakeVideo("alice", "a3", {
+      platform: "youtube",
+      sourceUrl: "https://www.youtube.com/watch?v=abcdefghijk",
+      transcript: { state: "failed", error: { code: "asr_failed", detail: null } },
+      notes: { state: "waiting" },
+    }),
+    fakeVideo("bob", "b1", {}, fakeSegments(20), notes),
+  ]);
+}
+
+function endpoint() {
+  return mcpEndpoint({
+    library: library(),
+    tokens: fakeTokens({ "alice-token": "alice", "bob-token": "bob" }),
+    publicOrigin: "https://verbatim.example.com",
+  });
+}
+
+type RpcResult = {
+  content: { type: string; text: string }[];
+  structuredContent?: unknown;
+  isError?: boolean;
+};
+
+/** A 2025-era JSON-RPC POST, the way DeepTutor and other older clients call. */
+function post(body: unknown, headers: Record<string, string> = {}): Request {
+  return new Request("http://localhost/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "mcp-protocol-version": "2025-06-18",
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+async function callTool(
+  handle: (request: Request) => Promise<Response>,
+  name: McpToolName,
+  args: Record<string, unknown>,
+  token = "alice-token",
+): Promise<RpcResult> {
+  const response = await handle(
+    post(
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+      { authorization: `Bearer ${token}` },
+    ),
+  );
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as { result: RpcResult };
+  return body.result;
+}
+
+describe("structuredContent matches the contract", () => {
+  const cases: [McpToolName, Record<string, unknown>][] = [
+    ["list_videos", {}],
+    ["list_videos", { limit: 1, cursor: "1" }],
+    ["search_videos", { query: "第 3 句" }],
+    ["search_videos", { query: "视频" }],
+    ["search_videos", { query: "没有这句话" }],
+    ["transcribe_video", { url: "https://www.bilibili.com/video/BV1a1xxxxxxx" }],
+    ["transcribe_video", { url: "https://www.bilibili.com/video/BV1zzzzzzzzz" }],
+    ["transcribe_video", { url: "https://www.douyin.com/video/7400000000000000001" }],
+    ["get_video_status", { video_id: "a2" }],
+    ["get_video_status", { video_id: "a3" }],
+    ["get_video_notes", { video_id: "a1" }],
+    ["get_transcript", { video_id: "a1" }],
+    ["get_transcript", { video_id: "a1", from_seconds: 300, to_seconds: 400, max_chars: 1000 }],
+  ];
+  for (const [name, args] of cases) {
+    test(`${name} ${JSON.stringify(args)}`, async () => {
+      const result = await callTool(endpoint(), name, args);
+      expect(result.isError).toBeFalsy();
+      expect(mcpTools[name].output.safeParse(result.structuredContent).success).toBe(true);
+      expect(result.content[0]?.text.length).toBeGreaterThan(0);
+    });
+  }
+});
+
+test("get_transcript pages cover the whole transcript exactly once and always end", async () => {
+  // Repeated start times: paragraphs that begin together must never be split across pages.
+  const segments = fakeSegments(900, (i) => `${"长句".repeat(30)}${i}`).map((segment) => ({
+    ...segment,
+    startMs: Math.floor(segment.startMs / 60_000) * 60_000,
+  }));
+  const lib = fakeLibrary([fakeVideo("alice", "long", {}, segments)]);
+  const ctx = { library: lib, userId: "alice", publicOrigin: "https://v.example.com" };
+  const expected = groupParagraphs(segments).map((p) => p.text);
+
+  const seen: string[] = [];
+  let from = 0;
+  for (let pages = 0; ; pages++) {
+    expect(pages).toBeLessThan(expected.length + 1);
+    const { structured } = await toolHandlers.get_transcript(ctx, {
+      video_id: "long",
+      from_seconds: from,
+      max_chars: 1000,
+    });
+    seen.push(...structured.paragraphs.map((p) => p.text));
+    if (structured.next_from_seconds === null) break;
+    expect(structured.next_from_seconds).toBeGreaterThan(from);
+    from = structured.next_from_seconds;
+  }
+  expect(seen.sort()).toEqual(expected.sort());
+});
+
+describe("authentication", () => {
+  test("no token is 401 with a Bearer challenge", async () => {
+    const response = await endpoint()(post({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
+    expect(response.status).toBe(401);
+    expect(response.headers.get("www-authenticate")).toStartWith("Bearer");
+  });
+
+  test("an unknown token is 401 with a Bearer challenge", async () => {
+    const response = await endpoint()(
+      post({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { authorization: "Bearer nope" }),
+    );
+    expect(response.status).toBe(401);
+    expect(response.headers.get("www-authenticate")).toStartWith("Bearer");
+  });
+});
+
+test("someone else's video id fails exactly like a missing one", async () => {
+  const handle = endpoint();
+  for (const name of ["get_video_status", "get_video_notes", "get_transcript"] as const) {
+    const others = await callTool(handle, name, { video_id: "b1" });
+    const missing = await callTool(handle, name, { video_id: "zz" });
+    expect(others.isError).toBe(true);
+    expect(others.structuredContent).toBeUndefined();
+    expect(others.content).toEqual(missing.content);
+    expect(others.content[0]?.text).toContain("找不到这个视频");
+  }
+});
+
+test("each person gets 120 requests a minute, independently", () => {
+  let now = 0;
+  const allow = createRateLimiter({ limit: 120, windowMs: 60_000, now: () => now });
+  for (let i = 0; i < 120; i++) expect(allow("alice").ok).toBe(true);
+  expect(allow("alice").ok).toBe(false);
+  expect(allow("bob").ok).toBe(true);
+  now = 60_000;
+  expect(allow("alice").ok).toBe(true);
+});
