@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Verbatim 扩展设置</title>
+    <meta name="manifest.open_in_tab" content="true" />
+    <link rel="stylesheet" href="../../ui/base.css" />
+    <style>
+      body { max-width: 520px; margin: 0 auto; padding: 24px 16px; }
+    </style>
+  </head>
+  <body>
+    <h1>Verbatim 扩展设置</h1>
+    <p class="muted">通常不用手填：在 Verbatim 设置页点「连接扩展」就会自动连上。连不上时再在这里手动填写。</p>
+    <form id="form">
+      <label for="server">服务器地址</label>
+      <input id="server" name="server" autocomplete="off" spellcheck="false" placeholder="https://verbatim.example.com" />
+      <p class="muted">https 地址都可以；http 只支持本机 localhost。</p>
+      <label for="token">扩展令牌</label>
+      <input id="token" name="token" type="password" autocomplete="off" spellcheck="false" placeholder="留空表示不修改已保存的令牌" />
+      <div class="row">
+        <button class="primary" type="submit">保存</button>
+        <button type="button" id="verify">测试连接</button>
+        <button type="button" id="disconnect">断开连接</button>
+      </div>
+    </form>
+    <p id="status" aria-live="polite"></p>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

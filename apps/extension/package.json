@@ -1,15 +1,16 @@
 {
   "name": "@verbatim/extension",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": {
-    ".": "./src/index.ts"
-  },
   "scripts": {
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "build": "wxt build",
+    "dev": "wxt"
   },
   "dependencies": {
-    "@verbatim/contract": "workspace:*"
+    "@verbatim/contract": "workspace:*",
+    "@verbatim/core": "workspace:*"
   },
   "devDependencies": {
     "wxt": "^0.21.4"
