@@ -39,9 +39,8 @@ def test_packaged_storage_keeps_project_relative_runtime_paths() -> None:
     assert application.STATIC_DIR == ROOT / "static"
 
 
-def test_feature_routers_register_each_http_operation_once() -> None:
-    routes = [route for route in application.app.routes if hasattr(route, "methods")]
-    keys = [(route.path, tuple(sorted(route.methods or ()))) for route in routes]
+def test_feature_routers_register_each_http_operation_once(http_routes) -> None:
+    keys = [(route.path, tuple(sorted(route.methods))) for route in http_routes]
     assert len(keys) == len(set(keys))
     for path in (
         "/",
@@ -54,7 +53,7 @@ def test_feature_routers_register_each_http_operation_once() -> None:
         "/api/tasks",
         "/api/health",
     ):
-        assert any(route.path == path for route in routes)
+        assert any(route.path == path for route in http_routes)
 
 
 def test_application_is_assembly_not_a_feature_controller() -> None:

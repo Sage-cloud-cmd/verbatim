@@ -20,6 +20,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 # 1) 无条件覆盖(不是 setdefault):不管外部设没设、指向哪,一律改成一次性临时目录。
 _SAFE_TEST_DATA_DIR = tempfile.mkdtemp(prefix="vt-pytest-safe-")
 os.environ["VIDEO_TRANSCRIBER_DATA_DIR"] = _SAFE_TEST_DATA_DIR
@@ -54,3 +56,20 @@ for _ai_var in ("AI_API_KEY", "AI_BASE_URL", "AI_MODEL"):
 
 # Keep encryption tests away from the real master key.
 os.environ["VT_SECRET_KEY_FILE"] = str(Path(_SAFE_TEST_DATA_DIR) / "test-secret.key")
+
+
+# 4) 路由表:FastAPI 0.141 起 include_router 不再把子路由摊平进 app.routes,而是留一个
+#    嵌套节点。按「路径 + 方法」找路由的测试统一用这个夹具,新旧 FastAPI 都能用;
+#    将来接口再变,这里拿不到路由会让依赖它的测试直接失败,而不是悄悄少查。
+@pytest.fixture()
+def http_routes():
+    """VT 应用里每一条 HTTP 路由(子路由已展开),都带 path / methods / endpoint。"""
+    from fastapi import routing
+
+    from videotranscriber.web import application
+
+    routes = application.app.routes
+    iter_route_contexts = getattr(routing, "iter_route_contexts", None)  # FastAPI >= 0.141
+    if iter_route_contexts is not None:
+        routes = list(iter_route_contexts(routes))
+    return [route for route in routes if getattr(route, "methods", None)]

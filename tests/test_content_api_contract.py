@@ -56,7 +56,7 @@ def _client(email: str) -> TestClient:
     return client
 
 
-def test_route_handlers_bind_all_content_access_to_request_owner(matrix, monkeypatch):
+def test_route_handlers_bind_all_content_access_to_request_owner(matrix, monkeypatch, http_routes):
     owner1, owner2 = matrix
     foreign_id = f"{owner2['id']}-success"
     # 真正的 Request 一定带 client(可能是 None)。少了它,任何读来源地址的
@@ -64,8 +64,8 @@ def test_route_handlers_bind_all_content_access_to_request_owner(matrix, monkeyp
     request = SimpleNamespace(state=SimpleNamespace(user=owner1), headers={}, client=None)
     def endpoint(path: str, method: str):
         return next(
-            route.endpoint for route in app_module.app.routes
-            if getattr(route, "path", None) == path and method in (route.methods or ())
+            route.endpoint for route in http_routes
+            if route.path == path and method in route.methods
         )
 
     with pytest.raises(HTTPException) as summary_error:
