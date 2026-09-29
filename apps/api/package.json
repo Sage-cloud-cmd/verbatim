@@ -9,7 +9,6 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@better-auth/api-key": "^1.7.6",
     "@modelcontextprotocol/server": "^2.2.0",
     "@verbatim/contract": "workspace:*",
     "@verbatim/core": "workspace:*",

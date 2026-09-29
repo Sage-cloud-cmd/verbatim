@@ -1,0 +1,474 @@
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
+import type {
+  CreateVideoResponse,
+  ImportRequest,
+  Limits,
+  SearchHit,
+  TranscriptPage,
+  VideoSummary,
+} from "@verbatim/contract";
+import {
+  DomainError,
+  JobFailure,
+  type Library,
+  normalizeSegments,
+  type Platforms,
+  type RecognizedSource,
+  snippet,
+  titleFromFilename,
+} from "@verbatim/core";
+import {
+  type Conn,
+  countActiveTranscriptions,
+  type DataPaths,
+  type Db,
+  decodeVideoCursor,
+  deleteUpload,
+  deleteVideo,
+  editNotes,
+  encodeVideoCursor,
+  enqueueJob,
+  findNotes,
+  findTranscript,
+  findUpload,
+  findVideo,
+  findVideoBySource,
+  hasLlm,
+  insertVideo,
+  isActive,
+  latestJobs,
+  listVideoRows,
+  newId,
+  readSegments,
+  recordTranscript,
+  searchSegments,
+  searchTitles,
+  updateVideo,
+  type VideoRow,
+  type videos,
+} from "@verbatim/db";
+import { KeyedLock } from "./keyed-lock";
+import { detail, summaries, summary, toNotes } from "./summaries";
+
+export type LibraryDeps = {
+  db: Db;
+  platforms: Platforms;
+  paths: DataPaths;
+  limits: Limits;
+  now?: () => number;
+};
+
+/** Platforms whose audio the server fetches itself; the rest arrive through the extension. */
+const SERVER_FETCHED = new Set(["bilibili", "web"]);
+const EXTENSION_ONLY = "抖音、小鹅通和 YouTube 需要在视频页面用 Verbatim 浏览器扩展导入";
+const RECOGNIZE_TIMEOUT_MS = 15_000;
+const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+
+/** Removes everything on disk that belongs to a video (originals and kept audio). */
+export function removeVideoFiles(paths: DataPaths, videoId: string): void {
+  rmSync(join(paths.sources, videoId), { recursive: true, force: true });
+  rmSync(join(paths.media, videoId), { recursive: true, force: true });
+}
+
+/** The original file kept for a file-based video until it is transcribed, if still there. */
+export function sourceFile(paths: DataPaths, videoId: string): string | null {
+  const dir = join(paths.sources, videoId);
+  if (!existsSync(dir)) return null;
+  const name = readdirSync(dir)[0];
+  return name ? join(dir, name) : null;
+}
+
+function downloadError(error: unknown): DomainError {
+  // Never pass the adapter's message on: it may contain the signed media URL.
+  if (error instanceof JobFailure) {
+    if (error.code === "source_unavailable")
+      return new DomainError("unsupported_source", "音频地址已失效，请刷新视频页面后再试");
+    if (error.code === "media_too_large" || error.code === "media_too_long")
+      return new DomainError("payload_too_large", "音频超过了大小或时长上限");
+    if (error.code === "source_unsupported")
+      return new DomainError("unsupported_source", "这个音频地址不受支持");
+  }
+  return new DomainError("internal", "下载音频失败");
+}
+
+export function createLibrary(deps: LibraryDeps): Library {
+  const { db, platforms, paths, limits } = deps;
+  const now = deps.now ?? Date.now;
+  const locks = new KeyedLock();
+
+  function owned(userId: string, id: string): VideoRow {
+    const video = findVideo(db, userId, id);
+    if (!video) throw new DomainError("not_found", "视频不存在");
+    return video;
+  }
+
+  async function recognize(input: string): Promise<RecognizedSource> {
+    let source: RecognizedSource | null;
+    try {
+      source = await platforms.recognize(input, AbortSignal.timeout(RECOGNIZE_TIMEOUT_MS));
+    } catch {
+      throw new DomainError("unsupported_source", "无法解析这个链接");
+    }
+    if (!source) throw new DomainError("unsupported_source", "无法识别这个链接");
+    return source;
+  }
+
+  /** Call inside an immediate transaction so the check and the insert cannot interleave. */
+  function assertCanQueue(conn: Conn, userId: string) {
+    if (countActiveTranscriptions(conn, userId) >= limits.maxActiveJobsPerUser) {
+      throw new DomainError(
+        "limit_reached",
+        `同时最多 ${limits.maxActiveJobsPerUser} 个转录任务，请等前面的完成`,
+      );
+    }
+  }
+
+  function canRefetch(video: VideoRow): boolean {
+    return SERVER_FETCHED.has(video.platform) || sourceFile(paths, video.id) !== null;
+  }
+
+  function queueTranscription(video: VideoRow): void {
+    db.transaction(
+      (tx) => {
+        assertCanQueue(tx, video.userId);
+        enqueueJob(tx, { videoId: video.id, userId: video.userId, kind: "transcribe" }, now());
+      },
+      { behavior: "immediate" },
+    );
+  }
+
+  function failed(video: VideoRow): boolean {
+    return summary(db, video).transcript.state === "failed";
+  }
+
+  /** An already-known source: returned as is, re-queued first if its transcription failed. */
+  function reuse(video: VideoRow): CreateVideoResponse {
+    if (failed(video) && canRefetch(video)) queueTranscription(video);
+    return { video: summary(db, video), reused: true };
+  }
+
+  function newVideo(
+    userId: string,
+    fields: Pick<VideoRow, "platform" | "sourceUrl" | "sourceKey" | "title"> &
+      Partial<Pick<VideoRow, "durationMs" | "language">>,
+    id = newId(),
+  ): typeof videos.$inferInsert {
+    const at = new Date(now());
+    return { id, userId, ...fields, createdAt: at, updatedAt: at };
+  }
+
+  async function submitUrl(userId: string, url: string): Promise<CreateVideoResponse> {
+    const source = await recognize(url);
+    return locks.run(`${userId}:${source.sourceKey}`, async () => {
+      const existing = findVideoBySource(db, userId, source.sourceKey);
+      if (existing) return reuse(existing);
+      if (!SERVER_FETCHED.has(source.platform)) {
+        throw new DomainError("unsupported_source", EXTENSION_ONLY);
+      }
+      const video = db.transaction(
+        (tx) => {
+          assertCanQueue(tx, userId);
+          const row = insertVideo(
+            tx,
+            newVideo(userId, {
+              platform: source.platform,
+              sourceUrl: source.canonicalUrl,
+              sourceKey: source.sourceKey,
+              title: source.canonicalUrl,
+            }),
+          );
+          enqueueJob(tx, { videoId: row.id, userId, kind: "transcribe" }, now());
+          return row;
+        },
+        { behavior: "immediate" },
+      );
+      return { video: summary(db, video), reused: false };
+    });
+  }
+
+  function submitUpload(userId: string, uploadId: string, title?: string): CreateVideoResponse {
+    const upload = findUpload(db, userId, uploadId);
+    if (!upload || upload.expiresAt.getTime() < now()) {
+      throw new DomainError("not_found", "上传不存在或已过期");
+    }
+    if (upload.receivedBytes !== upload.sizeBytes) {
+      throw new DomainError("conflict", "文件还没有上传完");
+    }
+    const id = newId();
+    const video = db.transaction(
+      (tx) => {
+        assertCanQueue(tx, userId);
+        const dir = join(paths.sources, id);
+        mkdirSync(dir, { recursive: true });
+        renameSync(upload.path, join(dir, upload.filename));
+        const row = insertVideo(
+          tx,
+          newVideo(
+            userId,
+            {
+              platform: "upload",
+              sourceUrl: null,
+              sourceKey: null,
+              title: title ?? titleFromFilename(upload.filename),
+            },
+            id,
+          ),
+        );
+        enqueueJob(tx, { videoId: id, userId, kind: "transcribe" }, now());
+        deleteUpload(tx, upload.id);
+        return row;
+      },
+      { behavior: "immediate" },
+    );
+    return { video: summary(db, video), reused: false };
+  }
+
+  async function importMedia(
+    userId: string,
+    request: Extract<ImportRequest, { kind: "media" }>,
+  ): Promise<CreateVideoResponse> {
+    const source = await recognize(request.pageUrl);
+    if (source.platform !== "douyin" && source.platform !== "xiaoe") {
+      throw new DomainError("unsupported_source", "只有抖音和小鹅通页面可以这样导入音频");
+    }
+    if (request.durationMs !== undefined && request.durationMs > limits.maxDurationMs) {
+      throw new DomainError("payload_too_large", "视频超过了时长上限");
+    }
+    return locks.run(`${userId}:${source.sourceKey}`, async () => {
+      const existing = findVideoBySource(db, userId, source.sourceKey);
+      if (existing && !failed(existing)) return { video: summary(db, existing), reused: true };
+      // Check before downloading: the download is the expensive part.
+      assertCanQueue(db, userId);
+      const incoming = join(paths.incoming, newId());
+      mkdirSync(incoming, { recursive: true });
+      try {
+        let file: { path: string };
+        try {
+          file = await platforms.downloadEphemeral(
+            source,
+            request.mediaUrl,
+            incoming,
+            AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+          );
+        } catch (error) {
+          throw downloadError(error);
+        }
+        const id = existing?.id ?? newId();
+        const video = db.transaction(
+          (tx) => {
+            assertCanQueue(tx, userId);
+            const dir = join(paths.sources, id);
+            rmSync(dir, { recursive: true, force: true });
+            mkdirSync(dir, { recursive: true });
+            renameSync(file.path, join(dir, basename(file.path)));
+            const row =
+              existing ??
+              insertVideo(
+                tx,
+                newVideo(
+                  userId,
+                  {
+                    platform: source.platform,
+                    sourceUrl: source.canonicalUrl,
+                    sourceKey: source.sourceKey,
+                    title: request.title,
+                    durationMs: request.durationMs ?? null,
+                  },
+                  id,
+                ),
+              );
+            enqueueJob(tx, { videoId: id, userId, kind: "transcribe" }, now());
+            return row;
+          },
+          { behavior: "immediate" },
+        );
+        return { video: summary(db, video), reused: existing !== undefined };
+      } finally {
+        rmSync(incoming, { recursive: true, force: true });
+      }
+    });
+  }
+
+  async function importSubtitles(
+    userId: string,
+    request: Extract<ImportRequest, { kind: "subtitles" }>,
+  ): Promise<CreateVideoResponse> {
+    const source = await recognize(request.pageUrl);
+    if (source.platform !== "youtube" && source.platform !== "bilibili") {
+      throw new DomainError("unsupported_source", "只有 YouTube 和 B 站页面可以导入字幕");
+    }
+    const segments = normalizeSegments(request.segments);
+    if (segments.length === 0) throw new DomainError("validation_failed", "字幕是空的");
+    const transcript = {
+      origin: "platform_subtitles" as const,
+      engine: null,
+      language: request.language,
+      segments,
+    };
+    return locks.run(`${userId}:${source.sourceKey}`, async () => {
+      const existing = findVideoBySource(db, userId, source.sourceKey);
+      if (existing && !failed(existing)) return { video: summary(db, existing), reused: true };
+      const video = db.transaction(
+        (tx) => {
+          const row =
+            existing ??
+            insertVideo(
+              tx,
+              newVideo(userId, {
+                platform: source.platform,
+                sourceUrl: source.canonicalUrl,
+                sourceKey: source.sourceKey,
+                title: request.title,
+                language: request.language,
+                durationMs: request.durationMs ?? segments.at(-1)?.endMs ?? null,
+              }),
+            );
+          recordTranscript(tx, row, transcript, now());
+          return row;
+        },
+        { behavior: "immediate" },
+      );
+      return { video: summary(db, video), reused: existing !== undefined };
+    });
+  }
+
+  return {
+    async listVideos(userId, query) {
+      const cursor = query.cursor ? decodeVideoCursor(query.cursor) : null;
+      if (query.cursor && !cursor) throw new DomainError("validation_failed", "cursor 无效");
+      const rows = listVideoRows(db, userId, cursor, query.limit + 1);
+      const page = rows.slice(0, query.limit);
+      const last = page.at(-1);
+      return {
+        items: summaries(db, userId, page),
+        nextCursor: rows.length > query.limit && last ? encodeVideoCursor(last) : null,
+      };
+    },
+
+    async getVideo(userId, id) {
+      return detail(db, owned(userId, id), (path) => existsSync(join(paths.media, path)), now());
+    },
+
+    async submit(userId, request) {
+      return request.kind === "url"
+        ? submitUrl(userId, request.url)
+        : submitUpload(userId, request.uploadId, request.title);
+    },
+
+    async importFromExtension(userId, request) {
+      switch (request.kind) {
+        case "link":
+          return submitUrl(userId, request.pageUrl);
+        case "media":
+          return importMedia(userId, request);
+        case "subtitles":
+          return importSubtitles(userId, request);
+      }
+    },
+
+    async lookup(userId, pageUrl) {
+      let source: RecognizedSource | null;
+      try {
+        source = await platforms.recognize(pageUrl, AbortSignal.timeout(RECOGNIZE_TIMEOUT_MS));
+      } catch {
+        return null;
+      }
+      const video = source ? findVideoBySource(db, userId, source.sourceKey) : undefined;
+      return video ? summary(db, video) : null;
+    },
+
+    async rename(userId, id, title) {
+      const video = owned(userId, id);
+      updateVideo(db, video.id, { title, titleEdited: true, updatedAt: new Date(now()) });
+      return summary(db, owned(userId, id));
+    },
+
+    async remove(userId, id) {
+      if (!deleteVideo(db, userId, id)) throw new DomainError("not_found", "视频不存在");
+      removeVideoFiles(paths, id);
+    },
+
+    async retry(userId, id) {
+      const video = owned(userId, id);
+      if (!failed(video)) throw new DomainError("conflict", "只有失败的转录可以重试");
+      if (!canRefetch(video)) {
+        throw new DomainError("conflict", "原始音频已经不在了，请回到视频页面用浏览器扩展重新导入");
+      }
+      queueTranscription(video);
+      return summary(db, video);
+    },
+
+    async transcript(userId, id, query): Promise<TranscriptPage> {
+      const video = owned(userId, id);
+      const fromIdx = query.cursor === undefined ? 0 : Number(query.cursor);
+      if (!Number.isSafeInteger(fromIdx) || fromIdx < 0) {
+        throw new DomainError("validation_failed", "cursor 无效");
+      }
+      const transcript = findTranscript(db, video.id);
+      if (!transcript) return { segments: [], totalSegments: 0, nextCursor: null };
+      const rows = readSegments(db, video.id, {
+        fromIdx,
+        fromMs: query.fromMs,
+        toMs: query.toMs,
+        limit: query.limit + 1,
+      });
+      const next = rows.length > query.limit ? rows[query.limit] : undefined;
+      return {
+        segments: rows.slice(0, query.limit),
+        totalSegments: transcript.segmentCount,
+        nextCursor: next ? String(next.index) : null,
+      };
+    },
+
+    async notes(userId, id) {
+      const video = owned(userId, id);
+      const row = findNotes(db, video.id);
+      if (!row) throw new DomainError("not_found", "还没有笔记");
+      return toNotes(row, findTranscript(db, video.id));
+    },
+
+    async editNotes(userId, id, request) {
+      const video = owned(userId, id);
+      if (!findNotes(db, video.id)) throw new DomainError("not_found", "还没有笔记");
+      const row = editNotes(db, video.id, request.markdown, request.baseRevision, now());
+      if (!row) throw new DomainError("conflict", "笔记已经有了新版本，请重新载入后再改");
+      return toNotes(row, findTranscript(db, video.id));
+    },
+
+    async regenerateNotes(userId, id): Promise<VideoSummary> {
+      const video = owned(userId, id);
+      const current = summary(db, video);
+      if (current.transcript.state !== "ready") {
+        throw new DomainError("conflict", "转录还没有完成");
+      }
+      if (!hasLlm(db, userId)) throw new DomainError("conflict", "请先在设置里配置 LLM");
+      db.transaction(
+        (tx) => {
+          if (isActive(latestJobs(tx, [video.id], "notes").get(video.id))) return;
+          enqueueJob(tx, { videoId: video.id, userId, kind: "notes" }, now());
+        },
+        { behavior: "immediate" },
+      );
+      return summary(db, video);
+    },
+
+    async search(userId, query) {
+      const titles: SearchHit[] = searchTitles(db, userId, query.q, query.limit).map((t) => ({
+        ...t,
+        match: "title",
+        startMs: null,
+        snippet: t.title,
+      }));
+      const lines: SearchHit[] = searchSegments(db, userId, query.q, query.limit).map((s) => ({
+        videoId: s.videoId,
+        title: s.title,
+        platform: s.platform,
+        match: "transcript",
+        startMs: s.startMs,
+        snippet: snippet(s.text, query.q),
+      }));
+      return { hits: [...titles, ...lines].slice(0, query.limit) };
+    },
+  };
+}

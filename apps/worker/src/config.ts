@@ -1,0 +1,39 @@
+import { hostname } from "node:os";
+import { intFromEnv, newId, type RuntimeConfig, runtimeConfig } from "@verbatim/db";
+
+export type WorkerSettings = {
+  workerId: string;
+  /** Jobs run at once (`WORKER_CONCURRENCY`, 1 to 4). */
+  concurrency: number;
+  /** Wall-clock limit per job; the job is aborted and fails with `timed_out`. */
+  jobTimeoutMs: number;
+  maxDurationMs: number;
+  mediaRetentionMs: number;
+  /** A lease not renewed within this long is taken back by the queue. */
+  leaseMs: number;
+  renewEveryMs: number;
+  pollEveryMs: number;
+  heartbeatEveryMs: number;
+  cleanupEveryMs: number;
+};
+
+export type WorkerConfig = RuntimeConfig & { settings: WorkerSettings };
+
+export function workerConfig(env: Record<string, string | undefined> = process.env): WorkerConfig {
+  const runtime = runtimeConfig(env);
+  return {
+    ...runtime,
+    settings: {
+      workerId: `${hostname()}:${process.pid}:${newId().slice(0, 6)}`,
+      concurrency: intFromEnv(env, "WORKER_CONCURRENCY", 2, 1, 4),
+      jobTimeoutMs: intFromEnv(env, "VERBATIM_JOB_TIMEOUT_MINUTES", 90) * 60_000,
+      maxDurationMs: runtime.maxDurationMs,
+      mediaRetentionMs: runtime.mediaRetentionMs,
+      leaseMs: 90_000,
+      renewEveryMs: 20_000,
+      pollEveryMs: 2_000,
+      heartbeatEveryMs: 15_000,
+      cleanupEveryMs: 3_600_000,
+    },
+  };
+}

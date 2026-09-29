@@ -1,1 +1,29 @@
-export {};
+import { dataPaths, loadServerSecret, openDatabase, SecretBox } from "@verbatim/db";
+import { workerConfig } from "./config";
+import { loadPlatforms } from "./platforms";
+import { createWorker } from "./runner";
+
+export { createWorker } from "./runner";
+
+if (import.meta.main) {
+  const config = workerConfig();
+  const db = openDatabase(config.dbPath);
+  const worker = createWorker({
+    db,
+    platforms: loadPlatforms(),
+    paths: dataPaths(config.dataDir),
+    box: new SecretBox(loadServerSecret(config.secretFile)),
+    settings: config.settings,
+  });
+  worker.start();
+  console.log(
+    `Verbatim worker ${config.settings.workerId} started (concurrency ${config.settings.concurrency})`,
+  );
+  const stop = async () => {
+    await worker.stop();
+    db.$client.close();
+    process.exit(0);
+  };
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+}
