@@ -6,10 +6,10 @@ import { join } from "node:path";
 import type { ProviderSlot } from "@verbatim/contract";
 import { JobFailure, type Platforms } from "@verbatim/core";
 import {
+  claimNextJob,
   type DataPaths,
   type Db,
   dataPaths,
-  deleteVideo,
   editNotes,
   enqueueJob,
   findJob,
@@ -21,6 +21,7 @@ import {
   openDatabase,
   providerSettings,
   recordTranscript,
+  requeueExpiredLeases,
   SecretBox,
   user,
   videoById,
@@ -166,19 +167,22 @@ test("a job past its wall-clock limit is aborted and fails as timed_out", async 
   expect(findJob(db, jobId)).toMatchObject({ state: "failed", errorCode: "timed_out" });
 });
 
-test("a video deleted mid-job leaves nothing behind", async () => {
+test("a worker whose lease was taken over drops its result", async () => {
   configure("asr_primary", "good");
-  queueVideo();
+  const jobId = queueVideo();
   const platforms = fakePlatforms();
   await runAll({
     ...platforms,
     async transcribe(audio, credentials, signal, onProgress) {
-      deleteVideo(db, "u", "v");
+      // Meanwhile the queue decided this worker was dead and gave the job to another one.
+      const later = Date.now() + settings.leaseMs + 1;
+      requeueExpiredLeases(db, later);
+      claimNextJob(db, "other-worker", settings.leaseMs, later);
       return platforms.transcribe(audio, credentials, signal, onProgress);
     },
   });
   expect(findTranscript(db, "v")).toBeUndefined();
-  expect(findMediaFile(db, "v")).toBeUndefined();
+  expect(findJob(db, jobId)).toMatchObject({ state: "running", leaseOwner: "other-worker" });
 });
 
 test("notes a person edits while generation runs are kept; a re-transcript only marks them stale", async () => {
