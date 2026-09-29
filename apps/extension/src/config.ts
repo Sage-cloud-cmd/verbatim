@@ -1,0 +1,33 @@
+// Build-time and run-time constants. `wxt.config.ts` and the content-script definitions import
+// this file too, so it must stay free of browser APIs and side effects.
+
+/**
+ * The Verbatim server the extension talks to until the person picks another one in the options
+ * page. The production origin is not decided yet; changing this one constant moves the default
+ * server, its host permission and the pairing bridge together.
+ */
+export const DEFAULT_SERVER = "http://localhost:5320";
+
+/** `http://localhost:5320` → `http://localhost/*` (match patterns cannot name a port). */
+export function originMatchPattern(origin: string): string {
+  const url = new URL(origin);
+  return `${url.protocol}//${url.hostname}/*`;
+}
+
+/** Origins the manifest already covers; any other server needs a runtime-granted permission. */
+export const BUILT_IN_SERVER_PATTERNS = [
+  ...new Set([originMatchPattern(DEFAULT_SERVER), "http://localhost/*"]),
+];
+
+export const PLATFORM_MATCHES = {
+  youtube: ["https://www.youtube.com/*", "https://m.youtube.com/*"],
+  bilibili: ["https://www.bilibili.com/*", "https://m.bilibili.com/*"],
+  douyin: ["https://www.douyin.com/*", "https://m.douyin.com/*"],
+  xiaoe: ["https://*.h5.xet.pomoho.com/*"],
+};
+
+export const ALL_PLATFORM_MATCHES = Object.values(PLATFORM_MATCHES).flat();
+
+/** Where WXT writes the pairing bridge; the background registers it again for a custom server. */
+export const BRIDGE_SCRIPT = "content-scripts/verbatim.js";
+export const PLATFORM_SCRIPT = "content-scripts/platform.js";

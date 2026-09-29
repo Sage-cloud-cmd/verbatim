@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>交给 Verbatim</title>
+    <link rel="stylesheet" href="../../ui/base.css" />
+    <style>
+      body { width: 320px; padding: 14px; }
+      footer { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+      .link { border: 0; padding: 0; color: var(--muted); font-size: 12px; text-decoration: underline; }
+      .title { font-weight: 600; word-break: break-word; }
+    </style>
+  </head>
+  <body>
+    <main id="app" aria-live="polite"><p class="muted">正在读取…</p></main>
+    <footer>
+      <span class="muted" id="server"></span>
+      <button type="button" id="settings" class="link">设置</button>
+    </footer>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

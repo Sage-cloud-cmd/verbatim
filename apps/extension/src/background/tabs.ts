@@ -1,0 +1,40 @@
+import { browser } from "wxt/browser";
+import { ALL_PLATFORM_MATCHES, PLATFORM_SCRIPT } from "../config";
+import type { ContentRequest } from "../lib/messages";
+
+/**
+ * Sends to the platform content script in a tab. A tab opened before the extension was installed
+ * or reloaded has none yet, so it is injected once and the message sent again. Null when the tab
+ * cannot be reached at all.
+ */
+export async function sendToTab<T>(tabId: number, message: ContentRequest): Promise<T | null> {
+  try {
+    return (await browser.tabs.sendMessage(tabId, message)) as T;
+  } catch {
+    try {
+      await browser.scripting.executeScript({
+        target: { tabId },
+        // WXT types script paths from files it generates at build time (`.wxt/`); typecheck
+        // does not depend on a build, so the known output path is passed untyped.
+        files: [PLATFORM_SCRIPT] as never[],
+      });
+      return (await browser.tabs.sendMessage(tabId, message)) as T;
+    } catch {
+      return null;
+    }
+  }
+}
+
+/** After an account or server switch, panels showing the previous account's videos close. */
+export async function resetPanels(): Promise<void> {
+  const tabs = await browser.tabs.query({ url: ALL_PLATFORM_MATCHES });
+  await Promise.all(
+    tabs.map((tab) =>
+      tab.id === undefined
+        ? undefined
+        : browser.tabs
+            .sendMessage(tab.id, { type: "reset" } satisfies ContentRequest)
+            .catch(() => undefined),
+    ),
+  );
+}

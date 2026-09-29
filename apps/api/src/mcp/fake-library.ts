@@ -1,0 +1,143 @@
+import type { Notes, Segment, VideoDetail } from "@verbatim/contract";
+import { DomainError, type Library, type TokenAuth } from "@verbatim/core";
+
+// Test double for the MCP tests (and a local Inspector run): an in-memory library per person,
+// scoped the way the contract requires. Not used by the server itself.
+
+export type FakeVideo = {
+  owner: string;
+  detail: VideoDetail;
+  segments: Segment[];
+  notes: Notes | null;
+};
+
+export function fakeVideo(
+  owner: string,
+  id: string,
+  overrides: Partial<VideoDetail> = {},
+  segments: Segment[] = [],
+  notes: Notes | null = null,
+): FakeVideo {
+  return {
+    owner,
+    segments,
+    notes,
+    detail: {
+      id,
+      title: `视频 ${id}`,
+      platform: "bilibili",
+      sourceUrl: `https://www.bilibili.com/video/BV1${id.padEnd(9, "x")}`,
+      durationMs: 600_000,
+      createdAt: "2026-09-01T08:00:00.000Z",
+      transcript: { state: "ready" },
+      notes: notes
+        ? { state: "ready", edited: notes.edited, stale: notes.stale }
+        : { state: "unconfigured" },
+      language: "zh",
+      transcriptInfo: null,
+      media: { available: false, expiresAt: null },
+      ...overrides,
+    },
+  };
+}
+
+/** `count` segments of 5 seconds each; every tenth one leaves a pause so paragraphs vary. */
+export function fakeSegments(
+  count: number,
+  text = (i: number) => `第 ${i} 句话的内容。`,
+): Segment[] {
+  const segments: Segment[] = [];
+  let startMs = 0;
+  for (let index = 0; index < count; index++) {
+    segments.push({ index, startMs, endMs: startMs + 5_000, text: text(index) });
+    startMs += index % 10 === 9 ? 12_000 : 5_000;
+  }
+  return segments;
+}
+
+export function fakeLibrary(videos: FakeVideo[]): Library {
+  const own = (userId: string, id: string) => {
+    const video = videos.find((v) => v.detail.id === id && v.owner === userId);
+    if (!video) throw new DomainError("not_found");
+    return video;
+  };
+  const unsupported = async (): Promise<never> => {
+    throw new DomainError("internal", "not in the fake");
+  };
+  return {
+    async listVideos(userId, { cursor, limit }) {
+      const mine = videos.filter((v) => v.owner === userId).map((v) => v.detail);
+      const start = cursor ? Number(cursor) : 0;
+      const items = mine.slice(start, start + limit);
+      const next = start + limit < mine.length ? String(start + limit) : null;
+      return { items, nextCursor: next };
+    },
+    async getVideo(userId, id) {
+      return own(userId, id).detail;
+    },
+    async submit(userId, request) {
+      if (request.kind !== "url") return unsupported();
+      const existing = videos.find((v) => v.owner === userId && v.detail.sourceUrl === request.url);
+      if (existing) return { video: existing.detail, reused: true };
+      if (!request.url.includes("bilibili.com")) throw new DomainError("unsupported_source");
+      const video = fakeVideo(userId, `new${videos.length}`, {
+        sourceUrl: request.url,
+        transcript: { state: "queued", position: 1 },
+        notes: { state: "waiting" },
+      });
+      videos.push(video);
+      return { video: video.detail, reused: false };
+    },
+    importFromExtension: unsupported,
+    async lookup(userId, pageUrl) {
+      return (
+        videos.find((v) => v.owner === userId && v.detail.sourceUrl === pageUrl)?.detail ?? null
+      );
+    },
+    rename: unsupported,
+    remove: unsupported,
+    retry: unsupported,
+    async transcript(userId, id, { cursor, limit }) {
+      const { segments } = own(userId, id);
+      const start = cursor ? Number(cursor) : 0;
+      const page = segments.slice(start, start + limit);
+      const next = start + limit < segments.length ? String(start + limit) : null;
+      return { segments: page, totalSegments: segments.length, nextCursor: next };
+    },
+    async notes(userId, id) {
+      const { notes } = own(userId, id);
+      if (!notes) throw new DomainError("not_found");
+      return notes;
+    },
+    editNotes: unsupported,
+    regenerateNotes: unsupported,
+    async search(userId, { q, limit }) {
+      const hits = videos
+        .filter((v) => v.owner === userId)
+        .flatMap((v) =>
+          [
+            ...(v.detail.title.includes(q)
+              ? [{ match: "title" as const, startMs: null, snippet: v.detail.title }]
+              : []),
+            ...v.segments
+              .filter((s) => s.text.includes(q))
+              .map((s) => ({ match: "transcript" as const, startMs: s.startMs, snippet: s.text })),
+          ].map((hit) => ({
+            ...hit,
+            videoId: v.detail.id,
+            title: v.detail.title,
+            platform: v.detail.platform,
+          })),
+        );
+      return { hits: hits.slice(0, limit) };
+    },
+  };
+}
+
+export function fakeTokens(tokens: Record<string, string>): TokenAuth {
+  return {
+    async userForToken(kind, token) {
+      return kind === "mcp" ? (tokens[token] ?? null) : null;
+    },
+  };
+}
