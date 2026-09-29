@@ -26,16 +26,17 @@ const seg = (index: number, startMs: number, endMs: number, text: string) => ({
   text,
 });
 
-test("a long pause starts a new paragraph; CJK joins without spaces, latin with one", () => {
+test("a long pause starts a new paragraph; lines join with a space unless Chinese punctuation ends them", () => {
   const paragraphs = groupParagraphs([
     seg(0, 0, 2_000, "你好"),
-    seg(1, 2_000, 4_000, "世界"),
-    seg(2, 20_000, 22_000, "hello"),
-    seg(3, 22_000, 24_000, "world"),
+    seg(1, 2_000, 4_000, "世界。"),
+    seg(2, 4_000, 6_000, "再见"),
+    seg(3, 20_000, 22_000, "hello"),
+    seg(4, 22_000, 24_000, "world"),
   ]);
   expect(paragraphs.map((p) => [p.firstIndex, p.text])).toEqual([
-    [0, "你好世界"],
-    [2, "hello world"],
+    [0, "你好 世界。再见"],
+    [3, "hello world"],
   ]);
 });
 

@@ -125,6 +125,13 @@ export async function runTranscribe(ctx: JobContext): Promise<void> {
       `视频长 ${Math.round(fetched.durationMs / 60_000)} 分钟，超过 ${Math.round(settings.maxDurationMs / 60_000)} 分钟上限`,
     );
   }
+  // Known as soon as the media is fetched, so the library shows the real title and length
+  // even if recognition fails afterwards.
+  updateVideo(db, video.id, {
+    durationMs: fetched.durationMs,
+    ...(fetched.title && !video.titleEdited ? { title: fetched.title.slice(0, 200) } : {}),
+    updatedAt: new Date(ctx.now()),
+  });
 
   let result: Speech & { origin: TranscriptOrigin };
   if (fetched.subtitles && fetched.subtitles.length > 0) {

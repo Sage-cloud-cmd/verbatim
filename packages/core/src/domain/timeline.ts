@@ -32,12 +32,14 @@ export function timestampLink(
 
 export type Paragraph = { firstIndex: number; startMs: number; endMs: number; text: string };
 
-const CJK = /[　-鿿가-힯＀-￯]/;
+/** Chinese / full-width punctuation: a line ending in one reads on without a space. */
+const CJK_PUNCTUATION =
+  /[\u2014\u2018\u2019\u201c\u201d\u2026\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]$/;
 
+/** Subtitle lines often carry no punctuation; a space keeps them from running into one another. */
 function joinText(left: string, right: string): string {
   if (left === "") return right;
-  const needsSpace = !CJK.test(left.at(-1) ?? "") && !CJK.test(right.at(0) ?? "");
-  return needsSpace ? `${left} ${right}` : `${left}${right}`;
+  return CJK_PUNCTUATION.test(left) ? `${left}${right}` : `${left} ${right}`;
 }
 
 /**
