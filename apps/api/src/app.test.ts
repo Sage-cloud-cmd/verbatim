@@ -1,0 +1,208 @@
+import { afterEach, expect, test } from "bun:test";
+import { ApiError, CreateTokenResponse, CreateUploadResponse, routes } from "@verbatim/contract";
+import { JobFailure } from "@verbatim/core";
+import { fakePlatforms } from "@verbatim/db/testing";
+import { parseRange } from "./media";
+import { testServer } from "./testing";
+
+let server: ReturnType<typeof testServer> | undefined;
+afterEach(() => server?.cleanup());
+
+function concrete(path: string): string {
+  return path.replace(":slot", "llm").replace(/:[a-zA-Z]+/g, "some-id");
+}
+
+test("every contract route is mounted and enforces its access rule", async () => {
+  server = testServer();
+  for (const [name, route] of Object.entries(routes)) {
+    const response = await server.request(concrete(route.path), { method: route.method });
+    const expected = route.access === "public" ? 200 : 401;
+    expect({ name, status: response.status }).toEqual({ name, status: expected });
+    if (expected === 401)
+      expect(ApiError.parse(await response.json()).error.code).toBe("unauthorized");
+  }
+  expect((await server.request("/api/nothing-here")).status).toBe(404);
+});
+
+test("members are kept out of admin routes and Better Auth's extra endpoints are closed", async () => {
+  server = testServer();
+  const member = await server.signedIn("member");
+  const admin = await server.signedIn("admin");
+  expect((await server.request("/api/admin/users", { cookie: member.cookie })).status).toBe(403);
+  expect((await server.request("/api/admin/users", { cookie: admin.cookie })).status).toBe(200);
+  const signUp = await server.request("/api/auth/sign-up/email", {
+    method: "POST",
+    json: { email: "new@example.test", password: "long-enough-pass", name: "n" },
+  });
+  expect(signUp.status).toBe(404);
+  const impersonate = await server.request("/api/auth/admin/impersonate-user", {
+    method: "POST",
+    cookie: admin.cookie,
+    json: { userId: member.id },
+  });
+  expect(impersonate.status).toBe(404);
+  // The only admin cannot demote themself; demoting a member-to-be is fine.
+  const demote = await server.request(`/api/admin/users/${admin.id}`, {
+    method: "PATCH",
+    cookie: admin.cookie,
+    json: { role: "member" },
+  });
+  expect(demote.status).toBe(409);
+});
+
+test("disabling an account signs it out and revokes its tokens", async () => {
+  server = testServer();
+  const admin = await server.signedIn("admin");
+  const member = await server.signedIn("member");
+  const created = await server.request("/api/tokens", {
+    method: "POST",
+    cookie: member.cookie,
+    json: { name: "ext", kind: "extension" },
+  });
+  const { token } = CreateTokenResponse.parse(await created.json());
+  const lookup = `/api/imports/lookup?pageUrl=${encodeURIComponent("https://example.test/a.mp3")}`;
+  expect((await server.request(lookup, { bearer: token })).status).toBe(200);
+  expect((await server.request("/api/me", { cookie: member.cookie })).status).toBe(200);
+
+  const disabled = await server.request(`/api/admin/users/${member.id}`, {
+    method: "PATCH",
+    cookie: admin.cookie,
+    json: { disabled: true },
+  });
+  expect(disabled.status).toBe(200);
+  expect((await server.request(lookup, { bearer: token })).status).toBe(401);
+  expect((await server.request("/api/me", { cookie: member.cookie })).status).toBe(401);
+});
+
+test("tokens only work for their own kind, are capped per kind, and die when deleted", async () => {
+  server = testServer();
+  const person = await server.signedIn();
+  const create = (kind: "mcp" | "extension") =>
+    server?.request("/api/tokens", {
+      method: "POST",
+      cookie: person.cookie,
+      json: { name: kind, kind },
+    }) as Promise<Response>;
+  const mcp = CreateTokenResponse.parse(await (await create("mcp")).json());
+  const ext = CreateTokenResponse.parse(await (await create("extension")).json());
+  expect(mcp.token).not.toBe(ext.token);
+  expect(await server.tokens.auth.userForToken("mcp", mcp.token)).toBe(person.id);
+  expect(await server.tokens.auth.userForToken("extension", mcp.token)).toBeNull();
+  const lookup = `/api/imports/lookup?pageUrl=${encodeURIComponent("https://example.test/a.mp3")}`;
+  expect((await server.request(lookup, { bearer: mcp.token })).status).toBe(401);
+
+  for (let i = 0; i < 4; i++) expect((await create("extension")).status).toBe(200);
+  expect((await create("extension")).status).toBe(429);
+
+  const listed = await (await server.request("/api/tokens", { cookie: person.cookie })).json();
+  expect(JSON.stringify(listed)).not.toContain(ext.token);
+  await server.request(`/api/tokens/${ext.info.id}`, { method: "DELETE", cookie: person.cookie });
+  expect((await server.request(lookup, { bearer: ext.token })).status).toBe(401);
+});
+
+test("a provider key never appears in any response, error or the database file", async () => {
+  const secret = "sk-TOPSECRET-verbatim-0123456789";
+  server = testServer({
+    platforms: fakePlatforms({
+      async testProvider(_slot, credentials) {
+        throw new Error(`upstream said no to ${credentials.apiKey}`);
+      },
+      async listModels(_slot, credentials) {
+        throw new JobFailure("llm_failed", `bad key ${credentials.apiKey}`);
+      },
+    }),
+  });
+  const person = await server.signedIn();
+  const bodies: string[] = [];
+  const call = async (method: string, path: string, json?: unknown) => {
+    const response = await server?.request(path, { method, cookie: person.cookie, json });
+    bodies.push(`${response?.status} ${await response?.text()}`);
+    return response;
+  };
+  const draft = {
+    provider: "openai_compatible",
+    baseUrl: "https://llm.example.test/v1",
+    model: "m",
+  };
+  await call("PUT", "/api/settings/providers/llm", { ...draft, apiKey: secret });
+  await call("GET", "/api/settings/providers");
+  await call("PUT", "/api/settings/providers/llm", draft);
+  await call("POST", "/api/settings/providers/llm/test", draft);
+  await call("POST", "/api/settings/providers/llm/models", draft);
+  await call("POST", "/api/settings/providers/llm/test", { ...draft, apiKey: secret });
+  const moved = await call("PUT", "/api/settings/providers/llm", {
+    ...draft,
+    baseUrl: "https://elsewhere.example.test/v1",
+  });
+  expect(moved?.status).toBe(400);
+  await call("PUT", "/api/settings/providers/llm", { ...draft, apiKey: 42 });
+
+  expect(bodies.join("\n")).not.toContain("TOPSECRET");
+  expect(bodies[1]).toContain('"keyHint":"6789"');
+  const dump = Buffer.from(server.db.$client.serialize()).toString("latin1");
+  expect(dump).not.toContain("TOPSECRET");
+});
+
+test("a local upload is checked, streamed to disk and becomes a queued video", async () => {
+  server = testServer();
+  const person = await server.signedIn();
+  const post = (json: unknown) =>
+    server?.request("/api/uploads", {
+      method: "POST",
+      cookie: person.cookie,
+      json,
+    }) as Promise<Response>;
+  expect((await post({ filename: "a.mp3", sizeBytes: 5, contentType: "video/mp4" })).status).toBe(
+    422,
+  );
+  expect(
+    (await post({ filename: "a.mp3", sizeBytes: 10 ** 9, contentType: "audio/mpeg" })).status,
+  ).toBe(413);
+  const { uploadId, putPath } = CreateUploadResponse.parse(
+    await (await post({ filename: "../talk.mp3", sizeBytes: 5, contentType: "audio/mpeg" })).json(),
+  );
+  const put = (body: string) =>
+    server?.request(putPath, { method: "PUT", cookie: person.cookie, body }) as Promise<Response>;
+  expect((await put("123456")).status).toBe(413);
+  const early = await server.request("/api/videos", {
+    method: "POST",
+    cookie: person.cookie,
+    json: { kind: "upload", uploadId },
+  });
+  expect(early.status).toBe(409);
+  expect((await put("12345")).status).toBe(204);
+  const created = await server.request("/api/videos", {
+    method: "POST",
+    cookie: person.cookie,
+    json: { kind: "upload", uploadId },
+  });
+  expect(await created.json()).toMatchObject({
+    reused: false,
+    video: { title: "talk", platform: "upload", transcript: { state: "queued" } },
+  });
+});
+
+test("writes with a session cookie from an untrusted page are refused", async () => {
+  server = testServer();
+  const person = await server.signedIn();
+  const response = await server.app.request("http://localhost:5320/api/tokens", {
+    method: "POST",
+    headers: {
+      cookie: person.cookie,
+      origin: "https://evil.example",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ name: "x", kind: "mcp" }),
+  });
+  expect(response.status).toBe(403);
+});
+
+test("byte ranges for the player", () => {
+  expect(parseRange("bytes=0-99", 1_000)).toEqual({ start: 0, end: 99 });
+  expect(parseRange("bytes=900-", 1_000)).toEqual({ start: 900, end: 999 });
+  expect(parseRange("bytes=-100", 1_000)).toEqual({ start: 900, end: 999 });
+  expect(parseRange("bytes=0-5000", 1_000)).toEqual({ start: 0, end: 999 });
+  expect(parseRange("bytes=1000-", 1_000)).toBe("invalid");
+  expect(parseRange("bytes=5-1", 1_000)).toBe("invalid");
+  expect(parseRange(null, 1_000)).toBeNull();
+});

@@ -18,7 +18,8 @@ import { user } from "./auth-schema";
  *   uploads     local files in flight between `POST /api/uploads` and `POST /api/videos`
  *   provider_settings        each person's own ASR / LLM keys, encrypted
  *   worker_heartbeats        liveness for `/api/health`
- * Accounts, sessions and access tokens are Better Auth's tables (auth-schema.ts).
+ *   access_tokens            MCP and extension tokens, stored as SHA-256 only
+ * Accounts and sessions are Better Auth's tables (auth-schema.ts).
  * Every timestamp is milliseconds since epoch.
  */
 
@@ -97,12 +98,14 @@ export const transcripts = sqliteTable("transcripts", {
 
 /**
  * Full-text search runs on an FTS5 table over `segments.text` with the `trigram` tokenizer
- * (works for Chinese without word segmentation), kept in sync by triggers in the first
- * migration. Queries shorter than 3 characters fall back to `LIKE`.
+ * (works for Chinese without word segmentation), kept in sync by triggers in the hand-written
+ * migration `drizzle/0001_segments_fts.sql`. Queries shorter than 3 characters fall back to `LIKE`.
  */
 export const segments = sqliteTable(
   "segments",
   {
+    /** Rowid alias: the external-content FTS index keys on it, and implicit rowids may change on VACUUM. */
+    id: integer("id").primaryKey(),
     videoId: text("video_id")
       .notNull()
       .references(() => videos.id, { onDelete: "cascade" }),
@@ -112,7 +115,7 @@ export const segments = sqliteTable(
     text: text("text").notNull(),
   },
   (t) => [
-    primaryKey({ columns: [t.videoId, t.idx] }),
+    uniqueIndex("segments_video_idx").on(t.videoId, t.idx),
     index("segments_time").on(t.videoId, t.startMs),
   ],
 );
@@ -181,3 +184,29 @@ export const workerHeartbeats = sqliteTable("worker_heartbeats", {
   workerId: text("worker_id").primaryKey(),
   lastSeenAt: ms("last_seen_at").notNull(),
 });
+
+/**
+ * Bearer tokens for MCP clients and the browser extension. Only the SHA-256 of a token is kept;
+ * the token itself is shown once at creation. At most 5 per kind per person.
+ */
+export const accessTokens = sqliteTable(
+  "access_tokens",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["mcp", "extension"] }).notNull(),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    /** The first characters of the token, enough to recognise it in a list. */
+    start: text("start").notNull(),
+    createdAt: ms("created_at").notNull(),
+    /** Written at most once a minute per token. */
+    lastUsedAt: ms("last_used_at"),
+  },
+  (t) => [
+    uniqueIndex("access_tokens_hash").on(t.tokenHash),
+    index("access_tokens_owner").on(t.userId, t.kind),
+  ],
+);

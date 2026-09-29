@@ -1,0 +1,43 @@
+import type { Platforms } from "@verbatim/core";
+import { dataPaths, deriveKey, loadServerSecret, openDatabase, SecretBox } from "@verbatim/db";
+import { createAdmin } from "./admin";
+import { createApp } from "./app";
+import { createAuth } from "./auth";
+import type { ApiConfig } from "./config";
+import { createLibrary } from "./library/library";
+import { createProviders } from "./providers";
+import { createTokens } from "./tokens";
+import { createUploads } from "./uploads";
+
+/** Builds the whole API from config and the platform adapters (real or fake). */
+export function createServer(config: ApiConfig, platforms: Platforms) {
+  const paths = dataPaths(config.dataDir);
+  const db = openDatabase(config.dbPath);
+  const secret = loadServerSecret(config.secretFile);
+  const trustedOrigins = [config.publicOrigin, ...config.trustedOrigins];
+  const auth = createAuth({
+    db,
+    secret: deriveKey(secret, "better-auth").toString("base64url"),
+    baseURL: config.publicOrigin,
+    trustedOrigins,
+  });
+  const library = createLibrary({ db, platforms, paths, limits: config.limits });
+  const tokens = createTokens(db);
+  const app = createApp({
+    db,
+    paths,
+    limits: config.limits,
+    auth,
+    library,
+    tokens,
+    uploads: createUploads({ db, paths, limits: config.limits }),
+    providers: createProviders({ db, box: new SecretBox(secret), platforms }),
+    admin: createAdmin({ db, auth, paths }),
+    publicOrigin: config.publicOrigin,
+    trustedOrigins,
+    checkResponses: config.checkResponses,
+  });
+  return { app, db, auth, library, tokens, paths, close: () => db.$client.close() };
+}
+
+export type Server = ReturnType<typeof createServer>;

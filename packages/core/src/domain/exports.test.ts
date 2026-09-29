@@ -1,0 +1,41 @@
+import { expect, test } from "bun:test";
+import { linkTimestamps, renderExport } from "./exports";
+
+const segments = [
+  { index: 0, startMs: 0, endMs: 1_500, text: "你好" },
+  { index: 1, startMs: 3_723_004, endMs: 3_725_000, text: "later" },
+];
+const input = {
+  title: "标题",
+  platform: "bilibili" as const,
+  sourceUrl: "https://www.bilibili.com/video/BV1xx",
+  segments,
+  notesMarkdown: "## 概要\n\n要点 [01:05]，已链接 [00:02](https://x.test)",
+};
+
+test("srt and vtt cues use their own millisecond separators", () => {
+  expect(renderExport("srt", input).body).toBe(
+    "1\n00:00:00,000 --> 00:00:01,500\n你好\n\n2\n01:02:03,004 --> 01:02:05,000\nlater\n",
+  );
+  const vtt = renderExport("vtt", input).body;
+  expect(vtt.startsWith("WEBVTT\n\n1\n00:00:00.000 --> 00:00:01.500\n")).toBe(true);
+});
+
+test("txt is one [HH:MM:SS] line per paragraph", () => {
+  expect(renderExport("txt", input).body).toBe("[00:00:00] 你好\n[01:02:03] later\n");
+});
+
+test("md puts linked notes before the full transcript", () => {
+  const md = renderExport("md", input).body;
+  expect(md).toContain("要点 [01:05](https://www.bilibili.com/video/BV1xx?t=65)");
+  expect(md).toContain("已链接 [00:02](https://x.test)");
+  expect(md.indexOf("## 概要")).toBeLessThan(md.indexOf("## 完整转录"));
+  expect(md).toContain("- [00:00:00](https://www.bilibili.com/video/BV1xx?t=0) 你好");
+  expect(renderExport("md", { ...input, platform: "upload", sourceUrl: null }).body).toContain(
+    "- [00:00:00] 你好",
+  );
+});
+
+test("stamps stay plain where there is nothing to link to", () => {
+  expect(linkTimestamps("看 [1:02:03]", "upload", null)).toBe("看 [1:02:03]");
+});
