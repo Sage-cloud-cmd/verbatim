@@ -281,3 +281,55 @@ test("retry re-queues a failed upload only while its original file is still ther
   expect((await library.retry("alice", id)).transcript).toEqual({ state: "queued", position: 1 });
   expect((await errorOf(() => library.retry("alice", id))).code).toBe("conflict");
 });
+
+test("paging through videos and transcripts visits every item exactly once", async () => {
+  const ids: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    const { video } = await library.importFromExtension(
+      "alice",
+      subtitles(`https://www.youtube.com/watch?v=vid${i}`),
+    );
+    ids.push(video.id);
+  }
+  const seen: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await library.listVideos("alice", { cursor, limit: 2 });
+    seen.push(...page.items.map((v) => v.id));
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  // Same-millisecond rows tie-break on id, so compare as sets (a duplicate or gap still shows).
+  expect([...seen].sort()).toEqual([...ids].sort());
+
+  const video = ids[0] ?? "";
+  const segments = Array.from({ length: 7 }, (_, i) => ({
+    startMs: i * 1_000,
+    endMs: i * 1_000 + 900,
+    text: `第 ${i} 句`,
+  }));
+  recordTranscript(
+    server.db,
+    { id: video, userId: "alice" },
+    {
+      origin: "asr",
+      engine: null,
+      language: null,
+      segments,
+    },
+  );
+  const indexes: number[] = [];
+  cursor = undefined;
+  do {
+    const page = await library.transcript("alice", video, { cursor, limit: 3 });
+    expect(page.totalSegments).toBe(7);
+    indexes.push(...page.segments.map((s) => s.index));
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  expect(indexes).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  const window = await library.transcript("alice", video, {
+    fromMs: 2_500,
+    toMs: 4_000,
+    limit: 10,
+  });
+  expect(window.segments.map((s) => s.index)).toEqual([3]);
+});
