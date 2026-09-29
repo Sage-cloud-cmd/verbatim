@@ -1,0 +1,208 @@
+// The one way pages talk to the API: every URL, method and response type comes from
+// `routes` in @verbatim/contract. Sign-in, sign-out and password changes go through
+// Better Auth's client instead (see ./auth.ts).
+import {
+  ApiError as ApiErrorBody,
+  type ApiErrorCode,
+  apiErrorStatus,
+  type RouteDef,
+  type RouteName,
+  type Routes,
+  routes,
+} from "@verbatim/contract";
+import type { z } from "zod";
+
+/** Every failed call ends up as one of these. `network`: no response at all. */
+export type ErrorCode = ApiErrorCode | "network" | "invalid_response";
+
+export class ApiError extends Error {
+  override readonly name = "ApiError";
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+    /** HTTP status, or null when the request never got a response. */
+    readonly status: number | null,
+  ) {
+    super(message);
+  }
+}
+
+/** Input fields keep the schema's optionality but take the parsed types (no `unknown` from coerce). */
+type Fields<S extends z.ZodType> = {
+  [K in keyof z.input<S>]: K extends keyof z.output<S> ? z.output<S>[K] : never;
+};
+
+type ParamsArg<D> = D extends { params: infer P extends z.ZodType }
+  ? { params: z.output<P> }
+  : { params?: never };
+type QueryArg<D> = D extends { query: infer Q extends z.ZodType }
+  ? Record<string, never> extends Fields<Q>
+    ? { query?: Fields<Q> }
+    : { query: Fields<Q> }
+  : { query?: never };
+type BodyArg<D> = D extends { body: infer B }
+  ? B extends z.ZodType
+    ? { body: z.input<B> }
+    : { body: BodyInit }
+  : { body?: never };
+
+export type Args<N extends RouteName> = ParamsArg<Routes[N]> &
+  QueryArg<Routes[N]> &
+  BodyArg<Routes[N]>;
+
+export type DownloadedFile = { blob: Blob; filename: string | null };
+
+export type Output<N extends RouteName> = Routes[N]["response"] extends z.ZodType
+  ? z.output<Routes[N]["response"]>
+  : Routes[N]["response"] extends "file"
+    ? DownloadedFile
+    : undefined;
+
+type NeedsArgs<N extends RouteName> = Record<string, never> extends Args<N> ? false : true;
+export type CallArgs<N extends RouteName> =
+  NeedsArgs<N> extends true ? [args: Args<N>, init?: CallInit] : [args?: Args<N>, init?: CallInit];
+
+export type CallInit = { signal?: AbortSignal; keepalive?: boolean };
+
+/** Path plus query string for a route, e.g. for `<audio src>` on a `stream` route. */
+export function routeUrl<N extends RouteName>(
+  name: N,
+  args: Pick<Args<N>, "params" | "query"> = {} as Pick<Args<N>, "params" | "query">,
+): string {
+  const def: RouteDef = routes[name];
+  const params = (args.params ?? {}) as Record<string, unknown>;
+  let path: string = def.path.replace(/:([a-zA-Z]+)/g, (_, key: string) => {
+    const value = params[key];
+    if (value === undefined || value === null || value === "")
+      throw new Error(`${name}: missing path parameter "${key}"`);
+    return encodeURIComponent(String(value));
+  });
+  const query = (args.query ?? {}) as Record<string, unknown>;
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== null) search.set(key, String(value));
+  }
+  const qs = search.toString();
+  if (qs) path += `?${qs}`;
+  return path;
+}
+
+const statusToCode = new Map<number, ApiErrorCode>(
+  Object.entries(apiErrorStatus).map(([code, status]) => [status, code as ApiErrorCode]),
+);
+
+/** Reads an error response. Bodies that are not the contract's `ApiError` fall back to the status. */
+export async function errorFromResponse(res: Response): Promise<ApiError> {
+  const text = await res.text().catch(() => "");
+  return errorFromBody(res.status, text, res.statusText);
+}
+
+export function errorFromBody(status: number, text: string, statusText = ""): ApiError {
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // Not JSON (a proxy error page, an empty body): use the status alone.
+  }
+  const parsed = ApiErrorBody.safeParse(body);
+  if (parsed.success)
+    return new ApiError(parsed.data.error.code, parsed.data.error.message, status);
+  return new ApiError(
+    statusToCode.get(status) ?? "internal",
+    statusText || `HTTP ${status}`,
+    status,
+  );
+}
+
+function filenameFrom(disposition: string | null): string | null {
+  if (!disposition) return null;
+  const star = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(disposition)?.[1];
+  if (star) {
+    try {
+      return decodeURIComponent(star.trim());
+    } catch {
+      // fall through to the plain form
+    }
+  }
+  return /filename\s*=\s*"?([^";]+)"?/.exec(disposition)?.[1]?.trim() ?? null;
+}
+
+export type ApiClient = <N extends RouteName>(name: N, ...rest: CallArgs<N>) => Promise<Output<N>>;
+
+export function createApiClient({
+  baseUrl = "",
+  fetch: fetchImpl = (input, init) => globalThis.fetch(input, init),
+}: {
+  baseUrl?: string;
+  fetch?: (input: string, init: RequestInit) => Promise<Response>;
+} = {}): ApiClient {
+  return async function call<N extends RouteName>(
+    name: N,
+    ...[args, init]: CallArgs<N>
+  ): Promise<Output<N>> {
+    const def: RouteDef = routes[name];
+    const input = (args ?? {}) as { params?: unknown; query?: unknown; body?: unknown };
+    const url = baseUrl + routeUrl(name, input as Pick<Args<N>, "params" | "query">);
+    const headers: Record<string, string> = { Accept: "application/json" };
+    let body: BodyInit | undefined;
+    if (def.body === "raw") {
+      body = input.body as BodyInit;
+    } else if (def.body) {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(input.body);
+    }
+
+    let res: Response;
+    try {
+      res = await fetchImpl(url, {
+        method: def.method,
+        headers,
+        body,
+        credentials: "include",
+        signal: init?.signal,
+        keepalive: init?.keepalive,
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") throw error;
+      throw new ApiError("network", "网络连接失败", null);
+    }
+
+    if (!res.ok) throw await errorFromResponse(res);
+
+    const response = def.response;
+    if (response === "empty" || response === "stream") return undefined as Output<N>;
+    if (response === "file") {
+      const file: DownloadedFile = {
+        blob: await res.blob(),
+        filename: filenameFrom(res.headers.get("Content-Disposition")),
+      };
+      return file as Output<N>;
+    }
+    let data: unknown;
+    try {
+      data = await res.json();
+    } catch {
+      throw new ApiError("invalid_response", "服务器返回的不是 JSON", res.status);
+    }
+    const parsed = response.safeParse(data);
+    if (!parsed.success) {
+      console.error(`[api] ${name}: response does not match the contract`, parsed.error.issues);
+      throw new ApiError("invalid_response", "服务器返回的数据格式不对", res.status);
+    }
+    return parsed.data as Output<N>;
+  };
+}
+
+export const api = createApiClient();
+
+/** Saves a downloaded file through a temporary object URL. */
+export function saveFile(file: DownloadedFile, fallbackName: string): void {
+  const url = URL.createObjectURL(file.blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file.filename ?? fallbackName;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
