@@ -21,11 +21,14 @@ export type TranscriptState = z.infer<typeof TranscriptState>;
 /**
  * AI notes progress, independent of the transcript.
  * `waiting`: transcript not ready yet. `unconfigured`: the owner has no LLM key.
+ * `none`: transcript ready and an LLM is configured, but no notes exist yet (e.g. the key was
+ * added afterwards); `regenerateNotes` creates them.
  * While a regeneration runs the previous notes stay readable.
  */
 export const NotesState = z.discriminatedUnion("state", [
   z.object({ state: z.literal("waiting") }),
   z.object({ state: z.literal("unconfigured") }),
+  z.object({ state: z.literal("none") }),
   z.object({ state: z.literal("queued") }),
   z.object({ state: z.literal("generating"), progress: z.number().int().min(0).max(100) }),
   z.object({ state: z.literal("ready"), edited: z.boolean(), stale: z.boolean() }),
@@ -75,7 +78,8 @@ export const ListVideosQuery = z.object({
 // ---------------------------------------------------------------- submit
 
 export const CreateVideoRequest = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("url"), url: z.url() }),
+  /** `url` may be pasted share text; the server picks the first link it recognises. */
+  z.object({ kind: z.literal("url"), url: z.string().trim().min(1).max(2000) }),
   z.object({ kind: z.literal("upload"), uploadId: Id, title: Title.optional() }),
 ]);
 export type CreateVideoRequest = z.infer<typeof CreateVideoRequest>;
