@@ -14,6 +14,8 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
 from videotranscriber.domain.task_retry import retry_block_reason
+from videotranscriber.services.search import MIN_QUERY_LENGTH
+from videotranscriber.services.search import search_transcripts as search_service
 from videotranscriber.api.schemas import (
     MindmapUpdateInput,
     SegmentUpdateInput,
@@ -138,35 +140,10 @@ def build_core_router(deps: CoreRouteDependencies) -> APIRouter:
     @router.get("/api/search")
     def search_transcripts(request: Request, q: str = "") -> dict:
         query = q.strip()
-        if len(query) < 2:
+        if len(query) < MIN_QUERY_LENGTH:
             return {"query": query, "results": []}
-        needle = query.lower()
-        results: list[dict] = []
-        for task in deps.list_tasks(owner_id=request.state.user["id"]):
-            if task.get("status") != "success":
-                continue
-            title = task.get("title") or ""
-            title_match = needle in title.lower()
-            hits: list[dict] = []
-            for segment in task.get("segments") or []:
-                text = (segment.get("text") or "").strip()
-                if text and needle in text.lower():
-                    hits.append({"start": float(segment.get("start") or 0), "text": text[:200]})
-                    if len(hits) >= 5:
-                        break
-            if title_match or hits:
-                results.append(
-                    {
-                        "task_id": task["id"],
-                        "title": title,
-                        "source_type": task.get("source_type"),
-                        "title_match": title_match,
-                        "hits": hits,
-                    }
-                )
-                if len(results) >= 30:
-                    break
-        return {"query": query, "results": results}
+        tasks = deps.list_tasks(owner_id=request.state.user["id"])
+        return {"query": query, "results": search_service(tasks, query)}
 
     @router.get("/api/tasks/{task_id}")
     def task_detail(task_id: str, request: Request) -> dict:

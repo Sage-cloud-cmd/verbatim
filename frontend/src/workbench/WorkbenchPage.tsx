@@ -29,6 +29,7 @@ import {
 import { fetchMe, type CurrentUser } from "../api/session";
 import { AiSettingsDialog } from "../dialogs/AiSettingsDialog";
 import { ExtensionDialog } from "../dialogs/ExtensionDialog";
+import { McpDialog } from "../dialogs/McpDialog";
 import { PasteSubtitlesDialog } from "../dialogs/PasteSubtitlesDialog";
 import { RecordDialog } from "../dialogs/RecordDialog";
 import { StorageDialog } from "../dialogs/StorageDialog";
@@ -479,6 +480,7 @@ export function WorkbenchPage() {
       {/* 五个设置弹窗。全部受控：状态在这里，顶栏只发「打开哪一个」。 */}
       <AiSettingsDialog open={dialog === "ai"} onOpenChange={closeDialog} user={user} />
       <StorageDialog open={dialog === "storage"} onOpenChange={closeDialog} />
+      <McpDialog open={dialog === "mcp"} onOpenChange={closeDialog} />
       <ExtensionDialog
         open={dialog === "extension"}
         onOpenChange={closeDialog}

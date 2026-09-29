@@ -17,6 +17,7 @@ import { asrEngineName } from "../notifications/presentation";
  * 一项——它改变的是用户眼前的整块版面，藏起来等于让人猜。
  */
 import { ChangePasswordDialog } from "../dialogs/ChangePasswordDialog";
+import { McpDialog } from "../dialogs/McpDialog";
 import { useEffect, useRef, useState } from "react";
 import { useBackToWorkbench } from "../app/navigation";
 
@@ -108,6 +109,7 @@ export function DetailTopBar({
   const { preference, setPreference } = useTheme();
   const [renaming, setRenaming] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
   const accountRef = useRef<HTMLButtonElement | null>(null);
   const renameTriggerRef = useRef<HTMLButtonElement | null>(null);
   const exportable = canUseContent(task);
@@ -402,6 +404,7 @@ export function DetailTopBar({
             <DropdownMenuLabel>{user?.email ?? "已登录"}</DropdownMenuLabel>
             <DropdownMenuItem onSelect={() => setPasswordOpen(true)}>修改密码</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onAISettingsChange(true)}>模型设置</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setMcpOpen(true)}>连接 AI 工具</DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuLabel>外观 · {THEME_LABEL[preference]}</DropdownMenuLabel>
             <DropdownMenuRadioGroup
@@ -449,6 +452,7 @@ export function DetailTopBar({
         {obsidianAction.pending ? "正在存入 Obsidian，请稍候" : ""}
       </span>
       <ChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} returnFocusRef={accountRef} />
+      <McpDialog open={mcpOpen} onOpenChange={setMcpOpen} />
       <AiSettingsDialog open={aiSettingsOpen} user={user} onOpenChange={(open) => {
         onAISettingsChange(open);
         if (!open) requestAnimationFrame(() => accountRef.current?.focus());

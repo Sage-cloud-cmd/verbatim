@@ -21,6 +21,7 @@ from videotranscriber.api.schemas import (
 )
 from videotranscriber.domain.media_limits import MediaLimitError
 from videotranscriber.integrations.platform_urls import PlatformURLError
+from videotranscriber.services.intake import URLIntakeDependencies, URLIntakeError, submit_url
 from videotranscriber.services.transcription import PipelineError
 from videotranscriber.services.transcript_import import TranscriptImportError
 
@@ -53,8 +54,21 @@ class IntakeRouteDependencies:
     parse_transcript_text: Callable[[str], list]
 
 
+def url_intake_dependencies(deps: IntakeRouteDependencies) -> URLIntakeDependencies:
+    """按链接收件所需的那几项依赖;网页路由与 MCP 共用同一组(都保持应用层的迟绑定)。"""
+    return URLIntakeDependencies(
+        classify_platform_url=deps.classify_platform_url,
+        extract_platform_url=deps.extract_platform_url,
+        validate_public_url=deps.validate_public_url,
+        find_task_by_source=deps.find_task_by_source,
+        ensure_intake_capacity=deps.ensure_intake_capacity,
+        create_task=deps.create_task,
+    )
+
+
 def build_intake_router(deps: IntakeRouteDependencies) -> APIRouter:
     router = APIRouter(tags=["intake"])
+    url_intake = url_intake_dependencies(deps)
     xiaoe_locks_guard = threading.Lock()
     xiaoe_locks: dict[str, list] = {}
 
@@ -184,33 +198,12 @@ def build_intake_router(deps: IntakeRouteDependencies) -> APIRouter:
     def url_task(payload: URLTaskInput, request: Request, response: Response) -> dict:
         import_cors(request, response)
         user = import_user(request)
-        from videotranscriber.integrations.bilibili import (
-            BiliError,
-            canonical_bilibili_url,
-        )
         try:
-            source_type, url = deps.classify_platform_url(deps.extract_platform_url(payload.url))
-        except PlatformURLError as exc:
+            submission = submit_url(url_intake, user["id"], payload.url, payload.language)
+        except URLIntakeError as exc:
             raise HTTPException(400, str(exc)) from exc
-        blocked = {
-            "youtube": "YouTube 请连接 Chrome 扩展后从工作台发起；当前不提供服务器端抓取",
-            "douyin": "抖音请连接 Chrome 扩展后从工作台发起；服务端不解析或下载抖音视频",
-            "xiaoe": "小鹅通请打开具体视频播放页，再通过 Chrome 扩展读取独立音频轨并转录",
-        }
-        if source_type in blocked:
-            raise HTTPException(400, blocked[source_type])
-        if source_type == "bilibili":
-            try:
-                url = canonical_bilibili_url(url)
-            except BiliError as exc:
-                raise HTTPException(400, str(exc)) from exc
-        else:
-            try:
-                url = deps.validate_public_url(url)
-            except PipelineError as exc:
-                raise HTTPException(400, str(exc)) from exc
-        existing = deps.find_task_by_source(user["id"], url)
-        if existing:
+        if submission.duplicate:
+            existing = submission.task
             response.status_code = 200
             return {
                 "id": existing["id"],
@@ -220,19 +213,7 @@ def build_intake_router(deps: IntakeRouteDependencies) -> APIRouter:
                 "duplicate": True,
                 "message": "这个 B 站视频已有任务，已直接复用",
             }
-        deps.ensure_intake_capacity(user["id"])
-        return deps.create_task(
-            {
-                "id": uuid.uuid4().hex,
-                "owner_id": user["id"],
-                "title": "B 站视频（解析中…）",
-                "source_type": source_type,
-                "source": url,
-                "status": "pending",
-                "stage": "排队等待处理",
-                "language": payload.language,
-            }
-        )
+        return submission.task
 
     @router.post("/api/tasks/lookup")
     def task_lookup(payload: URLTaskInput, request: Request, response: Response) -> dict:

@@ -16,6 +16,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
+from starlette.routing import Route
 
 from videotranscriber.domain.media_limits import (
     MAX_MEDIA_BYTES, MAX_MEDIA_DURATION_SECONDS, MIN_FREE_BYTES, MediaLimitError, ensure_disk_capacity,
@@ -24,7 +25,11 @@ from videotranscriber.domain.media_limits import (
 from videotranscriber.services.transcription import validate_media, validate_public_url
 from videotranscriber.api.routes.admin import AdminRouteDependencies, build_admin_router
 from videotranscriber.api.routes.auth import AuthRouteDependencies, build_auth_router
-from videotranscriber.api.routes.intake import IntakeRouteDependencies, build_intake_router
+from videotranscriber.api.routes.intake import (
+    IntakeRouteDependencies, build_intake_router, url_intake_dependencies,
+)
+from videotranscriber.api.mcp import MCP_PATH, McpDependencies, McpEndpoint
+from videotranscriber.api.routes.mcp_tokens import build_mcp_tokens_router
 from videotranscriber.api.routes.core import CoreRouteDependencies, build_core_router
 from videotranscriber.api.routes.content import (
     ContentRouteDependencies,
@@ -63,10 +68,11 @@ from videotranscriber.api.routes.notifications import build_notifications_router
 from videotranscriber.repositories.tasks import (
     cleanup_expired_tasks, clear_import_token, create_import_token, create_task,
     delete_finished_tasks, delete_task, find_task_by_source, get_task, has_import_token,
-    list_task_summaries, list_tasks, sweep_orphan_uploads, update_task,
+    list_task_digests, list_task_summaries, list_tasks, sweep_orphan_uploads, update_task,
     user_id_for_import_token, user_storage_summary,
 )
 from videotranscriber.services import abuse
+from videotranscriber.services import mcp_tokens
 from videotranscriber.services import authentication as auth
 from videotranscriber.services.ai import AIServiceError, ai_connectivity_test
 from videotranscriber.services.exports import build_obsidian_note, export_content
@@ -80,7 +86,7 @@ from videotranscriber.web.static_site import STATIC_DIR, asset_url, mount_static
 
 LOGGER = logging.getLogger("videotranscriber.web")
 
-VERSION = "0.25.5"
+VERSION = "0.26.0"
 CLEANUP_INTERVAL_SECONDS = max(1.0, float(os.getenv("VIDEO_TRANSCRIBER_CLEANUP_INTERVAL_SECONDS", "3600")))
 QUEUE_LIMIT = max(1, int(os.getenv("VIDEO_TRANSCRIBER_QUEUE_LIMIT", "10")))
 # 全局上限管「服务器吃不吃得下」,每人上限管「一个人不能占满全场」。
@@ -110,6 +116,8 @@ _AUTH_EXEMPT = {
     "/next/login",
     "/api/tasks/url", "/api/tasks/lookup", "/api/tasks/status", "/api/tasks/transcript-import",
     "/api/tasks/douyin-audio-import", "/api/tasks/xiaoe-audio-import",
+    # MCP 端点自己做令牌鉴权与限流(见 api/mcp.py),而且刻意不认登录 cookie。
+    MCP_PATH,
 }
 
 
@@ -701,7 +709,7 @@ def shutdown() -> None:
     stop_cleanup_worker()
 
 
-app.include_router(build_intake_router(IntakeRouteDependencies(
+_intake_dependencies = IntakeRouteDependencies(
     # Lambdas intentionally resolve this module at request time: existing tests and operators can
     # monkeypatch application-level boundaries without knowing the new route module.
     upload_dir=lambda: UPLOAD_DIR,
@@ -726,7 +734,25 @@ app.include_router(build_intake_router(IntakeRouteDependencies(
     auth_cookie=lambda: AUTH_COOKIE,
     normalize_segments=lambda segments: normalize_segments(segments),
     parse_transcript_text=lambda text: parse_transcript_text(text),
-)))
+)
+app.include_router(build_intake_router(_intake_dependencies))
+
+
+# ── MCP:把 VT 开放给 AI 工具(见 api/mcp.py) ─────────────────────────
+# 令牌管理走登录 cookie;`/mcp` 本身只认令牌,由端点自己鉴权、限流后交给 MCP SDK。
+app.include_router(build_mcp_tokens_router(guard=_guard))
+_mcp_endpoint = McpEndpoint(McpDependencies(
+    authenticate=lambda token: mcp_tokens.authenticate(token),
+    mark_used=lambda token_id: mcp_tokens.mark_used(token_id),
+    account_budget=lambda request, user: _account_budget(request, user),
+    guard=lambda *args, **kwargs: _guard(*args, **kwargs),
+    list_task_digests=lambda owner_id, limit: list_task_digests(owner_id, limit),
+    list_tasks=lambda *args, **kwargs: list_tasks(*args, **kwargs),
+    get_task=lambda *args, **kwargs: get_task(*args, **kwargs),
+    url_intake=url_intake_dependencies(_intake_dependencies),
+))
+# 精确匹配 `/mcp`(不挂成 Mount),客户端 POST 到无尾斜杠的地址时不会被 307 重定向。
+app.router.routes.append(Route(MCP_PATH, endpoint=_mcp_endpoint, methods=["POST"]))
 
 
 def _obsidian_target_dir() -> Path | None:

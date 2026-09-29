@@ -4,3 +4,4 @@ python-multipart>=0.0.9,<1
 faster-whisper>=1.1,<2
 sherpa-onnx>=1.13.8,<2
 cryptography>=41,<47
+mcp>=1.30,<2

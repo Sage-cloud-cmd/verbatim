@@ -35,6 +35,7 @@ import {
   BellOffIcon,
   ChevronDownIcon,
   DatabaseIcon,
+  LinkIcon,
   LogoutIcon,
   PuzzleIcon,
   CaptionIcon,
@@ -52,7 +53,7 @@ const THEME_LABEL: Record<ThemePreference, string> = {
 };
 
 /** 菜单里那五个弹窗的标识。开关由页面层持有。 */
-export type WorkbenchDialog = "record" | "paste" | "ai" | "storage" | "extension";
+export type WorkbenchDialog = "record" | "paste" | "ai" | "storage" | "extension" | "mcp";
 
 export interface TopBarProps {
   user: CurrentUser | undefined;
@@ -230,6 +231,10 @@ export function TopBar({
         <DropdownMenuItem onSelect={() => onOpenDialog("extension")}>
           <PuzzleIcon size={16} />
           浏览器扩展
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onOpenDialog("mcp")}>
+          <LinkIcon size={16} />
+          连接 AI 工具
         </DropdownMenuItem>
         {user?.role === "admin" ? (
           <DropdownMenuItem onSelect={() => void navigate("/admin")}>

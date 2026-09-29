@@ -135,6 +135,13 @@ CREATE TABLE IF NOT EXISTS summary_evidence_cache (
   FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_summary_evidence_owner ON summary_evidence_cache(owner_id, task_id);
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL,
+  created_at TEXT NOT NULL, last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_tokens_user ON mcp_tokens(user_id, created_at);
 """
 
 
@@ -238,6 +245,7 @@ def init_db() -> None:
         conn.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(7, ?)", (now_iso(),))
         conn.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(8, ?)", (now_iso(),))
         conn.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(9, ?)", (now_iso(),))
+        conn.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(10, ?)", (now_iso(),))
         conn.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(10, ?)", (now_iso(),))
         conn.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(11, ?)", (now_iso(),))
         conn.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(12, ?)", (now_iso(),))
@@ -2325,6 +2333,97 @@ def has_import_token(user_id: str) -> bool:
 def clear_import_token(user_id: str) -> None:
     tokens = {h: uid for h, uid in _import_tokens().items() if uid != user_id}
     set_setting(_IMPORT_TOKENS_KEY, json.dumps(tokens, ensure_ascii=False))
+
+
+# ---- MCP 令牌(0.26.0):用户把自己的 VT 接进 AI 工具用。与导入令牌分开签发、分开吊销;
+#      库里只存 SHA-256,明文只在创建时回显一次;删除账号时随外键级联删除。 ----
+
+class McpTokenLimitError(Exception):
+    """该用户的有效 MCP 令牌已达上限。"""
+
+
+_MCP_PUBLIC_FIELDS = "id,name,prefix,created_at,last_used_at"
+_MCP_TOUCH_SECONDS = 60
+
+
+def _mcp_token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_mcp_token(user_id: str, name: str, *, limit: int, prefix: str) -> tuple[str, dict[str, Any]]:
+    """签发一枚新令牌并返回 (明文, 公开字段)。数量检查与写入在同一个写事务里,并发也超不了上限。"""
+    if not user_id:
+        raise ValueError("user_id is required")
+    token = prefix + secrets.token_urlsafe(32)
+    item = {"id": uuid.uuid4().hex, "name": name, "prefix": token[:12],
+            "created_at": now_iso(), "last_used_at": None}
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        count = conn.execute("SELECT COUNT(*) FROM mcp_tokens WHERE user_id=?", (user_id,)).fetchone()[0]
+        if count >= limit:
+            raise McpTokenLimitError(f"at most {limit} MCP tokens per user")
+        conn.execute(
+            "INSERT INTO mcp_tokens(id,user_id,name,token_hash,prefix,created_at) VALUES(?,?,?,?,?,?)",
+            (item["id"], user_id, name, _mcp_token_hash(token), item["prefix"], item["created_at"]),
+        )
+    return token, item
+
+
+def list_mcp_tokens(user_id: str) -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute(
+            f"SELECT {_MCP_PUBLIC_FIELDS} FROM mcp_tokens WHERE user_id=? ORDER BY created_at, id", (user_id,)
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def delete_mcp_token(user_id: str, token_id: str) -> dict[str, Any] | None:
+    """只删自己的令牌;别人的 id 一律当作不存在。返回被删令牌的公开字段。"""
+    with connect() as conn:
+        row = conn.execute(
+            f"SELECT {_MCP_PUBLIC_FIELDS} FROM mcp_tokens WHERE id=? AND user_id=?", (token_id, user_id)
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute("DELETE FROM mcp_tokens WHERE id=? AND user_id=?", (token_id, user_id))
+    return dict(row)
+
+
+def resolve_mcp_token(token: str) -> tuple[str, str] | None:
+    """明文令牌 → (user_id, token_id);查不到返回 None。"""
+    if not token:
+        return None
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT user_id,id FROM mcp_tokens WHERE token_hash=?", (_mcp_token_hash(token),)
+        ).fetchone()
+    return (row["user_id"], row["id"]) if row else None
+
+
+def touch_mcp_token(token_id: str, now: datetime | None = None) -> None:
+    """记录最近使用时间;60 秒内只写一次,AI 工具连续调用不会每次都写库。"""
+    moment = now or datetime.now(timezone.utc)
+    threshold = (moment - timedelta(seconds=_MCP_TOUCH_SECONDS)).isoformat()
+    with connect() as conn:
+        conn.execute(
+            "UPDATE mcp_tokens SET last_used_at=? WHERE id=? AND (last_used_at IS NULL OR last_used_at < ?)",
+            (moment.isoformat(), token_id, threshold),
+        )
+
+
+def list_task_digests(owner_id: str, limit: int) -> list[dict[str, Any]]:
+    """最近任务的元数据(不含转录、笔记正文),给 MCP `list_videos` 用。"""
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT id,title,source_type,status,progress,stage,duration,created_at,
+                      (summary_md != '') AS has_notes
+               FROM tasks WHERE owner_id=? ORDER BY created_at DESC LIMIT ?""",
+            (owner_id, max(1, int(limit))),
+        ).fetchall()
+    items = [dict(row) for row in rows]
+    for item in items:
+        item["has_notes"] = bool(item["has_notes"])
+    return items
 
 
 # ---- 邀请码:站长发一条链接,朋友点开注册即可直接使用,不需要站长在场批准。

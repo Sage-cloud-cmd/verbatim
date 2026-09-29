@@ -258,6 +258,13 @@ AI_TEST_GLOBAL = _rule("VT_LIMIT_AI_TEST_GLOBAL", 60, 600)
 QUESTION_PER_ACCOUNT = _rule("VT_LIMIT_QUESTION", 40, 600)
 QUESTION_GLOBAL = _rule("VT_LIMIT_QUESTION_GLOBAL", 200, 600)
 
+# MCP:AI 工具一轮对话大概是握手 + 列工具 + 几次工具调用,再加上转录期间每隔
+# 几十秒查一次进度。120 次/分钟够好几个客户端同时用,又远低于账号预算;
+# 脚本拿令牌狂刷会先撞上这条。它和账号预算叠加生效,不是另开一扇门。
+MCP_REQUESTS = _rule("VT_LIMIT_MCP_REQUESTS", 120, 60)
+# 签发令牌:正常人一次配好几个客户端就不再动了,每小时 10 次足够。
+MCP_TOKEN_CREATE = _rule("VT_LIMIT_MCP_TOKEN_CREATE", 10, 3600)
+
 # 每个维度**各自一份**窗口,而不是共用一个大字典。
 # 共用的话,攻击者只要拿海量伪造邮箱去敲登录,就能把 LRU 挤满,顺手把按 IP
 # 记的那些桶全部淘汰掉——他刷的是 identity 维度,失效的却是 ip 维度。

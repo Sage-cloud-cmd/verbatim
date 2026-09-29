@@ -63,10 +63,12 @@ MUTATING = (
     "issueImportToken",
     "revokeImportToken",
     "importTranscript",
+    "createMcpToken",
+    "revokeMcpToken",
 )
 
 # 破坏性 / 不可撤销的，必须是行内二次确认。
-NEEDS_CONFIRM = ("revokeImportToken",)
+NEEDS_CONFIRM = ("revokeImportToken", "revokeMcpToken")
 
 
 def _code(path: Path) -> str:

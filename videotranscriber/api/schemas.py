@@ -8,6 +8,13 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class McpTokenCreateInput(BaseModel):
+    """名称的实际规则(去空白、1–40 字、无控制字符)在 services.mcp_tokens 里校验。"""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(default="", max_length=200)
+
+
 class ModelSettingsInput(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     provider: str = Field(default="openai_compatible", max_length=32)
