@@ -34,15 +34,25 @@ export function queuePositions(conn: Conn): Map<string, number> {
   );
 }
 
+/**
+ * Adds a job. Its `createdAt` is kept strictly after the video's previous job of the same kind,
+ * because "the latest job" decides the video's state and ids cannot break a same-millisecond tie.
+ */
 export function enqueueJob(
   conn: Conn,
   job: { videoId: string; userId: string; kind: JobKind },
   now = Date.now(),
 ): string {
   const id = newId();
+  const previous = conn
+    .select({ at: sql<number | null>`max(${jobs.createdAt})` })
+    .from(jobs)
+    .where(and(eq(jobs.videoId, job.videoId), eq(jobs.kind, job.kind)))
+    .get();
+  const createdAt = Math.max(now, (previous?.at ?? 0) + 1);
   conn
     .insert(jobs)
-    .values({ id, ...job, state: "queued", createdAt: new Date(now) })
+    .values({ id, ...job, state: "queued", createdAt: new Date(createdAt) })
     .run();
   return id;
 }

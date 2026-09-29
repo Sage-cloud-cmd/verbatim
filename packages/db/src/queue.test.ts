@@ -6,6 +6,7 @@ import {
   enqueueJob,
   findJob,
   finishJob,
+  latestJobs,
   MAX_ATTEMPTS,
   queuePositions,
   renewLease,
@@ -86,4 +87,15 @@ test("a worker that lost its lease can neither renew nor finish the job", () => 
   expect(finishJob(db, id, "old", { state: "succeeded" })).toBe(false);
   expect(finishJob(db, id, "new", { state: "succeeded" })).toBe(true);
   expect(findJob(db, id)?.state).toBe("succeeded");
+});
+
+test("a job queued in the same millisecond as the previous one is still the latest", () => {
+  const first = addJob("u1", 1_000);
+  const job = claimNextJob(db, "w", LEASE, 1_000);
+  finishJob(db, job?.id ?? "", "w", { state: "failed", code: "asr_failed", detail: null }, 1_000);
+  for (let i = 0; i < 20; i++) {
+    const videoId = findJob(db, first)?.videoId ?? "";
+    const next = enqueueJob(db, { videoId, userId: "u1", kind: "transcribe" }, 1_000);
+    expect(latestJobs(db, [videoId], "transcribe").get(videoId)?.id).toBe(next);
+  }
 });
