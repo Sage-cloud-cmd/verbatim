@@ -11,7 +11,7 @@ const defaults: Record<ErrorCode, string> = {
   payload_too_large: "文件太大，超过了上传上限",
   unsupported_source: "暂不支持这个来源",
   internal: "服务器出错了，请稍后再试",
-  network: "网络连接失败，请检查网络后重试",
+  network: "连不上服务器，请检查网络后重试",
   invalid_response: "服务器返回的数据异常，请刷新页面重试",
 };
 

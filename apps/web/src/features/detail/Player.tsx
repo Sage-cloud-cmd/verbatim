@@ -223,14 +223,14 @@ function OriginSurface({
   );
 }
 
-function NoneSurface({ onControl }: SurfaceProps) {
+function NoneSurface({ onControl, ready }: SurfaceProps & { ready: boolean }) {
   useEffect(() => {
     onControl({ kind: "none", seek: () => "unsupported" });
     return () => onControl(null);
   }, [onControl]);
   return (
     <div className="player-card">
-      <p>原始音频已过期（保留 7 天），文字会一直保留。</p>
+      <p>{ready ? "原始音频已过期（保留 7 天），文字会一直保留。" : "暂时没有可以播放的音频。"}</p>
     </div>
   );
 }
@@ -273,7 +273,7 @@ export function Player({
       ) : playback.kind === "origin" ? (
         <OriginSurface key={key} video={video} url={playback.url} {...props} />
       ) : (
-        <NoneSurface key={key} {...props} />
+        <NoneSurface key={key} ready={video.transcript.state === "ready"} {...props} />
       )}
       <div className="player-foot muted small-text">
         {failed === key ? <span>播放器加载失败，已改为原站链接。</span> : null}

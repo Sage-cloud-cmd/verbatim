@@ -1,7 +1,12 @@
 // Query keys and options shared across pages, so invalidation stays consistent.
 
-import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
-import type { VideoDetail, VideoSummary } from "@verbatim/contract";
+import {
+  type InfiniteData,
+  infiniteQueryOptions,
+  type QueryClient,
+  queryOptions,
+} from "@tanstack/react-query";
+import type { VideoDetail, VideoPage, VideoSummary } from "@verbatim/contract";
 import { isInProgress } from "../lib/format";
 import { api } from "./client";
 import { isApiError } from "./errors";
@@ -112,6 +117,17 @@ export const usersQuery = queryOptions({
 export function applySummary(client: QueryClient, summary: VideoSummary) {
   client.setQueryData<VideoDetail>(keys.video(summary.id), (old) =>
     old ? { ...old, ...summary } : old,
+  );
+  client.setQueryData<InfiniteData<VideoPage>>(keys.videos, (old) =>
+    old
+      ? {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            items: page.items.map((v) => (v.id === summary.id ? summary : v)),
+          })),
+        }
+      : old,
   );
   void client.invalidateQueries({ queryKey: keys.videos });
   void client.invalidateQueries({ queryKey: keys.video(summary.id) });

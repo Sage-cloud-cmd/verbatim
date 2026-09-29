@@ -152,6 +152,17 @@ function blocks(tokens: Token[], onSeek: Seek, prefix: string): ReactNode[] {
         );
       case "hr":
         return <hr key={key} />;
+      case "checkbox":
+        return (
+          <input
+            key={key}
+            type="checkbox"
+            checked={(t as Tokens.Checkbox).checked}
+            readOnly
+            disabled
+            aria-label={(t as Tokens.Checkbox).checked ? "已完成" : "未完成"}
+          />
+        );
       case "table": {
         const table = t as Tokens.Table;
         return (

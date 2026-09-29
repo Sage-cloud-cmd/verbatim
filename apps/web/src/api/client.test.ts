@@ -109,3 +109,9 @@ test("empty routes resolve to undefined and file routes carry the download name"
   expect(result.filename).toBe("讲座.vtt");
   expect(await result.blob.text()).toBe("WEBVTT");
 });
+
+test("a proxy answering 502/503/504 for an unreachable API counts as a network failure", async () => {
+  const { call } = clientReturning(() => new Response("Bad Gateway", { status: 502 }));
+  const error = await call("me").catch((e: unknown) => e);
+  expect(error).toMatchObject({ code: "network", status: 502 });
+});

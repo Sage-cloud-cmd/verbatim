@@ -71,14 +71,15 @@ export function SearchResults({ term }: { term: string }) {
     staleTime: 30_000,
   });
 
-  if (!q) return null;
+  const typing = term.trim() !== q;
+  if (!term.trim()) return null;
   return (
     <section className="search-results" aria-label="搜索结果">
-      {search.isPending ? <Loading label="搜索中…" /> : null}
+      {typing || search.isPending ? <Loading label="搜索中…" /> : null}
       {search.isError ? (
         <ErrorNote message={describeError(search.error)} onRetry={() => void search.refetch()} />
       ) : null}
-      {search.data && search.data.hits.length === 0 ? (
+      {!typing && search.data && search.data.hits.length === 0 ? (
         <p className="muted">没有找到「{q}」。</p>
       ) : null}
       {search.data && search.data.hits.length > 0 ? (

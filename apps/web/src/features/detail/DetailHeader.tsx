@@ -49,6 +49,7 @@ function Rename({ video, onDone }: { video: VideoDetail; onDone: () => void }) {
         autoFocus
         value={title}
         maxLength={200}
+        onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => setTitle(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Escape") onDone();

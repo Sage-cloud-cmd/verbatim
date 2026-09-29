@@ -12,7 +12,7 @@ import {
 } from "@verbatim/contract";
 import type { z } from "zod";
 
-/** Every failed call ends up as one of these. `network`: no response at all. */
+/** Every failed call ends up as one of these. `network`: the API itself was not reached. */
 export type ErrorCode = ApiErrorCode | "network" | "invalid_response";
 
 export class ApiError extends Error {
@@ -87,6 +87,8 @@ export function routeUrl<N extends RouteName>(
   return path;
 }
 
+const gatewayStatuses = new Set([502, 503, 504]);
+
 const statusToCode = new Map<number, ApiErrorCode>(
   Object.entries(apiErrorStatus).map(([code, status]) => [status, code as ApiErrorCode]),
 );
@@ -105,6 +107,9 @@ export function errorFromBody(status: number, text: string, statusText = ""): Ap
     // Not JSON (a proxy error page, an empty body): use the status alone.
   }
   const parsed = ApiErrorBody.safeParse(body);
+  // A proxy in front of the API answering for it (502/503/504) means the API was not reached.
+  if (!parsed.success && gatewayStatuses.has(status))
+    return new ApiError("network", statusText || `HTTP ${status}`, status);
   if (parsed.success)
     return new ApiError(parsed.data.error.code, parsed.data.error.message, status);
   return new ApiError(

@@ -186,28 +186,30 @@ function UserRow({
         <Pill tone={user.disabled ? "error" : "ok"}>{user.disabled ? "已停用" : "正常"}</Pill>
       </td>
       <td data-label="创建于">{formatDateTime(user.createdAt)}</td>
-      <td data-label="操作" className="row-actions">
-        <button
-          type="button"
-          className="small"
-          disabled={update.isPending || (isMe && !user.disabled)}
-          title={isMe ? "不能停用自己" : undefined}
-          onClick={() => update.mutate({ disabled: !user.disabled })}
-        >
-          {user.disabled ? "启用" : "停用"}
-        </button>
-        <button type="button" className="small" onClick={onResetPassword}>
-          重设密码
-        </button>
-        <button
-          type="button"
-          className="small danger-text"
-          disabled={isMe}
-          title={isMe ? "不能删除自己" : undefined}
-          onClick={onDelete}
-        >
-          删除
-        </button>
+      <td data-label="操作" className="actions-cell">
+        <div className="row-actions">
+          <button
+            type="button"
+            className="small"
+            disabled={update.isPending || (isMe && !user.disabled)}
+            title={isMe ? "不能停用自己" : undefined}
+            onClick={() => update.mutate({ disabled: !user.disabled })}
+          >
+            {user.disabled ? "启用" : "停用"}
+          </button>
+          <button type="button" className="small" onClick={onResetPassword}>
+            重设密码
+          </button>
+          <button
+            type="button"
+            className="small danger-text"
+            disabled={isMe}
+            title={isMe ? "不能删除自己" : undefined}
+            onClick={onDelete}
+          >
+            删除
+          </button>
+        </div>
       </td>
     </tr>
   );

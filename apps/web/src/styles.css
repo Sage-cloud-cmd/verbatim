@@ -499,8 +499,15 @@ fieldset {
 }
 
 .search-box {
-  flex: 0 1 320px;
+  flex: 1 1 240px;
+  max-width: 360px;
   min-width: 0;
+}
+
+@media (max-width: 600px) {
+  .search-box {
+    max-width: none;
+  }
 }
 
 .video-list,
@@ -691,7 +698,10 @@ mark {
   .detail-grid[data-pane] .area-notes {
     display: block;
   }
+}
 
+/* Keep the player in view while reading, where there is height to spare. */
+@media (min-width: 960px) and (min-height: 820px) {
   .area-player {
     position: sticky;
     top: 0;
@@ -819,6 +829,11 @@ mark {
 .markdown ul,
 .markdown ol {
   padding-left: 1.4em;
+}
+
+.markdown input[type="checkbox"] {
+  margin-right: 6px;
+  vertical-align: middle;
 }
 
 .markdown blockquote {
@@ -982,7 +997,7 @@ mark {
   gap: 6px;
 }
 
-.disabled-row td:not(.row-actions) {
+.disabled-row td:not(.actions-cell) {
   color: var(--muted);
 }
 
@@ -1015,7 +1030,7 @@ mark {
     font-size: 0.85rem;
   }
 
-  .users-table td.row-actions::before {
+  .users-table td.actions-cell::before {
     content: none;
   }
 

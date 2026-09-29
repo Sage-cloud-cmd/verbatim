@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeJobError, isApiError, isSettingsProblem } from "../../api/errors";
 import { applySummary, keys, notesQuery } from "../../api/queries";
-import { CopyButton, ErrorNote, Loading, Pill, ProgressBar } from "../../components/common";
+import { CopyButton, ErrorNote, Loading, ProgressBar } from "../../components/common";
 import { ConfirmDialog } from "../../components/Dialog";
 import { toast } from "../../components/toast";
 import { formatRelative } from "../../lib/format";
@@ -185,7 +185,6 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       {notes.data && !draft ? (
         <>
           <div className="toolbar">
-            {n.state === "ready" && n.edited ? <Pill tone="neutral">已编辑</Pill> : null}
             <button
               type="button"
               className="small"
