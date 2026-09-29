@@ -34,7 +34,8 @@ for unit in verbatim-api.service verbatim-worker.service verbatim-backup.service
   install -m 0644 "${DEPLOY}/${unit}" "/etc/systemd/system/${unit}"
 done
 systemctl daemon-reload
-systemctl enable --quiet verbatim-api verbatim-worker verbatim-backup.timer
+systemctl enable --quiet verbatim-api verbatim-worker
+systemctl enable --quiet --now verbatim-backup.timer
 
 install -m 0644 "${DEPLOY}/nginx-proxy.conf" /etc/nginx/snippets/verbatim-proxy.conf
 # The site file is installed once: certbot adds the TLS block to it afterwards.

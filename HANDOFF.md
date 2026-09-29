@@ -17,13 +17,14 @@
 ## 下一步（按顺序）
 
 1. **真实 Key 冒烟**（需要用户）：用自己的百炼 / 硅基流动 Key 跑 `packages/platforms/scripts/smoke.ts`，确认识别和笔记的真实返回。命令见 `handoff/lane-c-platforms.md` 的交还。
-2. **部署**（改服务器前先征得用户同意）：
-   - 定新域名。
-   - 在 Oracle 服务器上装 Bun。
-   - api 和 worker 各配一个 systemd 服务，共用 `VERBATIM_DATA_DIR` 和 `VERBATIM_SECRET_FILE`。
-   - nginx 托管 `apps/web/dist`，并把 `/api`、`/mcp` 反代到 api。
-   - 数据目录纳入备份。
-   - 环境变量和运行命令见 `handoff/lane-b-server.md` 的交还。
+2. **部署**：2026-09-29 已上线到 `ubuntu@<server-ip>`，和旧 VT、DeepTutor 并存，互不影响。
+   - 代码在 `/opt/verbatim/current`，指向 `releases/<sha>`；数据在 `/var/lib/verbatim`；配置在 `/etc/verbatim/verbatim.env`。
+   - 服务：`verbatim-api`（只监听 127.0.0.1:5320）、`verbatim-worker`、`verbatim-backup.timer`（每天 04:00 UTC，保留 14 份）。
+   - nginx 站点：`verbatim.0798520.xyz`。
+   - 管理员账号已建好，初始密码在服务器 `/etc/verbatim/admin-initial.txt`（仅 root 可读）。
+   - 以后发布：在 Mac 上跑 `bash deploy/ship.sh`。
+   - **还差**：用户在 DNS 控制台加 A 记录 `verbatim → <server-ip>`，之后执行 `sudo certbot --nginx -d verbatim.0798520.xyz`。
+   - 待办：异地备份（数据库和 `secret.key` 都要）。
 3. **扩展真机**：在用户的 Chrome 里加载 `apps/extension/.output/chrome-mv3`，对 B 站、抖音、小鹅通、YouTube 真页面各走一次。
 4. **DeepTutor**：开 `AUTH_ENABLED`，给朋友建号；每人在「学习空间 → MCP 服务」里配自己的 Verbatim MCP 令牌；实测对话调用。
 5. **切换**：旧 VT 下线、数据存档；朋友改用新地址。
