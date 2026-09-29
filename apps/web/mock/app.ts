@@ -1,0 +1,1016 @@
+// A contract-checked stand-in for apps/api, for developing the pages before the real server exists.
+// Every JSON response is parsed with the route's `response` schema before it is sent; a mismatch
+// becomes a 500 so drift from the contract shows up immediately.
+import {
+  ApiError,
+  type ApiErrorCode,
+  apiErrorStatus,
+  type ExportFormat,
+  type Limits,
+  type NotesState,
+  type Platform,
+  type ProviderDraft,
+  type ProviderSlot,
+  type RouteDef,
+  type RouteName,
+  routes,
+  type SearchHit,
+  type TokenInfo,
+  type TranscriptState,
+  type VideoDetail,
+  type VideoSummary,
+} from "@verbatim/contract";
+import { formatTimestamp } from "@verbatim/core";
+import type { z } from "zod";
+import {
+  chatModels,
+  isoAgo,
+  linesFor,
+  type MockProvider,
+  type MockToken,
+  type MockUser,
+  type MockVideo,
+  makeNotesMarkdown,
+  makeSegments,
+  randomId,
+  seedProviders,
+  seedTokens,
+  seedUsers,
+  seedVideos,
+  speechModels,
+} from "./fixtures";
+
+class Failure extends Error {
+  constructor(
+    readonly code: ApiErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const fail = (code: ApiErrorCode, message: string): never => {
+  throw new Failure(code, message);
+};
+
+type Caller = { user: MockUser | null; tokenOwner: MockUser | null };
+
+type Ctx<N extends RouteName> = {
+  params: Routes[N] extends { params: infer P extends z.ZodType } ? z.output<P> : undefined;
+  query: Routes[N] extends { query: infer Q extends z.ZodType } ? z.output<Q> : undefined;
+  body: Routes[N] extends { body: infer B }
+    ? B extends z.ZodType
+      ? z.output<B>
+      : Request
+    : undefined;
+  /** The person the request acts for (session user, or extension token owner). */
+  me: MockUser;
+  req: Request;
+};
+type Routes = typeof routes;
+
+type Result<N extends RouteName> = Routes[N]["response"] extends z.ZodType
+  ? z.input<Routes[N]["response"]>
+  : Response | undefined;
+
+type Handler<N extends RouteName> = (ctx: Ctx<N>) => Result<N> | Promise<Result<N>>;
+type Handlers = { [N in RouteName]: Handler<N> };
+
+export type MockOptions = { latencyMs?: number; maxUploadBytes?: number; log?: boolean };
+
+const SESSION_COOKIE = "verbatim_mock_session";
+const WORKER_SLOTS = 2;
+const MAX_TOKENS_PER_KIND = 5;
+
+export function createMockApp(options: MockOptions = {}) {
+  const latencyMs = options.latencyMs ?? 0;
+  const limits: Limits = {
+    maxUploadBytes: options.maxUploadBytes ?? 4 * 1024 ** 3,
+    maxDurationMs: 3 * 3_600_000,
+    maxActiveJobsPerUser: 3,
+  };
+
+  const users = seedUsers();
+  let videos = seedVideos();
+  const providers = seedProviders();
+  let tokens = seedTokens();
+  const sessions = new Map<string, string>(); // session token -> user id
+  const uploads = new Map<
+    string,
+    {
+      ownerId: string;
+      filename: string;
+      sizeBytes: number;
+      contentType: string;
+      received: boolean;
+      used: boolean;
+    }
+  >();
+  const testCalls = new Map<string, number[]>();
+
+  // ------------------------------------------------------------ derived state
+
+  const userById = (id: string) => users.find((u) => u.id === id) ?? null;
+  const slotsOf = (userId: string) => providers.get(userId) ?? [];
+  const hasLlm = (userId: string) => slotsOf(userId).some((p) => p.slot === "llm");
+
+  const queuedTranscripts = () =>
+    videos.filter((v) => v.transcript.phase === "queued").sort((a, b) => queuedAt(a) - queuedAt(b));
+  const queuedAt = (v: MockVideo) => (v.transcript.phase === "queued" ? v.transcript.queuedAt : 0);
+
+  function transcriptState(v: MockVideo): TranscriptState {
+    const t = v.transcript;
+    switch (t.phase) {
+      case "queued": {
+        const position = queuedTranscripts().findIndex((q) => q.id === v.id) + 1;
+        return { state: "queued", position: position > 0 ? position : null };
+      }
+      case "fetching":
+        return { state: "fetching" };
+      case "transcribing":
+        return { state: "transcribing", progress: t.progress };
+      case "ready":
+        return { state: "ready" };
+      case "failed":
+        return { state: "failed", error: { code: t.error, detail: t.detail } };
+    }
+  }
+
+  function notesState(v: MockVideo): NotesState {
+    if (v.transcript.phase !== "ready") return { state: "waiting" };
+    const job = v.notesJob;
+    if (job?.phase === "queued") return { state: "queued" };
+    if (job?.phase === "generating") return { state: "generating", progress: job.progress };
+    if (job?.phase === "failed")
+      return { state: "failed", error: { code: job.error, detail: job.detail } };
+    if (v.notes) return { state: "ready", edited: v.notes.edited, stale: v.notes.stale };
+    if (!hasLlm(v.ownerId)) return { state: "unconfigured" };
+    return { state: "queued" };
+  }
+
+  function summary(v: MockVideo): VideoSummary {
+    return {
+      id: v.id,
+      title: v.title,
+      platform: v.platform,
+      sourceUrl: v.sourceUrl,
+      durationMs: v.durationMs,
+      createdAt: v.createdAt,
+      transcript: transcriptState(v),
+      notes: notesState(v),
+    };
+  }
+
+  function detail(v: MockVideo): VideoDetail {
+    const ready = v.transcript.phase === "ready";
+    const mediaAvailable =
+      v.mediaExpiresAt !== null && new Date(v.mediaExpiresAt).getTime() > Date.now();
+    return {
+      ...summary(v),
+      language: v.language,
+      transcriptInfo: ready
+        ? {
+            origin: v.origin,
+            engine: v.origin === "asr" ? "dashscope/qwen-audio-3.0-asr-flash" : null,
+            segmentCount: v.segments.length,
+            revision: Math.max(1, v.transcriptRevision),
+          }
+        : null,
+      media: { available: mediaAvailable, expiresAt: mediaAvailable ? v.mediaExpiresAt : null },
+    };
+  }
+
+  const ownVideo = (me: MockUser, id: string): MockVideo =>
+    videos.find((v) => v.id === id && v.ownerId === me.id) ?? fail("not_found", "没有这个视频");
+
+  const activeJobs = (userId: string) =>
+    videos.filter(
+      (v) =>
+        v.ownerId === userId &&
+        (v.transcript.phase === "queued" ||
+          v.transcript.phase === "fetching" ||
+          v.transcript.phase === "transcribing"),
+    ).length;
+
+  function requireCapacity(userId: string) {
+    if (activeJobs(userId) >= limits.maxActiveJobsPerUser)
+      fail("limit_reached", `同时最多 ${limits.maxActiveJobsPerUser} 个转录任务`);
+  }
+
+  function enqueueTranscript(v: MockVideo) {
+    v.transcript = { phase: "queued", queuedAt: Date.now() };
+  }
+
+  // ------------------------------------------------------------ simulated worker
+
+  /** Advances every job by one step, like a worker with two slots would over a second or two. */
+  function tick() {
+    const running = videos.filter(
+      (v) =>
+        v.transcript.phase === "fetching" ||
+        v.transcript.phase === "transcribing" ||
+        v.notesJob?.phase === "generating",
+    );
+    for (const v of running) {
+      const t = v.transcript;
+      if (t.phase === "fetching") {
+        if (v.failWith) {
+          v.transcript = { phase: "failed", error: v.failWith, detail: null };
+          continue;
+        }
+        v.durationMs ??= 6 * 60_000 + Math.floor(Math.random() * 6 * 60_000);
+        v.transcript = t.ticks >= 1 ? { phase: "transcribing", progress: 0 } : { ...t, ticks: 1 };
+      } else if (t.phase === "transcribing") {
+        const progress = Math.min(100, t.progress + 20);
+        if (progress < 100) {
+          v.transcript = { phase: "transcribing", progress };
+        } else {
+          finishTranscript(v);
+        }
+      } else if (v.notesJob?.phase === "generating") {
+        const progress = Math.min(100, v.notesJob.progress + 25);
+        if (progress < 100) {
+          v.notesJob = { phase: "generating", progress };
+        } else {
+          const model = slotsOf(v.ownerId).find((p) => p.slot === "llm")?.model ?? null;
+          v.notes = {
+            markdown: makeNotesMarkdown(v.title, v.segments),
+            revision: (v.notes?.revision ?? 0) + 1,
+            edited: false,
+            model,
+            stale: false,
+            updatedAt: new Date().toISOString(),
+          };
+          v.notesJob = null;
+        }
+      }
+    }
+    let free = WORKER_SLOTS - running.length;
+    const waiting = [
+      ...queuedTranscripts().map((v) => ({ v, at: queuedAt(v), kind: "transcript" as const })),
+      ...videos
+        .filter((v) => v.notesJob?.phase === "queued")
+        .map((v) => ({
+          v,
+          at: v.notesJob?.phase === "queued" ? v.notesJob.queuedAt : 0,
+          kind: "notes" as const,
+        })),
+    ].sort((a, b) => a.at - b.at);
+    for (const job of waiting) {
+      if (free <= 0) break;
+      if (job.kind === "transcript") job.v.transcript = { phase: "fetching", ticks: 0 };
+      else job.v.notesJob = { phase: "generating", progress: 0 };
+      free -= 1;
+    }
+  }
+
+  function finishTranscript(v: MockVideo) {
+    const duration = v.durationMs ?? 6 * 60_000;
+    v.language ??= v.platform === "youtube" ? "en" : "zh";
+    v.segments = makeSegments(duration, linesFor(v.platform, v.language));
+    v.transcript = { phase: "ready" };
+    v.transcriptRevision += 1;
+    if (v.platform !== "youtube") v.mediaExpiresAt = isoAgo(-7 * 24 * 3_600_000);
+    if (v.notes?.edited) {
+      v.notes.stale = true;
+    } else if (hasLlm(v.ownerId)) {
+      v.notesJob = { phase: "queued", queuedAt: Date.now() };
+    }
+  }
+
+  // ------------------------------------------------------------ sources
+
+  function recognize(raw: string): { platform: Platform; key: string; title: string } {
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch {
+      return fail("validation_failed", "链接格式不对");
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:")
+      fail("unsupported_source", "只支持 http(s) 链接");
+    const host = url.hostname.toLowerCase();
+    const is = (domain: string) => host === domain || host.endsWith(`.${domain}`);
+    if (is("douyin.com") || is("iesdouyin.com"))
+      fail("unsupported_source", "抖音视频需要在视频页面用浏览器扩展导入");
+    if (is("xiaoeknow.com") || is("xiaoe-tech.com"))
+      fail("unsupported_source", "小鹅通课程需要在课程页面用浏览器扩展导入");
+    if (is("youtube.com") || is("youtu.be"))
+      fail("unsupported_source", "YouTube 视频需要在视频页面用浏览器扩展导入字幕");
+    if (is("bilibili.com") || is("b23.tv")) {
+      const bvid =
+        /\/video\/(BV[0-9A-Za-z]+)/.exec(url.pathname)?.[1] ?? `BV1${url.pathname.slice(1, 10)}`;
+      return { platform: "bilibili", key: `bilibili:${bvid}`, title: `B 站视频 ${bvid}` };
+    }
+    const name = decodeURIComponent(url.pathname.split("/").pop() ?? "") || url.hostname;
+    return { platform: "web", key: `web:${url.href}`, title: name };
+  }
+
+  function createFromSource(me: MockUser, sourceUrl: string, title?: string) {
+    const source = recognize(sourceUrl);
+    const existing = videos.find((v) => v.ownerId === me.id && v.sourceKey === source.key);
+    if (existing) {
+      if (existing.transcript.phase === "failed") {
+        requireCapacity(me.id);
+        enqueueTranscript(existing);
+      }
+      return { video: summary(existing), reused: true };
+    }
+    requireCapacity(me.id);
+    const lower = sourceUrl.toLowerCase();
+    const v: MockVideo = {
+      id: randomId("v"),
+      ownerId: me.id,
+      title: title ?? source.title,
+      platform: source.platform,
+      sourceUrl: source.platform === "bilibili" ? sourceUrl : sourceUrl,
+      sourceKey: source.key,
+      durationMs: null,
+      createdAt: new Date().toISOString(),
+      language: null,
+      transcript: { phase: "queued", queuedAt: Date.now() },
+      failWith: lower.includes("fail")
+        ? "download_failed"
+        : lower.includes("toolong")
+          ? "media_too_long"
+          : null,
+      origin: "asr",
+      segments: [],
+      transcriptRevision: 0,
+      notes: null,
+      notesJob: null,
+      mediaExpiresAt: null,
+    };
+    videos.unshift(v);
+    return { video: summary(v), reused: false };
+  }
+
+  // ------------------------------------------------------------ exports
+
+  function renderExport(v: MockVideo, format: ExportFormat): string {
+    const hms = (ms: number, sep: string) => {
+      const total = Math.floor(ms / 1000);
+      const pad = (n: number, w = 2) => String(n).padStart(w, "0");
+      return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}${sep}${pad(ms % 1000, 3)}`;
+    };
+    switch (format) {
+      case "srt":
+        return v.segments
+          .map((s, i) => `${i + 1}\n${hms(s.startMs, ",")} --> ${hms(s.endMs, ",")}\n${s.text}\n`)
+          .join("\n");
+      case "vtt":
+        return `WEBVTT\n\n${v.segments.map((s) => `${hms(s.startMs, ".")} --> ${hms(s.endMs, ".")}\n${s.text}\n`).join("\n")}`;
+      case "txt":
+        return v.segments.map((s) => `[${hms(s.startMs, "").slice(0, 8)}] ${s.text}`).join("\n");
+      case "md":
+        return `${v.notes?.markdown ?? `# ${v.title}`}\n\n## 完整转录\n\n${v.segments
+          .map((s) => `- [${formatTimestamp(s.startMs)}] ${s.text}`)
+          .join("\n")}\n`;
+    }
+  }
+
+  // ------------------------------------------------------------ media
+
+  const wavCache = new Map<number, Uint8Array<ArrayBuffer>>();
+  function silentWav(durationMs: number): Uint8Array<ArrayBuffer> {
+    const seconds = Math.min(20 * 60, Math.max(5, Math.ceil(durationMs / 1000)));
+    const cached = wavCache.get(seconds);
+    if (cached) return cached;
+    const rate = 8000;
+    const samples = seconds * rate;
+    const bytes = new Uint8Array(44 + samples);
+    const view = new DataView(bytes.buffer);
+    const ascii = (at: number, text: string) => {
+      for (let i = 0; i < text.length; i += 1) view.setUint8(at + i, text.charCodeAt(i));
+    };
+    ascii(0, "RIFF");
+    view.setUint32(4, 36 + samples, true);
+    ascii(8, "WAVE");
+    ascii(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate, true);
+    view.setUint16(32, 1, true);
+    view.setUint16(34, 8, true);
+    ascii(36, "data");
+    view.setUint32(40, samples, true);
+    // A quiet tick every second so it is audible that playback moves.
+    for (let i = 0; i < samples; i += 1)
+      bytes[44 + i] = i % rate < 200 ? (i % 16 < 8 ? 140 : 116) : 128;
+    wavCache.set(seconds, bytes);
+    return bytes;
+  }
+
+  function mediaResponse(req: Request, v: MockVideo): Response {
+    const body = silentWav(v.durationMs ?? 60_000);
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get("range") ?? "");
+    const headers = { "Content-Type": "audio/wav", "Accept-Ranges": "bytes" };
+    if (!range) return new Response(body, { headers });
+    const start = range[1] ? Number(range[1]) : 0;
+    const end = range[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1;
+    if (start > end || start >= body.length)
+      return new Response(null, {
+        status: 416,
+        headers: { "Content-Range": `bytes */${body.length}` },
+      });
+    return new Response(body.slice(start, end + 1), {
+      status: 206,
+      headers: { ...headers, "Content-Range": `bytes ${start}-${end}/${body.length}` },
+    });
+  }
+
+  // ------------------------------------------------------------ providers
+
+  function providerSettings(userId: string) {
+    return {
+      slots: slotsOf(userId).map((p) => ({
+        slot: p.slot,
+        provider: p.provider,
+        baseUrl: p.baseUrl,
+        model: p.model,
+        keyHint: p.apiKey.slice(-4),
+        updatedAt: p.updatedAt,
+      })),
+    };
+  }
+
+  /** The key a draft would use: its own, or the stored one while provider and baseUrl are unchanged. */
+  function keyFor(userId: string, slot: ProviderSlot, draft: ProviderDraft): string {
+    if (draft.provider === "openai_compatible" && !draft.baseUrl)
+      fail("validation_failed", "OpenAI 兼容接口需要填写接口地址");
+    if (draft.apiKey) return draft.apiKey;
+    const stored = slotsOf(userId).find((p) => p.slot === slot);
+    const baseUrl = draft.provider === "openai_compatible" ? draft.baseUrl : null;
+    if (stored && stored.provider === draft.provider && stored.baseUrl === baseUrl)
+      return stored.apiKey;
+    return fail("validation_failed", "需要填写 Key");
+  }
+
+  function throttleTests(userId: string) {
+    const now = Date.now();
+    const recent = (testCalls.get(userId) ?? []).filter((t) => now - t < 60_000);
+    if (recent.length >= 10) fail("limit_reached", "每分钟最多测试 10 次");
+    recent.push(now);
+    testCalls.set(userId, recent);
+  }
+
+  const tokenInfo = (t: MockToken): TokenInfo => ({
+    id: t.id,
+    name: t.name,
+    kind: t.kind,
+    start: t.secret.slice(0, 8),
+    createdAt: t.createdAt,
+    lastUsedAt: t.lastUsedAt,
+  });
+
+  const adminUser = (u: MockUser) => ({
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    role: u.role,
+    disabled: u.disabled,
+    createdAt: u.createdAt,
+  });
+
+  const findUser = (id: string) => userById(id) ?? fail("not_found", "没有这个用户");
+  const adminCount = () => users.filter((u) => u.role === "admin" && !u.disabled).length;
+
+  // ------------------------------------------------------------ handlers
+
+  const handlers: Handlers = {
+    health: () => ({
+      ok: true,
+      version: "mock",
+      worker: { alive: true, lastSeenAt: new Date().toISOString() },
+    }),
+    limits: () => limits,
+    me: ({ me }) => ({ id: me.id, email: me.email, name: me.name, role: me.role }),
+
+    listVideos: ({ me, query }) => {
+      const mine = videos
+        .filter((v) => v.ownerId === me.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const start = query.cursor ? Number(query.cursor) : 0;
+      const items = mine.slice(start, start + query.limit);
+      const next = start + query.limit < mine.length ? String(start + query.limit) : null;
+      return { items: items.map(summary), nextCursor: next };
+    },
+    createVideo: ({ me, body }) => {
+      if (body.kind === "url") return createFromSource(me, body.url);
+      const upload = uploads.get(body.uploadId);
+      if (!upload || upload.ownerId !== me.id) return fail("not_found", "没有这个上传");
+      if (!upload.received) return fail("conflict", "文件还没传完");
+      const existing = videos.find(
+        (v) => v.ownerId === me.id && v.sourceKey === `upload:${body.uploadId}`,
+      );
+      if (existing) return { video: summary(existing), reused: true };
+      requireCapacity(me.id);
+      upload.used = true;
+      const v: MockVideo = {
+        id: randomId("v"),
+        ownerId: me.id,
+        title: body.title ?? upload.filename.replace(/\.[^.]+$/, ""),
+        platform: "upload",
+        sourceUrl: null,
+        sourceKey: `upload:${body.uploadId}`,
+        durationMs: null,
+        createdAt: new Date().toISOString(),
+        language: null,
+        transcript: { phase: "queued", queuedAt: Date.now() },
+        failWith: upload.filename.toLowerCase().includes("fail") ? "asr_failed" : null,
+        origin: "asr",
+        segments: [],
+        transcriptRevision: 0,
+        notes: null,
+        notesJob: null,
+        mediaExpiresAt: null,
+      };
+      videos.unshift(v);
+      return { video: summary(v), reused: false };
+    },
+    getVideo: ({ me, params }) => detail(ownVideo(me, params.id)),
+    patchVideo: ({ me, params, body }) => {
+      const v = ownVideo(me, params.id);
+      v.title = body.title;
+      return summary(v);
+    },
+    deleteVideo: ({ me, params }) => {
+      const v = ownVideo(me, params.id);
+      videos = videos.filter((x) => x !== v);
+      return undefined;
+    },
+    retryVideo: ({ me, params }) => {
+      const v = ownVideo(me, params.id);
+      if (v.transcript.phase !== "failed") fail("conflict", "只有失败的转录可以重试");
+      requireCapacity(me.id);
+      v.failWith = null;
+      enqueueTranscript(v);
+      return summary(v);
+    },
+    getTranscript: ({ me, params, query }) => {
+      const v = ownVideo(me, params.id);
+      const inRange = v.segments.filter(
+        (s) =>
+          (query.fromMs === undefined || s.endMs > query.fromMs) &&
+          (query.toMs === undefined || s.startMs < query.toMs),
+      );
+      const start = query.cursor ? Number(query.cursor) : 0;
+      const segments = inRange.slice(start, start + query.limit);
+      const next = start + query.limit < inRange.length ? String(start + query.limit) : null;
+      return { segments, totalSegments: v.segments.length, nextCursor: next };
+    },
+    exportVideo: ({ me, params, query }) => {
+      const v = ownVideo(me, params.id);
+      if (v.transcript.phase !== "ready") fail("conflict", "转录还没完成");
+      const name = `${v.title}.${query.format}`;
+      return new Response(renderExport(v, query.format), {
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Content-Disposition": `attachment; filename="export.${query.format}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+        },
+      });
+    },
+    getMedia: ({ me, params, req }) => {
+      const v = detail(ownVideo(me, params.id));
+      if (!v.media.available) fail("not_found", "音频已过期");
+      return mediaResponse(req, ownVideo(me, params.id));
+    },
+    getNotes: ({ me, params }) => {
+      const v = ownVideo(me, params.id);
+      return v.notes ?? fail("not_found", "还没有笔记");
+    },
+    updateNotes: ({ me, params, body }) => {
+      const v = ownVideo(me, params.id);
+      if (!v.notes) return fail("not_found", "还没有笔记");
+      if (v.notes.revision !== body.baseRevision) return fail("conflict", "笔记已有新版本");
+      v.notes = {
+        ...v.notes,
+        markdown: body.markdown,
+        revision: v.notes.revision + 1,
+        edited: true,
+        updatedAt: new Date().toISOString(),
+      };
+      return v.notes;
+    },
+    regenerateNotes: ({ me, params }) => {
+      const v = ownVideo(me, params.id);
+      if (v.transcript.phase !== "ready") fail("conflict", "转录还没完成");
+      if (!hasLlm(me.id)) fail("validation_failed", "还没有配置 LLM");
+      if (v.notesJob?.phase === "queued" || v.notesJob?.phase === "generating")
+        fail("conflict", "笔记正在生成");
+      v.notesJob = { phase: "queued", queuedAt: Date.now() };
+      return summary(v);
+    },
+    search: ({ me, query }) => {
+      const q = query.q.toLowerCase();
+      const hits: SearchHit[] = [];
+      for (const v of videos.filter((x) => x.ownerId === me.id)) {
+        if (v.title.toLowerCase().includes(q))
+          hits.push({
+            videoId: v.id,
+            title: v.title,
+            platform: v.platform,
+            match: "title",
+            startMs: null,
+            snippet: v.title,
+          });
+        for (const s of v.segments) {
+          const at = s.text.toLowerCase().indexOf(q);
+          if (at < 0) continue;
+          const from = Math.max(0, at - 20);
+          const snippet = `${from > 0 ? "…" : ""}${s.text.slice(from, at + q.length + 30)}`;
+          hits.push({
+            videoId: v.id,
+            title: v.title,
+            platform: v.platform,
+            match: "transcript",
+            startMs: s.startMs,
+            snippet,
+          });
+          if (hits.length >= query.limit) break;
+        }
+        if (hits.length >= query.limit) break;
+      }
+      return { hits: hits.slice(0, query.limit) };
+    },
+
+    createUpload: ({ me, body }) => {
+      if (body.sizeBytes > limits.maxUploadBytes) fail("payload_too_large", "文件超过上传上限");
+      if (!/^(audio|video)\//.test(body.contentType))
+        fail("unsupported_source", "只支持音频和视频文件");
+      const uploadId = randomId("up");
+      uploads.set(uploadId, { ownerId: me.id, ...body, received: false, used: false });
+      return {
+        uploadId,
+        putPath: routes.putUpload.path.replace(":id", uploadId),
+        expiresAt: isoAgo(-24 * 3_600_000),
+      };
+    },
+    putUpload: async ({ me, params, body: req }) => {
+      const upload = uploads.get(params.id);
+      if (!upload || upload.ownerId !== me.id) return fail("not_found", "没有这个上传");
+      let total = 0;
+      if (req.body) {
+        for await (const chunk of req.body) {
+          total += chunk.byteLength;
+          if (total > upload.sizeBytes || total > limits.maxUploadBytes)
+            fail("payload_too_large", "文件超过声明的大小");
+          // Slow enough that the progress bar is visible on localhost.
+          await Bun.sleep(2);
+        }
+      }
+      if (total !== upload.sizeBytes) fail("validation_failed", "文件大小和声明的不一致");
+      upload.received = true;
+      return undefined;
+    },
+
+    createImport: ({ me, body }) => {
+      if (body.kind === "link") return createFromSource(me, body.pageUrl);
+      const existing = videos.find((v) => v.ownerId === me.id && v.sourceUrl === body.pageUrl);
+      if (existing) return { video: summary(existing), reused: true };
+      requireCapacity(me.id);
+      const v: MockVideo = {
+        id: randomId("v"),
+        ownerId: me.id,
+        title: body.title,
+        platform: body.kind === "subtitles" ? "youtube" : "douyin",
+        sourceUrl: body.pageUrl,
+        sourceKey: body.pageUrl,
+        durationMs: body.durationMs ?? null,
+        createdAt: new Date().toISOString(),
+        language: body.kind === "subtitles" ? body.language : null,
+        transcript: { phase: "queued", queuedAt: Date.now() },
+        failWith: null,
+        origin: body.kind === "subtitles" ? "platform_subtitles" : "asr",
+        segments: [],
+        transcriptRevision: 0,
+        notes: null,
+        notesJob: null,
+        mediaExpiresAt: null,
+      };
+      videos.unshift(v);
+      return { video: summary(v), reused: false };
+    },
+    lookupImport: ({ me, query }) => {
+      const v = videos.find((x) => x.ownerId === me.id && x.sourceUrl === query.pageUrl);
+      return { video: v ? summary(v) : null };
+    },
+
+    getProviders: ({ me }) => providerSettings(me.id),
+    putProvider: ({ me, params, body }) => {
+      const apiKey = keyFor(me.id, params.slot, body);
+      const next: MockProvider = {
+        slot: params.slot,
+        provider: body.provider,
+        baseUrl: body.provider === "openai_compatible" ? body.baseUrl : null,
+        model: body.model,
+        apiKey,
+        updatedAt: new Date().toISOString(),
+      };
+      providers.set(me.id, [...slotsOf(me.id).filter((p) => p.slot !== params.slot), next]);
+      return providerSettings(me.id);
+    },
+    deleteProvider: ({ me, params }) => {
+      providers.set(
+        me.id,
+        slotsOf(me.id).filter((p) => p.slot !== params.slot),
+      );
+      return providerSettings(me.id);
+    },
+    testProvider: async ({ me, params, body }) => {
+      throttleTests(me.id);
+      const key = keyFor(me.id, params.slot, body);
+      await Bun.sleep(900);
+      if (body.baseUrl?.includes("timeout")) return { ok: false, reason: "timeout" };
+      if (body.baseUrl?.includes("unreachable")) return { ok: false, reason: "unreachable" };
+      if (key.toLowerCase().includes("bad")) return { ok: false, reason: "auth_failed" };
+      if (key.toLowerCase().includes("quota")) return { ok: false, reason: "quota_exceeded" };
+      const known = params.slot === "llm" ? chatModels : speechModels;
+      return { ok: true, modelMissing: !known.includes(body.model) };
+    },
+    listProviderModels: async ({ me, params, body }) => {
+      throttleTests(me.id);
+      const key = keyFor(me.id, params.slot, body);
+      await Bun.sleep(600);
+      if (key.toLowerCase().includes("bad")) fail("validation_failed", "Key 无效");
+      return { models: params.slot === "llm" ? chatModels : speechModels, filtered: true };
+    },
+
+    listTokens: ({ me }) => ({
+      tokens: tokens.filter((t) => t.ownerId === me.id).map(tokenInfo),
+    }),
+    createToken: ({ me, body }) => {
+      const same = tokens.filter((t) => t.ownerId === me.id && t.kind === body.kind);
+      if (same.length >= MAX_TOKENS_PER_KIND) fail("limit_reached", "每类令牌最多 5 个");
+      const token: MockToken = {
+        id: randomId("t"),
+        ownerId: me.id,
+        name: body.name,
+        kind: body.kind,
+        secret: `vbt_${crypto.randomUUID().replaceAll("-", "")}`,
+        createdAt: new Date().toISOString(),
+        lastUsedAt: null,
+      };
+      tokens.push(token);
+      return { token: token.secret, info: tokenInfo(token) };
+    },
+    deleteToken: ({ me, params }) => {
+      const token = tokens.find((t) => t.id === params.id && t.ownerId === me.id);
+      if (!token) fail("not_found", "没有这个令牌");
+      tokens = tokens.filter((t) => t !== token);
+      return undefined;
+    },
+
+    listUsers: () => ({ users: users.map(adminUser) }),
+    createUser: ({ body }) => {
+      if (users.some((u) => u.email.toLowerCase() === body.email.toLowerCase()))
+        fail("conflict", "这个邮箱已经有账号");
+      const user: MockUser = {
+        id: randomId("u"),
+        email: body.email,
+        name: body.name,
+        role: "member",
+        disabled: false,
+        createdAt: new Date().toISOString(),
+        password: body.password,
+      };
+      users.push(user);
+      providers.set(user.id, []);
+      return adminUser(user);
+    },
+    updateUser: ({ me, params, body }) => {
+      const user = findUser(params.id);
+      if (user.id === me.id && body.disabled) fail("conflict", "不能停用自己");
+      if (user.role === "admin" && body.role === "member" && adminCount() <= 1)
+        fail("conflict", "不能把最后一个管理员降级");
+      if (body.role) user.role = body.role;
+      if (body.disabled !== undefined) {
+        user.disabled = body.disabled;
+        if (body.disabled) for (const [s, uid] of sessions) if (uid === user.id) sessions.delete(s);
+      }
+      return adminUser(user);
+    },
+    setUserPassword: ({ params, body }) => {
+      findUser(params.id).password = body.password;
+      return undefined;
+    },
+    deleteUser: ({ me, params }) => {
+      const user = findUser(params.id);
+      if (user.id === me.id) fail("conflict", "不能删除自己");
+      users.splice(users.indexOf(user), 1);
+      videos = videos.filter((v) => v.ownerId !== user.id);
+      tokens = tokens.filter((t) => t.ownerId !== user.id);
+      return undefined;
+    },
+  };
+
+  // ------------------------------------------------------------ Better Auth stand-in
+
+  const json = (body: unknown, init: ResponseInit = {}) =>
+    new Response(JSON.stringify(body), {
+      ...init,
+      headers: { "Content-Type": "application/json", ...init.headers },
+    });
+
+  function sessionUser(req: Request): { token: string; user: MockUser } | null {
+    const cookie = req.headers.get("cookie") ?? "";
+    const token = cookie
+      .split(";")
+      .map((part) => part.trim().split("="))
+      .find(([name]) => name === SESSION_COOKIE)?.[1];
+    if (!token) return null;
+    const user = userById(sessions.get(token) ?? "");
+    return user && !user.disabled ? { token, user } : null;
+  }
+
+  const authUser = (u: MockUser) => ({
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    image: null,
+    emailVerified: true,
+    createdAt: u.createdAt,
+    updatedAt: u.createdAt,
+    role: u.role,
+    banned: u.disabled,
+  });
+
+  async function handleAuth(req: Request, path: string): Promise<Response> {
+    const authError = (status: number, code: string, message: string) =>
+      json({ code, message }, { status });
+    const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+    switch (path) {
+      case "/sign-in/email": {
+        const { email, password } = body as { email?: string; password?: string };
+        const user = users.find((u) => u.email.toLowerCase() === String(email).toLowerCase());
+        if (!user || user.password !== password)
+          return authError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password");
+        if (user.disabled)
+          return authError(403, "BANNED_USER", "You have been banned from this application");
+        const token = crypto.randomUUID();
+        sessions.set(token, user.id);
+        return json(
+          { redirect: false, token, user: authUser(user) },
+          {
+            headers: { "Set-Cookie": `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax` },
+          },
+        );
+      }
+      case "/get-session": {
+        const current = sessionUser(req);
+        if (!current) return json(null);
+        const now = new Date();
+        return json({
+          session: {
+            id: current.token.slice(0, 8),
+            token: current.token,
+            userId: current.user.id,
+            expiresAt: new Date(now.getTime() + 7 * 86_400_000).toISOString(),
+            createdAt: now.toISOString(),
+            updatedAt: now.toISOString(),
+            ipAddress: null,
+            userAgent: null,
+          },
+          user: authUser(current.user),
+        });
+      }
+      case "/sign-out": {
+        const current = sessionUser(req);
+        if (current) sessions.delete(current.token);
+        return json(
+          { success: true },
+          {
+            headers: {
+              "Set-Cookie": `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
+            },
+          },
+        );
+      }
+      case "/change-password": {
+        const current = sessionUser(req);
+        if (!current) return authError(401, "UNAUTHORIZED", "Unauthorized");
+        const { currentPassword, newPassword, revokeOtherSessions } = body as {
+          currentPassword?: string;
+          newPassword?: string;
+          revokeOtherSessions?: boolean;
+        };
+        if (!newPassword || newPassword.length < 10)
+          return authError(400, "PASSWORD_TOO_SHORT", "Password too short");
+        if (current.user.password !== currentPassword)
+          return authError(400, "INVALID_PASSWORD", "Invalid password");
+        current.user.password = newPassword;
+        if (revokeOtherSessions)
+          for (const [s, uid] of sessions)
+            if (uid === current.user.id && s !== current.token) sessions.delete(s);
+        return json({ token: null, user: authUser(current.user) });
+      }
+      default:
+        return authError(404, "NOT_FOUND", "Not found");
+    }
+  }
+
+  // ------------------------------------------------------------ dispatch
+
+  const table = (Object.entries(routes) as [RouteName, RouteDef][]).map(([name, def]) => {
+    const keys: string[] = [];
+    const pattern = def.path.replace(/:([a-zA-Z]+)/g, (_, key: string) => {
+      keys.push(key);
+      return "([^/]+)";
+    });
+    return { name, def, keys, regex: new RegExp(`^${pattern}$`) };
+  });
+
+  function errorResponse(code: ApiErrorCode, message: string): Response {
+    return json(ApiError.parse({ error: { code, message } }), { status: apiErrorStatus[code] });
+  }
+
+  function authorize(def: RouteDef, req: Request): Caller & { me: MockUser | null } {
+    const session = sessionUser(req)?.user ?? null;
+    const bearer = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1];
+    const token = bearer
+      ? tokens.find((t) => t.secret === bearer && t.kind === "extension")
+      : undefined;
+    if (token) token.lastUsedAt = new Date().toISOString();
+    const tokenOwner = token ? userById(token.ownerId) : null;
+    switch (def.access) {
+      case "public":
+        return { user: session, tokenOwner, me: session };
+      case "session":
+        return { user: session, tokenOwner, me: session ?? fail("unauthorized", "请先登录") };
+      case "admin":
+        if (!session) fail("unauthorized", "请先登录");
+        if (session?.role !== "admin") fail("forbidden", "只有管理员可以操作");
+        return { user: session, tokenOwner, me: session };
+      case "extension":
+        return { user: session, tokenOwner, me: tokenOwner ?? fail("unauthorized", "令牌无效") };
+      case "session_or_extension":
+        return {
+          user: session,
+          tokenOwner,
+          me: session ?? tokenOwner ?? fail("unauthorized", "请先登录"),
+        };
+    }
+  }
+
+  async function handleApi(req: Request, pathname: string, search: URLSearchParams) {
+    const candidates = table.filter((r) => r.regex.test(pathname));
+    if (candidates.length === 0) return errorResponse("not_found", "没有这个接口");
+    const match = candidates.find((r) => r.def.method === req.method);
+    if (!match) return errorResponse("not_found", "没有这个接口");
+    const { name, def, keys, regex } = match;
+    try {
+      const { me } = authorize(def, req);
+      const groups = regex.exec(pathname)?.slice(1) ?? [];
+      const rawParams = Object.fromEntries(
+        keys.map((k, i) => [k, decodeURIComponent(groups[i] ?? "")]),
+      );
+      const params = def.params
+        ? def.params.safeParse(rawParams)
+        : { success: true, data: undefined };
+      const query = def.query
+        ? def.query.safeParse(Object.fromEntries(search))
+        : { success: true, data: undefined };
+      let body: unknown;
+      if (def.body === "raw") body = req;
+      else if (def.body) {
+        const raw = await req.json().catch(() => undefined);
+        const parsed = def.body.safeParse(raw);
+        if (!parsed.success) return errorResponse("validation_failed", "请求内容不符合要求");
+        body = parsed.data;
+      }
+      if (!params.success || !query.success)
+        return errorResponse("validation_failed", "请求参数不符合要求");
+      const handler = handlers[name] as unknown as (ctx: unknown) => unknown;
+      const result = await handler({ params: params.data, query: query.data, body, me, req });
+      if (result instanceof Response) return result;
+      if (def.response === "empty") return new Response(null, { status: 204 });
+      if (typeof def.response === "string") return errorResponse("internal", "mock 缺少响应");
+      const checked = def.response.safeParse(result);
+      if (!checked.success) {
+        console.error(`[mock] ${name} response does not match the contract`, checked.error.issues);
+        return errorResponse("internal", "mock 响应不符合契约");
+      }
+      return json(checked.data);
+    } catch (error) {
+      if (error instanceof Failure) return errorResponse(error.code, error.message);
+      console.error(`[mock] ${name} failed`, error);
+      return errorResponse("internal", "mock 内部错误");
+    }
+  }
+
+  async function fetch(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    if (latencyMs > 0 && !url.pathname.endsWith("/media")) await Bun.sleep(latencyMs);
+    const response = url.pathname.startsWith("/api/auth/")
+      ? await handleAuth(req, url.pathname.slice("/api/auth".length))
+      : url.pathname.startsWith("/api/")
+        ? await handleApi(req, url.pathname, url.searchParams)
+        : errorResponse("not_found", "没有这个接口");
+    if (options.log) console.log(`${req.method} ${url.pathname} ${response.status}`);
+    return response;
+  }
+
+  return { fetch, tick, limits };
+}

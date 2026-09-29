@@ -1,0 +1,58 @@
+// Step 2 of a local upload: PUT the raw bytes to the `putPath` the server handed out.
+// XHR rather than fetch because fetch cannot report upload progress.
+import { ApiError, errorFromBody } from "./client";
+
+export function putFile(
+  putPath: string,
+  file: File,
+  onProgress: (loaded: number, total: number) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  // Only ever send the file back to our own origin.
+  if (!putPath.startsWith("/") || putPath.startsWith("//")) {
+    return Promise.reject(new ApiError("invalid_response", "上传地址不对", null));
+  }
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", putPath);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(event.loaded, event.total);
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else reject(errorFromBody(xhr.status, xhr.responseText, xhr.statusText));
+    };
+    xhr.onerror = () => reject(new ApiError("network", "网络连接失败", null));
+    xhr.onabort = () => reject(new DOMException("上传已取消", "AbortError"));
+    signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    if (signal.aborted) {
+      xhr.abort();
+      return;
+    }
+    xhr.send(file);
+  });
+}
+
+const typesByExtension: Record<string, string> = {
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
+  wav: "audio/wav",
+  flac: "audio/flac",
+  ogg: "audio/ogg",
+  opus: "audio/ogg",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+  mkv: "video/x-matroska",
+};
+
+/** Browsers leave `file.type` empty for some formats (mkv, opus); fall back to the extension. */
+export function contentTypeOf(file: File): string {
+  if (file.type) return file.type;
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  return typesByExtension[ext] ?? "application/octet-stream";
+}

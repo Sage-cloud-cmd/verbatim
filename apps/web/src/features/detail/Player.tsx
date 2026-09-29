@@ -1,0 +1,302 @@
+import type { VideoDetail } from "@verbatim/contract";
+import { formatTimestamp, timestampLink } from "@verbatim/core";
+import { useEffect, useRef, useState } from "react";
+import { routeUrl } from "../../api/client";
+import { platformLabel } from "../../lib/format";
+import {
+  biliEmbedUrl,
+  canSwitchToAudio,
+  choosePlayback,
+  DOUYIN_EMBED,
+  douyinEmbedUrl,
+  type Playback,
+} from "./sources";
+import { loadYouTubeApi, type YouTubePlayer } from "./youtubeApi";
+
+/** `unsupported`: this player cannot jump; the page tells the viewer instead. */
+export type SeekResult = "done" | "unsupported";
+export type PlayerControl = { kind: Playback["kind"]; seek: (ms: number) => SeekResult };
+
+type SurfaceProps = {
+  initialMs: number | undefined;
+  onControl: (control: PlayerControl | null) => void;
+  onPosition: (ms: number) => void;
+  onFail: () => void;
+};
+
+function MediaSurface({
+  src,
+  initialMs,
+  onControl,
+  onPosition,
+  onFail,
+}: SurfaceProps & { src: string }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  const initial = useRef(initialMs);
+  useEffect(() => {
+    const audio = ref.current;
+    if (!audio) return;
+    if (initial.current) audio.currentTime = initial.current / 1000;
+    onControl({
+      kind: "media",
+      seek: (ms) => {
+        audio.currentTime = ms / 1000;
+        void audio.play().catch(() => undefined);
+        return "done";
+      },
+    });
+    return () => onControl(null);
+  }, [onControl]);
+  return (
+    // biome-ignore lint/a11y/useMediaCaption: the transcript next to the player is the caption
+    <audio
+      ref={ref}
+      className="audio"
+      controls
+      preload="metadata"
+      src={src}
+      onTimeUpdate={(e) => onPosition(e.currentTarget.currentTime * 1000)}
+      onError={onFail}
+    />
+  );
+}
+
+function BiliSurface({ id, initialMs, onControl }: SurfaceProps & { id: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [initialSrc] = useState(() => biliEmbedUrl(id, (initialMs ?? 0) / 1000, false));
+  useEffect(() => {
+    onControl({
+      kind: "bilibili",
+      seek: (ms) => {
+        // No JS API: reload the embed at the new time.
+        if (frame.current) frame.current.src = biliEmbedUrl(id, ms / 1000, true);
+        return "done";
+      },
+    });
+    return () => onControl(null);
+  }, [id, onControl]);
+  return (
+    <div className="frame-box">
+      <iframe ref={frame} src={initialSrc} title="B 站播放器" allow="autoplay; fullscreen" />
+    </div>
+  );
+}
+
+function YouTubeSurface({
+  id,
+  initialMs,
+  onControl,
+  onPosition,
+  onFail,
+}: SurfaceProps & { id: string }) {
+  const mount = useRef<HTMLDivElement>(null);
+  const initial = useRef(initialMs);
+  const callbacks = useRef({ onPosition, onFail });
+  callbacks.current = { onPosition, onFail };
+
+  useEffect(() => {
+    const container = mount.current;
+    if (!container) return;
+    let disposed = false;
+    let player: YouTubePlayer | null = null;
+    let timer = 0;
+    void loadYouTubeApi().then((api) => {
+      if (disposed) return;
+      if (!api) {
+        callbacks.current.onFail();
+        return;
+      }
+      // YT.Player replaces the element it is given; hand it one React does not own.
+      const seat = document.createElement("div");
+      container.append(seat);
+      let ready = false;
+      player = new api.Player(seat, {
+        videoId: id,
+        width: "100%",
+        height: "100%",
+        playerVars: {
+          rel: 0,
+          playsinline: 1,
+          start: Math.floor((initial.current ?? 0) / 1000),
+        },
+        events: {
+          onReady: () => {
+            if (disposed || !player) return;
+            ready = true;
+            const current = player;
+            onControl({
+              kind: "youtube",
+              seek: (ms) => {
+                current.seekTo(ms / 1000, true);
+                current.playVideo();
+                return "done";
+              },
+            });
+            timer = window.setInterval(
+              () => callbacks.current.onPosition((Number(current.getCurrentTime()) || 0) * 1000),
+              500,
+            );
+          },
+          onError: (event) => {
+            // 100/101/150: the video cannot be embedded at all.
+            if (!ready || [100, 101, 150].includes(Number(event.data))) callbacks.current.onFail();
+          },
+        },
+      });
+    });
+    return () => {
+      disposed = true;
+      onControl(null);
+      window.clearInterval(timer);
+      try {
+        player?.destroy();
+      } catch {
+        // already gone
+      }
+      container.replaceChildren();
+    };
+  }, [id, onControl]);
+
+  return <div ref={mount} className="frame-box" />;
+}
+
+function DouyinSurface({ id, onControl }: SurfaceProps & { id: string }) {
+  const stage = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    onControl({ kind: "douyin", seek: () => "unsupported" });
+    const node = stage.current;
+    if (!node) return () => onControl(null);
+    const sync = () => {
+      const scale = Math.min(
+        node.clientWidth / DOUYIN_EMBED.width,
+        node.clientHeight / DOUYIN_EMBED.height,
+      );
+      node.style.setProperty("--douyin-scale", String(scale || 0));
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      onControl(null);
+    };
+  }, [onControl]);
+  return (
+    <div ref={stage} className="frame-box douyin-stage">
+      <iframe
+        className="douyin-frame"
+        src={douyinEmbedUrl(id)}
+        title="抖音播放器"
+        width={DOUYIN_EMBED.width}
+        height={DOUYIN_EMBED.height}
+        referrerPolicy="no-referrer"
+        allow="autoplay; fullscreen; picture-in-picture"
+      />
+    </div>
+  );
+}
+
+function OriginSurface({
+  video,
+  url,
+  onControl,
+}: SurfaceProps & { video: VideoDetail; url: string }) {
+  useEffect(() => {
+    onControl({
+      kind: "origin",
+      seek: (ms) => {
+        const link = timestampLink(video.platform, video.sourceUrl, ms);
+        if (!link) return "unsupported";
+        window.open(link, "_blank", "noopener,noreferrer");
+        return "done";
+      },
+    });
+    return () => onControl(null);
+  }, [video.platform, video.sourceUrl, onControl]);
+  return (
+    <div className="player-card">
+      <p>这里不能直接播放，点时间戳会在原站打开对应位置（如果原站支持）。</p>
+      <a className="button" href={url} target="_blank" rel="noopener noreferrer">
+        在{platformLabel[video.platform]}打开原视频
+      </a>
+    </div>
+  );
+}
+
+function NoneSurface({ onControl, ready }: SurfaceProps & { ready: boolean }) {
+  useEffect(() => {
+    onControl({ kind: "none", seek: () => "unsupported" });
+    return () => onControl(null);
+  }, [onControl]);
+  return (
+    <div className="player-card">
+      <p>{ready ? "原始音频已过期（保留 7 天），文字会一直保留。" : "暂时没有可以播放的音频。"}</p>
+    </div>
+  );
+}
+
+export function Player({
+  video,
+  initialMs,
+  onControl,
+  onPosition,
+}: {
+  video: VideoDetail;
+  initialMs: number | undefined;
+  onControl: (control: PlayerControl | null) => void;
+  onPosition: (ms: number) => void;
+}) {
+  const [preferAudio, setPreferAudio] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  let playback = choosePlayback(video, preferAudio);
+  const key = `${playback.kind}:${"id" in playback ? playback.id : ""}`;
+  // An embed that could not load falls back to the source link.
+  if (failed === key && playback.kind !== "origin") {
+    playback = video.sourceUrl ? { kind: "origin", url: video.sourceUrl } : { kind: "none" };
+  }
+  const props: SurfaceProps = { initialMs, onControl, onPosition, onFail: () => setFailed(key) };
+
+  return (
+    <section className="player" aria-label="播放器">
+      {playback.kind === "media" ? (
+        <MediaSurface
+          key={key}
+          src={routeUrl("getMedia", { params: { id: video.id } })}
+          {...props}
+        />
+      ) : playback.kind === "bilibili" ? (
+        <BiliSurface key={key} id={playback.id} {...props} />
+      ) : playback.kind === "youtube" ? (
+        <YouTubeSurface key={key} id={playback.id} {...props} />
+      ) : playback.kind === "douyin" ? (
+        <DouyinSurface key={key} id={playback.id} {...props} />
+      ) : playback.kind === "origin" ? (
+        <OriginSurface key={key} video={video} url={playback.url} {...props} />
+      ) : (
+        <NoneSurface key={key} ready={video.transcript.state === "ready"} {...props} />
+      )}
+      <div className="player-foot muted small-text">
+        {failed === key ? <span>播放器加载失败，已改为原站链接。</span> : null}
+        {playback.kind === "bilibili" ? <span>B 站播放器跳转时会重新加载。</span> : null}
+        {playback.kind === "douyin" ? <span>抖音播放器不支持跳转，请手动拖动进度条。</span> : null}
+        {canSwitchToAudio(video) ? (
+          <button type="button" className="link-button" onClick={() => setPreferAudio((v) => !v)}>
+            {preferAudio ? "改用原站播放器" : "改用音频播放（可精确跳转）"}
+          </button>
+        ) : null}
+        {video.media.available && video.media.expiresAt ? (
+          <span>音频保留到 {new Date(video.media.expiresAt).toLocaleDateString("zh-CN")}</span>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+export function unsupportedSeekMessage(
+  kind: PlayerControl["kind"] | undefined,
+  ms: number,
+): string {
+  const at = formatTimestamp(ms);
+  if (kind === "douyin") return `抖音播放器不支持跳转，请把进度拖到 ${at}`;
+  return `没有可播放的音频，${at} 处的文字已高亮`;
+}
