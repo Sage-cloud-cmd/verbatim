@@ -1,0 +1,31 @@
+[Unit]
+Description=Verbatim worker
+After=network-online.target verbatim-api.service
+Wants=network-online.target
+
+[Service]
+User=verbatim
+Group=verbatim
+WorkingDirectory=/opt/verbatim/current
+EnvironmentFile=/etc/verbatim/verbatim.env
+Environment=HOME=/var/lib/verbatim BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
+ExecStart=/usr/local/bin/bun apps/worker/src/index.ts
+Restart=on-failure
+RestartSec=3
+# On stop the worker hands running jobs back to the queue before exiting.
+TimeoutStopSec=30
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/verbatim
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

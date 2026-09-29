@@ -2,6 +2,8 @@ import type { Limits } from "@verbatim/contract";
 import { intFromEnv, type RuntimeConfig, runtimeConfig } from "@verbatim/db";
 
 export type ApiConfig = RuntimeConfig & {
+  /** Interface to listen on; only the reverse proxy should reach the API. */
+  host: string;
   port: number;
   /** Where people reach Verbatim, e.g. `https://verbatim.example.com`; cookies and links use it. */
   publicOrigin: string;
@@ -20,6 +22,7 @@ export function apiConfig(env: Env = process.env): ApiConfig {
   const publicOrigin = new URL(env.VERBATIM_PUBLIC_ORIGIN || `http://localhost:${port}`).origin;
   return {
     ...runtime,
+    host: env.VERBATIM_HOST || "127.0.0.1",
     port,
     publicOrigin,
     trustedOrigins: (env.VERBATIM_TRUSTED_ORIGINS ?? "")

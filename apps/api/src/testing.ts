@@ -19,6 +19,7 @@ export function testServer(options: { platforms?: Platforms; limits?: Partial<Li
     secretFile: join(dir, "secret.key"),
     maxDurationMs: 3 * 3_600_000,
     mediaRetentionMs: 7 * 86_400_000,
+    host: "127.0.0.1",
     port: 0,
     publicOrigin: ORIGIN,
     trustedOrigins: [],

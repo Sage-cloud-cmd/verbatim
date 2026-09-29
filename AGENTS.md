@@ -19,6 +19,7 @@ apps/api            Hono：HTTP 路由、Better Auth、/mcp
 apps/worker         任务队列消费者
 apps/web            React 页面，依赖 contract 和 core 的纯函数
 apps/extension      浏览器扩展（WXT），依赖 contract 和 core 的纯函数
+deploy/             上线：systemd、nginx、服务器安装脚本 remote.sh、发布脚本 ship.sh
 ```
 
 允许的依赖写在 `scripts/check-boundaries.ts`，它是唯一依据。跨线协作只经过契约和端口：需要改它们时，写进 `HANDOFF.md` 的「契约变更请求」，由 Claude 改。

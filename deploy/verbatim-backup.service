@@ -1,0 +1,16 @@
+[Unit]
+Description=Verbatim database backup
+
+[Service]
+Type=oneshot
+User=verbatim
+Group=verbatim
+WorkingDirectory=/opt/verbatim/current
+EnvironmentFile=/etc/verbatim/verbatim.env
+Environment=HOME=/var/lib/verbatim BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
+ExecStart=/usr/local/bin/bun deploy/backup.ts
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/verbatim
+PrivateTmp=true
