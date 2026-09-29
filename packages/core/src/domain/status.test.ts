@@ -57,7 +57,7 @@ test("transcript state follows the latest job, then the stored transcript", () =
   }
 });
 
-test("notes state covers waiting, unconfigured, queued, generating, ready, failed", () => {
+test("notes state covers waiting, unconfigured, none, queued, generating, ready, failed", () => {
   const cases: [Partial<VideoStatusInput>, unknown][] = [
     [{ transcribeJob: job("running") }, { state: "waiting" }],
     [{ ...ready, hasLlm: false }, { state: "unconfigured" }],
@@ -91,6 +91,5 @@ test("notes state covers waiting, unconfigured, queued, generating, ready, faile
   for (const [input, expected] of cases) {
     expect(notesState({ ...base, ...input })).toEqual(expected as never);
   }
-  const neverGenerated = notesState({ ...base, ...ready, hasLlm: true });
-  expect(neverGenerated.state === "failed" && neverGenerated.error.code).toBe("llm_not_configured");
+  expect(notesState({ ...base, ...ready, hasLlm: true })).toEqual({ state: "none" });
 });

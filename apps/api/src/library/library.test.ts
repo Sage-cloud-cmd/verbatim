@@ -213,6 +213,7 @@ test("search uses the index for 3+ characters, LIKE below, and treats the query 
       videoId: video.id,
       title: "一个视频",
       platform: "bilibili",
+      sourceUrl: BILI,
       match: "transcript",
       startMs: 0,
       snippet: "今天讲机器学习的基本概念",

@@ -77,10 +77,6 @@ export function notesState(input: VideoStatusInput): NotesState {
   }
   if (transcriptState(input).state !== "ready") return { state: "waiting" };
   if (!input.hasLlm) return { state: "unconfigured" };
-  // The transcript finished before an LLM was configured, so nothing was queued. The contract has
-  // no "not generated yet" state; `failed` with `llm_not_configured` makes the UI offer regenerate.
-  return {
-    state: "failed",
-    error: { code: "llm_not_configured", detail: "转录完成时还没有配置 LLM，可以点「重新生成」" },
-  };
+  // The transcript finished before an LLM was configured, so nothing was queued yet.
+  return { state: "none" };
 }

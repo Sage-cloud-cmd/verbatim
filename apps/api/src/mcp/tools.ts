@@ -107,27 +107,6 @@ export const toolHandlers: Handlers = {
     if (query === "") throw new ToolFailure("关键词不能为空。");
     const { hits } = await ctx.library.search(ctx.userId, { q: query, limit: input.limit });
 
-    // Search hits carry no source URL; fetch it once per video whose hits can jump to a moment.
-    const needsSource = new Set(
-      hits
-        .filter(
-          (hit) =>
-            hit.startMs !== null && (hit.platform === "bilibili" || hit.platform === "youtube"),
-        )
-        .map((hit) => hit.videoId),
-    );
-    const sources = new Map<string, string | null>();
-    await Promise.all(
-      [...needsSource].map(async (id) => {
-        try {
-          sources.set(id, (await ctx.library.getVideo(ctx.userId, id)).sourceUrl);
-        } catch (error) {
-          if (!(error instanceof DomainError)) throw error;
-          sources.set(id, null);
-        }
-      }),
-    );
-
     const structured = {
       hits: hits.map((hit) => ({
         video_id: hit.videoId,
@@ -136,10 +115,7 @@ export const toolHandlers: Handlers = {
         link:
           hit.startMs === null
             ? null
-            : momentLink(
-                { platform: hit.platform, sourceUrl: sources.get(hit.videoId) ?? null },
-                hit.startMs,
-              ),
+            : momentLink({ platform: hit.platform, sourceUrl: hit.sourceUrl }, hit.startMs),
         snippet: hit.snippet,
       })),
     };
@@ -155,7 +131,7 @@ export const toolHandlers: Handlers = {
     const lines = [`「${query}」共 ${hits.length} 处命中，来自 ${groups.size} 个视频：`];
     for (const [videoId, videoHits] of groups) {
       const head = videoHits[0] as (typeof hits)[number];
-      const linkable = { platform: head.platform, sourceUrl: sources.get(videoId) ?? null };
+      const linkable = { platform: head.platform, sourceUrl: head.sourceUrl };
       lines.push(
         "",
         `### ${oneLine(head.title)}`,

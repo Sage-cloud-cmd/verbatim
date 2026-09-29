@@ -127,6 +127,7 @@ export function fakeLibrary(videos: FakeVideo[]): Library {
             videoId: v.detail.id,
             title: v.detail.title,
             platform: v.detail.platform,
+            sourceUrl: v.detail.sourceUrl,
           })),
         );
       return { hits: hits.slice(0, limit) };

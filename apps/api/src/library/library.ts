@@ -464,6 +464,7 @@ export function createLibrary(deps: LibraryDeps): Library {
         videoId: s.videoId,
         title: s.title,
         platform: s.platform,
+        sourceUrl: s.sourceUrl,
         match: "transcript",
         startMs: s.startMs,
         snippet: snippet(s.text, query.q),
