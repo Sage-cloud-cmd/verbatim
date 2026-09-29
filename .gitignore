@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.output/
+.wxt/
+data/
+*.db
+*.db-*
+.env
+.env.*
+.DS_Store

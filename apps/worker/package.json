@@ -1,0 +1,17 @@
+{
+  "name": "@verbatim/worker",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@verbatim/contract": "workspace:*",
+    "@verbatim/core": "workspace:*",
+    "@verbatim/db": "workspace:*",
+    "@verbatim/platforms": "workspace:*"
+  }
+}

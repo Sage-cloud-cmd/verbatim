@@ -1,0 +1,17 @@
+{
+  "name": "@verbatim/extension",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@verbatim/contract": "workspace:*"
+  },
+  "devDependencies": {
+    "wxt": "^0.21.4"
+  }
+}

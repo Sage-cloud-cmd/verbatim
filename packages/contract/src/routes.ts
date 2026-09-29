@@ -1,0 +1,297 @@
+import { z } from "zod";
+import {
+  AdminUser,
+  AdminUserList,
+  CreateTokenRequest,
+  CreateTokenResponse,
+  CreateUserRequest,
+  Health,
+  Limits,
+  Me,
+  ModelList,
+  ProviderDraft,
+  ProviderSettings,
+  ProviderSlot,
+  ProviderTestResult,
+  SetPasswordRequest,
+  TokenList,
+  UpdateUserRequest,
+} from "./account";
+import { Id } from "./common";
+import { ImportRequest, LookupQuery, LookupResponse } from "./imports";
+import {
+  CreateUploadRequest,
+  CreateUploadResponse,
+  CreateVideoRequest,
+  CreateVideoResponse,
+  ExportQuery,
+  ListVideosQuery,
+  Notes,
+  PatchVideoRequest,
+  SearchQuery,
+  SearchResult,
+  TranscriptPage,
+  TranscriptQuery,
+  UpdateNotesRequest,
+  VideoDetail,
+  VideoPage,
+  VideoSummary,
+} from "./library";
+
+/**
+ * Who may call a route.
+ * `session`: signed-in person (cookie). `admin`: session with role admin.
+ * `extension`: `Authorization: Bearer <extension token>`.
+ * `session_or_extension`: either; used by the reads the extension's in-page panel needs.
+ * Sign-in, sign-out and password change are Better Auth's own endpoints under `/api/auth/*`
+ * and are not listed here.
+ */
+export type Access = "public" | "session" | "admin" | "extension" | "session_or_extension";
+
+/**
+ * `json`: body is `response` as JSON. `empty`: 204.
+ * `file`: a download with Content-Disposition. `stream`: media bytes with Range support.
+ * `raw`: the request body is raw bytes, not JSON.
+ */
+export type RouteDef = {
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  path: `/api/${string}`;
+  access: Access;
+  params?: z.ZodObject;
+  query?: z.ZodObject;
+  body?: z.ZodType | "raw";
+  response: z.ZodType | "empty" | "file" | "stream";
+};
+
+const route = <const R extends RouteDef>(r: R) => r;
+const IdParams = z.object({ id: Id });
+const SlotParams = z.object({ slot: ProviderSlot });
+
+export const routes = {
+  health: route({ method: "GET", path: "/api/health", access: "public", response: Health }),
+  limits: route({ method: "GET", path: "/api/limits", access: "session", response: Limits }),
+  me: route({ method: "GET", path: "/api/me", access: "session", response: Me }),
+
+  listVideos: route({
+    method: "GET",
+    path: "/api/videos",
+    access: "session",
+    query: ListVideosQuery,
+    response: VideoPage,
+  }),
+  createVideo: route({
+    method: "POST",
+    path: "/api/videos",
+    access: "session",
+    body: CreateVideoRequest,
+    response: CreateVideoResponse,
+  }),
+  getVideo: route({
+    method: "GET",
+    path: "/api/videos/:id",
+    access: "session_or_extension",
+    params: IdParams,
+    response: VideoDetail,
+  }),
+  patchVideo: route({
+    method: "PATCH",
+    path: "/api/videos/:id",
+    access: "session",
+    params: IdParams,
+    body: PatchVideoRequest,
+    response: VideoSummary,
+  }),
+  deleteVideo: route({
+    method: "DELETE",
+    path: "/api/videos/:id",
+    access: "session",
+    params: IdParams,
+    response: "empty",
+  }),
+  /** Re-run a failed transcript. Fails with `conflict` unless the transcript is `failed`. */
+  retryVideo: route({
+    method: "POST",
+    path: "/api/videos/:id/retry",
+    access: "session",
+    params: IdParams,
+    response: VideoSummary,
+  }),
+  getTranscript: route({
+    method: "GET",
+    path: "/api/videos/:id/transcript",
+    access: "session_or_extension",
+    params: IdParams,
+    query: TranscriptQuery,
+    response: TranscriptPage,
+  }),
+  exportVideo: route({
+    method: "GET",
+    path: "/api/videos/:id/export",
+    access: "session",
+    params: IdParams,
+    query: ExportQuery,
+    response: "file",
+  }),
+  getMedia: route({
+    method: "GET",
+    path: "/api/videos/:id/media",
+    access: "session",
+    params: IdParams,
+    response: "stream",
+  }),
+  getNotes: route({
+    method: "GET",
+    path: "/api/videos/:id/notes",
+    access: "session_or_extension",
+    params: IdParams,
+    response: Notes,
+  }),
+  updateNotes: route({
+    method: "PUT",
+    path: "/api/videos/:id/notes",
+    access: "session",
+    params: IdParams,
+    body: UpdateNotesRequest,
+    response: Notes,
+  }),
+  /** Queue a fresh AI version. Fails with `conflict` while the transcript is not ready. */
+  regenerateNotes: route({
+    method: "POST",
+    path: "/api/videos/:id/notes/regenerate",
+    access: "session",
+    params: IdParams,
+    response: VideoSummary,
+  }),
+  search: route({
+    method: "GET",
+    path: "/api/search",
+    access: "session",
+    query: SearchQuery,
+    response: SearchResult,
+  }),
+
+  createUpload: route({
+    method: "POST",
+    path: "/api/uploads",
+    access: "session",
+    body: CreateUploadRequest,
+    response: CreateUploadResponse,
+  }),
+  putUpload: route({
+    method: "PUT",
+    path: "/api/uploads/:id",
+    access: "session",
+    params: IdParams,
+    body: "raw",
+    response: "empty",
+  }),
+
+  createImport: route({
+    method: "POST",
+    path: "/api/imports",
+    access: "extension",
+    body: ImportRequest,
+    response: CreateVideoResponse,
+  }),
+  lookupImport: route({
+    method: "GET",
+    path: "/api/imports/lookup",
+    access: "extension",
+    query: LookupQuery,
+    response: LookupResponse,
+  }),
+
+  getProviders: route({
+    method: "GET",
+    path: "/api/settings/providers",
+    access: "session",
+    response: ProviderSettings,
+  }),
+  putProvider: route({
+    method: "PUT",
+    path: "/api/settings/providers/:slot",
+    access: "session",
+    params: SlotParams,
+    body: ProviderDraft,
+    response: ProviderSettings,
+  }),
+  deleteProvider: route({
+    method: "DELETE",
+    path: "/api/settings/providers/:slot",
+    access: "session",
+    params: SlotParams,
+    response: ProviderSettings,
+  }),
+  testProvider: route({
+    method: "POST",
+    path: "/api/settings/providers/:slot/test",
+    access: "session",
+    params: SlotParams,
+    body: ProviderDraft,
+    response: ProviderTestResult,
+  }),
+  listProviderModels: route({
+    method: "POST",
+    path: "/api/settings/providers/:slot/models",
+    access: "session",
+    params: SlotParams,
+    body: ProviderDraft,
+    response: ModelList,
+  }),
+
+  listTokens: route({ method: "GET", path: "/api/tokens", access: "session", response: TokenList }),
+  createToken: route({
+    method: "POST",
+    path: "/api/tokens",
+    access: "session",
+    body: CreateTokenRequest,
+    response: CreateTokenResponse,
+  }),
+  deleteToken: route({
+    method: "DELETE",
+    path: "/api/tokens/:id",
+    access: "session",
+    params: IdParams,
+    response: "empty",
+  }),
+
+  listUsers: route({
+    method: "GET",
+    path: "/api/admin/users",
+    access: "admin",
+    response: AdminUserList,
+  }),
+  createUser: route({
+    method: "POST",
+    path: "/api/admin/users",
+    access: "admin",
+    body: CreateUserRequest,
+    response: AdminUser,
+  }),
+  updateUser: route({
+    method: "PATCH",
+    path: "/api/admin/users/:id",
+    access: "admin",
+    params: IdParams,
+    body: UpdateUserRequest,
+    response: AdminUser,
+  }),
+  setUserPassword: route({
+    method: "POST",
+    path: "/api/admin/users/:id/password",
+    access: "admin",
+    params: IdParams,
+    body: SetPasswordRequest,
+    response: "empty",
+  }),
+  deleteUser: route({
+    method: "DELETE",
+    path: "/api/admin/users/:id",
+    access: "admin",
+    params: IdParams,
+    response: "empty",
+  }),
+} as const satisfies Record<string, RouteDef>;
+
+export type Routes = typeof routes;
+export type RouteName = keyof Routes;

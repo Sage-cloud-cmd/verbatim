@@ -1,0 +1,22 @@
+{
+  "name": "@verbatim/api",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@better-auth/api-key": "^1.7.6",
+    "@modelcontextprotocol/server": "^2.2.0",
+    "@verbatim/contract": "workspace:*",
+    "@verbatim/core": "workspace:*",
+    "@verbatim/db": "workspace:*",
+    "@verbatim/platforms": "workspace:*",
+    "better-auth": "^1.7.6",
+    "hono": "^4.13.11",
+    "zod": "^4.6.5"
+  }
+}

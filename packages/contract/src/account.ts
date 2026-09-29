@@ -1,0 +1,151 @@
+import { z } from "zod";
+import { Id, IsoDateTime, Milliseconds } from "./common";
+
+export const Role = z.enum(["admin", "member"]);
+export type Role = z.infer<typeof Role>;
+
+export const Me = z.object({ id: Id, email: z.email(), name: z.string(), role: Role });
+export type Me = z.infer<typeof Me>;
+
+// ---------------------------------------------------------------- provider keys (each person pays for their own usage)
+
+/** `asr_backup` runs only when `asr_primary` fails. Notes need `llm`; without it notes stay `unconfigured`. */
+export const ProviderSlot = z.enum(["asr_primary", "asr_backup", "llm"]);
+export type ProviderSlot = z.infer<typeof ProviderSlot>;
+
+/** `dashscope` = 阿里云百炼, `siliconflow` = 硅基流动, `openai_compatible` = any OpenAI-style endpoint. */
+export const ProviderKind = z.enum(["dashscope", "siliconflow", "openai_compatible"]);
+export type ProviderKind = z.infer<typeof ProviderKind>;
+
+export const ModelId = z.string().regex(/^[\x20-\x7e]{1,100}$/);
+
+export const ProviderDraft = z.object({
+  provider: ProviderKind,
+  /** Required for `openai_compatible`; ignored for the named providers. */
+  baseUrl: z.url().nullable(),
+  model: ModelId,
+  /** Omit to keep the stored key. A stored key is reused only while provider and baseUrl are unchanged. */
+  apiKey: z.string().min(1).max(500).optional(),
+});
+export type ProviderDraft = z.infer<typeof ProviderDraft>;
+
+/** The stored key is never returned; `keyHint` is its last four characters. */
+export const ProviderSetting = z.object({
+  slot: ProviderSlot,
+  provider: ProviderKind,
+  baseUrl: z.url().nullable(),
+  model: ModelId,
+  keyHint: z.string().nullable(),
+  updatedAt: IsoDateTime,
+});
+export type ProviderSetting = z.infer<typeof ProviderSetting>;
+
+export const ProviderSettings = z.object({ slots: z.array(ProviderSetting) });
+export type ProviderSettings = z.infer<typeof ProviderSettings>;
+
+export const ProviderTestFailure = z.enum([
+  "auth_failed",
+  "quota_exceeded",
+  "not_found",
+  "timeout",
+  "unreachable",
+  "invalid_response",
+]);
+export type ProviderTestFailure = z.infer<typeof ProviderTestFailure>;
+
+/** A test answers within 20 seconds. `modelMissing`: the key works but the provider does not list this model. */
+export const ProviderTestResult = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), modelMissing: z.boolean() }),
+  z.object({ ok: z.literal(false), reason: ProviderTestFailure }),
+]);
+export type ProviderTestResult = z.infer<typeof ProviderTestResult>;
+
+/** `filtered`: the list was narrowed to models that fit the slot (speech vs chat). */
+export const ModelList = z.object({ models: z.array(ModelId), filtered: z.boolean() });
+export type ModelList = z.infer<typeof ModelList>;
+
+// ---------------------------------------------------------------- access tokens
+
+/** `mcp`: DeepTutor, Claude and other AI tools. `extension`: the browser extension. */
+export const TokenKind = z.enum(["mcp", "extension"]);
+export type TokenKind = z.infer<typeof TokenKind>;
+
+export const TokenInfo = z.object({
+  id: Id,
+  name: z.string(),
+  kind: TokenKind,
+  /** The first characters of the token, enough to recognise it. */
+  start: z.string(),
+  createdAt: IsoDateTime,
+  lastUsedAt: IsoDateTime.nullable(),
+});
+export type TokenInfo = z.infer<typeof TokenInfo>;
+
+export const TokenList = z.object({ tokens: z.array(TokenInfo) });
+
+/** At most 5 tokens per kind per person. */
+export const CreateTokenRequest = z.object({
+  name: z.string().trim().min(1).max(50),
+  kind: TokenKind,
+});
+/** `token` is shown exactly once. */
+export const CreateTokenResponse = z.object({ token: z.string(), info: TokenInfo });
+
+/**
+ * Web page ↔ extension, over `window.postMessage` on the Verbatim origin. The extension's content
+ * script on that origin relays to its background worker; no `externally_connectable` is needed.
+ * The page sends `ping` to learn whether the extension is installed and paired, and `pair` right
+ * after creating an `extension` token. The extension never hands a token back to the page.
+ */
+export const PageToExtension = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("verbatim.ping") }),
+  z.object({ type: z.literal("verbatim.pair"), token: z.string() }),
+]);
+export type PageToExtension = z.infer<typeof PageToExtension>;
+
+export const ExtensionToPage = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("verbatim.present"), paired: z.boolean(), version: z.string() }),
+  z.object({ type: z.literal("verbatim.pair_result"), ok: z.boolean() }),
+]);
+export type ExtensionToPage = z.infer<typeof ExtensionToPage>;
+
+// ---------------------------------------------------------------- admin
+
+export const AdminUser = z.object({
+  id: Id,
+  email: z.email(),
+  name: z.string(),
+  role: Role,
+  disabled: z.boolean(),
+  createdAt: IsoDateTime,
+});
+export type AdminUser = z.infer<typeof AdminUser>;
+
+export const AdminUserList = z.object({ users: z.array(AdminUser) });
+export const Password = z.string().min(10).max(200);
+export const CreateUserRequest = z.object({
+  email: z.email(),
+  name: z.string().trim().min(1).max(50),
+  password: Password,
+});
+export const UpdateUserRequest = z.object({
+  role: Role.optional(),
+  disabled: z.boolean().optional(),
+});
+export const SetPasswordRequest = z.object({ password: Password });
+
+// ---------------------------------------------------------------- system
+
+export const Limits = z.object({
+  maxUploadBytes: z.number().int().positive(),
+  maxDurationMs: Milliseconds,
+  maxActiveJobsPerUser: z.number().int().positive(),
+});
+export type Limits = z.infer<typeof Limits>;
+
+export const Health = z.object({
+  ok: z.boolean(),
+  version: z.string(),
+  worker: z.object({ alive: z.boolean(), lastSeenAt: IsoDateTime.nullable() }),
+});
+export type Health = z.infer<typeof Health>;

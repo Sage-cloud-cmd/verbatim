@@ -1,0 +1,59 @@
+import type {
+  ApiErrorCode,
+  CreateVideoRequest,
+  CreateVideoResponse,
+  ImportRequest,
+  Notes,
+  SearchQuery,
+  SearchResult,
+  TokenKind,
+  TranscriptPage,
+  TranscriptQuery,
+  UpdateNotesRequest,
+  VideoDetail,
+  VideoPage,
+  VideoSummary,
+} from "@verbatim/contract";
+
+export type UserId = string;
+
+/** A request-level failure. HTTP maps `code` through `apiErrorStatus`; MCP returns it as a tool error. */
+export class DomainError extends Error {
+  constructor(
+    readonly code: ApiErrorCode,
+    message: string = code,
+  ) {
+    super(message);
+    this.name = "DomainError";
+  }
+}
+
+/**
+ * Everything a person can do with their own library. Every method is scoped to `userId`;
+ * another person's video id behaves exactly like a missing one (`not_found`).
+ * Implemented by the server lane (packages/core use-cases over packages/db).
+ * Called by HTTP routes (apps/api) and MCP tools (apps/api/src/mcp).
+ */
+export interface Library {
+  listVideos(
+    userId: UserId,
+    query: { cursor?: string | undefined; limit: number },
+  ): Promise<VideoPage>;
+  getVideo(userId: UserId, id: string): Promise<VideoDetail>;
+  submit(userId: UserId, request: CreateVideoRequest): Promise<CreateVideoResponse>;
+  importFromExtension(userId: UserId, request: ImportRequest): Promise<CreateVideoResponse>;
+  lookup(userId: UserId, pageUrl: string): Promise<VideoSummary | null>;
+  rename(userId: UserId, id: string, title: string): Promise<VideoSummary>;
+  remove(userId: UserId, id: string): Promise<void>;
+  retry(userId: UserId, id: string): Promise<VideoSummary>;
+  transcript(userId: UserId, id: string, query: TranscriptQuery): Promise<TranscriptPage>;
+  notes(userId: UserId, id: string): Promise<Notes>;
+  editNotes(userId: UserId, id: string, request: UpdateNotesRequest): Promise<Notes>;
+  regenerateNotes(userId: UserId, id: string): Promise<VideoSummary>;
+  search(userId: UserId, query: SearchQuery): Promise<SearchResult>;
+}
+
+/** Resolves a Bearer token of the given kind to its owner. Revoked, unknown or disabled-owner tokens give null. */
+export interface TokenAuth {
+  userForToken(kind: TokenKind, token: string): Promise<UserId | null>;
+}

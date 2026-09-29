@@ -1,0 +1,183 @@
+import {
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
+import { user } from "./auth-schema";
+
+/*
+ * One idea per table:
+ *   videos      what a person added to their library
+ *   jobs        work the worker does for a video (the queue lives here and only here)
+ *   transcripts / segments   the text, with timestamps, one row per segment
+ *   notes       the AI notes, editable by the owner
+ *   media_files audio kept for the player; expires, the text never does
+ *   uploads     local files in flight between `POST /api/uploads` and `POST /api/videos`
+ *   provider_settings        each person's own ASR / LLM keys, encrypted
+ *   worker_heartbeats        liveness for `/api/health`
+ * Accounts, sessions and access tokens are Better Auth's tables (auth-schema.ts).
+ * Every timestamp is milliseconds since epoch.
+ */
+
+const ms = (name: string) => integer(name, { mode: "timestamp_ms" });
+
+export const videos = sqliteTable(
+  "videos",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    platform: text("platform", {
+      enum: ["bilibili", "douyin", "xiaoe", "youtube", "web", "upload"],
+    }).notNull(),
+    sourceUrl: text("source_url"),
+    /** Stable per source (e.g. `bilibili:bv1xx:p2`); null for uploads. Unique per owner = dedupe. */
+    sourceKey: text("source_key"),
+    title: text("title").notNull(),
+    titleEdited: integer("title_edited", { mode: "boolean" }).notNull().default(false),
+    language: text("language"),
+    durationMs: integer("duration_ms"),
+    createdAt: ms("created_at").notNull(),
+    updatedAt: ms("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("videos_owner_source").on(t.userId, t.sourceKey),
+    index("videos_owner_created").on(t.userId, t.createdAt),
+  ],
+);
+
+export const jobs = sqliteTable(
+  "jobs",
+  {
+    id: text("id").primaryKey(),
+    videoId: text("video_id")
+      .notNull()
+      .references(() => videos.id, { onDelete: "cascade" }),
+    /** Copied from the video so per-person limits need no join. */
+    userId: text("user_id").notNull(),
+    kind: text("kind", { enum: ["transcribe", "notes"] }).notNull(),
+    state: text("state", {
+      enum: ["queued", "running", "succeeded", "failed", "canceled"],
+    }).notNull(),
+    stage: text("stage", { enum: ["fetching", "transcribing", "generating"] }),
+    progress: integer("progress").notNull().default(0),
+    attempt: integer("attempt").notNull().default(0),
+    errorCode: text("error_code"),
+    errorDetail: text("error_detail"),
+    leaseOwner: text("lease_owner"),
+    leaseExpiresAt: ms("lease_expires_at"),
+    createdAt: ms("created_at").notNull(),
+    startedAt: ms("started_at"),
+    finishedAt: ms("finished_at"),
+  },
+  (t) => [
+    index("jobs_claim").on(t.state, t.createdAt),
+    index("jobs_video").on(t.videoId, t.kind, t.createdAt),
+    index("jobs_owner_state").on(t.userId, t.state),
+  ],
+);
+
+export const transcripts = sqliteTable("transcripts", {
+  videoId: text("video_id")
+    .primaryKey()
+    .references(() => videos.id, { onDelete: "cascade" }),
+  origin: text("origin", { enum: ["asr", "platform_subtitles"] }).notNull(),
+  engine: text("engine"),
+  language: text("language"),
+  /** Bumped whenever the segments are replaced; notes remember the revision they were written from. */
+  revision: integer("revision").notNull(),
+  segmentCount: integer("segment_count").notNull(),
+  createdAt: ms("created_at").notNull(),
+  updatedAt: ms("updated_at").notNull(),
+});
+
+/**
+ * Full-text search runs on an FTS5 table over `segments.text` with the `trigram` tokenizer
+ * (works for Chinese without word segmentation), kept in sync by triggers in the first
+ * migration. Queries shorter than 3 characters fall back to `LIKE`.
+ */
+export const segments = sqliteTable(
+  "segments",
+  {
+    videoId: text("video_id")
+      .notNull()
+      .references(() => videos.id, { onDelete: "cascade" }),
+    idx: integer("idx").notNull(),
+    startMs: integer("start_ms").notNull(),
+    endMs: integer("end_ms").notNull(),
+    text: text("text").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.videoId, t.idx] }),
+    index("segments_time").on(t.videoId, t.startMs),
+  ],
+);
+
+export const notes = sqliteTable("notes", {
+  videoId: text("video_id")
+    .primaryKey()
+    .references(() => videos.id, { onDelete: "cascade" }),
+  markdown: text("markdown").notNull(),
+  revision: integer("revision").notNull(),
+  edited: integer("edited", { mode: "boolean" }).notNull().default(false),
+  model: text("model"),
+  /** Transcript revision these notes were generated from; differs from the current one = stale. */
+  transcriptRevision: integer("transcript_revision").notNull(),
+  createdAt: ms("created_at").notNull(),
+  updatedAt: ms("updated_at").notNull(),
+});
+
+export const mediaFiles = sqliteTable("media_files", {
+  videoId: text("video_id")
+    .primaryKey()
+    .references(() => videos.id, { onDelete: "cascade" }),
+  /** Relative to the media directory. */
+  path: text("path").notNull(),
+  mime: text("mime").notNull(),
+  bytes: integer("bytes").notNull(),
+  expiresAt: ms("expires_at").notNull(),
+  createdAt: ms("created_at").notNull(),
+});
+
+export const uploads = sqliteTable("uploads", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  filename: text("filename").notNull(),
+  contentType: text("content_type").notNull(),
+  sizeBytes: integer("size_bytes").notNull(),
+  receivedBytes: integer("received_bytes").notNull().default(0),
+  path: text("path").notNull(),
+  expiresAt: ms("expires_at").notNull(),
+  createdAt: ms("created_at").notNull(),
+});
+
+export const providerSettings = sqliteTable(
+  "provider_settings",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    slot: text("slot", { enum: ["asr_primary", "asr_backup", "llm"] }).notNull(),
+    provider: text("provider", {
+      enum: ["dashscope", "siliconflow", "openai_compatible"],
+    }).notNull(),
+    baseUrl: text("base_url"),
+    model: text("model").notNull(),
+    /** AES-256-GCM, key from the server's secret file. Never returned, never logged. */
+    apiKeyCipher: text("api_key_cipher").notNull(),
+    keyHint: text("key_hint").notNull(),
+    updatedAt: ms("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.slot] })],
+);
+
+export const workerHeartbeats = sqliteTable("worker_heartbeats", {
+  workerId: text("worker_id").primaryKey(),
+  lastSeenAt: ms("last_seen_at").notNull(),
+});

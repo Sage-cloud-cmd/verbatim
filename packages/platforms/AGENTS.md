@@ -1,0 +1,21 @@
+# packages/platforms
+
+实现 `@verbatim/core` 的 `Platforms` 接口：所有对外部系统的调用都在这里。
+
+## 旧实现是平台知识的来源
+
+旧项目 VideoTranscriber 0.26.0 已经踩过各平台的坑，按需只读查阅，不要照搬它的结构：
+
+```bash
+git -C /Users/adong/Documents/ToolsPackage/VideoTranscriber show f6e7bde:videotranscriber/integrations/bilibili.py
+```
+
+相关文件：`integrations/{bilibili,douyin,xiaoe,platform_urls,dashscope_asr,openai_asr}.py`、`services/transcription.py`（下载与 URL 校验）、`services/model_urls.py`、`services/content.py`（笔记）、`domain/{asr_errors,transcript_sentences}.py`、`infrastructure/http_limits.py`。旧仓库只读，不在里面改任何东西。
+
+## 不能改错的规则
+
+- **URL 安全不做 DNS 解析判断。** 开发机跑 Clash Fake-IP，所有域名都解析到 `198.18.0.0/15`，按解析结果拦截会误杀一切。做法：平台域名白名单；IP 字面量（含整数、八进制、十六进制、短写形式）非公网就拦；`localhost`、`*.local` 拦；手动跟随重定向，每一跳重新校验，最多 6 跳。服务商 `baseUrl` 同样校验，且不跟随重定向。
+- **User-Agent 有讲究。** B 站对像浏览器的 UA 返回 412，用 `Verbatim/1.0` 这类自报身份的 UA；服务商调用走 `Mozilla/5.0 (compatible; Verbatim/1.0)`，因为 Cloudflare 拦默认 UA。
+- **每个外部调用都有期限和上限**：总时长、单次超时、响应字节上限，并响应 `AbortSignal`。
+- **失败统一抛 `JobFailure`**，错误码按含义归类（凭证、额度、临时故障、其他），`detail` 里不放 Key、签名地址或服务商原始响应。
+- **真实服务商调用不进 `bun run check`。** 需要真 Key 的冒烟脚本放在 `scripts/`，从环境变量读 Key，由人手动运行。

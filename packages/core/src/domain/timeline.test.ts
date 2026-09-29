@@ -1,0 +1,47 @@
+import { expect, test } from "bun:test";
+import { formatTimestamp, groupParagraphs, timestampLink } from "./timeline";
+
+test("timestamps switch to h:mm:ss at one hour", () => {
+  expect(formatTimestamp(185_900)).toBe("03:05");
+  expect(formatTimestamp(3_723_000)).toBe("1:02:03");
+});
+
+test("bilibili and youtube links jump to the second, keeping other query params", () => {
+  expect(timestampLink("bilibili", "https://www.bilibili.com/video/BV1xx?p=2", 61_500)).toBe(
+    "https://www.bilibili.com/video/BV1xx?p=2&t=61",
+  );
+  expect(timestampLink("youtube", "https://www.youtube.com/watch?v=abc&t=5s", 90_000)).toBe(
+    "https://www.youtube.com/watch?v=abc&t=90s",
+  );
+  expect(timestampLink("douyin", "https://www.douyin.com/video/1", 90_000)).toBe(
+    "https://www.douyin.com/video/1",
+  );
+  expect(timestampLink("upload", null, 90_000)).toBeNull();
+});
+
+const seg = (index: number, startMs: number, endMs: number, text: string) => ({
+  index,
+  startMs,
+  endMs,
+  text,
+});
+
+test("a long pause starts a new paragraph; CJK joins without spaces, latin with one", () => {
+  const paragraphs = groupParagraphs([
+    seg(0, 0, 2_000, "你好"),
+    seg(1, 2_000, 4_000, "世界"),
+    seg(2, 20_000, 22_000, "hello"),
+    seg(3, 22_000, 24_000, "world"),
+  ]);
+  expect(paragraphs.map((p) => [p.firstIndex, p.text])).toEqual([
+    [0, "你好世界"],
+    [2, "hello world"],
+  ]);
+});
+
+test("no paragraph grows past maxMs even without pauses", () => {
+  const segments = Array.from({ length: 40 }, (_, i) => seg(i, i * 5_000, (i + 1) * 5_000, "字"));
+  const paragraphs = groupParagraphs(segments, { targetMs: 1e9, targetChars: 1e9 });
+  expect(paragraphs.length).toBeGreaterThan(1);
+  for (const p of paragraphs) expect(p.endMs - p.startMs).toBeLessThanOrEqual(95_000);
+});

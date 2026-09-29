@@ -1,0 +1,176 @@
+import { z } from "zod";
+import { Cursor, Id, IsoDateTime, JobError, Milliseconds, page, Title } from "./common";
+
+/** Where a video came from. `web` is any public audio/video URL; `upload` is a local file. */
+export const Platform = z.enum(["bilibili", "douyin", "xiaoe", "youtube", "web", "upload"]);
+export type Platform = z.infer<typeof Platform>;
+
+/**
+ * Transcript progress. A video has one transcript; `ready` means segments can be read.
+ * `position` is the 1-based place in the shared queue, null once a worker holds the job.
+ */
+export const TranscriptState = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("queued"), position: z.number().int().positive().nullable() }),
+  z.object({ state: z.literal("fetching") }),
+  z.object({ state: z.literal("transcribing"), progress: z.number().int().min(0).max(100) }),
+  z.object({ state: z.literal("ready") }),
+  z.object({ state: z.literal("failed"), error: JobError }),
+]);
+export type TranscriptState = z.infer<typeof TranscriptState>;
+
+/**
+ * AI notes progress, independent of the transcript.
+ * `waiting`: transcript not ready yet. `unconfigured`: the owner has no LLM key.
+ * While a regeneration runs the previous notes stay readable.
+ */
+export const NotesState = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("waiting") }),
+  z.object({ state: z.literal("unconfigured") }),
+  z.object({ state: z.literal("queued") }),
+  z.object({ state: z.literal("generating"), progress: z.number().int().min(0).max(100) }),
+  z.object({ state: z.literal("ready"), edited: z.boolean(), stale: z.boolean() }),
+  z.object({ state: z.literal("failed"), error: JobError }),
+]);
+export type NotesState = z.infer<typeof NotesState>;
+
+export const VideoSummary = z.object({
+  id: Id,
+  title: z.string(),
+  platform: Platform,
+  sourceUrl: z.url().nullable(),
+  durationMs: Milliseconds.nullable(),
+  createdAt: IsoDateTime,
+  transcript: TranscriptState,
+  notes: NotesState,
+});
+export type VideoSummary = z.infer<typeof VideoSummary>;
+
+export const TranscriptOrigin = z.enum(["asr", "platform_subtitles"]);
+export type TranscriptOrigin = z.infer<typeof TranscriptOrigin>;
+
+export const VideoDetail = VideoSummary.extend({
+  language: z.string().nullable(),
+  transcriptInfo: z
+    .object({
+      origin: TranscriptOrigin,
+      /** e.g. "dashscope/qwen-audio-3.0-asr-flash"; null for platform subtitles. */
+      engine: z.string().nullable(),
+      segmentCount: z.number().int().nonnegative(),
+      revision: z.number().int().positive(),
+    })
+    .nullable(),
+  /** Whether `GET /api/videos/:id/media` can serve audio for the player. Media expires; text never does. */
+  media: z.object({ available: z.boolean(), expiresAt: IsoDateTime.nullable() }),
+});
+export type VideoDetail = z.infer<typeof VideoDetail>;
+
+export const VideoPage = page(VideoSummary);
+export type VideoPage = z.infer<typeof VideoPage>;
+
+export const ListVideosQuery = z.object({
+  cursor: Cursor.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+});
+
+// ---------------------------------------------------------------- submit
+
+export const CreateVideoRequest = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("url"), url: z.url() }),
+  z.object({ kind: z.literal("upload"), uploadId: Id, title: Title.optional() }),
+]);
+export type CreateVideoRequest = z.infer<typeof CreateVideoRequest>;
+
+/** `reused`: the owner already had this source, so the existing video is returned untouched. */
+export const CreateVideoResponse = z.object({ video: VideoSummary, reused: z.boolean() });
+export type CreateVideoResponse = z.infer<typeof CreateVideoResponse>;
+
+/** Step 1 of a local upload. Step 2 is `PUT putPath` with the raw bytes; step 3 is `CreateVideoRequest{kind:"upload"}`. */
+export const CreateUploadRequest = z.object({
+  filename: z.string().min(1).max(255),
+  sizeBytes: z.number().int().positive(),
+  contentType: z.string().min(1).max(100),
+});
+export const CreateUploadResponse = z.object({
+  uploadId: Id,
+  putPath: z.string(),
+  expiresAt: IsoDateTime,
+});
+
+export const PatchVideoRequest = z.object({ title: Title });
+
+// ---------------------------------------------------------------- transcript
+
+export const Segment = z.object({
+  index: z.number().int().nonnegative(),
+  startMs: Milliseconds,
+  endMs: Milliseconds,
+  text: z.string(),
+});
+export type Segment = z.infer<typeof Segment>;
+
+/** A segment as produced by ASR or sent by the extension, before it is numbered. */
+export const SegmentInput = Segment.omit({ index: true }).extend({ text: z.string().max(5000) });
+export type SegmentInput = z.infer<typeof SegmentInput>;
+
+export const TranscriptQuery = z.object({
+  fromMs: z.coerce.number().int().nonnegative().optional(),
+  toMs: z.coerce.number().int().nonnegative().optional(),
+  cursor: Cursor.optional(),
+  limit: z.coerce.number().int().min(1).max(1000).default(500),
+});
+export type TranscriptQuery = z.infer<typeof TranscriptQuery>;
+
+export const TranscriptPage = z.object({
+  segments: z.array(Segment),
+  totalSegments: z.number().int().nonnegative(),
+  nextCursor: Cursor.nullable(),
+});
+export type TranscriptPage = z.infer<typeof TranscriptPage>;
+
+export const ExportFormat = z.enum(["md", "srt", "vtt", "txt"]);
+export type ExportFormat = z.infer<typeof ExportFormat>;
+export const ExportQuery = z.object({ format: ExportFormat });
+
+// ---------------------------------------------------------------- notes
+
+export const Notes = z.object({
+  markdown: z.string(),
+  revision: z.number().int().positive(),
+  /** A person changed the text after the AI wrote it. */
+  edited: z.boolean(),
+  /** The LLM that wrote the latest AI version, e.g. "deepseek-chat". */
+  model: z.string().nullable(),
+  /** The transcript changed since these notes were written. */
+  stale: z.boolean(),
+  updatedAt: IsoDateTime,
+});
+export type Notes = z.infer<typeof Notes>;
+
+/** Optimistic edit: fails with `conflict` when `baseRevision` is no longer current. */
+export const UpdateNotesRequest = z.object({
+  markdown: z.string().max(200_000),
+  baseRevision: z.number().int().positive(),
+});
+export type UpdateNotesRequest = z.infer<typeof UpdateNotesRequest>;
+
+// ---------------------------------------------------------------- search
+
+export const SearchQuery = z.object({
+  q: z.string().trim().min(1).max(200),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+export type SearchQuery = z.infer<typeof SearchQuery>;
+
+export const SearchHit = z.object({
+  videoId: Id,
+  title: z.string(),
+  platform: Platform,
+  match: z.enum(["title", "transcript"]),
+  /** Where the match starts in the video; null for title matches. */
+  startMs: Milliseconds.nullable(),
+  snippet: z.string(),
+});
+export type SearchHit = z.infer<typeof SearchHit>;
+
+export const SearchResult = z.object({ hits: z.array(SearchHit) });
+export type SearchResult = z.infer<typeof SearchResult>;
