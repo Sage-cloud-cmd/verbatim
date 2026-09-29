@@ -13,6 +13,7 @@ import {
   videos,
   writeGeneratedNotes,
 } from "@verbatim/db";
+import { fakePlatforms } from "@verbatim/db/testing";
 import { testServer } from "../testing";
 
 let server: ReturnType<typeof testServer>;
@@ -236,7 +237,19 @@ test("an extension media import downloads once and never stores the signed URL",
     library.importFromExtension("alice", { ...request, mediaUrl: `${mediaUrl}&expired=1` }),
   );
   expect(expired.code).toBe("unsupported_source");
-  expect(expired.message).not.toContain("SIGNED-SECRET");
+  // Even an adapter error that quotes the URL does not carry it into the response.
+  const leaky = testServer({
+    platforms: fakePlatforms({
+      async downloadEphemeral(_source, url) {
+        throw new Error(`connect failed: ${url}`);
+      },
+    }),
+  });
+  leaky.db.insert(user).values({ id: "alice", name: "a", email: "a@example.test" }).run();
+  const failed = await errorOf(() => leaky.library.importFromExtension("alice", request));
+  leaky.cleanup();
+  expect(failed.code).toBe("internal");
+  expect(`${expired.message} ${failed.message}`).not.toContain("SIGNED-SECRET");
 
   const { video, reused } = await library.importFromExtension("alice", request);
   expect(reused).toBe(false);
