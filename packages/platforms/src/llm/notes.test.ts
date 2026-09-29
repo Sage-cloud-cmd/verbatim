@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import type { SegmentInput } from "@verbatim/contract";
-import { cleanSegments, notesQualityProblem, notesTimestamps, renderTranscript } from "./notes";
+import type { Credentials } from "@verbatim/core";
+import {
+  cleanSegments,
+  notesQualityProblem,
+  notesTimestamps,
+  renderTranscript,
+  writeNotes,
+} from "./notes";
 
 /** `count` segments spread evenly over `durationS` seconds, each with distinct text. */
 function transcript(count: number, durationS: number): SegmentInput[] {
@@ -31,7 +38,8 @@ describe("notesQualityProblem", () => {
   });
 
   test("too short", () => {
-    expect(notesQualityProblem("## 内容总结\n\n## 要点\n\n好 [00:10]", segments)).toBe("内容过短");
+    const short = notes(["00:10", "04:00", "08:30"]).slice(0, 179);
+    expect(notesQualityProblem(short, segments)).toBe("内容过短");
   });
 
   test("needs two ## sections, one of them a summary", () => {
@@ -86,5 +94,57 @@ describe("transcript rendering", () => {
 
   test("timestamps are read in every form the notes use", () => {
     expect(notesTimestamps("a [01:05] b 1:02:03 c [12:00:00]")).toEqual([65, 3723, 43_200]);
+  });
+});
+
+describe("writeNotes", () => {
+  const good = notes(["00:10", "04:00", "08:30"]);
+  const credentials: Credentials = {
+    provider: "openai_compatible",
+    baseUrl: "https://llm.example.com/v1/",
+    model: "deepseek-chat",
+    apiKey: "sk-test",
+  };
+
+  /** Streams each answer as server-sent events, a few characters per event. */
+  function chat(...answers: string[]) {
+    const prompts: string[] = [];
+    const fetch = (async (input: string | URL, init?: RequestInit) => {
+      expect(String(input)).toBe("https://llm.example.com/v1/chat/completions");
+      const body = JSON.parse(String(init?.body));
+      prompts.push(body.messages.at(-1).content);
+      const answer = answers[Math.min(prompts.length, answers.length) - 1] ?? "";
+      const events = (answer.match(/[\s\S]{1,7}/g) ?? []).map(
+        (piece) => `data: ${JSON.stringify({ choices: [{ delta: { content: piece } }] })}\n\n`,
+      );
+      return new Response(`${events.join("")}data: [DONE]\n\n`, {
+        headers: { "content-type": "text/event-stream" },
+      });
+    }) as unknown as typeof globalThis.fetch;
+    return { fetch, prompts };
+  }
+
+  const run = (fetch: typeof globalThis.fetch) =>
+    writeNotes(
+      { fetch, userAgent: "test", concurrency: 2 },
+      { title: "测试视频", platform: "upload", sourceUrl: null, segments: transcript(50, 600) },
+      credentials,
+      new AbortController().signal,
+      () => {},
+    );
+
+  test("notes failing the gate are retried once, naming the problem", async () => {
+    const { fetch, prompts } = chat("## 内容总结\n太短", good);
+    expect(await run(fetch)).toEqual({ markdown: good, model: "deepseek-chat" });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("上次结果不合格（内容过短）");
+  });
+
+  test("notes failing twice are never returned", async () => {
+    const { fetch } = chat("## 内容总结\n太短");
+    await expect(run(fetch)).rejects.toMatchObject({
+      code: "llm_failed",
+      detail: "AI 返回的笔记质量未达标：内容过短",
+    });
   });
 });

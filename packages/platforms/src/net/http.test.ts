@@ -18,10 +18,16 @@ const policy: CallPolicy = {
 /** Answers with the scripted responses in order and counts requests. */
 function scripted(...responses: (() => Response)[]) {
   const state = { requests: 0 };
-  const fetch = (async () => {
+  const fetch = (async (_: unknown, init?: RequestInit) => {
     const next = responses[Math.min(state.requests, responses.length - 1)];
     state.requests++;
-    return next ? next() : new Response(null, { status: 500 });
+    const response = next ? next() : new Response(null, { status: 500 });
+    // Like the real fetch: anything but "manual" follows a redirect.
+    if (init?.redirect !== "manual" && response.headers.has("location")) {
+      state.requests++;
+      return new Response("followed");
+    }
+    return response;
   }) as unknown as typeof globalThis.fetch;
   return { fetch, state };
 }

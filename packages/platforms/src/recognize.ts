@@ -52,7 +52,6 @@ export type Classified =
 
 // Chinese punctuation ends a URL: share text often runs straight on ("…/BV1xx，快来看").
 const URL_TOKEN = /(?<![\w@])https?:\/\/[^\s<>"'`，。！？；：、“”‘’（）【】《》「」『』]+/giu;
-const LEADING_PUNCTUATION = "<[【";
 const TRAILING_PUNCTUATION = ".,!?;:，。！？；：、…)]}>》）】〉」』”’";
 
 /** URL-shaped tokens in pasted share text, with surrounding prose punctuation removed. */
@@ -60,7 +59,6 @@ export function extractUrlCandidates(text: string): string[] {
   const found: string[] = [];
   for (const match of text.matchAll(URL_TOKEN)) {
     let token = match[0];
-    while (token !== "" && LEADING_PUNCTUATION.includes(token[0] ?? "")) token = token.slice(1);
     while (token !== "" && TRAILING_PUNCTUATION.includes(token.at(-1) ?? "")) {
       token = token.slice(0, -1);
     }

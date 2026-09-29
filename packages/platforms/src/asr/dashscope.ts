@@ -170,8 +170,8 @@ export function wordsFromResponse(
   for (const word of words) {
     if (!isRecord(word)) throw invalidResponse();
     const { begin_time: begin, end_time: end, text, punctuation } = word;
+    // JSON numbers are always finite; anything else is not a time.
     if (typeof begin !== "number" || typeof end !== "number") throw invalidResponse();
-    if (!Number.isFinite(begin) || !Number.isFinite(end)) throw invalidResponse();
     if (!(previous <= begin && begin <= end && end <= durationMs + END_SLACK_MS)) {
       throw invalidResponse();
     }

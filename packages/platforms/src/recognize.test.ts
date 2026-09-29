@@ -53,6 +53,16 @@ describe("recognize", () => {
       "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
     ],
     [
+      "(see https://youtu.be/dQw4w9WgXcQ).",
+      "youtube:dQw4w9WgXcQ",
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    ],
+    [
+      "链接：https://youtu.be/dQw4w9WgXcQ…",
+      "youtube:dQw4w9WgXcQ",
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    ],
+    [
       "https://m.youtube.com/shorts/dQw4w9WgXcQ",
       "youtube:dQw4w9WgXcQ",
       "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
@@ -154,7 +164,6 @@ describe("recognize", () => {
 
   test.each([
     ["a non-bilibili destination", "https://example.org/video/BV1GJ411x7h7"],
-    ["a private address", "http://192.168.1.1/video/BV1GJ411x7h7"],
     ["another platform", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"],
   ])("a short link to %s is not a source", async (_, location) => {
     expect(

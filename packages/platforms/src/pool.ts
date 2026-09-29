@@ -34,7 +34,7 @@ export async function runPool<T, R>(
   };
 
   const worker = async () => {
-    while (state.failure === null && next < items.length) {
+    while (next < items.length) {
       const index = next++;
       await acquire();
       try {

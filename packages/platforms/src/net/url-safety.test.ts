@@ -109,7 +109,7 @@ describe("checkEphemeralUrl", () => {
   test.each([
     ["douyin", "http://v26-web.douyinvod.com/abc/audio.mp4"],
     ["douyin", "https://v26-web.douyinvod.com/abc/video.mp4"],
-    ["douyin", "https://douyinvod.com.evil.com/audio.mp4"],
+    ["douyin", "https://v1.douyinvod.com.evil.com/audio.mp4"],
     ["douyin", "https://v26-web.douyinvod.com:8443/audio.mp4"],
     ["douyin", `https://v26-web.douyinvod.com/audio?${"x".repeat(12_001)}`],
     ["xiaoe", "https://other.xet.tech/abc.mp3"],
@@ -121,13 +121,6 @@ describe("checkEphemeralUrl", () => {
 });
 
 describe("download redirects", () => {
-  const redirectTo = (location: string) =>
-    (async () =>
-      new Response(null, {
-        status: 302,
-        headers: { location },
-      })) as unknown as typeof globalThis.fetch;
-
   async function attempt(fetch: typeof globalThis.fetch, follow: boolean): Promise<unknown> {
     const dir = await mkdtemp(join(tmpdir(), "vb-dl-"));
     try {
@@ -185,9 +178,18 @@ describe("download redirects", () => {
   });
 
   test("an ephemeral download never follows a redirect", async () => {
-    expect(await attempt(redirectTo("https://cdn.example.com/a.mp3"), false)).toBe(
-      "download_failed",
-    );
+    let requests = 0;
+    const fake = (async (input: string | URL) => {
+      requests++;
+      return String(input).startsWith("https://cdn.example.com")
+        ? new Response("audio bytes")
+        : new Response(null, {
+            status: 302,
+            headers: { location: "https://cdn.example.com/a.mp3" },
+          });
+    }) as unknown as typeof globalThis.fetch;
+    expect(await attempt(fake, false)).toBe("download_failed");
+    expect(requests).toBe(1);
   });
 
   test("a body over the limit is rejected and leaves nothing behind", async () => {

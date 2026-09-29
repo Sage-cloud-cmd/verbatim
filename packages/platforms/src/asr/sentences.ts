@@ -85,7 +85,7 @@ export function splitTimedText(text: string, startMs: number, endMs: number): Se
   pieces.forEach((piece, index) => {
     const from = startMs + Math.round((span * before) / total);
     before += weights[index] ?? 0;
-    const to = index === pieces.length - 1 ? endMs : startMs + Math.round((span * before) / total);
+    const to = startMs + Math.round((span * before) / total); // the last one lands on endMs
     segments.push({ startMs: from, endMs: Math.max(from, to), text: piece });
   });
   return segments;

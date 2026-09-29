@@ -22,6 +22,7 @@ describe("planChunks", () => {
   const silences: Silences = {
     silent: [
       { startMs: 0, endMs: 2_000 },
+      { startMs: 4_000, endMs: 5_500 },
       { startMs: 14_000, endMs: 14_600 },
       { startMs: 17_000, endMs: 17_400 },
       { startMs: 31_000, endMs: 36_000 },
@@ -35,7 +36,8 @@ describe("planChunks", () => {
     expectSound(chunks, 60_000, silences, 20_000);
     expect(chunks.at(0)?.startMs).toBe(1_850);
     expect(chunks.at(-1)?.endMs).toBe(58_150);
-    // The first cut goes into the longest pause in the chunk's second half.
+    // The first cut goes into the longest pause in the chunk's second half, not the longer
+    // one early on (which would make a needlessly short chunk).
     expect(chunks.at(0)?.endMs).toBeGreaterThanOrEqual(14_000);
     expect(chunks.at(0)?.endMs).toBeLessThanOrEqual(14_600);
     // With no real pause in reach, a quiet moment is used instead of a hard cut.
