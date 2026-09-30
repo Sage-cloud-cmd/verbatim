@@ -136,10 +136,10 @@ export function fakePlatforms(overrides: Partial<Platforms> = {}): Platforms {
         : { ok: true, modelMissing: false };
     },
     async listModels(slot, credentials) {
-      assertKey(credentials.apiKey, slot === "llm" ? "llm_auth_failed" : "asr_auth_failed");
+      if (credentials.apiKey.includes("bad")) return { ok: false, reason: "auth_failed" };
       return slot === "llm"
-        ? { models: ["deepseek-chat", "qwen-plus"], filtered: true }
-        : { models: ["qwen-audio-3.0-asr-flash"], filtered: true };
+        ? { ok: true, models: ["deepseek-chat", "qwen-plus"], filtered: true }
+        : { ok: true, models: ["qwen-audio-3.0-asr-flash"], filtered: true };
     },
     ...overrides,
   };

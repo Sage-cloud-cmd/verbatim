@@ -11,6 +11,7 @@ import {
   type Platform,
   type ProviderDraft,
   type ProviderSlot,
+  type ProviderTestFailure,
   type RouteDef,
   type RouteName,
   routes,
@@ -452,6 +453,23 @@ export function createMockApp(options: MockOptions = {}) {
     return fail("validation_failed", "需要填写 Key");
   }
 
+  /** Addresses containing "timeout"/"unreachable" and keys containing "bad"/"quota" fail on purpose. */
+  function providerRefusal(baseUrl: string | null, key: string) {
+    const fails = (reason: ProviderTestFailure) => ({ ok: false as const, reason });
+    if (baseUrl?.includes("timeout")) return fails("timeout");
+    if (baseUrl?.includes("unreachable")) return fails("unreachable");
+    if (key.toLowerCase().includes("bad")) return fails("auth_failed");
+    if (key.toLowerCase().includes("quota")) return fails("quota_exceeded");
+    return null;
+  }
+
+  /** A typed address without a path plays a gateway's homepage: the API is found under `/v1`. */
+  function apiBase(draft: Pick<ProviderDraft, "provider" | "baseUrl">): { baseUrl?: string } {
+    if (draft.provider !== "openai_compatible" || !draft.baseUrl) return {};
+    const base = draft.baseUrl.replace(/\/+$/, "");
+    return new URL(base).pathname === "/" ? { baseUrl: `${base}/v1` } : {};
+  }
+
   function throttleTests(userId: string) {
     const now = Date.now();
     const recent = (testCalls.get(userId) ?? []).filter((t) => now - t < 60_000);
@@ -729,19 +747,19 @@ export function createMockApp(options: MockOptions = {}) {
       throttleTests(me.id);
       const key = keyFor(me.id, params.slot, body);
       await Bun.sleep(900);
-      if (body.baseUrl?.includes("timeout")) return { ok: false, reason: "timeout" };
-      if (body.baseUrl?.includes("unreachable")) return { ok: false, reason: "unreachable" };
-      if (key.toLowerCase().includes("bad")) return { ok: false, reason: "auth_failed" };
-      if (key.toLowerCase().includes("quota")) return { ok: false, reason: "quota_exceeded" };
+      const refused = providerRefusal(body.baseUrl, key);
+      if (refused) return refused;
       const known = params.slot === "llm" ? chatModels : speechModels;
-      return { ok: true, modelMissing: !known.includes(body.model) };
+      return { ok: true, modelMissing: !known.includes(body.model), ...apiBase(body) };
     },
     listProviderModels: async ({ me, params, body }) => {
       throttleTests(me.id);
       const key = keyFor(me.id, params.slot, body);
       await Bun.sleep(600);
-      if (key.toLowerCase().includes("bad")) fail("validation_failed", "Key 无效");
-      return { models: params.slot === "llm" ? chatModels : speechModels, filtered: true };
+      const refused = providerRefusal(body.baseUrl, key);
+      if (refused) return refused;
+      const models = params.slot === "llm" ? chatModels : speechModels;
+      return { ok: true, models, filtered: true, ...apiBase(body) };
     },
 
     listTokens: ({ me }) => ({

@@ -4,6 +4,7 @@ import type {
   ProviderModelsRequest,
   ProviderSettings,
   ProviderSlot,
+  ProviderTestFailure,
   ProviderTestResult,
 } from "@verbatim/contract";
 import {
@@ -84,6 +85,30 @@ export function createProviders(deps: {
     if (!calls.take(userId)) throw new DomainError("limit_reached", "测试太频繁了，请一分钟后再试");
   }
 
+  /**
+   * A settings-page call to the provider, rate limited and bounded by `CALL_TIMEOUT_MS`. Whatever
+   * the adapter throws becomes a reason for the page, judged by its code alone: its text could
+   * quote the request, key included, and `app.onError` would log it.
+   */
+  async function providerCall<T>(
+    userId: string,
+    call: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T | { ok: false; reason: ProviderTestFailure }> {
+    admitCall(userId);
+    const signal = AbortSignal.timeout(CALL_TIMEOUT_MS);
+    try {
+      return await call(signal);
+    } catch (error) {
+      if (signal.aborted) return { ok: false, reason: "timeout" };
+      if (error instanceof JobFailure) {
+        if (error.code.endsWith("_auth_failed")) return { ok: false, reason: "auth_failed" };
+        if (error.code.endsWith("_quota_exceeded")) return { ok: false, reason: "quota_exceeded" };
+        if (error.code === "timed_out") return { ok: false, reason: "timeout" };
+      }
+      return { ok: false, reason: "unreachable" };
+    }
+  }
+
   return {
     get: settings,
 
@@ -117,20 +142,7 @@ export function createProviders(deps: {
       draft: ProviderDraft,
     ): Promise<ProviderTestResult> {
       const creds = credentials(userId, slot, draft);
-      admitCall(userId);
-      const signal = AbortSignal.timeout(CALL_TIMEOUT_MS);
-      try {
-        return await platforms.testProvider(slot, creds, signal);
-      } catch (error) {
-        if (signal.aborted) return { ok: false, reason: "timeout" };
-        if (error instanceof JobFailure) {
-          if (error.code.endsWith("_auth_failed")) return { ok: false, reason: "auth_failed" };
-          if (error.code.endsWith("_quota_exceeded"))
-            return { ok: false, reason: "quota_exceeded" };
-          if (error.code === "timed_out") return { ok: false, reason: "timeout" };
-        }
-        return { ok: false, reason: "unreachable" };
-      }
+      return providerCall(userId, (signal) => platforms.testProvider(slot, creds, signal));
     },
 
     async models(
@@ -140,21 +152,7 @@ export function createProviders(deps: {
     ): Promise<ModelList> {
       // No model is chosen yet; adapters list models without one.
       const creds = credentials(userId, slot, { ...draft, model: "" });
-      admitCall(userId);
-      const signal = AbortSignal.timeout(CALL_TIMEOUT_MS);
-      try {
-        return await platforms.listModels(slot, creds, signal);
-      } catch (error) {
-        // Fixed messages only: an adapter's error text could quote the request, key included.
-        if (signal.aborted) throw new DomainError("internal", "服务商 20 秒内没有响应");
-        if (error instanceof JobFailure && error.code.endsWith("_auth_failed")) {
-          throw new DomainError("validation_failed", "服务商拒绝了这个 Key");
-        }
-        if (error instanceof JobFailure && error.code.endsWith("_quota_exceeded")) {
-          throw new DomainError("limit_reached", "服务商提示额度不足");
-        }
-        throw new DomainError("internal", "获取模型列表失败");
-      }
+      return providerCall(userId, (signal) => platforms.listModels(slot, creds, signal));
     },
   };
 }

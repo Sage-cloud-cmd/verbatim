@@ -47,6 +47,10 @@ export type ProviderSetting = z.infer<typeof ProviderSetting>;
 export const ProviderSettings = z.object({ slots: z.array(ProviderSetting) });
 export type ProviderSettings = z.infer<typeof ProviderSettings>;
 
+/**
+ * Why a settings-page call to the provider (connection test or model list) did not work. The
+ * provider refusing is an answer, not a server error: these come back with HTTP 200.
+ */
 export const ProviderTestFailure = z.enum([
   "auth_failed",
   "quota_exceeded",
@@ -57,15 +61,29 @@ export const ProviderTestFailure = z.enum([
 ]);
 export type ProviderTestFailure = z.infer<typeof ProviderTestFailure>;
 
+/**
+ * Present when the typed OpenAI-compatible address answered like a web page and the same address
+ * plus `/v1` answered like an API. The page switches its address field to it before saving.
+ */
+const CorrectedBaseUrl = z.url().optional();
+
 /** A test answers within 20 seconds. `modelMissing`: the key works but the provider does not list this model. */
 export const ProviderTestResult = z.discriminatedUnion("ok", [
-  z.object({ ok: z.literal(true), modelMissing: z.boolean() }),
+  z.object({ ok: z.literal(true), modelMissing: z.boolean(), baseUrl: CorrectedBaseUrl }),
   z.object({ ok: z.literal(false), reason: ProviderTestFailure }),
 ]);
 export type ProviderTestResult = z.infer<typeof ProviderTestResult>;
 
 /** `filtered`: the list was narrowed to models that fit the slot (speech vs chat). */
-export const ModelList = z.object({ models: z.array(ModelId), filtered: z.boolean() });
+export const ModelList = z.discriminatedUnion("ok", [
+  z.object({
+    ok: z.literal(true),
+    models: z.array(ModelId),
+    filtered: z.boolean(),
+    baseUrl: CorrectedBaseUrl,
+  }),
+  z.object({ ok: z.literal(false), reason: ProviderTestFailure }),
+]);
 export type ModelList = z.infer<typeof ModelList>;
 
 // ---------------------------------------------------------------- access tokens

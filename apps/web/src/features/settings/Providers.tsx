@@ -4,10 +4,12 @@ import type {
   ProviderKind,
   ProviderSetting,
   ProviderSlot,
+  ProviderTestFailure,
+  ProviderTestResult,
 } from "@verbatim/contract";
 import { type FormEvent, useId, useState } from "react";
 import { api } from "../../api/client";
-import { describeError, describeTestFailure } from "../../api/errors";
+import { describeError, describeTestFailure, isApiError } from "../../api/errors";
 import { keys, providersQuery } from "../../api/queries";
 import { ErrorNote } from "../../components/common";
 import { Icon, type IconName } from "../../components/Icon";
@@ -39,18 +41,43 @@ const providerOptions = (Object.keys(providerLabels) as ProviderKind[]).map((val
 }));
 
 type Form = { provider: ProviderKind; baseUrl: string; model: string; apiKey: string };
-type Busy = "test" | "models" | "save" | "delete" | null;
-type Message = { tone: "ok" | "warn" | "error"; text: string } | null;
+/** `save-test`: the test 保存 runs first; `save`: the write itself. */
+type Busy = "test" | "models" | "save-test" | "save" | "delete" | null;
+/**
+ * `forceFor`: the form this note offered 仍然保存 for. The offer lives inside the note, so it lapses
+ * as soon as the note is replaced (a new test, fetch or submit) and only applies to that exact form.
+ */
+type Message = { tone: "ok" | "warn" | "error"; text: string; forceFor?: Form };
 
 const formFrom = (s: ProviderSetting | undefined): Form =>
   s
     ? { provider: s.provider, baseUrl: s.baseUrl ?? "", model: s.model, apiKey: "" }
     : { provider: "dashscope", baseUrl: "", model: "", apiKey: "" };
 
+const sameForm = (a: Form, b: Form) =>
+  a.provider === b.provider &&
+  a.baseUrl === b.baseUrl &&
+  a.model === b.model &&
+  a.apiKey === b.apiKey;
+
 const tooMany = "操作太频繁：每分钟最多测试或获取模型列表 10 次，请稍后再试";
 const messageIcon = { ok: "check_circle", warn: "warning", error: "error" } as const;
 
-/** One slot's editor, shown in a panel. Opens fresh from the stored setting each time. */
+function errorText(e: unknown): string {
+  // The server says exactly what is wrong ("接口地址不能包含查询参数", "请填写 Key").
+  if (isApiError(e, "validation_failed") && e.fromServer) return e.message;
+  return describeError(e, {
+    limit_reached: tooMany,
+    validation_failed: "填写的内容不符合要求，请检查接口地址、模型和 Key",
+  });
+}
+
+const sentence = (text: string) => (/[。！？]$/.test(text) ? text : `${text}。`);
+
+/**
+ * One slot's editor, shown in a panel. Opens fresh from the stored setting each time. 保存 tests
+ * first and only saves what passed; after a failed test the same form can be saved anyway.
+ */
 function SlotEditor({
   slot,
   saved,
@@ -64,7 +91,7 @@ function SlotEditor({
   const id = useId();
   const [form, setForm] = useState<Form>(() => formFrom(saved));
   const [busy, setBusy] = useState<Busy>(null);
-  const [message, setMessage] = useState<Message>(null);
+  const [message, setMessage] = useState<Message | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const info = slotInfo[slot];
@@ -75,6 +102,7 @@ function SlotEditor({
     saved !== undefined &&
     saved.provider === form.provider &&
     (saved.baseUrl ?? "") === (needsBaseUrl ? form.baseUrl.trim() : "");
+  const forced = message?.forceFor !== undefined && sameForm(message.forceFor, form);
 
   /**
    * The form as a contract draft, or a message saying what is missing. Listing models happens
@@ -108,16 +136,35 @@ function SlotEditor({
     try {
       await action();
     } catch (e) {
-      setMessage({
-        tone: "error",
-        text: describeError(e, {
-          limit_reached: tooMany,
-          validation_failed: "填写的内容不符合要求，请检查接口地址、模型和 Key",
-        }),
-      });
+      setMessage({ tone: "error", text: errorText(e) });
     } finally {
       setBusy(null);
     }
+  }
+
+  /** A web page at the typed address usually means the API path (`/v1`) was left off. */
+  function failureText(reason: ProviderTestFailure): string {
+    if (needsBaseUrl && reason === "invalid_response")
+      return "接口地址返回的不是 API 数据：请确认填的是 API 地址（通常以 /v1 结尾），不是网站首页";
+    return describeTestFailure(reason);
+  }
+
+  /**
+   * Takes the address the server found the API at (the typed one plus `/v1`) and says so. A stored
+   * key is tied to the old address, so when it was being reused it must be typed again to save.
+   */
+  function adoptBaseUrl(
+    baseUrl: string | undefined,
+    body: Pick<ProviderDraft, "apiKey">,
+    outcome: Message,
+  ): Message {
+    if (baseUrl === undefined) return outcome;
+    setForm((f) => ({ ...f, baseUrl }));
+    const rekey = body.apiKey === undefined;
+    return {
+      tone: rekey ? "warn" : outcome.tone,
+      text: `接口地址已补上 /v1（原地址打开的是网页，不是接口）。${outcome.text}${rekey ? "保存前请重新填写 Key。" : ""}`,
+    };
   }
 
   function withDraft(then: (d: ProviderDraft) => Promise<void>) {
@@ -129,17 +176,24 @@ function SlotEditor({
     return () => then(d);
   }
 
+  /** What a test found, as 测试 shows it. Shared with 保存 so the two cannot word it differently. */
+  function testMessage(body: ProviderDraft, result: ProviderTestResult): Message {
+    if (!result.ok) return { tone: "error", text: `测试失败：${failureText(result.reason)}` };
+    return adoptBaseUrl(
+      result.baseUrl,
+      body,
+      result.modelMissing
+        ? {
+            tone: "warn",
+            text: `Key 可用，但服务商的模型列表里没有「${body.model}」，请检查模型名称。`,
+          }
+        : { tone: "ok", text: "测试通过，可以使用。" },
+    );
+  }
+
   function test() {
     const go = withDraft(async (body) => {
-      const result = await api("testProvider", { params: { slot }, body });
-      if (!result.ok)
-        setMessage({ tone: "error", text: `测试失败：${describeTestFailure(result.reason)}` });
-      else if (result.modelMissing)
-        setMessage({
-          tone: "warn",
-          text: `Key 可用，但服务商的模型列表里没有「${body.model}」，请检查模型名称。`,
-        });
-      else setMessage({ tone: "ok", text: "测试通过，可以使用。" });
+      setMessage(testMessage(body, await api("testProvider", { params: { slot }, body })));
     });
     if (go) void run("test", go);
   }
@@ -153,27 +207,74 @@ function SlotEditor({
     void run("models", async () => {
       const { model: _unused, ...withoutModel } = body;
       const result = await api("listProviderModels", { params: { slot }, body: withoutModel });
+      if (!result.ok) {
+        setMessage({ tone: "error", text: `获取模型列表失败：${failureText(result.reason)}` });
+        return;
+      }
       setModels(result.models);
       setMessage(
-        result.models.length === 0
-          ? { tone: "warn", text: "服务商没有返回可用的模型。" }
-          : {
-              tone: "ok",
-              text: `获取到 ${result.models.length} 个模型${result.filtered ? "（已按用途筛选）" : ""}，点一下即可选用。`,
-            },
+        adoptBaseUrl(
+          result.baseUrl,
+          body,
+          result.models.length === 0
+            ? { tone: "warn", text: "服务商没有返回可用的模型。" }
+            : {
+                tone: "ok",
+                text: `获取到 ${result.models.length} 个模型${result.filtered ? "（已按用途筛选）" : ""}，点一下即可选用。`,
+              },
+        ),
       );
     });
   }
 
+  async function store(body: ProviderDraft, corrected: boolean) {
+    setBusy("save");
+    const next = await api("putProvider", { params: { slot }, body });
+    queryClient.setQueryData(keys.providers, next);
+    toast.success(`已保存「${info.title}」${corrected ? "，接口地址已补上 /v1" : ""}`);
+    onDone();
+  }
+
+  /** Stops the save with `message` and lets the next submit of exactly `shown` skip the test. */
+  function offerForce(shown: Form, message: Message) {
+    setMessage({
+      tone: message.tone,
+      text: `${sentence(message.text)}如确认无误，可点「仍然保存」。`,
+      forceFor: shown,
+    });
+  }
+
+  /**
+   * Saves only what passed a test, with the address the test found. Otherwise shows what 测试
+   * would and offers 仍然保存, except when a corrected address needs the key typed again first.
+   */
+  async function testThenStore(body: ProviderDraft) {
+    let result: ProviderTestResult;
+    try {
+      result = await api("testProvider", { params: { slot }, body });
+    } catch (e) {
+      // The shared limit on tests says nothing about this form, so saving anyway stays open.
+      if (!isApiError(e, "limit_reached")) throw e;
+      offerForce(form, { tone: "error", text: errorText(e) });
+      return;
+    }
+    const corrected = result.ok ? result.baseUrl : undefined;
+    const shown = corrected === undefined ? form : { ...form, baseUrl: corrected };
+    const rekey = corrected !== undefined && body.apiKey === undefined;
+    if (result.ok && !result.modelMissing && !rekey) {
+      setForm(shown);
+      await store({ ...body, baseUrl: corrected ?? body.baseUrl }, corrected !== undefined);
+      return;
+    }
+    const message = testMessage(body, result); // also moves the form to `shown`
+    if (rekey) setMessage(message);
+    else offerForce(shown, message);
+  }
+
   function save(event: FormEvent) {
     event.preventDefault();
-    const go = withDraft(async (body) => {
-      const next = await api("putProvider", { params: { slot }, body });
-      queryClient.setQueryData(keys.providers, next);
-      toast.success(`已保存「${info.title}」`);
-      onDone();
-    });
-    if (go) void run("save", go);
+    const go = withDraft((body) => (forced ? store(body, false) : testThenStore(body)));
+    if (go) void run(forced ? "save" : "save-test", go);
   }
 
   function remove() {
@@ -310,7 +411,13 @@ function SlotEditor({
             {busy === "test" ? "测试中…" : "测试"}
           </button>
           <button type="submit" className="btn btn-primary">
-            {busy === "save" ? "保存中…" : "保存"}
+            {busy === "save-test"
+              ? "测试中…"
+              : busy === "save"
+                ? "保存中…"
+                : forced
+                  ? "仍然保存"
+                  : "保存"}
           </button>
         </div>
       </fieldset>

@@ -101,6 +101,10 @@ export interface Platforms {
     signal: AbortSignal,
     onProgress: Progress,
   ): Promise<{ markdown: string; model: string }>;
+  /**
+   * Settings-page calls. A provider that refuses or answers nonsense is `{ ok: false }`; only
+   * cancellation and timeouts throw.
+   */
   testProvider(
     slot: ProviderSlot,
     credentials: Credentials,

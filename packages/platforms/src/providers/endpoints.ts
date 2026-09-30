@@ -28,6 +28,18 @@ export function openAiBase(credentials: Credentials, stage: Stage): string {
 }
 
 /**
+ * Where a typed OpenAI-compatible API may really live when its address answered like a web page:
+ * the same address plus `/v1`. Null for named providers (their bases are fixed) and for addresses
+ * already ending in a version segment (`/v1`, `/v4`, `/v1beta`). It stays on the same host and
+ * only extends the path, so the key only ever goes to a sub-path of what the person typed.
+ */
+export function versionedBase(credentials: Credentials, base: string): string | null {
+  if (credentials.provider !== "openai_compatible") return null;
+  if (/\/v\d+[a-z0-9]*$/i.test(new URL(base).pathname)) return null;
+  return `${base}/v1`;
+}
+
+/**
  * 硅基流动's unfiltered model list may lack speech models; its `sub_type` narrows it per slot.
  * Also applies when someone typed 硅基流动's address as an OpenAI-compatible endpoint.
  */
