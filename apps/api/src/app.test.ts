@@ -143,6 +143,29 @@ test("a provider key never appears in any response, error or the database file",
   expect(dump).not.toContain("TOPSECRET");
 });
 
+test("a provider failing to list models is its answer, not a server error", async () => {
+  let failure = new JobFailure("llm_failed", "接口返回的内容无法识别");
+  server = testServer({
+    platforms: fakePlatforms({
+      async listModels() {
+        throw failure;
+      },
+    }),
+  });
+  const person = await server.signedIn();
+  const list = async () => {
+    const response = await server?.request("/api/settings/providers/llm/models", {
+      method: "POST",
+      cookie: person.cookie,
+      json: { provider: "openai_compatible", baseUrl: "https://llm.example.test", apiKey: "k" },
+    });
+    return { status: response?.status, body: await response?.json() };
+  };
+  expect(await list()).toEqual({ status: 200, body: { ok: false, reason: "unreachable" } });
+  failure = new JobFailure("llm_auth_failed");
+  expect(await list()).toEqual({ status: 200, body: { ok: false, reason: "auth_failed" } });
+});
+
 test("provider endpoints on internal addresses are refused before saving or calling", async () => {
   server = testServer();
   const person = await server.signedIn();
