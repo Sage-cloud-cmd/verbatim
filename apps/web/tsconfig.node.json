@@ -4,5 +4,5 @@
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "types": ["bun"]
   },
-  "include": ["mock", "src/**/*.test.ts", "vite.config.ts"]
+  "include": ["mock", "scripts", "src/**/*.test.ts", "vite.config.ts"]
 }

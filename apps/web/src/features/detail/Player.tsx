@@ -2,6 +2,7 @@ import type { VideoDetail } from "@verbatim/contract";
 import { formatTimestamp, timestampLink } from "@verbatim/core";
 import { useEffect, useRef, useState } from "react";
 import { routeUrl } from "../../api/client";
+import { Icon } from "../../components/Icon";
 import { platformLabel } from "../../lib/format";
 import {
   biliEmbedUrl,
@@ -48,16 +49,18 @@ function MediaSurface({
     return () => onControl(null);
   }, [onControl]);
   return (
-    // biome-ignore lint/a11y/useMediaCaption: the transcript next to the player is the caption
-    <audio
-      ref={ref}
-      className="audio"
-      controls
-      preload="metadata"
-      src={src}
-      onTimeUpdate={(e) => onPosition(e.currentTarget.currentTime * 1000)}
-      onError={onFail}
-    />
+    <div className="audio-card">
+      <Icon name="headphones" />
+      {/* biome-ignore lint/a11y/useMediaCaption: the transcript next to the player is the caption */}
+      <audio
+        ref={ref}
+        controls
+        preload="metadata"
+        src={src}
+        onTimeUpdate={(e) => onPosition(e.currentTarget.currentTime * 1000)}
+        onError={onFail}
+      />
+    </div>
   );
 }
 
@@ -215,9 +218,10 @@ function OriginSurface({
   }, [video.platform, video.sourceUrl, onControl]);
   return (
     <div className="player-card">
+      <Icon name="open_in_new" />
       <p>这里不能直接播放，点时间戳会在原站打开对应位置（如果原站支持）。</p>
-      <a className="button" href={url} target="_blank" rel="noopener noreferrer">
-        在{platformLabel[video.platform]}打开原视频
+      <a className="btn btn-card" href={url} target="_blank" rel="noopener noreferrer">
+        在{platformLabel[video.platform]}打开原视频 ↗
       </a>
     </div>
   );
@@ -230,6 +234,7 @@ function NoneSurface({ onControl, ready }: SurfaceProps & { ready: boolean }) {
   }, [onControl]);
   return (
     <div className="player-card">
+      <Icon name="headphones" />
       <p>{ready ? "原始音频已过期（保留 7 天），文字会一直保留。" : "暂时没有可以播放的音频。"}</p>
     </div>
   );
@@ -275,12 +280,12 @@ export function Player({
       ) : (
         <NoneSurface key={key} ready={video.transcript.state === "ready"} {...props} />
       )}
-      <div className="player-foot muted small-text">
+      <div className="player-foot">
         {failed === key ? <span>播放器加载失败，已改为原站链接。</span> : null}
         {playback.kind === "bilibili" ? <span>B 站播放器跳转时会重新加载。</span> : null}
         {playback.kind === "douyin" ? <span>抖音播放器不支持跳转，请手动拖动进度条。</span> : null}
         {canSwitchToAudio(video) ? (
-          <button type="button" className="link-button" onClick={() => setPreferAudio((v) => !v)}>
+          <button type="button" className="player-switch" onClick={() => setPreferAudio((v) => !v)}>
             {preferAudio ? "改用原站播放器" : "改用音频播放（可精确跳转）"}
           </button>
         ) : null}

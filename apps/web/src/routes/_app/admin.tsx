@@ -1,5 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { Icon } from "../../components/Icon";
 import { UsersAdmin } from "../../features/admin/Users";
+import "../../features/admin/admin.css";
 
 export const Route = createFileRoute("/_app/admin")({
   component: AdminPage,
@@ -9,16 +11,20 @@ function AdminPage() {
   const { me } = Route.useRouteContext();
   if (me.role !== "admin") {
     return (
-      <main className="page narrow">
+      <main className="message-page">
+        <span className="message-page-icon">
+          <Icon name="lock" />
+        </span>
         <h1>没有权限</h1>
-        <p className="muted">只有管理员可以打开这个页面。</p>
-        <Link to="/">回到视频库</Link>
+        <p>只有管理员可以打开这个页面。</p>
+        <Link to="/" className="btn btn-card">
+          回到视频库
+        </Link>
       </main>
     );
   }
   return (
-    <main className="page">
-      <h1>管理</h1>
+    <main className="admin">
       <UsersAdmin />
     </main>
   );

@@ -2,16 +2,19 @@ import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-q
 import { Link } from "@tanstack/react-router";
 import type { VideoSummary } from "@verbatim/contract";
 import { api } from "../../api/client";
-import { describeError, isSettingsProblem } from "../../api/errors";
+import { describeError, isApiError, isSettingsProblem } from "../../api/errors";
 import { applySummary, videosQuery } from "../../api/queries";
-import { ErrorNote, Loading, Pill, ProgressBar } from "../../components/common";
+import { ErrorNote, ProgressBar, Tag } from "../../components/common";
+import { Icon } from "../../components/Icon";
 import { toast } from "../../components/toast";
 import {
   formatDuration,
   formatRelative,
+  notesIcon,
   notesLabel,
   notesTone,
   platformLabel,
+  transcriptIcon,
   transcriptLabel,
   transcriptTone,
 } from "../../lib/format";
@@ -37,71 +40,127 @@ export function useRetry(maxActive: number | undefined) {
   });
 }
 
+function useGenerateNotes() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api("regenerateNotes", { params: { id } }),
+    onSuccess: (summary) => applySummary(queryClient, summary),
+    onError: (e) => {
+      toast.error(
+        describeError(e, {
+          conflict: "现在不能生成笔记：转录还没完成，或笔记已在生成",
+          validation_failed: "还没有配置 LLM，请先到设置里填写",
+          limit_reached: "操作太频繁，请稍后再试",
+        }),
+      );
+      void queryClient.invalidateQueries({ queryKey: videosQuery.queryKey });
+    },
+  });
+}
+
 function VideoRow({
   video,
+  gone,
+  first,
   onRetry,
   retrying,
+  onGenerate,
+  generating,
 }: {
   video: VideoSummary;
+  /** Deleted, waiting out the undo window: folded away but still in the list. */
+  gone: boolean;
+  first: boolean;
   onRetry: (id: string) => void;
   retrying: boolean;
+  onGenerate: (id: string) => void;
+  generating: boolean;
 }) {
   const queryClient = useQueryClient();
   const t = video.transcript;
   const n = video.notes;
+  const progress =
+    t.state === "transcribing" ? t.progress : n.state === "generating" ? n.progress : null;
+
   return (
-    <li className="video-row">
-      <div className="video-main">
-        <Link to="/videos/$id" params={{ id: video.id }} className="video-title">
-          {video.title || "（无标题）"}
-        </Link>
-        <div className="video-meta muted small-text">
-          <span>{platformLabel[video.platform]}</span>
-          {video.durationMs !== null ? <span>{formatDuration(video.durationMs)}</span> : null}
-          <span>{formatRelative(video.createdAt)}</span>
-        </div>
-        <div className="video-status">
-          <Pill tone={transcriptTone(t)}>{transcriptLabel(t)}</Pill>
-          {t.state === "ready" ? <Pill tone={notesTone(n)}>{notesLabel(n)}</Pill> : null}
-          {n.state === "unconfigured" && t.state === "ready" ? (
-            <Link to="/settings" hash="providers" className="small-text">
-              去配置
-            </Link>
-          ) : null}
-        </div>
-        {t.state === "transcribing" ? (
-          <ProgressBar value={t.progress} label="转录进度" />
-        ) : n.state === "generating" ? (
-          <ProgressBar value={n.progress} label="笔记进度" />
-        ) : null}
-      </div>
-      <div className="video-actions">
-        {t.state === "failed" ? (
-          <>
-            {isSettingsProblem(t.error.code) ? (
-              <Link to="/settings" hash="providers" className="button small">
-                去设置
+    <div className="row-fold" data-gone={gone} inert={gone}>
+      <div className="row-clip">
+        <div className="row" data-first={first}>
+          <Link to="/videos/$id" params={{ id: video.id }} className="row-title">
+            {video.title || "（无标题）"}
+          </Link>
+          <div className="row-meta">
+            <span>{platformLabel[video.platform]}</span>
+            {video.durationMs !== null ? (
+              <span className="tabular">{formatDuration(video.durationMs)}</span>
+            ) : null}
+            <span>{formatRelative(video.createdAt)}</span>
+          </div>
+          <div className="row-tags">
+            <Tag tone={transcriptTone(t)} icon={transcriptIcon(t)}>
+              {transcriptLabel(t)}
+            </Tag>
+            {t.state !== "failed" ? (
+              <Tag tone={notesTone(n)} icon={notesIcon(n)}>
+                {notesLabel(n)}
+              </Tag>
+            ) : null}
+            {t.state === "ready" && n.state === "unconfigured" ? (
+              <Link to="/settings" hash="providers" className="row-link">
+                去配置
               </Link>
             ) : null}
-            <button
-              type="button"
-              className="small"
-              disabled={retrying}
-              onClick={() => onRetry(video.id)}
-            >
-              {retrying ? "重试中…" : "重试"}
-            </button>
-          </>
-        ) : null}
-        <button
-          type="button"
-          className="small subtle"
-          onClick={() => scheduleDelete(queryClient, video.id, video.title)}
-        >
-          删除
-        </button>
+          </div>
+          {progress !== null ? (
+            <ProgressBar
+              className="row-bar"
+              value={progress}
+              label={t.state === "transcribing" ? "转录进度" : "笔记进度"}
+            />
+          ) : null}
+          <div className="row-acts">
+            {t.state === "failed" ? (
+              <>
+                {isSettingsProblem(t.error.code) ? (
+                  <Link to="/settings" hash="providers" className="btn btn-gray btn-sm">
+                    去设置
+                  </Link>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn-tinted btn-sm"
+                  disabled={retrying}
+                  onClick={() => onRetry(video.id)}
+                >
+                  <Icon name="refresh" />
+                  {retrying ? "重试中…" : "重试"}
+                </button>
+              </>
+            ) : null}
+            {t.state === "ready" && n.state === "none" ? (
+              <button
+                type="button"
+                className="btn btn-tinted btn-sm"
+                disabled={generating}
+                onClick={() => onGenerate(video.id)}
+              >
+                <Icon name="auto_awesome" />
+                生成笔记
+              </button>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="icon-btn danger-hover row-del"
+            aria-label={`删除「${video.title}」`}
+            title="删除"
+            onClick={() => scheduleDelete(queryClient, video.id, video.title)}
+          >
+            <Icon name="delete" />
+          </button>
+        </div>
       </div>
-    </li>
+    </div>
   );
 }
 
@@ -109,42 +168,69 @@ export function VideoList({ maxActive }: { maxActive: number | undefined }) {
   const list = useInfiniteQuery(videosQuery);
   const pendingDeletes = usePendingDeletes();
   const retry = useRetry(maxActive);
+  const generate = useGenerateNotes();
 
-  if (list.isPending) return <Loading />;
-  if (list.isLoadingError)
-    return <ErrorNote message={describeError(list.error)} onRetry={() => void list.refetch()} />;
-
-  const videos = list.data.pages.flatMap((p) => p.items).filter((v) => !pendingDeletes.has(v.id));
-  if (videos.length === 0) {
+  if (list.isPending) {
     return (
-      <div className="empty card">
-        <p>还没有视频。</p>
-        <p className="muted">粘贴一个 B 站或公开音视频链接，或者上传本地文件开始。</p>
-      </div>
+      <section className="list">
+        <p className="list-line loading">加载中…</p>
+      </section>
     );
   }
+  if (list.isLoadingError) {
+    return (
+      <section className="list">
+        <div className="list-line">
+          <ErrorNote message={describeError(list.error)} onRetry={() => void list.refetch()} />
+        </div>
+      </section>
+    );
+  }
+
+  const videos = list.data.pages.flatMap((p) => p.items);
+  const firstShown = videos.find((v) => !pendingDeletes.has(v.id))?.id;
+  const offline = isApiError(list.error, "network");
+
   return (
     <>
-      {list.isRefetchError ? (
-        <ErrorNote
-          message={`刷新失败：${describeError(list.error)}`}
-          onRetry={() => void list.refetch()}
-        />
-      ) : null}
-      <ul className="video-list">
+      <section className="list" aria-label="全部视频">
+        {list.isRefetchError ? (
+          <div className="list-alert" role="status">
+            <Icon name="cloud_off" />
+            <span>
+              {offline
+                ? "刷新失败：连不上服务器。下面是上次加载的内容。"
+                : `刷新失败：${describeError(list.error)}`}
+            </span>
+            {offline ? null : (
+              <button
+                type="button"
+                className="btn btn-card btn-sm"
+                onClick={() => void list.refetch()}
+              >
+                重试
+              </button>
+            )}
+          </div>
+        ) : null}
         {videos.map((v) => (
           <VideoRow
             key={v.id}
             video={v}
+            gone={pendingDeletes.has(v.id)}
+            first={v.id === firstShown}
             onRetry={(id) => retry.mutate(id)}
             retrying={retry.isPending && retry.variables === v.id}
+            onGenerate={(id) => generate.mutate(id)}
+            generating={generate.isPending && generate.variables === v.id}
           />
         ))}
-      </ul>
+      </section>
       {list.hasNextPage ? (
-        <div className="center">
+        <div className="list-more">
           <button
             type="button"
+            className="btn btn-card"
             onClick={() => void list.fetchNextPage()}
             disabled={list.isFetchingNextPage}
           >

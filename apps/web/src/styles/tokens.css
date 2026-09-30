@@ -1,0 +1,166 @@
+/* Design tokens from the Claude Design handoff (designs/00-设计规范). Every color, material and
+   curve used by the pages comes from here; pages never hard-code a color. */
+:root {
+  color-scheme: light dark;
+
+  --font:
+    -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Helvetica Neue",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: ui-monospace, Menlo, Consolas, monospace;
+
+  /* Surfaces and text */
+  --bg: #f2f2f7;
+  --card: #ffffff;
+  --field: #f2f2f7;
+  --ink: #1c1c1e;
+  --ink-2: #3a3a3c;
+  --mute: #8e8e93;
+  --mute-2: #aeaeb2;
+  --chip: rgba(60, 60, 67, 0.07);
+  --sep: rgba(60, 60, 67, 0.12);
+  --hairline: rgba(0, 0, 0, 0.08);
+  --track: rgba(60, 60, 67, 0.1);
+  --hover: rgba(127, 127, 127, 0.1);
+  --menu-hover: rgba(127, 127, 127, 0.12);
+  --avatar: #8e8e93;
+  --player-bg: #1c1c1e;
+  --editor-bg: #fafafb;
+  --scrim: rgba(0, 0, 0, 0.18);
+
+  /* The one accent: teal */
+  --accent: #0e7c86;
+  --on-accent: #ffffff;
+  --accent-press: #0b6a73;
+  --accent-soft: rgba(14, 124, 134, 0.08);
+  --accent-tint: rgba(14, 124, 134, 0.1);
+  --accent-track: rgba(14, 124, 134, 0.15);
+  --accent-shadow: 0 10px 24px -8px rgba(14, 124, 134, 0.55);
+  --focus-ring: 0 0 0 2px var(--accent), 0 0 0 6px rgba(14, 124, 134, 0.14);
+  --soft-ring: 0 0 0 3px rgba(14, 124, 134, 0.18);
+
+  /* Attention and failure only */
+  --warn: #b25000;
+  --warn-bg: rgba(255, 149, 0, 0.12);
+  --error: #d70015;
+  --error-bg: rgba(255, 59, 48, 0.08);
+  --danger: #ff3b30;
+  --danger-bg: rgba(255, 59, 48, 0.1);
+  --error-ring: 0 0 0 2px var(--danger), 0 0 0 6px rgba(255, 59, 48, 0.12);
+  --success: #1f9e4d;
+  --ok: #1f7a35;
+  --ok-bg: rgba(52, 199, 89, 0.12);
+
+  /* Glass: controls only, never behind reading text. Uniform tint, no gradients. */
+  --glass: rgba(255, 255, 255, 0.72);
+  --glass-border: rgba(0, 0, 0, 0.07);
+  --glass-shadow: 0 6px 18px rgba(0, 0, 0, 0.07);
+  --glass-blur: blur(24px) saturate(180%);
+  --pop: rgba(255, 255, 255, 0.86);
+  --sheet: rgba(255, 255, 255, 0.92);
+  --panel: rgba(255, 255, 255, 0.94);
+  --panel-shadow: 0 24px 60px rgba(0, 0, 0, 0.2);
+  --pop-shadow: 0 16px 44px rgba(0, 0, 0, 0.16);
+  --pop-blur: blur(30px) saturate(180%);
+  --tab-on: #ffffff;
+  --tab-on-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  --tab-off: #636366;
+  --seg-track: rgba(118, 118, 128, 0.12);
+  --seg-thumb: #ffffff;
+  --seg-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+
+  /* Motion: feedback only */
+  --spring-press: cubic-bezier(0.3, 1.6, 0.5, 1);
+  --spring-pop: cubic-bezier(0.3, 1.4, 0.5, 1);
+  --spring-sheet: cubic-bezier(0.3, 1.25, 0.5, 1);
+  --spring-read: cubic-bezier(0.3, 1.3, 0.5, 1);
+  --spring-slide: cubic-bezier(0.3, 1.35, 0.5, 1);
+
+  /* Top bar geometry (desktop; the phone values are below) */
+  --bar-top: 18px;
+  --bar-h: 48px;
+  --bar-edge: 24px;
+  --content-top: 84px;
+}
+
+@media (max-width: 719px) {
+  :root {
+    /* The phone mockups start at 54px to clear a drawn status bar; in a real browser the
+       status bar is outside the page, so the bar sits 12px from the top instead. */
+    --bar-top: 12px;
+    --bar-h: 46px;
+    --bar-edge: 12px;
+    --content-top: 66px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --card: #1c1c1e;
+    --field: #2c2c2e;
+    --ink: #f2f2f7;
+    --ink-2: rgba(235, 235, 245, 0.78);
+    --mute: rgba(235, 235, 245, 0.55);
+    --mute-2: rgba(235, 235, 245, 0.35);
+    --chip: rgba(255, 255, 255, 0.08);
+    --sep: rgba(84, 84, 88, 0.5);
+    --hairline: rgba(255, 255, 255, 0.09);
+    --track: rgba(255, 255, 255, 0.1);
+    --avatar: #636366;
+    --player-bg: #2c2c2e;
+    --editor-bg: #141416;
+    --scrim: rgba(0, 0, 0, 0.5);
+
+    --accent: #4fc3c9;
+    --on-accent: #002326;
+    --accent-press: #43adb3;
+    --accent-soft: rgba(79, 195, 201, 0.15);
+    --accent-tint: rgba(79, 195, 201, 0.16);
+    --accent-track: rgba(79, 195, 201, 0.2);
+    --accent-shadow: 0 10px 24px -8px rgba(79, 195, 201, 0.45);
+    --focus-ring: 0 0 0 2px var(--accent), 0 0 0 6px rgba(79, 195, 201, 0.18);
+    --soft-ring: 0 0 0 3px rgba(79, 195, 201, 0.25);
+
+    --warn: #ffb340;
+    --warn-bg: rgba(255, 159, 10, 0.15);
+    --error: #ff6961;
+    --error-bg: rgba(255, 69, 58, 0.14);
+    --danger: #ff453a;
+    --danger-bg: rgba(255, 69, 58, 0.14);
+    --error-ring: 0 0 0 2px var(--danger), 0 0 0 6px rgba(255, 69, 58, 0.16);
+    --success: #30d158;
+    --ok: #4ade80;
+    --ok-bg: rgba(48, 209, 88, 0.14);
+
+    --glass: rgba(44, 44, 46, 0.72);
+    --glass-border: rgba(255, 255, 255, 0.1);
+    --glass-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+    --pop: rgba(44, 44, 46, 0.9);
+    --sheet: rgba(44, 44, 46, 0.92);
+    --panel: rgba(36, 36, 38, 0.96);
+    --panel-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+    --pop-shadow: 0 16px 44px rgba(0, 0, 0, 0.6);
+    --tab-on: rgba(255, 255, 255, 0.16);
+    --tab-on-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.2);
+    --tab-off: rgba(235, 235, 245, 0.6);
+    --seg-track: rgba(118, 118, 128, 0.24);
+    --seg-thumb: #636366;
+    --seg-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  }
+}
+
+/* Without a working blur the glass would let text show through: make it nearly solid. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --glass: rgba(255, 255, 255, 0.97);
+    --pop: rgba(255, 255, 255, 0.98);
+    --sheet: rgba(255, 255, 255, 0.98);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --glass: rgba(44, 44, 46, 0.97);
+      --pop: rgba(44, 44, 46, 0.98);
+      --sheet: rgba(44, 44, 46, 0.98);
+    }
+  }
+}

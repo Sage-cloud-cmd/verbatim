@@ -11,9 +11,9 @@ export function describeAuthError(error: AuthErrorLike, fallback: string): strin
   if (!error) return fallback;
   switch (error.code) {
     case "INVALID_EMAIL_OR_PASSWORD":
-      return "邮箱或密码不对";
+      return "邮箱或密码不对，请重新输入。";
     case "BANNED_USER":
-      return "这个账号已被停用，请联系管理员";
+      return "这个账号已被停用，请联系管理员。";
     case "INVALID_PASSWORD":
       return "当前密码不对";
     case "PASSWORD_TOO_SHORT":

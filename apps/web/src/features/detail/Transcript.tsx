@@ -2,11 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { VideoDetail } from "@verbatim/contract";
 import { formatTimestamp, groupParagraphs, type Paragraph } from "@verbatim/core";
-import { useEffect, useMemo, useRef } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { describeError, isSettingsProblem } from "../../api/errors";
 import { transcriptQuery } from "../../api/queries";
-import { ErrorNote, Loading, ProgressBar } from "../../components/common";
-import { transcriptLabel } from "../../lib/format";
+import { ErrorNote, Loading, ProgressBar, Tag } from "../../components/common";
+import { Icon } from "../../components/Icon";
+import { transcriptIcon, transcriptLabel, transcriptTone } from "../../lib/format";
+import { useReducedMotion } from "../../lib/useMediaQuery";
 
 /** Index of the paragraph playing at `ms`: the last one that starts at or before it. */
 function paragraphAt(paragraphs: readonly Paragraph[], ms: number): number {
@@ -25,10 +27,13 @@ function paragraphAt(paragraphs: readonly Paragraph[], ms: number): number {
   return found;
 }
 
+/** Ask the transcript to bring `ms` into view; a new `seq` asks again for the same spot. */
+export type ScrollRequest = { ms: number; seq: number; smooth: boolean };
+
 export function Transcript({
   video,
   activeMs,
-  scrollToMs,
+  scrollRequest,
   onSeek,
   onRetry,
   retrying,
@@ -36,8 +41,7 @@ export function Transcript({
   video: VideoDetail;
   /** Where playback (or the last jump) is; that paragraph is highlighted. */
   activeMs: number | null;
-  /** Scrolled into view once, e.g. from a search hit's `?t=`. */
-  scrollToMs: number | undefined;
+  scrollRequest: ScrollRequest | null;
   onSeek: (ms: number) => void;
   onRetry: () => void;
   retrying: boolean;
@@ -50,78 +54,121 @@ export function Transcript({
   });
   const paragraphs = useMemo(() => groupParagraphs(segments.data ?? []), [segments.data]);
   const active = activeMs === null ? -1 : paragraphAt(paragraphs, activeMs);
-  const container = useRef<HTMLDivElement>(null);
-  const scrolled = useRef(false);
+  const list = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotion();
 
+  // The teal reading highlight is one layer that springs to the active paragraph.
+  const [mark, setMark] = useState<{ top: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (!node) return;
+    const measure = () => {
+      const el = node.querySelector<HTMLElement>(`[data-index="${active}"]`);
+      setMark(el ? { top: el.offsetTop, height: el.offsetHeight } : null);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [active]);
+
+  const handled = useRef(-1);
   useEffect(() => {
-    if (scrolled.current || scrollToMs === undefined || paragraphs.length === 0) return;
-    const index = paragraphAt(paragraphs, scrollToMs);
-    const node = container.current?.querySelector(`[data-index="${Math.max(0, index)}"]`);
-    node?.scrollIntoView({ block: "center" });
-    scrolled.current = true;
-  }, [paragraphs, scrollToMs]);
-
-  if (t.state !== "ready") {
-    return (
-      <section className="transcript card" aria-label="转录">
-        <h2>转录</h2>
-        <p>{transcriptLabel(t)}</p>
-        {t.state === "transcribing" ? <ProgressBar value={t.progress} label="转录进度" /> : null}
-        {t.state === "queued" || t.state === "fetching" || t.state === "transcribing" ? (
-          <p className="muted small-text">完成后会自动显示，不用刷新。</p>
-        ) : null}
-        {t.state === "failed" ? (
-          <div className="actions">
-            {isSettingsProblem(t.error.code) ? (
-              <Link to="/settings" hash="providers" className="button small">
-                去设置
-              </Link>
-            ) : null}
-            <button type="button" className="small" onClick={onRetry} disabled={retrying}>
-              {retrying ? "重试中…" : "重新转录"}
-            </button>
-          </div>
-        ) : null}
-      </section>
-    );
-  }
+    if (!scrollRequest || scrollRequest.seq === handled.current || paragraphs.length === 0) return;
+    handled.current = scrollRequest.seq;
+    const index = Math.max(0, paragraphAt(paragraphs, scrollRequest.ms));
+    list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({
+      block: "center",
+      behavior: scrollRequest.smooth && !reduced ? "smooth" : "auto",
+    });
+  }, [scrollRequest, paragraphs, reduced]);
 
   const info = video.transcriptInfo;
   return (
-    <section className="transcript card" aria-label="转录">
-      <div className="section-head">
-        <h2>转录</h2>
-        {info ? (
-          <span className="muted small-text">
+    <section className="transcript" aria-label="转录">
+      <div className="transcript-head">
+        <span className="eyebrow only-wide">转录</span>
+        {t.state === "ready" && info ? (
+          <span className="transcript-info">
             {info.segmentCount} 句 ·{" "}
             {info.origin === "platform_subtitles" ? "平台字幕" : "语音识别"}
-            {info.engine ? ` · ${info.engine}` : ""}
+            {info.engine ? <span className="only-wide"> · {info.engine}</span> : null}
           </span>
         ) : null}
       </div>
-      {segments.isPending ? <Loading label="正在载入转录…" /> : null}
-      {segments.isError ? (
-        <ErrorNote
-          message={describeError(segments.error)}
-          onRetry={() => void segments.refetch()}
-        />
-      ) : null}
-      {segments.data && paragraphs.length === 0 ? (
-        <p className="muted">这个视频没有识别出文字。</p>
-      ) : null}
-      <div ref={container} className="paragraphs">
-        {paragraphs.map((p, i) => (
-          <p
-            key={p.firstIndex}
-            data-index={i}
-            className={i === active ? "paragraph active" : "paragraph"}
-          >
-            <button type="button" className="ts" onClick={() => onSeek(p.startMs)}>
-              {formatTimestamp(p.startMs)}
-            </button>
-            <span>{p.text}</span>
-          </p>
-        ))}
+
+      <div className="transcript-body">
+        {t.state !== "ready" ? (
+          <div className="transcript-status">
+            <Tag tone={transcriptTone(t)} icon={transcriptIcon(t)}>
+              {transcriptLabel(t)}
+            </Tag>
+            {t.state === "transcribing" ? (
+              <ProgressBar value={t.progress} label="转录进度" />
+            ) : null}
+            {t.state === "queued" || t.state === "fetching" || t.state === "transcribing" ? (
+              <p>完成后会自动显示，不用刷新。</p>
+            ) : null}
+            {t.state === "failed" ? (
+              <div className="transcript-actions">
+                {isSettingsProblem(t.error.code) ? (
+                  <Link to="/settings" hash="providers" className="btn btn-gray btn-sm">
+                    去设置
+                  </Link>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn-tinted btn-sm"
+                  onClick={onRetry}
+                  disabled={retrying}
+                >
+                  <Icon name="refresh" />
+                  {retrying ? "重试中…" : "重新转录"}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {t.state === "ready" && segments.isPending ? <Loading label="正在载入转录…" /> : null}
+        {segments.isError ? (
+          <ErrorNote
+            message={describeError(segments.error)}
+            onRetry={() => void segments.refetch()}
+          />
+        ) : null}
+        {segments.data && paragraphs.length === 0 ? (
+          <p className="loading">这个视频没有识别出文字。</p>
+        ) : null}
+
+        <div ref={list} className="paragraphs">
+          <span
+            className="reading-mark"
+            aria-hidden="true"
+            data-shown={mark !== null}
+            style={
+              mark
+                ? ({
+                    "--mark-top": `${mark.top}px`,
+                    "--mark-height": `${mark.height}px`,
+                  } as CSSProperties)
+                : undefined
+            }
+          />
+          {paragraphs.map((p, i) => (
+            <div key={p.firstIndex} data-index={i} className="paragraph" data-active={i === active}>
+              <button
+                type="button"
+                className="ts"
+                onClick={() => onSeek(p.startMs)}
+                title={`跳到 ${formatTimestamp(p.startMs)}`}
+              >
+                {formatTimestamp(p.startMs)}
+              </button>
+              <p>{p.text}</p>
+            </div>
+          ))}
+        </div>
       </div>
     </section>
   );

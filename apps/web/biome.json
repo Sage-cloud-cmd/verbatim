@@ -3,6 +3,19 @@
   "root": false,
   "extends": "//",
   "files": {
-    "includes": ["**", "!**/node_modules", "!**/dist", "!src/routeTree.gen.ts"]
+    "includes": [
+      "**",
+      "!**/node_modules",
+      "!**/dist",
+      "!src/routeTree.gen.ts",
+      "!src/components/icons.gen.ts"
+    ]
+  },
+  "linter": {
+    "rules": {
+      "style": {
+        "noDescendingSpecificity": "off"
+      }
+    }
   }
 }

@@ -29,7 +29,9 @@
 3. **扩展真机**：在用户的 Chrome 里加载 `apps/extension/.output/chrome-mv3`，对 B 站、抖音、小鹅通、YouTube 真页面各走一次。
 4. **DeepTutor**：开 `AUTH_ENABLED`，给朋友建号；每人在「学习空间 → MCP 服务」里配自己的 Verbatim MCP 令牌；实测对话调用。
 5. **切换**：旧 VT 下线、数据存档；朋友改用新地址。
-6. **视觉**：用户在 Claude Design 出稿后，给 `apps/web` 换正式样式。
+6. **视觉**：已按 Claude Design 定稿（设计包在用户电脑 `~/Downloads/Verbatim前端页面设计/design_handoff_verbatim`）重做 `apps/web` 全部页面，功能和接口不变，尚未提交。
+   - 待用户在浏览器验收；验收后提交，再 `bash deploy/ship.sh` 发布。
+   - 未验证：Safari 与真机手机、拖文件进提交区、列表里的「生成笔记」按钮（模拟后端没有这个状态）。
 
 `handoff/lane-*.md` 的交还部分记录了各线的决定、配置和未验证项，是第 2 阶段的参考。第 2 阶段结束时，把仍然有用的运行说明并进对应的 `AGENTS.md`，然后删除这些文件。
 

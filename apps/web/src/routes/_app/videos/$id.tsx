@@ -4,19 +4,29 @@ import { useCallback, useRef, useState } from "react";
 import { describeError, isApiError } from "../../../api/errors";
 import { limitsQuery, videoQuery } from "../../../api/queries";
 import { ErrorNote, Loading } from "../../../components/common";
+import { Icon } from "../../../components/Icon";
+import { Segmented } from "../../../components/Segmented";
+import { TopBarBack } from "../../../components/TopBar";
 import { toast } from "../../../components/toast";
-import { DetailHeader } from "../../../features/detail/DetailHeader";
+import { DetailBar, VideoHeading } from "../../../features/detail/DetailHeader";
 import { Notes } from "../../../features/detail/Notes";
 import {
   Player,
   type PlayerControl,
   unsupportedSeekMessage,
 } from "../../../features/detail/Player";
-import { Transcript } from "../../../features/detail/Transcript";
+import { type ScrollRequest, Transcript } from "../../../features/detail/Transcript";
 import { undoDelete, usePendingDeletes } from "../../../features/library/deleteQueue";
 import { useRetry } from "../../../features/library/VideoList";
+import "../../../features/detail/detail.css";
 
 type DetailSearch = { t?: number };
+type Pane = "transcript" | "notes";
+
+const panes = [
+  { value: "transcript", label: "转录" },
+  { value: "notes", label: "笔记" },
+] as const;
 
 export const Route = createFileRoute("/_app/videos/$id")({
   validateSearch: (search: Record<string, unknown>): DetailSearch => {
@@ -26,23 +36,28 @@ export const Route = createFileRoute("/_app/videos/$id")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(videoQuery(params.id)),
   component: DetailPage,
   pendingComponent: () => (
-    <main className="page">
+    <main className="message-page">
+      <TopBarBack to="/" label="返回视频库" />
       <Loading />
     </main>
   ),
   errorComponent: ({ error, reset }) => (
-    <main className="page narrow">
+    <main className="message-page">
+      <TopBarBack to="/" label="返回视频库" />
       {isApiError(error, "not_found") ? (
         <>
+          <span className="message-page-icon">
+            <Icon name="video_library" />
+          </span>
           <h1>视频不存在</h1>
-          <p className="muted">可能已被删除，或者链接不对。</p>
+          <p>可能已被删除，或者链接不对。</p>
         </>
       ) : (
         <ErrorNote message={describeError(error)} onRetry={reset} />
       )}
-      <p>
-        <Link to="/">回到视频库</Link>
-      </p>
+      <Link to="/" className="btn btn-card">
+        回到视频库
+      </Link>
     </main>
   ),
 });
@@ -56,7 +71,10 @@ function DetailPage() {
   const pendingDeletes = usePendingDeletes();
   const control = useRef<PlayerControl | null>(null);
   const [position, setPosition] = useState<number | null>(t ?? null);
-  const [pane, setPane] = useState<"transcript" | "notes">("transcript");
+  const [pane, setPane] = useState<Pane>("transcript");
+  const [scrollRequest, setScrollRequest] = useState<ScrollRequest | null>(
+    t === undefined ? null : { ms: t, seq: 0, smooth: false },
+  );
 
   const onControl = useCallback((c: PlayerControl | null) => {
     control.current = c;
@@ -68,67 +86,81 @@ function DetailPage() {
     if (result === "unsupported") toast.info(unsupportedSeekMessage(control.current?.kind, ms));
   }, []);
 
+  // A timestamp in the notes also brings that paragraph of the transcript into view.
+  const seekFromNotes = useCallback(
+    (ms: number) => {
+      seek(ms);
+      setScrollRequest((r) => ({ ms, seq: (r?.seq ?? 0) + 1, smooth: true }));
+    },
+    [seek],
+  );
+
   if (!video.data) return null;
   const v = video.data;
 
   if (pendingDeletes.has(v.id)) {
     return (
-      <main className="page narrow">
-        <p>这个视频正在删除。</p>
-        <button type="button" onClick={() => undoDelete(v.id)}>
+      <main className="message-page">
+        <TopBarBack to="/" label="返回视频库" />
+        <span className="message-page-icon">
+          <Icon name="delete" />
+        </span>
+        <h1>这个视频正在删除</h1>
+        <p>几秒后就会删掉，现在还可以撤销。</p>
+        <button type="button" className="btn btn-primary" onClick={() => undoDelete(v.id)}>
           撤销删除
         </button>
       </main>
     );
   }
 
+  const stale = video.isRefetchError ? (
+    <ErrorNote
+      message={`刷新失败：${describeError(video.error)}`}
+      onRetry={() => void video.refetch()}
+    />
+  ) : null;
+
   return (
-    <main className="page detail">
-      <p className="back">
-        <Link to="/">← 视频库</Link>
-      </p>
-      {video.isRefetchError ? (
-        <ErrorNote
-          message={`刷新失败：${describeError(video.error)}`}
-          onRetry={() => void video.refetch()}
+    <main className="detail" data-pane={pane}>
+      <DetailBar video={v} />
+
+      <div className="detail-top">
+        {stale}
+        <VideoHeading video={v} />
+      </div>
+
+      <div className="detail-player">
+        <Player video={v} initialMs={t} onControl={onControl} onPosition={setPosition} />
+      </div>
+
+      <div className="detail-switch">
+        <Segmented
+          options={panes}
+          value={pane}
+          onChange={setPane}
+          label="转录或笔记"
+          variant="glass"
         />
-      ) : null}
-      <DetailHeader video={v} />
-      <div className="detail-grid" data-pane={pane}>
-        <div className="area-player">
-          <Player video={v} initialMs={t} onControl={onControl} onPosition={setPosition} />
+      </div>
+
+      <div className="detail-card detail-transcript">
+        <Transcript
+          video={v}
+          activeMs={position}
+          scrollRequest={scrollRequest}
+          onSeek={seek}
+          onRetry={() => retry.mutate(v.id)}
+          retrying={retry.isPending}
+        />
+      </div>
+
+      <div className="detail-card detail-notes">
+        <div className="detail-notes-head">
+          {stale}
+          <VideoHeading video={v} />
         </div>
-        <div className="pane-switch" role="tablist" aria-label="内容">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={pane === "transcript"}
-            onClick={() => setPane("transcript")}
-          >
-            转录
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={pane === "notes"}
-            onClick={() => setPane("notes")}
-          >
-            笔记
-          </button>
-        </div>
-        <div className="area-transcript">
-          <Transcript
-            video={v}
-            activeMs={position}
-            scrollToMs={t}
-            onSeek={seek}
-            onRetry={() => retry.mutate(v.id)}
-            retrying={retry.isPending}
-          />
-        </div>
-        <div className="area-notes">
-          <Notes video={v} onSeek={seek} />
-        </div>
+        <Notes video={v} onSeek={seekFromNotes} />
       </div>
     </main>
   );

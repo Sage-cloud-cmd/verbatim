@@ -5,7 +5,8 @@ import { Fragment, useEffect, useState } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { keys } from "../../api/queries";
-import { ErrorNote, Loading } from "../../components/common";
+import { ErrorNote } from "../../components/common";
+import { Icon } from "../../components/Icon";
 import { platformLabel } from "../../lib/format";
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -16,6 +17,19 @@ function useDebounced<T>(value: T, ms: number): T {
   }, [value, ms]);
   return debounced;
 }
+
+/** Titles and transcripts at once; `typing` while the debounce has not caught up. */
+export function useLibrarySearch(term: string) {
+  const q = useDebounced(term.trim(), 300);
+  const search = useQuery({
+    queryKey: keys.search(q),
+    queryFn: ({ signal }) => api("search", { query: { q, limit: 30 } }, { signal }),
+    enabled: q.length > 0,
+    staleTime: 30_000,
+  });
+  return { q, typing: term.trim() !== q, search };
+}
+export type LibrarySearch = ReturnType<typeof useLibrarySearch>;
 
 function Highlight({ text, term }: { text: string; term: string }) {
   if (!term) return <>{text}</>;
@@ -46,7 +60,8 @@ function Highlight({ text, term }: { text: string; term: string }) {
 
 export function SearchBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
-    <div className="search-box">
+    <div className="search" data-active={value.trim() !== ""}>
+      <Icon name="search" />
       <label className="sr-only" htmlFor="library-search">
         搜索标题和转录
       </label>
@@ -58,57 +73,59 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (v: st
         maxLength={200}
         onChange={(e) => onChange(e.target.value)}
       />
+      {value ? (
+        <button
+          type="button"
+          className="search-clear"
+          aria-label="清除"
+          title="清除"
+          onClick={() => onChange("")}
+        >
+          <Icon name="close" />
+        </button>
+      ) : null}
     </div>
   );
 }
 
-export function SearchResults({ term }: { term: string }) {
-  const q = useDebounced(term.trim(), 300);
-  const search = useQuery({
-    queryKey: keys.search(q),
-    queryFn: ({ signal }) => api("search", { query: { q, limit: 30 } }, { signal }),
-    enabled: q.length > 0,
-    staleTime: 30_000,
-  });
-
-  const typing = term.trim() !== q;
-  if (!term.trim()) return null;
+export function SearchResults({ search: { q, typing, search } }: { search: LibrarySearch }) {
+  const hits = typing ? undefined : search.data?.hits;
   return (
-    <section className="search-results" aria-label="搜索结果">
-      {typing || search.isPending ? <Loading label="搜索中…" /> : null}
-      {search.isError ? (
-        <ErrorNote message={describeError(search.error)} onRetry={() => void search.refetch()} />
-      ) : null}
-      {!typing && search.data && search.data.hits.length === 0 ? (
-        <p className="muted">没有找到「{q}」。</p>
-      ) : null}
-      {search.data && search.data.hits.length > 0 ? (
-        <ul className="hit-list">
-          {search.data.hits.map((hit) => (
-            <li key={`${hit.videoId}-${hit.match}-${hit.startMs ?? "title"}`}>
-              <Link
-                to="/videos/$id"
-                params={{ id: hit.videoId }}
-                search={hit.startMs === null ? {} : { t: hit.startMs }}
-                className="hit"
-              >
-                <span className="hit-title">
-                  <Highlight text={hit.title} term={q} />
-                </span>
-                <span className="muted small-text">
-                  {platformLabel[hit.platform]}
-                  {hit.startMs !== null ? ` · ${formatTimestamp(hit.startMs)}` : " · 标题"}
-                </span>
-                {hit.match === "transcript" ? (
-                  <span className="hit-snippet">
-                    <Highlight text={hit.snippet} term={q} />
-                  </span>
-                ) : null}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+    <section className="list" aria-label="搜索结果" aria-busy={typing || search.isFetching}>
+      {search.isError && !typing ? (
+        <div className="list-line">
+          <ErrorNote message={describeError(search.error)} onRetry={() => void search.refetch()} />
+        </div>
+      ) : !hits ? (
+        <p className="list-line loading">搜索中…</p>
+      ) : hits.length === 0 ? (
+        <p className="list-line list-quiet">没有找到「{q}」。</p>
+      ) : (
+        hits.map((hit) => (
+          <Link
+            key={`${hit.videoId}-${hit.match}-${hit.startMs ?? "title"}`}
+            to="/videos/$id"
+            params={{ id: hit.videoId }}
+            search={hit.startMs === null ? {} : { t: hit.startMs }}
+            className="hit"
+          >
+            <span className="hit-title">
+              <Highlight text={hit.title} term={q} />
+            </span>
+            <span className="hit-meta">
+              <span>{platformLabel[hit.platform]}</span>
+              <span className="hit-at">
+                {hit.startMs !== null ? formatTimestamp(hit.startMs) : "标题"}
+              </span>
+            </span>
+            {hit.match === "transcript" ? (
+              <span className="hit-snippet">
+                <Highlight text={hit.snippet} term={q} />
+              </span>
+            ) : null}
+          </Link>
+        ))
+      )}
     </section>
   );
 }
