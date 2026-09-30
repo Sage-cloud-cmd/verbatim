@@ -4,13 +4,13 @@
 
 ## 旧实现是平台知识的来源
 
-旧项目 VideoTranscriber 0.26.0 已经踩过各平台的坑，按需只读查阅，不要照搬它的结构：
+旧项目 VideoTranscriber 0.26.0 已经踩过各平台的坑，按需只读查阅，不要照搬它的结构。本地副本已删除，代码在私有仓库 `Sage-cloud-cmd/video-transcriber`：
 
 ```bash
-git -C /Users/adong/Documents/ToolsPackage/VideoTranscriber show f6e7bde:videotranscriber/integrations/bilibili.py
+gh api 'repos/Sage-cloud-cmd/video-transcriber/contents/videotranscriber/integrations/bilibili.py?ref=f6e7bde' -H 'Accept: application/vnd.github.raw'
 ```
 
-相关文件：`integrations/{bilibili,douyin,xiaoe,platform_urls,dashscope_asr,openai_asr}.py`、`services/transcription.py`（下载与 URL 校验）、`services/model_urls.py`、`services/content.py`（笔记）、`domain/{asr_errors,transcript_sentences}.py`、`infrastructure/http_limits.py`。旧仓库只读，不在里面改任何东西。
+相关文件：`integrations/{bilibili,douyin,xiaoe,platform_urls,dashscope_asr,openai_asr}.py`、`services/transcription.py`（下载与 URL 校验）、`services/model_urls.py`、`services/content.py`（笔记）、`domain/{asr_errors,transcript_sentences}.py`、`infrastructure/http_limits.py`。旧仓库只读，不往里推任何东西。
 
 ## 不能改错的规则
 
