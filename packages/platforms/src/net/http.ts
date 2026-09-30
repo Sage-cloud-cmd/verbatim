@@ -5,6 +5,7 @@ import {
   type HttpProblem,
   invalidResponse,
   isRetryable,
+  providerSentence,
   safeCode,
 } from "../failures";
 
@@ -266,27 +267,33 @@ export async function openProvider({
   if (status >= 200 && status < 300) return exchange;
   try {
     if (status >= 300 && status < 400) throw new HttpFailure({ kind: "redirect" });
-    const code = await errorCode(exchange, secret);
-    throw new HttpFailure({ kind: "status", status, code });
+    const { code, message } = await errorBody(exchange, secret);
+    throw new HttpFailure({ kind: "status", status, code }, message);
   } finally {
     exchange.close();
   }
 }
 
-/** The provider's machine code from an error body (`{code}` or `{error:{code|type}}`), if any. */
-async function errorCode(exchange: Exchange, secret: string): Promise<string | null> {
+type ErrorBody = { code: string | null; message: string | null };
+
+/**
+ * From an error body: the provider's machine code (`{code}` or `{error:{code|type}}`) and its own
+ * sentence (`{error:{message}}`, `{message}` or `{error:"…"}`), each when there is one.
+ */
+async function errorBody(exchange: Exchange, secret: string): Promise<ErrorBody> {
   try {
     const payload = parseJson(await exchange.bytes(16 * 1024));
-    if (!isRecord(payload)) return null;
+    if (!isRecord(payload)) return { code: null, message: null };
     const nested = isRecord(payload.error) ? payload.error : {};
+    const message = providerSentence(nested.message ?? payload.message ?? payload.error, secret);
     for (const candidate of [nested.code, payload.code, nested.type]) {
       const code = safeCode(candidate, secret);
-      if (code !== null) return code;
+      if (code !== null) return { code, message };
     }
-    return null;
+    return { code: null, message };
   } catch (error) {
     if (error instanceof JobFailure) throw error;
-    return null;
+    return { code: null, message: null };
   }
 }
 

@@ -62,6 +62,18 @@ export const ProviderTestFailure = z.enum([
 export type ProviderTestFailure = z.infer<typeof ProviderTestFailure>;
 
 /**
+ * A settings-page call that did not work. `providerMessage`: the provider's own error sentence
+ * (key cut out, one line, at most 200 characters), shown to the person who just ran the call and
+ * never stored or logged.
+ */
+export const ProviderRefusal = z.object({
+  ok: z.literal(false),
+  reason: ProviderTestFailure,
+  providerMessage: z.string().max(200).optional(),
+});
+export type ProviderRefusal = z.infer<typeof ProviderRefusal>;
+
+/**
  * Present when the typed OpenAI-compatible address answered like a web page and the same address
  * plus `/v1` answered like an API. The page switches its address field to it before saving.
  */
@@ -70,7 +82,7 @@ const CorrectedBaseUrl = z.url().optional();
 /** A test answers within 20 seconds. `modelMissing`: the key works but the provider does not list this model. */
 export const ProviderTestResult = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), modelMissing: z.boolean(), baseUrl: CorrectedBaseUrl }),
-  z.object({ ok: z.literal(false), reason: ProviderTestFailure }),
+  ProviderRefusal,
 ]);
 export type ProviderTestResult = z.infer<typeof ProviderTestResult>;
 
@@ -82,7 +94,7 @@ export const ModelList = z.discriminatedUnion("ok", [
     filtered: z.boolean(),
     baseUrl: CorrectedBaseUrl,
   }),
-  z.object({ ok: z.literal(false), reason: ProviderTestFailure }),
+  ProviderRefusal,
 ]);
 export type ModelList = z.infer<typeof ModelList>;
 

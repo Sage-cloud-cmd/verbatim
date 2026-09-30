@@ -6,6 +6,7 @@ import {
   HttpFailure,
   type HttpProblem,
   providerFailure,
+  providerSentence,
   safeCode,
   testFailureReason,
 } from "./failures";
@@ -22,6 +23,7 @@ describe("providerFailure", () => {
     [status(403, "AllocationQuota.FreeTierOnly"), "asr_quota_exceeded"],
     [status(402), "asr_quota_exceeded"],
     [status(429, "insufficient_quota"), "asr_quota_exceeded"],
+    [status(403, "insufficient_user_quota"), "asr_quota_exceeded"],
     [status(401), "asr_auth_failed"],
     [status(403), "asr_auth_failed"],
     [status(400, "InvalidApiKey"), "asr_auth_failed"],
@@ -62,6 +64,14 @@ describe("testFailureReason", () => {
     [{ kind: "invalid" }, "invalid_response"],
   ] as [HttpProblem, ProviderTestFailure][])("%j → %s", (problem, reason) => {
     expect(testFailureReason(new HttpFailure(problem))).toBe(reason);
+  });
+});
+
+describe("providerSentence", () => {
+  test("one line of at most 200 characters, never half an emoji", () => {
+    expect(providerSentence(`${"a".repeat(198)}😀 tail`)).toBe(`${"a".repeat(198)}…`);
+    expect(providerSentence(" \n\t ")).toBeNull();
+    expect(providerSentence({ message: "x" })).toBeNull();
   });
 });
 

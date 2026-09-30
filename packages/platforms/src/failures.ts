@@ -22,9 +22,23 @@ export type HttpProblem =
   | { kind: "stream_error"; code: string | null };
 
 export class HttpFailure extends Error {
-  constructor(readonly problem: HttpProblem) {
+  /**
+   * The provider's own error sentence (see `providerSentence`), for the settings page only. It is
+   * kept out of `problem` and private, so a job failure or a logged error never carries it.
+   */
+  readonly #providerMessage: string | null;
+
+  constructor(
+    readonly problem: HttpProblem,
+    providerMessage: string | null = null,
+  ) {
     super(problem.kind === "status" ? `HTTP ${problem.status}` : problem.kind);
     this.name = "HttpFailure";
+    this.#providerMessage = providerMessage;
+  }
+
+  get providerMessage(): string | null {
+    return this.#providerMessage;
   }
 }
 
@@ -58,9 +72,30 @@ export function safeCode(raw: unknown, secret = ""): string | null {
   return raw;
 }
 
+/**
+ * A provider's error message made fit to show: the key cut out wherever it appears, control
+ * characters and line breaks flattened, at most 200 characters. Null when there is no text.
+ */
+export function providerSentence(raw: unknown, secret = ""): string | null {
+  if (typeof raw !== "string") return null;
+  const redacted = secret === "" ? raw : raw.replaceAll(secret, "***");
+  const line = redacted.replace(/[\p{Cc}\s]+/gu, " ").trim();
+  if (line === "") return null;
+  if (line.length <= 200) return line;
+  // The contract counts UTF-16 units; a cut between two halves of an emoji drops the half.
+  const cut = line.slice(0, 199);
+  const last = cut.charCodeAt(cut.length - 1);
+  return `${last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut}…`;
+}
+
 export type FailureClass = "quota" | "auth" | "transient" | "invalid";
 
-const QUOTA_CODES = new Set(["Arrearage", "AllocationQuota.FreeTierOnly"]);
+/** `insufficient_user_quota`: one-api / new-api gateways (403) when the balance is gone. */
+const QUOTA_CODES = new Set([
+  "Arrearage",
+  "AllocationQuota.FreeTierOnly",
+  "insufficient_user_quota",
+]);
 const AUTH_CODES = new Set(["InvalidApiKey", "invalid_api_key"]);
 
 /** Billing beats credentials beats "try again later"; everything else is a plain failure. */

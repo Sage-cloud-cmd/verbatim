@@ -1,7 +1,7 @@
 import type {
   ModelList,
+  ProviderRefusal,
   ProviderSlot,
-  ProviderTestFailure,
   ProviderTestResult,
 } from "@verbatim/contract";
 import type { Credentials } from "@verbatim/core";
@@ -24,7 +24,6 @@ import { openAiBase, siliconflowSubType, versionedBase } from "./endpoints";
 export type SettingsContext = { fetch: Fetch; userAgent: string };
 
 type Listed = Extract<ModelList, { ok: true }>;
-type Refused = { ok: false; reason: ProviderTestFailure };
 
 const SPEECH_MODEL = /asr|whisper|transcri|sensevoice|paraformer|stt/i;
 const NOT_CHAT_MODEL = /embed|rerank|tts|whisper|asr|image|video|moderation/i;
@@ -106,15 +105,19 @@ async function atApiBase<T>(
 }
 
 /**
- * How a settings-page call that failed is answered: provider trouble becomes a reason, and
- * cancellation, timeouts and bugs are thrown.
+ * How a settings-page call that failed is answered: provider trouble becomes a reason, with the
+ * provider's own words when it gave any, and cancellation, timeouts and bugs are thrown.
  */
-function refused(error: unknown): Refused {
+function refused(error: unknown): ProviderRefusal {
   if (error instanceof JobFailure) {
     if (error.code === "canceled" || error.code === "timed_out") throw error;
     return { ok: false, reason: "unreachable" }; // the typed address is missing or not allowed
   }
-  if (error instanceof HttpFailure) return { ok: false, reason: testFailureReason(error) };
+  if (error instanceof HttpFailure) {
+    const reason = testFailureReason(error);
+    const said = error.providerMessage;
+    return said === null ? { ok: false, reason } : { ok: false, reason, providerMessage: said };
+  }
   throw error;
 }
 

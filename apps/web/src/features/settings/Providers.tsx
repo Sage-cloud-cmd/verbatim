@@ -2,9 +2,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   ProviderDraft,
   ProviderKind,
+  ProviderRefusal,
   ProviderSetting,
   ProviderSlot,
-  ProviderTestFailure,
   ProviderTestResult,
 } from "@verbatim/contract";
 import { type FormEvent, useId, useState } from "react";
@@ -142,8 +142,17 @@ function SlotEditor({
     }
   }
 
-  /** A web page at the typed address usually means the API path (`/v1`) was left off. */
-  function failureText(reason: ProviderTestFailure): string {
+  /**
+   * Why a test or model list failed. When the provider explained itself its words are shown;
+   * otherwise a web page at the typed address usually means the API path (`/v1`) was left off.
+   */
+  function failureText({ reason, providerMessage }: ProviderRefusal): string {
+    if (providerMessage !== undefined) {
+      // It did answer, so "unreadable" or "unreachable" would misdescribe it; its words do not.
+      if (reason === "invalid_response" || reason === "unreachable")
+        return `服务商返回：${providerMessage}`;
+      return `${describeTestFailure(reason)}。服务商返回：${providerMessage}`;
+    }
     if (needsBaseUrl && reason === "invalid_response")
       return "接口地址返回的不是 API 数据：请确认填的是 API 地址（通常以 /v1 结尾），不是网站首页";
     return describeTestFailure(reason);
@@ -178,7 +187,7 @@ function SlotEditor({
 
   /** What a test found, as 测试 shows it. Shared with 保存 so the two cannot word it differently. */
   function testMessage(body: ProviderDraft, result: ProviderTestResult): Message {
-    if (!result.ok) return { tone: "error", text: `测试失败：${failureText(result.reason)}` };
+    if (!result.ok) return { tone: "error", text: `测试失败：${failureText(result)}` };
     return adoptBaseUrl(
       result.baseUrl,
       body,
@@ -208,7 +217,7 @@ function SlotEditor({
       const { model: _unused, ...withoutModel } = body;
       const result = await api("listProviderModels", { params: { slot }, body: withoutModel });
       if (!result.ok) {
-        setMessage({ tone: "error", text: `获取模型列表失败：${failureText(result.reason)}` });
+        setMessage({ tone: "error", text: `获取模型列表失败：${failureText(result)}` });
         return;
       }
       setModels(result.models);
