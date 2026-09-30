@@ -103,6 +103,15 @@ describe("callProvider", () => {
     );
   });
 
+  test("the provider's words are kept without the key and stay out of logs", async () => {
+    const { fetch } = scripted(() =>
+      Response.json({ code: KEY, message: `Incorrect API key provided: ${KEY}` }, { status: 401 }),
+    );
+    const error = await failure(call(fetch));
+    expect(error.providerMessage).toBe("Incorrect API key provided: ***");
+    expect(Bun.inspect(error)).not.toContain("Incorrect");
+  });
+
   test("the caller's abort wins over retries", async () => {
     const controller = new AbortController();
     const fetch = (async () => {

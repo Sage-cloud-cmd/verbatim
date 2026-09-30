@@ -128,6 +128,7 @@ describe("a typed address that answers with a web page", () => {
     expect(await listModels(ctx, "llm", typed("https://gw.example.com"), signal())).toEqual({
       ok: false,
       reason: "auth_failed",
+      providerMessage: "no token",
     });
   });
 
@@ -166,6 +167,23 @@ describe("a typed address that answers with a web page", () => {
       ok: true,
       modelMissing: false,
       baseUrl: "https://gw.example.com/v1",
+    });
+  });
+});
+
+describe("a provider's refusal", () => {
+  test("comes back in the provider's own words, without the key", async () => {
+    const refusal = {
+      error: { code: "insufficient_user_quota", message: "用户额度不足 sk-test-key\n(id: 1)" },
+    };
+    const { ctx } = fakeProvider({
+      "https://gw.example.com/v1/chat/completions": () => Response.json(refusal, { status: 403 }),
+    });
+    const credentials = typed("https://gw.example.com/v1", "grok-4.6");
+    expect(await testProvider(ctx, "llm", credentials, signal())).toStrictEqual({
+      ok: false,
+      reason: "quota_exceeded",
+      providerMessage: "用户额度不足 *** (id: 1)",
     });
   });
 });
