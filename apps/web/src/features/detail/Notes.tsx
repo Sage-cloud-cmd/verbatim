@@ -5,13 +5,42 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeJobError, isApiError, isSettingsProblem } from "../../api/errors";
 import { applySummary, keys, notesQuery } from "../../api/queries";
-import { CopyButton, ErrorNote, Loading, ProgressBar } from "../../components/common";
-import { ConfirmDialog } from "../../components/Dialog";
-import { toast } from "../../components/toast";
+import { ErrorNote, Loading, ProgressBar } from "../../components/common";
+import { ConfirmDialog, Dialog } from "../../components/Dialog";
+import { Icon } from "../../components/Icon";
+import { showToast, toast } from "../../components/toast";
 import { formatRelative } from "../../lib/format";
 import { Markdown } from "./Markdown";
 
 type Draft = { text: string; baseRevision: number };
+
+/** Leave-or-stay question for unsaved edits. */
+function DiscardDialog({
+  open,
+  title,
+  leaveLabel,
+  onStay,
+  onLeave,
+}: {
+  open: boolean;
+  title: string;
+  leaveLabel: string;
+  onStay: () => void;
+  onLeave: () => void;
+}) {
+  return (
+    <Dialog open={open} title={title} onClose={onStay}>
+      <div className="dialog-actions">
+        <button type="button" className="btn btn-gray" onClick={onStay}>
+          继续编辑
+        </button>
+        <button type="button" className="btn btn-danger-soft" onClick={onLeave}>
+          {leaveLabel}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
 
 export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: number) => void }) {
   const queryClient = useQueryClient();
@@ -21,6 +50,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
   const [draft, setDraft] = useState<Draft | null>(null);
   const [conflict, setConflict] = useState(false);
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
 
   // When a generation finishes, fetch the new text.
   const previous = useRef(n.state);
@@ -32,9 +62,10 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
   }, [n.state, queryClient, video.id]);
 
   const dirty = draft !== null && draft.text !== notes.data?.markdown;
-  useBlocker({
-    shouldBlockFn: () => dirty && !window.confirm("笔记还没保存，确定离开吗？"),
+  const leaving = useBlocker({
+    shouldBlockFn: () => dirty,
     enableBeforeUnload: () => dirty,
+    withResolver: true,
   });
 
   const save = useMutation({
@@ -94,98 +125,137 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
     else regenerate.mutate();
   }
 
-  const header = (
-    <div className="section-head">
-      <h2>笔记</h2>
-      {notes.data && !draft ? (
-        <span className="muted small-text">
-          {notes.data.edited ? "已编辑" : "AI 生成"}
-          {notes.data.model ? ` · ${notes.data.model}` : ""} ·{" "}
-          {formatRelative(notes.data.updatedAt)}
-        </span>
-      ) : null}
-    </div>
-  );
-
-  if (n.state === "waiting") {
-    return (
-      <section className="notes card" aria-label="笔记">
-        {header}
-        <p className="muted">转录完成后会自动生成笔记。</p>
-      </section>
-    );
-  }
-  if (n.state === "unconfigured") {
-    return (
-      <section className="notes card" aria-label="笔记">
-        {header}
-        <p>还没有配置 LLM，所以不会生成笔记。</p>
-        <Link to="/settings" hash="providers" className="button small">
-          去配置 LLM
-        </Link>
-      </section>
-    );
+  async function copy(markdown: string) {
+    try {
+      await navigator.clipboard.writeText(markdown);
+      showToast("已复制 Markdown", { tone: "success", icon: "content_copy" });
+    } catch {
+      toast.error("复制失败，请手动选中复制");
+    }
   }
 
-  if (n.state === "none") {
-    return (
-      <section className="notes card" aria-label="笔记">
-        {header}
-        <p>转录完成时还没有配置 LLM，所以还没有笔记。</p>
-        <button
-          type="button"
-          className="button small"
-          onClick={() => regenerate.mutate()}
-          disabled={regenerate.isPending}
-        >
-          生成笔记
-        </button>
-      </section>
-    );
+  function stopEditing() {
+    setDraft(null);
+    setConflict(false);
+    setConfirmCancel(false);
   }
 
   const running = n.state === "queued" || n.state === "generating";
+  const reading = notes.data && !draft ? notes.data : null;
+
   return (
-    <section className="notes card" aria-label="笔记">
-      {header}
+    <section className="notes" aria-label="笔记">
+      <div className="notes-head">
+        <div className="notes-title">
+          <span className="eyebrow only-wide">笔记</span>
+          {reading ? (
+            <span className="notes-meta">
+              {reading.edited ? "已编辑" : "AI 生成"}
+              {reading.model ? <span className="only-wide"> · {reading.model}</span> : null} ·{" "}
+              {formatRelative(reading.updatedAt)}
+            </span>
+          ) : null}
+        </div>
+        {reading ? (
+          <div className="notes-tools">
+            <button
+              type="button"
+              className="tool-btn"
+              aria-label="编辑"
+              title="编辑"
+              onClick={() => setDraft({ text: reading.markdown, baseRevision: reading.revision })}
+            >
+              <Icon name="edit" />
+            </button>
+            {n.state === "ready" ? (
+              <button
+                type="button"
+                className="tool-btn"
+                aria-label="重新生成"
+                title="重新生成"
+                onClick={askRegenerate}
+                disabled={regenerate.isPending}
+              >
+                <Icon name="autorenew" />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="tool-btn"
+              aria-label="复制 Markdown"
+              title="复制 Markdown"
+              onClick={() => void copy(reading.markdown)}
+            >
+              <Icon name="content_copy" />
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      {n.state === "waiting" ? <p className="notes-empty">转录完成后会自动生成笔记。</p> : null}
+
+      {n.state === "unconfigured" ? (
+        <div className="notes-empty">
+          <p>还没有配置 LLM，所以不会生成笔记。</p>
+          <Link to="/settings" hash="providers" className="btn btn-tinted btn-sm">
+            <Icon name="key" />
+            去配置 LLM
+          </Link>
+        </div>
+      ) : null}
+
+      {n.state === "none" ? (
+        <div className="notes-empty">
+          <p>转录完成时还没有配置 LLM，所以还没有笔记。</p>
+          <button
+            type="button"
+            className="btn btn-tinted btn-sm"
+            onClick={() => regenerate.mutate()}
+            disabled={regenerate.isPending}
+          >
+            <Icon name="auto_awesome" />
+            生成笔记
+          </button>
+        </div>
+      ) : null}
 
       {running ? (
-        <div className="note note-info">
-          <span>{n.state === "queued" ? "笔记排队中…" : `正在生成笔记 ${n.progress}%`}</span>
+        <div className="notes-progress" role="status">
+          <div className="notes-progress-line">
+            <b>{n.state === "queued" ? "笔记排队中…" : `正在生成笔记 ${n.progress}%`}</b>
+            {notes.data ? <span>生成完成后会替换下面的旧版本。</span> : null}
+          </div>
           {n.state === "generating" ? <ProgressBar value={n.progress} label="笔记进度" /> : null}
-          {notes.data ? (
-            <span className="muted small-text">生成完成后会替换下面的旧版本。</span>
-          ) : null}
         </div>
       ) : null}
 
       {n.state === "failed" ? (
-        <div className="note note-error" role="alert">
-          <span>笔记生成失败：{describeJobError(n.error.code)}</span>
-          <span className="actions">
-            {isSettingsProblem(n.error.code) ? (
-              <Link to="/settings" hash="providers" className="button small">
-                去设置
-              </Link>
-            ) : null}
-            <button
-              type="button"
-              className="small"
-              onClick={askRegenerate}
-              disabled={regenerate.isPending}
-            >
-              重新生成
-            </button>
-          </span>
+        <div className="note note-error notes-alert" role="alert">
+          <Icon name="error" />
+          <span className="note-text">笔记生成失败：{describeJobError(n.error.code)}</span>
+          {isSettingsProblem(n.error.code) ? (
+            <Link to="/settings" hash="providers" className="btn btn-card btn-sm">
+              去设置
+            </Link>
+          ) : null}
+          <button
+            type="button"
+            className="btn btn-card btn-sm"
+            onClick={askRegenerate}
+            disabled={regenerate.isPending}
+          >
+            重新生成
+          </button>
         </div>
       ) : null}
 
       {n.state === "ready" && n.stale && !draft ? (
-        <div className="note note-warn">
-          <span>转录更新过，这份笔记可能过时了。</span>
+        <div className="note note-warn notes-alert">
+          <Icon name="history" />
+          <span className="note-text">转录更新过，这份笔记可能过时了。</span>
           <button
             type="button"
-            className="small"
+            className="btn btn-card btn-sm"
             onClick={askRegenerate}
             disabled={regenerate.isPending}
           >
@@ -199,37 +269,10 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
         <ErrorNote message={describeError(notes.error)} onRetry={() => void notes.refetch()} />
       ) : null}
 
-      {notes.data && !draft ? (
-        <>
-          <div className="toolbar">
-            <button
-              type="button"
-              className="small"
-              onClick={() => {
-                if (notes.data)
-                  setDraft({ text: notes.data.markdown, baseRevision: notes.data.revision });
-              }}
-            >
-              编辑
-            </button>
-            {n.state === "ready" ? (
-              <button
-                type="button"
-                className="small"
-                onClick={askRegenerate}
-                disabled={regenerate.isPending}
-              >
-                {regenerate.isPending ? "提交中…" : "重新生成"}
-              </button>
-            ) : null}
-            <CopyButton text={notes.data.markdown} label="复制 Markdown" />
-          </div>
-          <Markdown source={notes.data.markdown} onSeek={onSeek} />
-        </>
-      ) : null}
+      {reading ? <Markdown source={reading.markdown} onSeek={onSeek} /> : null}
 
       {notes.data === null && !running && n.state !== "failed" ? (
-        <p className="muted">还没有笔记。</p>
+        <p className="notes-empty">还没有笔记。</p>
       ) : null}
 
       {draft ? (
@@ -241,18 +284,26 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
           }}
         >
           {conflict ? (
-            <div className="note note-warn" role="alert">
-              <span>
+            <div className="notes-conflict" role="alert">
+              <p>
                 笔记在别处有了新版本（可能是 AI 重新生成，或你在另一个窗口改过）。你的修改还在下面。
-              </span>
-              <span className="actions">
-                <button type="button" className="small" onClick={() => void reloadLatest()}>
+              </p>
+              <div className="notes-editor-actions">
+                <button
+                  type="button"
+                  className="btn btn-gray btn-sm"
+                  onClick={() => void reloadLatest()}
+                >
                   载入最新版本（放弃我的修改）
                 </button>
-                <button type="button" className="small" onClick={() => void overwriteWithMine()}>
+                <button
+                  type="button"
+                  className="btn btn-gray btn-sm"
+                  onClick={() => void overwriteWithMine()}
+                >
                   用我的版本覆盖
                 </button>
-              </span>
+              </div>
             </div>
           ) : null}
           <label className="sr-only" htmlFor="notes-draft">
@@ -266,19 +317,15 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
             maxLength={200_000}
             spellCheck={false}
           />
-          <p className="muted small-text">支持 Markdown；写成 [mm:ss] 的时间戳可以点击跳转。</p>
-          <div className="actions">
-            <button type="submit" className="primary" disabled={save.isPending || !dirty}>
+          <p className="notes-hint">支持 Markdown；写成 [mm:ss] 的时间戳可以点击跳转。</p>
+          <div className="notes-editor-actions">
+            <button type="submit" className="btn btn-primary" disabled={save.isPending || !dirty}>
               {save.isPending ? "保存中…" : "保存"}
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (!dirty || window.confirm("放弃未保存的修改？")) {
-                  setDraft(null);
-                  setConflict(false);
-                }
-              }}
+              className="btn btn-gray"
+              onClick={() => (dirty ? setConfirmCancel(true) : stopEditing())}
               disabled={save.isPending}
             >
               取消
@@ -290,11 +337,26 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       <ConfirmDialog
         open={confirmRegenerate}
         title="重新生成笔记？"
-        body={<p>你改过这份笔记。重新生成会用 AI 的新版本覆盖你的修改。</p>}
+        body="你改过这份笔记。重新生成会用 AI 的新版本覆盖你的修改。"
         confirmLabel="覆盖并重新生成"
+        icon="autorenew"
         busy={regenerate.isPending}
         onConfirm={() => regenerate.mutate()}
         onClose={() => setConfirmRegenerate(false)}
+      />
+      <DiscardDialog
+        open={confirmCancel}
+        title="放弃未保存的修改？"
+        leaveLabel="放弃"
+        onStay={() => setConfirmCancel(false)}
+        onLeave={stopEditing}
+      />
+      <DiscardDialog
+        open={leaving.status === "blocked"}
+        title="笔记还没保存，确定离开吗？"
+        leaveLabel="离开"
+        onStay={() => leaving.reset?.()}
+        onLeave={() => leaving.proceed?.()}
       />
     </section>
   );

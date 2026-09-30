@@ -1,0 +1,315 @@
+/* Admin (designs/04-管理): 960 wide; a table of people on wide screens, cards on phones.
+   Actions live in each row's "⋯" menu. */
+
+.admin {
+  --hue-0: #8e8e93;
+  --hue-1: #5b8a9a;
+  --hue-2: #9a7b5b;
+  --hue-3: #7b6f9a;
+  --hue-4: #6f9a7b;
+  --hue-5: #9a6f7b;
+  width: min(960px, 100% - 48px);
+  margin: 0 auto;
+  padding: 28px 0 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  .admin {
+    --hue-0: #636366;
+    --hue-1: #4a7382;
+    --hue-2: #82664a;
+    --hue-3: #665a82;
+    --hue-4: #5a8266;
+    --hue-5: #825a66;
+  }
+}
+
+.admin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.admin-head > div {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.admin-head h1 {
+  font-size: 34px;
+  line-height: 1.2;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+.admin-head > div > span {
+  font-size: 14px;
+  color: var(--mute);
+}
+.admin-new {
+  flex: none;
+  gap: 4px;
+  padding: 0 16px 0 12px;
+}
+.admin-new .icon {
+  font-size: 20px;
+}
+.admin-new:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.admin-hint {
+  margin: 0 2px 6px;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--mute);
+}
+
+/* ------------------------------------------------------------------ table (wide) */
+
+.users {
+  border-radius: 18px;
+  background: var(--card);
+}
+.users-head,
+.user {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px 100px 150px 52px;
+  gap: 12px;
+  align-items: center;
+}
+.users-head {
+  padding: 12px 12px 10px 20px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--mute);
+}
+.users-empty {
+  padding: 14px 20px 18px;
+  border-top: 0.5px solid var(--sep);
+  font-size: 14px;
+  color: var(--mute);
+}
+.user {
+  padding: 12px 12px 12px 20px;
+  border-top: 0.5px solid var(--sep);
+}
+/* All cells share row 1; the role comes before the state in columns but after it in the DOM. */
+.user > *,
+.user-cells > * {
+  grid-row: 1;
+}
+.user-who {
+  grid-column: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  transition: opacity 0.3s;
+}
+.user-avatar {
+  width: 36px;
+  height: 36px;
+  font-size: 14px;
+}
+.user-avatar[data-hue="0"] {
+  background: var(--hue-0);
+}
+.user-avatar[data-hue="1"] {
+  background: var(--hue-1);
+}
+.user-avatar[data-hue="2"] {
+  background: var(--hue-2);
+}
+.user-avatar[data-hue="3"] {
+  background: var(--hue-3);
+}
+.user-avatar[data-hue="4"] {
+  background: var(--hue-4);
+}
+.user-avatar[data-hue="5"] {
+  background: var(--hue-5);
+}
+.user-names {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.user-names b {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.user-names b span {
+  font-weight: 400;
+  color: var(--mute);
+}
+.user-names > span {
+  font-size: 13px;
+  color: var(--mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-cells {
+  display: contents;
+}
+.user-role {
+  grid-column: 2;
+  font-size: 14px;
+  color: var(--ink-2);
+  transition: opacity 0.3s;
+}
+.user-state {
+  grid-column: 3;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px 0 7px;
+  border-radius: 12px;
+  background: var(--ok-bg);
+  color: var(--ok);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition:
+    background-color 0.3s,
+    color 0.3s;
+}
+.user-state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: currentColor;
+}
+.user-state[data-off="true"] {
+  background: var(--error-bg);
+  color: var(--error);
+}
+.user-created {
+  grid-column: 4;
+  font-size: 13px;
+  color: var(--mute);
+  transition: opacity 0.3s;
+}
+.user[data-off="true"] :is(.user-who, .user-role, .user-created) {
+  opacity: 0.5;
+}
+.user-more {
+  grid-column: 5;
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+  font-size: 22px;
+  transition:
+    transform 0.45s var(--spring-press),
+    background-color 0.2s;
+}
+.user-more:hover,
+.user-more:has(+ .menu:popover-open) {
+  background: rgba(127, 127, 127, 0.12);
+}
+.user-more:active {
+  transform: scale(0.86);
+}
+
+.user-menu {
+  width: 250px;
+}
+.user-menu .menu-item {
+  height: auto;
+  min-height: 42px;
+  padding: 6px 12px;
+  gap: 10px;
+  font-size: 14.5px;
+}
+.user-menu .menu-item .icon {
+  font-size: 19px;
+  color: inherit;
+}
+.user-menu-email {
+  padding: 8px 12px 6px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.menu-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.menu-item-text small {
+  font-size: 12px;
+  color: var(--mute);
+}
+
+/* ------------------------------------------------------------------ cards (phones) */
+
+@media (max-width: 719px) {
+  .admin {
+    width: auto;
+    padding: 10px 14px 48px;
+  }
+  .admin-head h1 {
+    font-size: 30px;
+  }
+  .users {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: none;
+  }
+  .users-head {
+    display: none;
+  }
+  .users-empty {
+    border-top: 0;
+  }
+  .user {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 4px;
+    padding: 14px 8px 14px 14px;
+    border-top: 0;
+    border-radius: 18px;
+    background: var(--card);
+  }
+  .user-avatar {
+    width: 40px;
+    height: 40px;
+    font-size: 15px;
+  }
+  .user-names b {
+    font-size: 15.5px;
+    white-space: normal;
+  }
+  .user-more {
+    grid-column: 2;
+    grid-row: 1;
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+  }
+  .user-cells {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding-left: 52px;
+    font-size: 12.5px;
+  }
+  .user-role,
+  .user-created {
+    font-size: 12.5px;
+  }
+}

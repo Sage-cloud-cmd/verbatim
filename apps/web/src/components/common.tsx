@@ -1,44 +1,45 @@
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import type { Tone } from "../lib/format";
-import { toast } from "./toast";
+import { Icon, type IconName } from "./Icon";
 
-export function Pill({ tone, children }: { tone: Tone; children: ReactNode }) {
-  return <span className={`pill pill-${tone}`}>{children}</span>;
+/** A status tag: teal while running, gray when done, orange for attention, red for failure. */
+export function Tag({
+  tone,
+  icon,
+  children,
+}: {
+  tone: Tone;
+  icon?: IconName;
+  children: ReactNode;
+}) {
+  return (
+    <span className="tag" data-tone={tone}>
+      {icon ? <Icon name={icon} /> : null}
+      <span>{children}</span>
+    </span>
+  );
 }
 
-export function ProgressBar({ value, label }: { value: number; label: string }) {
+export function ProgressBar({
+  value,
+  label,
+  className,
+}: {
+  value: number;
+  label: string;
+  className?: string;
+}) {
   return (
     <div
-      className="progress"
+      className={className ? `bar ${className}` : "bar"}
       role="progressbar"
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(value)}
     >
-      <div className="progress-fill" style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
+      <div style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
     </div>
-  );
-}
-
-export function CopyButton({ text, label = "复制" }: { text: string; label?: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className="small"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1_500);
-        } catch {
-          toast.error("复制失败，请手动选中复制");
-        }
-      }}
-    >
-      {copied ? "已复制" : label}
-    </button>
   );
 }
 
@@ -46,9 +47,10 @@ export function CopyButton({ text, label = "复制" }: { text: string; label?: s
 export function ErrorNote({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <div className="note note-error" role="alert">
-      <span>{message}</span>
+      <Icon name="error" />
+      <span className="note-text">{message}</span>
       {onRetry ? (
-        <button type="button" className="small" onClick={onRetry}>
+        <button type="button" className="btn btn-card btn-sm" onClick={onRetry}>
           重试
         </button>
       ) : null}
@@ -57,5 +59,5 @@ export function ErrorNote({ message, onRetry }: { message: string; onRetry?: () 
 }
 
 export function Loading({ label = "加载中…" }: { label?: string }) {
-  return <p className="muted">{label}</p>;
+  return <p className="loading">{label}</p>;
 }

@@ -11,7 +11,7 @@ const safeHref = (href: string) => /^(https?:|mailto:)/i.test(href.trim());
 
 function TimestampButton({ label, ms, onSeek }: { label: string; ms: number; onSeek: Seek }) {
   return (
-    <button type="button" className="ts" onClick={() => onSeek(ms)} title={`跳到 ${label}`}>
+    <button type="button" className="ts-chip" onClick={() => onSeek(ms)} title={`跳到 ${label}`}>
       {label}
     </button>
   );

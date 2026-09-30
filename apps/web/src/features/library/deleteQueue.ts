@@ -39,6 +39,7 @@ async function commit(client: QueryClient, id: string, keepalive = false) {
 export function scheduleDelete(client: QueryClient, id: string, title: string) {
   if (pending.has(id)) return;
   const toastId = showToast(`已删除「${title}」`, {
+    tone: "undo",
     durationMs: UNDO_MS,
     action: { label: "撤销", onClick: () => undoDelete(id) },
   });

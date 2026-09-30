@@ -1,12 +1,58 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import { authClient, describeAuthError } from "../../api/auth";
 import { meQuery } from "../../api/queries";
+import { Icon, type IconName } from "../../components/Icon";
+import { Field, Sheet, Switch } from "../../components/Sheet";
+import { initialOf } from "../../components/TopBar";
+import { toast } from "../../components/toast";
 import { type ExtensionPresence, pingExtension } from "../../lib/extension";
 
+type ExtensionState = ExtensionPresence | null | "checking";
+
+function extensionView(presence: ExtensionState): {
+  title: string;
+  sub: string;
+  icon: IconName;
+  tone: "mute" | "warn" | "on";
+  action: { label: string; primary: boolean } | null;
+} {
+  if (presence === "checking")
+    return {
+      title: "正在检测扩展…",
+      sub: "稍等一下。",
+      icon: "progress_activity",
+      tone: "mute",
+      action: null,
+    };
+  if (presence === null)
+    return {
+      title: "没检测到 Verbatim 扩展",
+      sub: "安装后刷新这个页面，再点「连接扩展」。",
+      icon: "extension_off",
+      tone: "mute",
+      action: { label: "连接扩展", primary: true },
+    };
+  if (!presence.paired)
+    return {
+      title: "扩展已安装，还没连接",
+      sub: `版本 ${presence.version}`,
+      icon: "link_off",
+      tone: "warn",
+      action: { label: "连接扩展", primary: true },
+    };
+  return {
+    title: "扩展已连接",
+    sub: `版本 ${presence.version}`,
+    icon: "check_circle",
+    tone: "on",
+    action: { label: "重新连接", primary: false },
+  };
+}
+
 export function ExtensionSection() {
-  const [presence, setPresence] = useState<ExtensionPresence | null | "checking">("checking");
+  const [presence, setPresence] = useState<ExtensionState>("checking");
   useEffect(() => {
     let alive = true;
     void pingExtension().then((p) => {
@@ -16,50 +62,49 @@ export function ExtensionSection() {
       alive = false;
     };
   }, []);
+  const view = extensionView(presence);
   return (
-    <section id="extension" className="settings-section" aria-labelledby="extension-title">
-      <h2 id="extension-title">浏览器扩展</h2>
-      <p className="muted">
-        抖音、小鹅通、YouTube 的视频要在浏览器里用扩展导入；扩展连接后就能把当前页面交给 Verbatim。
-      </p>
-      <div className="card inline-row">
-        <span>
-          {presence === "checking"
-            ? "正在检测扩展…"
-            : presence === null
-              ? "这个浏览器里没检测到 Verbatim 扩展。"
-              : presence.paired
-                ? `扩展已安装（${presence.version}），已连接。`
-                : `扩展已安装（${presence.version}），还没连接。`}
-        </span>
-        <Link to="/connect/extension" className="button primary">
-          {presence !== "checking" && presence?.paired ? "重新连接" : "连接扩展"}
-        </Link>
+    <div className="settings-block">
+      <h2 className="eyebrow settings-block-label">浏览器扩展</h2>
+      <div className="group">
+        <div className="group-row static">
+          <span className="group-icon" data-tone={view.tone}>
+            <Icon name={view.icon} className={presence === "checking" ? "spin" : undefined} />
+          </span>
+          <span className="group-text">
+            <b>{view.title}</b>
+            <span>{view.sub}</span>
+          </span>
+          {view.action ? (
+            <Link
+              to="/connect/extension"
+              className={view.action.primary ? "btn btn-primary btn-sm" : "btn btn-gray btn-sm"}
+            >
+              {view.action.label}
+            </Link>
+          ) : null}
+        </div>
       </div>
-    </section>
+      <p className="settings-foot">抖音、小鹅通、YouTube 的视频需要在浏览器里用扩展导入。</p>
+    </div>
   );
 }
 
-export function AccountSection() {
-  const me = useQuery(meQuery).data;
+function PasswordForm({ email, onDone }: { email: string; onDone: (revoked: boolean) => void }) {
+  const id = useId();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [repeat, setRepeat] = useState("");
   const [revokeOthers, setRevokeOthers] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    setMessage(null);
-    if (next.length < 10) {
-      setMessage({ tone: "error", text: "新密码至少 10 个字符" });
-      return;
-    }
-    if (next !== repeat) {
-      setMessage({ tone: "error", text: "两次输入的新密码不一样" });
-      return;
-    }
+    setError(null);
+    if (!current) return setError("请输入当前密码");
+    if (next.length < 10) return setError("新密码至少 10 个字符");
+    if (next !== repeat) return setError("两次输入的新密码不一样");
     setBusy(true);
     try {
       const result = await authClient.changePassword({
@@ -68,91 +113,124 @@ export function AccountSection() {
         revokeOtherSessions: revokeOthers,
       });
       if (result.error) {
-        setMessage({
-          tone: "error",
-          text: describeAuthError(result.error, "修改失败，请稍后再试"),
-        });
+        setError(describeAuthError(result.error, "修改失败，请稍后再试"));
         return;
       }
-      setCurrent("");
-      setNext("");
-      setRepeat("");
-      setMessage({
-        tone: "ok",
-        text: revokeOthers ? "密码已修改，其他设备已退出登录。" : "密码已修改。",
-      });
+      onDone(revokeOthers);
     } catch {
-      setMessage({ tone: "error", text: "网络连接失败，请检查网络后重试" });
+      setError("网络连接失败，请检查网络后重试");
     } finally {
       setBusy(false);
     }
   }
 
+  const clear = () => setError(null);
   return (
-    <section id="account" className="settings-section" aria-labelledby="account-title">
-      <h2 id="account-title">账号</h2>
-      {me ? (
-        <p>
-          {me.name} · {me.email} · {me.role === "admin" ? "管理员" : "成员"}
-        </p>
-      ) : null}
-      <form className="card narrow-form" onSubmit={submit}>
-        <h3>修改密码</h3>
-        <fieldset disabled={busy}>
-          <input type="text" autoComplete="username" value={me?.email ?? ""} hidden readOnly />
-          <label className="field">
-            <span>当前密码</span>
-            <input
-              type="password"
-              autoComplete="current-password"
-              required
-              value={current}
-              onChange={(e) => setCurrent(e.target.value)}
-            />
-          </label>
-          <label className="field">
-            <span>新密码（至少 10 个字符）</span>
-            <input
-              type="password"
-              autoComplete="new-password"
-              required
-              minLength={10}
-              maxLength={200}
-              value={next}
-              onChange={(e) => setNext(e.target.value)}
-            />
-          </label>
-          <label className="field">
-            <span>再输一次新密码</span>
-            <input
-              type="password"
-              autoComplete="new-password"
-              required
-              value={repeat}
-              onChange={(e) => setRepeat(e.target.value)}
-            />
-          </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={revokeOthers}
-              onChange={(e) => setRevokeOthers(e.target.checked)}
-            />
-            <span>同时退出其他设备</span>
-          </label>
-          <button type="submit" className="primary">
-            {busy ? "修改中…" : "修改密码"}
-          </button>
-        </fieldset>
-        {message ? (
-          <p
-            className={`note note-${message.tone}`}
-            role={message.tone === "error" ? "alert" : "status"}
-          >
-            {message.text}
+    <form className="sheet-form" onSubmit={submit}>
+      <fieldset disabled={busy}>
+        <input type="text" autoComplete="username" value={email} hidden readOnly />
+        <Field label="当前密码" htmlFor={`${id}-current`}>
+          <input
+            id={`${id}-current`}
+            className="input"
+            type="password"
+            autoComplete="current-password"
+            value={current}
+            onChange={(e) => {
+              setCurrent(e.target.value);
+              clear();
+            }}
+          />
+        </Field>
+        <Field label="新密码（至少 10 个字符）" htmlFor={`${id}-next`}>
+          <input
+            id={`${id}-next`}
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            maxLength={200}
+            value={next}
+            onChange={(e) => {
+              setNext(e.target.value);
+              clear();
+            }}
+          />
+        </Field>
+        <Field label="再输一次新密码" htmlFor={`${id}-repeat`}>
+          <input
+            id={`${id}-repeat`}
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            value={repeat}
+            onChange={(e) => {
+              setRepeat(e.target.value);
+              clear();
+            }}
+          />
+        </Field>
+        <Switch label="同时退出其他设备" checked={revokeOthers} onChange={setRevokeOthers} />
+        {error ? (
+          <p className="note note-error" role="alert">
+            <Icon name="error" />
+            <span className="note-text">{error}</span>
           </p>
         ) : null}
-      </form>
+        <div className="sheet-actions">
+          <button type="submit" className="btn btn-primary">
+            {busy ? "修改中…" : "修改密码"}
+          </button>
+        </div>
+      </fieldset>
+    </form>
+  );
+}
+
+export function AccountSection() {
+  const me = useQuery(meQuery).data;
+  const [editing, setEditing] = useState(false);
+  const [changed, setChanged] = useState(false);
+
+  return (
+    <section className="settings-part" aria-label="账号">
+      <div className="group">
+        <div className="profile">
+          <span className="avatar profile-avatar">{initialOf(me)}</span>
+          <span className="profile-text">
+            <b>{me?.name || me?.email}</b>
+            <span>
+              {me?.email} · {me?.role === "admin" ? "管理员" : "成员"}
+            </span>
+          </span>
+        </div>
+      </div>
+      <div className="group">
+        <button type="button" className="group-row" onClick={() => setEditing(true)}>
+          <span className="group-icon">
+            <Icon name="lock" />
+          </span>
+          <span className="group-text">
+            <b>修改密码</b>
+          </span>
+          {changed ? (
+            <span className="group-status" data-on="true">
+              刚刚已修改
+            </span>
+          ) : null}
+          <Icon name="chevron_right" className="group-chevron" />
+        </button>
+      </div>
+
+      <Sheet open={editing} title="修改密码" subtitle={me?.email} onClose={() => setEditing(false)}>
+        <PasswordForm
+          email={me?.email ?? ""}
+          onDone={(revoked) => {
+            setEditing(false);
+            setChanged(true);
+            toast.success(revoked ? "密码已修改，其他设备已退出登录。" : "密码已修改。");
+          }}
+        />
+      </Sheet>
     </section>
   );
 }

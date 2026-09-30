@@ -82,7 +82,9 @@ export function useUpload({
       setStalled(null);
       const { limits: l, activeJobs: active } = latest.current;
       if (l && file.size > l.maxUploadBytes) {
-        setError(`文件太大：${formatBytes(file.size)}，上限是 ${formatBytes(l.maxUploadBytes)}`);
+        setError(
+          `文件太大：本地文件最大 ${formatBytes(l.maxUploadBytes)}，「${file.name}」有 ${formatBytes(file.size)}。可以先压缩音轨，或者把视频传到 B 站后粘贴链接。`,
+        );
         return;
       }
       if (file.size === 0) {

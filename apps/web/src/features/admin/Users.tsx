@@ -1,11 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AdminUser, Role } from "@verbatim/contract";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { keys, meQuery, usersQuery } from "../../api/queries";
-import { ErrorNote, Loading, Pill } from "../../components/common";
-import { ConfirmDialog, Dialog } from "../../components/Dialog";
+import { ErrorNote } from "../../components/common";
+import { ConfirmDialog } from "../../components/Dialog";
+import { Icon } from "../../components/Icon";
+import { Menu, MenuItem } from "../../components/Menu";
+import { Field, Sheet } from "../../components/Sheet";
+import { initialOf } from "../../components/TopBar";
 import { toast } from "../../components/toast";
 import { formatDateTime } from "../../lib/format";
 
@@ -15,8 +19,48 @@ const adminErrors = {
   not_found: "这个用户已经不在了",
 };
 
-function CreateUser() {
+/** A password that is easy to read aloud: no 0/O, 1/l/I. */
+function randomPassword(length = 14): string {
+  const alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+}
+
+function PasswordField({
+  id,
+  label,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Field label={label} htmlFor={id}>
+      <div className="field-row">
+        <input
+          id={id}
+          className="input mono"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={200}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <button type="button" className="field-button" onClick={() => onChange(randomPassword())}>
+          <Icon name="casino" />
+          随机生成
+        </button>
+      </div>
+    </Field>
+  );
+}
+
+function CreateUserForm({ onDone }: { onDone: () => void }) {
   const queryClient = useQueryClient();
+  const id = useId();
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -26,10 +70,8 @@ function CreateUser() {
       api("createUser", { body: { email: email.trim(), name: name.trim(), password } }),
     onSuccess: (user) => {
       toast.success(`已创建 ${user.email}，请把密码告诉对方`);
-      setEmail("");
-      setName("");
-      setPassword("");
       void queryClient.invalidateQueries({ queryKey: keys.users });
+      onDone();
     },
     onError: (e) =>
       setError(
@@ -42,115 +84,132 @@ function CreateUser() {
   function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    if (password.length < 10) {
-      setError("密码至少 10 个字符");
-      return;
-    }
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError("请检查邮箱格式");
+    if (!name.trim()) return setError("请填写名字（1 到 50 字）");
+    if (password.length < 10) return setError("密码至少 10 个字符");
     create.mutate();
   }
+  const edit = (set: (v: string) => void) => (value: string) => {
+    set(value);
+    setError(null);
+  };
   return (
-    <form className="card inline-form" onSubmit={submit} aria-label="新建用户">
+    <form className="sheet-form" onSubmit={submit}>
       <fieldset disabled={create.isPending}>
-        <label className="field">
-          <span>邮箱</span>
-          <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        <label className="field">
-          <span>名字</span>
-          <input required maxLength={50} value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label className="field">
-          <span>初始密码</span>
+        <Field label="邮箱" htmlFor={`${id}-email`}>
           <input
-            type="text"
+            id={`${id}-email`}
+            className="input"
+            type="email"
             autoComplete="off"
-            required
-            minLength={10}
-            maxLength={200}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            placeholder="name@example.com"
+            value={email}
+            onChange={(e) => edit(setEmail)(e.target.value)}
           />
-        </label>
-        <button type="submit" className="primary">
-          {create.isPending ? "创建中…" : "新建用户"}
-        </button>
+        </Field>
+        <Field label="名字" htmlFor={`${id}-name`}>
+          <input
+            id={`${id}-name`}
+            className="input"
+            maxLength={50}
+            placeholder="对方在 Verbatim 里显示的名字"
+            value={name}
+            onChange={(e) => edit(setName)(e.target.value)}
+          />
+        </Field>
+        <PasswordField
+          id={`${id}-password`}
+          label="初始密码（至少 10 个字符）"
+          value={password}
+          onChange={edit(setPassword)}
+        />
+        {error ? (
+          <p className="note note-error" role="alert">
+            <Icon name="error" />
+            <span className="note-text">{error}</span>
+          </p>
+        ) : null}
+        <div className="sheet-actions">
+          <button type="button" className="btn btn-gray" onClick={onDone}>
+            取消
+          </button>
+          <button type="submit" className="btn btn-primary">
+            {create.isPending ? "创建中…" : "新建用户"}
+          </button>
+        </div>
       </fieldset>
-      {error ? (
-        <p className="note note-error" role="alert">
-          {error}
-        </p>
-      ) : null}
     </form>
   );
 }
 
-function PasswordDialog({ user, onClose }: { user: AdminUser | null; onClose: () => void }) {
+function ResetPasswordForm({ user, onDone }: { user: AdminUser; onDone: () => void }) {
+  const id = useId();
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const reset = useMutation({
-    mutationFn: (id: string) => api("setUserPassword", { params: { id }, body: { password } }),
+    mutationFn: () => api("setUserPassword", { params: { id: user.id }, body: { password } }),
     onSuccess: () => {
       toast.success("密码已重设，请把新密码告诉对方");
-      setPassword("");
-      onClose();
+      onDone();
     },
     onError: (e) =>
       setError(describeError(e, { ...adminErrors, validation_failed: "密码至少 10 个字符" })),
   });
   return (
-    <Dialog open={user !== null} title={`重设 ${user?.email ?? ""} 的密码`} onClose={onClose}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          setError(null);
-          if (password.length < 10) {
-            setError("密码至少 10 个字符");
-            return;
-          }
-          if (user) reset.mutate(user.id);
-        }}
-      >
-        <label className="field">
-          <span>新密码（至少 10 个字符）</span>
-          <input
-            type="text"
-            autoComplete="off"
-            minLength={10}
-            maxLength={200}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </label>
+    <form
+      className="sheet-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setError(null);
+        if (password.length < 10) return setError("密码至少 10 个字符");
+        reset.mutate();
+      }}
+    >
+      <fieldset disabled={reset.isPending}>
+        <PasswordField
+          id={`${id}-password`}
+          label="新密码（至少 10 个字符）"
+          value={password}
+          onChange={(v) => {
+            setPassword(v);
+            setError(null);
+          }}
+        />
         {error ? (
           <p className="note note-error" role="alert">
-            {error}
+            <Icon name="error" />
+            <span className="note-text">{error}</span>
           </p>
         ) : null}
-        <div className="dialog-actions">
-          <button type="button" onClick={onClose}>
+        <div className="sheet-actions">
+          <button type="button" className="btn btn-gray" onClick={onDone}>
             取消
           </button>
-          <button type="submit" className="primary" disabled={reset.isPending}>
+          <button type="submit" className="btn btn-primary">
             {reset.isPending ? "保存中…" : "重设密码"}
           </button>
         </div>
-      </form>
-    </Dialog>
+      </fieldset>
+    </form>
   );
 }
 
 function UserRow({
   user,
+  hue,
   isMe,
   onResetPassword,
   onDelete,
 }: {
   user: AdminUser;
+  hue: number;
   isMe: boolean;
   onResetPassword: () => void;
   onDelete: () => void;
 }) {
   const queryClient = useQueryClient();
+  const menuId = useId();
+  const moreRef = useRef<HTMLButtonElement>(null);
   const update = useMutation({
     mutationFn: (body: { role?: Role; disabled?: boolean }) =>
       api("updateUser", { params: { id: user.id }, body }),
@@ -164,54 +223,77 @@ function UserRow({
       void queryClient.invalidateQueries({ queryKey: keys.users });
     },
   });
+  const created = formatDateTime(user.createdAt);
+  const state = (
+    <span className="user-state" data-off={user.disabled}>
+      {user.disabled ? "已停用" : "正常"}
+    </span>
+  );
+  const role = <span className="user-role">{user.role === "admin" ? "管理员" : "成员"}</span>;
+
   return (
-    <tr className={user.disabled ? "disabled-row" : undefined}>
-      <td data-label="邮箱">
-        {user.email}
-        {isMe ? <span className="muted small-text">（你）</span> : null}
-      </td>
-      <td data-label="名字">{user.name}</td>
-      <td data-label="角色">
-        <select
-          aria-label={`${user.email} 的角色`}
-          value={user.role}
-          disabled={update.isPending}
-          onChange={(e) => update.mutate({ role: e.target.value as Role })}
+    <div className="user" data-off={user.disabled}>
+      <div className="user-who">
+        <span className="avatar user-avatar" data-hue={hue}>
+          {initialOf(user)}
+        </span>
+        <span className="user-names">
+          <b>
+            {user.name}
+            {isMe ? <span>（你）</span> : null}
+          </b>
+          <span>{user.email}</span>
+        </span>
+      </div>
+      <div className="user-cells">
+        {state}
+        {role}
+        <span className="user-created tabular">
+          <span className="only-narrow">创建于 </span>
+          {created}
+        </span>
+      </div>
+      <button
+        ref={moreRef}
+        type="button"
+        className="user-more"
+        popoverTarget={menuId}
+        aria-label={`操作：${user.email}`}
+        title="操作"
+        disabled={update.isPending}
+      >
+        <Icon name="more_horiz" />
+      </button>
+      <Menu id={menuId} anchor={moreRef} className="user-menu">
+        <span className="menu-label user-menu-email">{user.email}</span>
+        <MenuItem
+          icon={user.role === "admin" ? "person" : "shield_person"}
+          onSelect={() => update.mutate({ role: user.role === "admin" ? "member" : "admin" })}
         >
-          <option value="member">成员</option>
-          <option value="admin">管理员</option>
-        </select>
-      </td>
-      <td data-label="状态">
-        <Pill tone={user.disabled ? "error" : "ok"}>{user.disabled ? "已停用" : "正常"}</Pill>
-      </td>
-      <td data-label="创建于">{formatDateTime(user.createdAt)}</td>
-      <td data-label="操作" className="actions-cell">
-        <div className="row-actions">
-          <button
-            type="button"
-            className="small"
-            disabled={update.isPending || (isMe && !user.disabled)}
-            title={isMe ? "不能停用自己" : undefined}
-            onClick={() => update.mutate({ disabled: !user.disabled })}
-          >
+          {user.role === "admin" ? "改为成员" : "设为管理员"}
+        </MenuItem>
+        <MenuItem
+          icon={user.disabled ? "check_circle" : "block"}
+          disabled={isMe && !user.disabled}
+          onSelect={() => update.mutate({ disabled: !user.disabled })}
+        >
+          <span className="menu-item-text">
             {user.disabled ? "启用" : "停用"}
-          </button>
-          <button type="button" className="small" onClick={onResetPassword}>
-            重设密码
-          </button>
-          <button
-            type="button"
-            className="small danger-text"
-            disabled={isMe}
-            title={isMe ? "不能删除自己" : undefined}
-            onClick={onDelete}
-          >
+            {isMe && !user.disabled ? <small>不能停用自己</small> : null}
+          </span>
+        </MenuItem>
+        <MenuItem icon="key" onSelect={onResetPassword}>
+          重设密码
+        </MenuItem>
+        <span className="menu-sep" />
+        <MenuItem icon="delete" danger disabled={isMe} onSelect={onDelete}>
+          <span className="menu-item-text">
             删除
-          </button>
-        </div>
-      </td>
-    </tr>
+            {isMe ? <small>不能删除自己</small> : null}
+          </span>
+        </MenuItem>
+      </Menu>
+    </div>
   );
 }
 
@@ -219,6 +301,7 @@ export function UsersAdmin() {
   const queryClient = useQueryClient();
   const me = useQuery(meQuery).data;
   const users = useQuery(usersQuery);
+  const [creating, setCreating] = useState(false);
   const [resetting, setResetting] = useState<AdminUser | null>(null);
   const [deleting, setDeleting] = useState<AdminUser | null>(null);
   const remove = useMutation({
@@ -233,57 +316,80 @@ export function UsersAdmin() {
       toast.error(describeError(e, adminErrors));
     },
   });
+  const list = users.data?.users ?? [];
 
   return (
     <>
-      <h2>新建用户</h2>
-      <p className="muted">
+      <header className="admin-head">
+        <div>
+          <h1>管理</h1>
+          {users.data ? <span className="tabular">{list.length} 位用户</span> : null}
+        </div>
+        <button
+          type="button"
+          className="btn btn-primary admin-new"
+          onClick={() => setCreating(true)}
+        >
+          <Icon name="person_add" />
+          新建用户
+        </button>
+      </header>
+      <p className="admin-hint">
         不开放注册。建好后把邮箱和初始密码告诉对方，对方登录后可以自己改密码。
       </p>
-      <CreateUser />
-      <h2>用户</h2>
-      {users.isPending ? <Loading /> : null}
+
       {users.isError ? (
         <ErrorNote
           message={describeError(users.error, adminErrors)}
           onRetry={() => void users.refetch()}
         />
       ) : null}
-      {users.data ? (
-        <table className="users-table">
-          <thead>
-            <tr>
-              <th>邮箱</th>
-              <th>名字</th>
-              <th>角色</th>
-              <th>状态</th>
-              <th>创建于</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            {users.data.users.map((u) => (
-              <UserRow
-                key={u.id}
-                user={u}
-                isMe={u.id === me?.id}
-                onResetPassword={() => setResetting(u)}
-                onDelete={() => setDeleting(u)}
-              />
-            ))}
-          </tbody>
-        </table>
-      ) : null}
-      <PasswordDialog user={resetting} onClose={() => setResetting(null)} />
+
+      <div className="users">
+        <div className="users-head" aria-hidden="true">
+          <span>用户</span>
+          <span>角色</span>
+          <span>状态</span>
+          <span>创建于</span>
+          <span />
+        </div>
+        {users.isPending ? <p className="users-empty">加载中…</p> : null}
+        {list.map((u, i) => (
+          <UserRow
+            key={u.id}
+            user={u}
+            hue={i % 6}
+            isMe={u.id === me?.id}
+            onResetPassword={() => setResetting(u)}
+            onDelete={() => setDeleting(u)}
+          />
+        ))}
+      </div>
+
+      <Sheet
+        open={creating}
+        title="新建用户"
+        subtitle="建好后把邮箱和初始密码告诉对方。"
+        onClose={() => setCreating(false)}
+      >
+        <CreateUserForm onDone={() => setCreating(false)} />
+      </Sheet>
+      <Sheet
+        open={resetting !== null}
+        title={`重设 ${resetting?.email ?? ""} 的密码`}
+        subtitle="保存后把新密码告诉对方，对方登录后可以自己改。"
+        onClose={() => setResetting(null)}
+      >
+        {resetting ? (
+          <ResetPasswordForm user={resetting} onDone={() => setResetting(null)} />
+        ) : null}
+      </Sheet>
       <ConfirmDialog
         open={deleting !== null}
         title={`删除用户 ${deleting?.email ?? ""}？`}
-        body={
-          <p>
-            会同时删除他的全部视频、笔记、令牌和服务商设置，不能恢复。只是暂时不让他用的话，请选择「停用」。
-          </p>
-        }
+        body="会同时删除他的全部视频、笔记、令牌和服务商设置，不能恢复。只是暂时不让他用的话，请选择「停用」。"
         confirmLabel="永久删除"
+        severe
         busy={remove.isPending}
         onConfirm={() => deleting && remove.mutate(deleting.id)}
         onClose={() => setDeleting(null)}

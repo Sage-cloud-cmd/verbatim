@@ -5,37 +5,61 @@ import type {
   ProviderSetting,
   ProviderSlot,
 } from "@verbatim/contract";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useId, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeTestFailure } from "../../api/errors";
 import { keys, providersQuery } from "../../api/queries";
-import { ErrorNote, Loading } from "../../components/common";
-import { ConfirmDialog } from "../../components/Dialog";
+import { ErrorNote } from "../../components/common";
+import { Icon, type IconName } from "../../components/Icon";
+import { Segmented } from "../../components/Segmented";
+import { Field, Sheet } from "../../components/Sheet";
+import { toast } from "../../components/toast";
 import { formatRelative } from "../../lib/format";
 
-const slotInfo: Record<ProviderSlot, { title: string; hint: string }> = {
-  asr_primary: { title: "语音识别（主）", hint: "转录时先用它。" },
-  asr_backup: { title: "语音识别（备用）", hint: "主服务失败时才用，可以不配。" },
-  llm: { title: "LLM（写笔记）", hint: "不配就只转录，不生成笔记。" },
+const slots = ["asr_primary", "asr_backup", "llm"] as const satisfies readonly ProviderSlot[];
+
+const slotInfo: Record<ProviderSlot, { title: string; hint: string; icon: IconName }> = {
+  asr_primary: { title: "语音识别（主）", hint: "转录时先用它。", icon: "graphic_eq" },
+  asr_backup: {
+    title: "语音识别（备用）",
+    hint: "主服务失败时才用，可以不配。",
+    icon: "settings_backup_restore",
+  },
+  llm: { title: "LLM（写笔记）", hint: "不配就只转录，不生成笔记。", icon: "edit_note" },
 };
 
 const providerLabels: Record<ProviderKind, string> = {
   dashscope: "阿里云百炼",
   siliconflow: "硅基流动",
-  openai_compatible: "OpenAI 兼容接口",
+  openai_compatible: "OpenAI 兼容",
 };
+const providerOptions = (Object.keys(providerLabels) as ProviderKind[]).map((value) => ({
+  value,
+  label: providerLabels[value],
+}));
 
 type Form = { provider: ProviderKind; baseUrl: string; model: string; apiKey: string };
 type Busy = "test" | "models" | "save" | "delete" | null;
 type Message = { tone: "ok" | "warn" | "error"; text: string } | null;
 
-const emptyForm = (): Form => ({ provider: "dashscope", baseUrl: "", model: "", apiKey: "" });
 const formFrom = (s: ProviderSetting | undefined): Form =>
-  s ? { provider: s.provider, baseUrl: s.baseUrl ?? "", model: s.model, apiKey: "" } : emptyForm();
+  s
+    ? { provider: s.provider, baseUrl: s.baseUrl ?? "", model: s.model, apiKey: "" }
+    : { provider: "dashscope", baseUrl: "", model: "", apiKey: "" };
 
 const tooMany = "操作太频繁：每分钟最多测试或获取模型列表 10 次，请稍后再试";
+const messageIcon = { ok: "check_circle", warn: "warning", error: "error" } as const;
 
-function SlotCard({ slot, saved }: { slot: ProviderSlot; saved: ProviderSetting | undefined }) {
+/** One slot's editor, shown in a panel. Opens fresh from the stored setting each time. */
+function SlotEditor({
+  slot,
+  saved,
+  onDone,
+}: {
+  slot: ProviderSlot;
+  saved: ProviderSetting | undefined;
+  onDone: () => void;
+}) {
   const queryClient = useQueryClient();
   const id = useId();
   const [form, setForm] = useState<Form>(() => formFrom(saved));
@@ -43,13 +67,7 @@ function SlotCard({ slot, saved }: { slot: ProviderSlot; saved: ProviderSetting 
   const [message, setMessage] = useState<Message>(null);
   const [models, setModels] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
-
-  // Reset the form whenever the stored setting changes (after save or delete).
-  const savedStamp = saved?.updatedAt ?? "none";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the stored version only
-  useEffect(() => {
-    setForm(formFrom(saved));
-  }, [savedStamp]);
+  const info = slotInfo[slot];
 
   const needsBaseUrl = form.provider === "openai_compatible";
   // A stored key is reused only while provider and base URL are unchanged.
@@ -141,7 +159,7 @@ function SlotCard({ slot, saved }: { slot: ProviderSlot; saved: ProviderSetting 
           ? { tone: "warn", text: "服务商没有返回可用的模型。" }
           : {
               tone: "ok",
-              text: `获取到 ${result.models.length} 个模型${result.filtered ? "（已按用途筛选）" : ""}，可在模型输入框里选择。`,
+              text: `获取到 ${result.models.length} 个模型${result.filtered ? "（已按用途筛选）" : ""}，点一下即可选用。`,
             },
       );
     });
@@ -152,81 +170,88 @@ function SlotCard({ slot, saved }: { slot: ProviderSlot; saved: ProviderSetting 
     const go = withDraft(async (body) => {
       const next = await api("putProvider", { params: { slot }, body });
       queryClient.setQueryData(keys.providers, next);
-      setMessage({ tone: "ok", text: "已保存。" });
+      toast.success(`已保存「${info.title}」`);
+      onDone();
     });
     if (go) void run("save", go);
   }
 
   function remove() {
-    setConfirmDelete(false);
     void run("delete", async () => {
       const next = await api("deleteProvider", { params: { slot } });
       queryClient.setQueryData(keys.providers, next);
-      setModels([]);
-      setMessage({ tone: "ok", text: "已删除。" });
+      toast.success(`已删除「${info.title}」的配置`);
+      onDone();
     });
   }
 
-  const info = slotInfo[slot];
   return (
-    <form className="card slot" onSubmit={save} aria-labelledby={`${id}-title`}>
-      <div className="section-head">
-        <h3 id={`${id}-title`}>{info.title}</h3>
-        <span className="muted small-text">
-          {saved ? `已配置 · ${formatRelative(saved.updatedAt)}` : "未配置"}
-        </span>
-      </div>
-      <p className="muted small-text">{info.hint}</p>
+    <form className="sheet-form" onSubmit={save}>
       <fieldset disabled={busy !== null}>
-        <label className="field">
-          <span>服务商</span>
-          <select
+        <Field label="服务商">
+          <Segmented
+            options={providerOptions}
             value={form.provider}
-            onChange={(e) => setForm({ ...form, provider: e.target.value as ProviderKind })}
-          >
-            {(Object.keys(providerLabels) as ProviderKind[]).map((p) => (
-              <option key={p} value={p}>
-                {providerLabels[p]}
-              </option>
-            ))}
-          </select>
-        </label>
+            onChange={(provider) => {
+              setForm({ ...form, provider });
+              setModels([]);
+              setMessage(null);
+            }}
+            label="服务商"
+            variant="field"
+          />
+        </Field>
         {needsBaseUrl ? (
-          <label className="field">
-            <span>接口地址</span>
+          <Field label="接口地址" htmlFor={`${id}-url`}>
             <input
+              id={`${id}-url`}
+              className="input"
               type="url"
               placeholder="https://api.example.com/v1"
               value={form.baseUrl}
               onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
             />
-          </label>
+          </Field>
         ) : null}
-        <div className="field">
-          <label htmlFor={`${id}-model`}>模型</label>
-          <div className="inline-row">
+        <Field label="模型" htmlFor={`${id}-model`}>
+          <div className="field-row">
             <input
               id={`${id}-model`}
-              list={`${id}-models`}
+              className="input mono"
               value={form.model}
               placeholder="模型名称"
               autoComplete="off"
               spellCheck={false}
               onChange={(e) => setForm({ ...form, model: e.target.value })}
             />
-            <button type="button" className="small" onClick={fetchModels}>
+            <button type="button" className="field-button" onClick={fetchModels}>
+              <Icon
+                name={busy === "models" ? "progress_activity" : "list"}
+                className={busy === "models" ? "spin" : undefined}
+              />
               {busy === "models" ? "获取中…" : "获取模型列表"}
             </button>
           </div>
-          <datalist id={`${id}-models`}>
-            {models.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
-        </div>
-        <label className="field">
-          <span>Key</span>
+          {models.length > 0 ? (
+            <div className="model-chips">
+              {models.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className="model-chip"
+                  aria-pressed={m === form.model.trim()}
+                  onClick={() => setForm({ ...form, model: m })}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </Field>
+        <Field label="Key" htmlFor={`${id}-key`}>
           <input
+            id={`${id}-key`}
+            className="input"
             type="password"
             autoComplete="off"
             value={form.apiKey}
@@ -235,73 +260,128 @@ function SlotCard({ slot, saved }: { slot: ProviderSlot; saved: ProviderSetting 
             }
             onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
           />
-        </label>
-        <div className="actions">
-          <button type="button" onClick={test}>
-            {busy === "test" ? "测试中…" : "测试"}
-          </button>
-          <button type="submit" className="primary">
-            {busy === "save" ? "保存中…" : "保存"}
-          </button>
-          {saved ? (
-            <button type="button" className="danger-text" onClick={() => setConfirmDelete(true)}>
-              {busy === "delete" ? "删除中…" : "删除"}
+        </Field>
+
+        {message ? (
+          <p
+            className={`note note-${message.tone}`}
+            role={message.tone === "error" ? "alert" : "status"}
+          >
+            <Icon name={messageIcon[message.tone]} />
+            <span className="note-text">{message.text}</span>
+          </p>
+        ) : null}
+
+        {confirmDelete ? (
+          <div className="confirm-inline">
+            <span>
+              {slot === "llm"
+                ? "删除后新视频不再生成笔记，已有的笔记保留。"
+                : "删除后，这一栏的服务不再用于转录。"}
+            </span>
+            <div>
+              <button
+                type="button"
+                className="btn btn-card btn-sm"
+                onClick={() => setConfirmDelete(false)}
+              >
+                取消
+              </button>
+              <button type="button" className="btn btn-danger btn-sm" onClick={remove}>
+                {busy === "delete" ? "删除中…" : "删除配置"}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="sheet-actions">
+          {saved && !confirmDelete ? (
+            <button
+              type="button"
+              className="btn-text-danger"
+              onClick={() => setConfirmDelete(true)}
+            >
+              删除
             </button>
           ) : null}
+          <span className="spacer" />
+          <button type="button" className="btn btn-gray" onClick={test}>
+            {busy === "test" ? <span className="spinner small" /> : null}
+            {busy === "test" ? "测试中…" : "测试"}
+          </button>
+          <button type="submit" className="btn btn-primary">
+            {busy === "save" ? "保存中…" : "保存"}
+          </button>
         </div>
       </fieldset>
-      {message ? (
-        <p
-          className={`note note-${message.tone}`}
-          role={message.tone === "error" ? "alert" : "status"}
-        >
-          {message.text}
-        </p>
-      ) : null}
-      <ConfirmDialog
-        open={confirmDelete}
-        title={`删除「${info.title}」的配置？`}
-        body={
-          <p>
-            {slot === "llm"
-              ? "删除后新视频不再生成笔记，已有的笔记保留。"
-              : "删除后，这一栏的服务不再用于转录。"}
-          </p>
-        }
-        confirmLabel="删除"
-        onConfirm={remove}
-        onClose={() => setConfirmDelete(false)}
-      />
     </form>
   );
 }
 
 export function ProvidersSection() {
   const providers = useQuery(providersQuery);
+  const [open, setOpen] = useState<ProviderSlot | null>(null);
+  const stored = (slot: ProviderSlot) => providers.data?.slots.find((s) => s.slot === slot);
+  const editing = open ? stored(open) : undefined;
+
   return (
-    <section id="providers" className="settings-section" aria-labelledby="providers-title">
-      <h2 id="providers-title">服务商</h2>
-      <p className="muted">
-        每个人用自己的 Key，费用各自承担。Key 加密保存，页面上只显示最后 4 位。
+    <section className="settings-part" aria-label="服务商">
+      <p className="settings-hint">
+        每个人用自己的 Key，费用各自承担。Key 加密保存，只显示最后 4 位。
       </p>
-      {providers.isPending ? <Loading /> : null}
       {providers.isError ? (
         <ErrorNote
           message={describeError(providers.error)}
           onRetry={() => void providers.refetch()}
         />
       ) : null}
-      {providers.data ? (
-        <div className="slots">
-          {(["asr_primary", "asr_backup", "llm"] as const).map((slot) => (
-            <SlotCard
+      <div className="group">
+        {slots.map((slot) => {
+          const s = stored(slot);
+          const info = slotInfo[slot];
+          return (
+            <button
               key={slot}
-              slot={slot}
-              saved={providers.data.slots.find((s) => s.slot === slot)}
-            />
-          ))}
-        </div>
-      ) : null}
+              type="button"
+              className="group-row"
+              disabled={!providers.data}
+              onClick={() => setOpen(slot)}
+            >
+              <span className="group-icon" data-on={s !== undefined}>
+                <Icon name={info.icon} />
+              </span>
+              <span className="group-text">
+                <b>{info.title}</b>
+                <span>
+                  {s
+                    ? `${providerLabels[s.provider]} · ${s.model}${s.keyHint ? ` · ····${s.keyHint}` : ""}`
+                    : info.hint}
+                </span>
+              </span>
+              <span className="group-status" data-on={s !== undefined}>
+                {providers.isPending ? "" : s ? "已配置" : "未配置"}
+              </span>
+              <Icon name="chevron_right" className="group-chevron" />
+            </button>
+          );
+        })}
+      </div>
+      <p className="settings-foot">
+        备用语音识别只在主服务失败时使用；不配 LLM 就只转录，不生成笔记。
+      </p>
+
+      <Sheet
+        open={open !== null}
+        title={open ? slotInfo[open].title : ""}
+        subtitle={
+          open
+            ? `${slotInfo[open].hint}${editing ? ` 上次保存于${formatRelative(editing.updatedAt)}。` : ""}`
+            : undefined
+        }
+        onClose={() => setOpen(null)}
+      >
+        {open ? <SlotEditor slot={open} saved={editing} onDone={() => setOpen(null)} /> : null}
+      </Sheet>
     </section>
   );
 }

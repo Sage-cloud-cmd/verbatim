@@ -1,17 +1,18 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  createFileRoute,
-  Link,
-  Outlet,
-  redirect,
-  useNavigate,
-  useRouter,
-} from "@tanstack/react-router";
+import { createFileRoute, Outlet, redirect, useNavigate, useRouter } from "@tanstack/react-router";
 import { authClient } from "../api/auth";
 import { ApiError } from "../api/client";
 import { describeError } from "../api/errors";
 import { meQuery } from "../api/queries";
 import { ErrorNote } from "../components/common";
+import { Icon } from "../components/Icon";
+import {
+  clearSessionExpired,
+  OfflineBanner,
+  SessionExpiredDialog,
+  useServerDown,
+} from "../components/status";
+import { TopBar } from "../components/TopBar";
 import { toast } from "../components/toast";
 import { flushDeletes } from "../features/library/deleteQueue";
 
@@ -32,7 +33,10 @@ export const Route = createFileRoute("/_app")({
   errorComponent: ({ error, reset }) => {
     const router = useRouter();
     return (
-      <main className="page narrow">
+      <main className="message-page">
+        <span className="message-page-icon">
+          <Icon name="error" />
+        </span>
         <h1>出了点问题</h1>
         <ErrorNote
           message={describeError(error)}
@@ -50,6 +54,8 @@ function AppLayout() {
   const { data: me } = useQuery(meQuery);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const router = useRouter();
+  const offline = useServerDown();
 
   async function signOut() {
     await flushDeletes(queryClient);
@@ -63,29 +69,22 @@ function AppLayout() {
     await navigate({ to: "/login", search: {} });
   }
 
+  function signInAgain() {
+    const here = router.state.location.href;
+    clearSessionExpired();
+    queryClient.clear();
+    void navigate({ to: "/login", search: { redirect: here, expired: true } });
+  }
+
   return (
-    <div className="shell">
-      <header className="topbar">
-        <Link to="/" className="brand">
-          Verbatim
-        </Link>
-        <nav className="nav" aria-label="主导航">
-          <Link to="/" activeOptions={{ exact: true }}>
-            视频库
-          </Link>
-          <Link to="/settings">设置</Link>
-          {me?.role === "admin" ? <Link to="/admin">管理</Link> : null}
-        </nav>
-        <div className="account">
-          <span className="muted account-name" title={me?.email}>
-            {me?.name || me?.email}
-          </span>
-          <button type="button" className="small" onClick={signOut}>
-            退出
-          </button>
+    <div className="shell" data-offline={offline}>
+      <TopBar me={me} onSignOut={signOut}>
+        <OfflineBanner />
+        <div className="app-main">
+          <Outlet />
         </div>
-      </header>
-      <Outlet />
+      </TopBar>
+      <SessionExpiredDialog onSignIn={signInAgain} />
     </div>
   );
 }

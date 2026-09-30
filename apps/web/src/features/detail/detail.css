@@ -1,0 +1,709 @@
+/* Video detail (designs/01-视频详情). Wide: a workspace that fills the window — player and
+   transcript on the left, notes on the right, each column scrolling on its own. Narrow: one
+   column, with a sticky switch between transcript and notes. */
+
+.detail-card {
+  background: var(--card);
+  border-radius: 18px;
+}
+
+/* ------------------------------------------------------------------ heading */
+
+.heading-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-size: 13px;
+  color: var(--mute);
+}
+.heading-meta > * {
+  white-space: nowrap;
+}
+.heading-meta a {
+  font-weight: 500;
+}
+.heading-title {
+  margin-top: 8px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 34px;
+  line-height: 1.22;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  text-wrap: pretty;
+}
+.heading-rename {
+  flex: none;
+  margin-top: 4px;
+  width: 34px;
+  height: 34px;
+  border-radius: 17px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mute);
+  font-size: 20px;
+  letter-spacing: 0;
+  transition:
+    transform 0.45s var(--spring-press),
+    background-color 0.2s,
+    color 0.2s;
+}
+.heading-rename:hover {
+  background: rgba(127, 127, 127, 0.12);
+}
+.heading-rename:active {
+  transform: scale(0.86);
+}
+.rename {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rename input {
+  width: 100%;
+  height: 52px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--field);
+  box-shadow: var(--focus-ring);
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  outline: 0;
+}
+.rename-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* ------------------------------------------------------------------ player */
+
+.player {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.frame-box {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--player-bg);
+}
+.frame-box iframe,
+.frame-box > div,
+.frame-box > div > iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.douyin-stage .douyin-frame {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 1280px;
+  height: 755px;
+  transform: translate(-50%, -50%) scale(var(--douyin-scale, 0.3));
+  transform-origin: center;
+}
+.audio-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: var(--card);
+}
+.audio-card > .icon {
+  font-size: 22px;
+  color: var(--accent);
+}
+.audio-card audio {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+}
+.player-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px 22px;
+  border-radius: 18px;
+  background: var(--card);
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--mute);
+}
+.player-card > .icon {
+  font-size: 24px;
+}
+.player-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--mute);
+}
+.player-foot:empty {
+  display: none;
+}
+.player-foot > span {
+  white-space: nowrap;
+}
+.player-switch {
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------------ transcript */
+
+.transcript {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+.transcript-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 16px 22px 6px;
+}
+.transcript-info {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.transcript-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 10px 16px;
+}
+.transcript-body > .loading,
+.transcript-body > .note {
+  margin: 8px 12px;
+}
+.transcript-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 12px 12px;
+}
+.transcript-status .bar {
+  width: 100%;
+  max-width: 340px;
+}
+.transcript-status p {
+  font-size: 13px;
+  color: var(--mute);
+}
+.transcript-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.paragraphs {
+  position: relative;
+}
+/* The reading highlight: one layer that springs from paragraph to paragraph. */
+.reading-mark {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: var(--mark-height, 0);
+  transform: translateY(var(--mark-top, 0));
+  border-radius: 12px;
+  background: var(--accent-soft);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 0.6s var(--spring-read),
+    height 0.45s var(--spring-read),
+    opacity 0.3s;
+}
+.reading-mark[data-shown="true"] {
+  opacity: 1;
+}
+.paragraph {
+  position: relative;
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  gap: 12px;
+  padding: 11px 12px;
+}
+.paragraph .ts {
+  align-self: start;
+  margin-top: 4px;
+  height: 22px;
+  border-radius: 11px;
+  background: var(--chip);
+  color: var(--tab-off);
+  font: 600 11.5px / 22px var(--mono);
+  transition:
+    transform 0.45s var(--spring-press),
+    background-color 0.3s,
+    color 0.3s;
+}
+.paragraph .ts:active {
+  transform: scale(0.86);
+}
+.paragraph[data-active="true"] .ts {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.paragraph p {
+  font-size: 16px;
+  line-height: 1.9;
+  text-wrap: pretty;
+}
+
+/* ------------------------------------------------------------------ notes */
+
+.notes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 22px;
+  min-height: 38px;
+}
+.notes-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.notes-meta {
+  font-size: 12px;
+  color: var(--mute-2);
+  white-space: nowrap;
+}
+.notes-tools {
+  display: flex;
+  gap: 2px;
+}
+.notes-empty {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--mute);
+}
+.notes-progress {
+  margin-top: 14px;
+  max-width: 660px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+.notes-progress-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.notes-progress-line b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.notes-progress-line span {
+  font-size: 12px;
+  color: var(--mute);
+}
+.notes-progress .bar {
+  height: 5px;
+  border-radius: 3px;
+}
+.notes-alert {
+  margin-top: 14px;
+  max-width: 660px;
+  flex-wrap: wrap;
+}
+.notes > .loading,
+.notes > .note-error {
+  margin-top: 14px;
+}
+
+.notes-editor {
+  margin-top: 14px;
+  max-width: 660px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.notes-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--warn-bg);
+  font-size: 14px;
+  line-height: 1.65;
+}
+.notes-editor textarea {
+  width: 100%;
+  min-height: 420px;
+  padding: 16px 18px;
+  border: 0;
+  border-radius: 14px;
+  outline: 0;
+  resize: vertical;
+  background: var(--editor-bg);
+  box-shadow:
+    inset 0 0 0 1px var(--hairline),
+    0 0 0 4px var(--accent-tint);
+  color: var(--ink);
+  font: 13.5px / 1.85 var(--mono);
+}
+.notes-hint {
+  font-size: 12px;
+  color: var(--mute);
+}
+.notes-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.notes-editor-actions > .btn:not(.btn-sm) {
+  height: 38px;
+  padding: 0 22px;
+}
+.notes-editor-actions > .btn-gray:not(.btn-sm) {
+  padding: 0 20px;
+  font-weight: 400;
+}
+
+/* Markdown reading view: calm, long-form. */
+.markdown {
+  max-width: 660px;
+  margin-top: 12px;
+  font-size: 16px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown :is(h2, h3, h4, h5, h6) {
+  margin: 28px 0 6px;
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.markdown :is(h4, h5, h6) {
+  font-size: 17px;
+}
+.markdown p {
+  margin: 18px 0 0;
+}
+.markdown :is(h2, h3, h4, h5, h6) + p {
+  margin-top: 0;
+}
+.markdown :is(ul, ol) {
+  margin: 4px 0 0;
+  padding-left: 26px;
+}
+.markdown li {
+  margin: 2px 0;
+  padding-left: 2px;
+}
+.markdown li::marker {
+  font: 600 13px var(--mono);
+  color: var(--mute-2);
+}
+.markdown li li {
+  color: var(--ink-2);
+}
+.markdown li > p {
+  margin: 0;
+}
+.markdown li :is(ul, ol) {
+  margin-top: 0;
+}
+.markdown strong {
+  font-weight: 600;
+}
+.markdown code {
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: var(--chip);
+  font: 13.5px var(--mono);
+}
+.markdown pre {
+  margin: 18px 0 0;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--field);
+  overflow-x: auto;
+  font: 13.5px / 1.7 var(--mono);
+}
+.markdown pre code {
+  padding: 0;
+  background: none;
+}
+.markdown blockquote {
+  margin: 18px 0 0;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: var(--field);
+  color: var(--ink-2);
+}
+.markdown blockquote > p:first-child {
+  margin-top: 0;
+}
+.markdown .table-scroll {
+  margin: 18px 0 0;
+  overflow-x: auto;
+}
+.markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+.markdown th {
+  padding: 8px 16px 8px 0;
+  border-bottom: 0.5px solid var(--sep);
+  text-align: left;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--mute);
+}
+.markdown td {
+  padding: 10px 16px 10px 0;
+  border-bottom: 0.5px solid var(--sep);
+}
+.markdown tr:last-child td {
+  border-bottom: 0;
+}
+.markdown hr {
+  margin: 24px 0;
+  border: 0;
+  border-top: 0.5px solid var(--sep);
+}
+.markdown input[type="checkbox"] {
+  margin: 0 6px 0 0;
+  vertical-align: -1px;
+}
+.markdown .raw {
+  font: 13px / 1.7 var(--mono);
+  white-space: pre-wrap;
+  color: var(--mute);
+}
+/* [mm:ss] in the notes: a pale teal chip that jumps the player and the transcript. */
+.ts-chip {
+  margin-left: 8px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font: 600 11.5px / 1 var(--mono);
+  vertical-align: 1px;
+  transition: transform 0.45s var(--spring-press);
+}
+.ts-chip:active {
+  transform: scale(0.86);
+}
+
+/* ------------------------------------------------------------------ wide: workspace */
+
+@media (min-width: 1080px) {
+  .detail {
+    height: calc(100dvh - var(--content-top) - 24px);
+    min-height: 560px;
+    margin: 0 24px 24px;
+    display: grid;
+    grid-template-columns: 600px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas:
+      "player notes"
+      "transcript notes";
+    gap: 12px 16px;
+  }
+  .detail-top,
+  .detail-switch {
+    display: none;
+  }
+  .detail-player {
+    grid-area: player;
+  }
+  .detail-transcript {
+    grid-area: transcript;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .detail-notes {
+    grid-area: notes;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 30px 44px 40px;
+  }
+  .detail-notes-head > .note {
+    margin-bottom: 14px;
+  }
+}
+
+/* ------------------------------------------------------------------ narrow: one column */
+
+@media (max-width: 1079px) {
+  .detail {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 8px 24px 40px;
+  }
+  .detail-notes-head {
+    display: none;
+  }
+  .detail-top > .note {
+    margin-bottom: 12px;
+  }
+  .detail-player {
+    margin-top: 14px;
+  }
+  /* Sticks just under the floating top bar, on a strip of page color. */
+  .detail-switch {
+    position: sticky;
+    top: calc(var(--content-top) - 10px);
+    z-index: 5;
+    padding: 10px 0;
+    background: var(--bg);
+  }
+  .detail-notes {
+    padding: 14px 18px 24px;
+  }
+  .detail[data-pane="notes"] .detail-transcript,
+  .detail[data-pane="transcript"] .detail-notes {
+    display: none;
+  }
+  .transcript-body {
+    overflow: visible;
+  }
+  .notes-head {
+    margin-top: 0;
+  }
+  .notes-tools {
+    gap: 0;
+    margin-right: -8px;
+  }
+}
+
+@media (max-width: 719px) {
+  .detail {
+    padding: 8px 14px 40px;
+  }
+  .heading-meta {
+    gap: 3px 12px;
+    padding: 0 4px;
+    font-size: 12.5px;
+  }
+  .heading-title {
+    display: block;
+    margin: 6px 4px 0;
+    font-size: 26px;
+    line-height: 1.26;
+  }
+  .heading-rename {
+    display: inline-flex;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0 0 0 6px;
+    vertical-align: -3px;
+  }
+  .heading-rename:hover {
+    background: none;
+  }
+  .frame-box {
+    border-radius: 16px;
+  }
+  .player {
+    gap: 0;
+  }
+  .player-foot {
+    gap: 3px 10px;
+    padding: 8px 4px 0;
+    font-size: 11.5px;
+  }
+  .player-foot > span {
+    white-space: normal;
+  }
+  .player-switch {
+    padding: 6px 0;
+  }
+
+  .detail-transcript .transcript {
+    padding: 6px 4px 10px;
+  }
+  .transcript-head {
+    padding: 10px 12px 4px;
+  }
+  .transcript-body {
+    padding: 0;
+  }
+  .paragraph {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 12px;
+  }
+  .paragraph .ts {
+    margin: 0;
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 14px;
+    font: 600 12px / 28px var(--mono);
+  }
+
+  .notes-progress {
+    margin-top: 8px;
+    gap: 8px;
+    padding: 12px 14px;
+  }
+  .markdown {
+    margin-top: 6px;
+  }
+  .markdown :is(h2, h3, h4, h5, h6) {
+    margin: 24px 0 4px;
+    font-size: 19px;
+  }
+  .markdown p {
+    margin-top: 16px;
+  }
+  .markdown blockquote {
+    padding: 12px 14px;
+  }
+  .notes-editor textarea {
+    min-height: 320px;
+  }
+}

@@ -1,6 +1,7 @@
 import type { NotesState, Platform, TranscriptState, VideoSummary } from "@verbatim/contract";
 import { formatTimestamp } from "@verbatim/core";
 import { describeJobError } from "../api/errors";
+import type { IconName } from "../components/Icon";
 
 export const platformLabel: Record<Platform, string> = {
   bilibili: "B 站",
@@ -24,7 +25,8 @@ export function formatBytes(bytes: number): string {
     value /= 1024;
     unit += 1;
   }
-  return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+  // "4 GB" rather than "4.0 GB"; "1.1 GB" keeps its decimal.
+  return `${value >= 100 ? Math.round(value) : Number(value.toFixed(1))} ${units[unit]}`;
 }
 
 const dateTime = new Intl.DateTimeFormat("zh-CN", {
@@ -83,6 +85,40 @@ export function notesLabel(n: NotesState): string {
       return n.stale ? "有笔记 · 可能过时" : n.edited ? "有笔记 · 已编辑" : "有笔记";
     case "failed":
       return `笔记生成失败：${describeJobError(n.error.code)}`;
+  }
+}
+
+export function transcriptIcon(t: TranscriptState): IconName {
+  switch (t.state) {
+    case "queued":
+      return "schedule";
+    case "fetching":
+      return "downloading";
+    case "transcribing":
+      return "graphic_eq";
+    case "ready":
+      return "check";
+    case "failed":
+      return "error";
+  }
+}
+
+export function notesIcon(n: NotesState): IconName {
+  switch (n.state) {
+    case "waiting":
+      return "hourglass_empty";
+    case "unconfigured":
+      return "key";
+    case "none":
+      return "edit_note";
+    case "queued":
+      return "schedule";
+    case "generating":
+      return "autorenew";
+    case "ready":
+      return n.stale ? "history" : "description";
+    case "failed":
+      return "error";
   }
 }
 

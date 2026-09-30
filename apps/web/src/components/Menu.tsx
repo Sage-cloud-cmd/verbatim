@@ -1,0 +1,67 @@
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import { Icon, type IconName } from "./Icon";
+
+/**
+ * A glass menu on the popover API: a button with `popoverTarget={id}` opens it, a click outside
+ * or Esc closes it. It drops 8px below `anchor`, right edges aligned.
+ */
+export function Menu({
+  id,
+  anchor,
+  className,
+  children,
+}: {
+  id: string;
+  anchor: RefObject<HTMLElement | null>;
+  className?: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const menu = ref.current;
+    if (!menu) return;
+    const place = (event: Event) => {
+      if ((event as ToggleEvent).newState !== "open") return;
+      const box = anchor.current?.getBoundingClientRect();
+      if (!box) return;
+      menu.style.top = `${box.bottom + 8}px`;
+      menu.style.right = `${Math.max(8, document.documentElement.clientWidth - box.right)}px`;
+    };
+    menu.addEventListener("beforetoggle", place);
+    return () => menu.removeEventListener("beforetoggle", place);
+  }, [anchor]);
+  return (
+    <div ref={ref} id={id} popover="auto" className={className ? `menu ${className}` : "menu"}>
+      {children}
+    </div>
+  );
+}
+
+export function MenuItem({
+  icon,
+  danger = false,
+  disabled = false,
+  onSelect,
+  children,
+}: {
+  icon?: IconName;
+  danger?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={danger ? "menu-item danger" : "menu-item"}
+      disabled={disabled}
+      onClick={(event) => {
+        event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
+        onSelect();
+      }}
+    >
+      {icon ? <Icon name={icon} /> : null}
+      {children}
+    </button>
+  );
+}
