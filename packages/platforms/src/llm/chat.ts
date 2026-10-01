@@ -179,6 +179,36 @@ export function splitThinking(content: string, reasoning: string): SoFar {
   return { thinking, answer: answer.trim() };
 }
 
+/**
+ * Hosts whose OpenAI-compatible APIs take a top-level `enable_thinking`: 百炼 (also its workspace
+ * endpoints under `aliyuncs.com`, typed in as OpenAI-compatible) and 硅基流动. Any other typed API
+ * gets nothing extra, since a strict one answers an unknown field with 400.
+ */
+const THINKING_SWITCH_HOSTS = /(^|\.)(aliyuncs\.com|siliconflow\.cn|siliconflow\.com)$/i;
+
+function hasThinkingSwitch(credentials: Credentials, base: string): boolean {
+  if (credentials.provider !== "openai_compatible") return true;
+  return THINKING_SWITCH_HOSTS.test(new URL(base).hostname);
+}
+
+/**
+ * A 400 that is about `enable_thinking` itself: thinking-only models (qwq, deepseek-r1, *-thinking)
+ * refuse to have it turned off, and some models refuse a parameter they do not know.
+ */
+function refusesThinkingSwitch(error: unknown): boolean {
+  if (!(error instanceof HttpFailure)) return false;
+  const { problem } = error;
+  if (problem.kind !== "status" || problem.status !== 400) return false;
+  const said = `${problem.code ?? ""} ${error.providerMessage ?? ""}`;
+  return (
+    /thinking/i.test(said) ||
+    /(unsupported|not supported|unknown|unrecognized|unexpected|not permitted|not allowed|extra).{0,40}(param|argument|field)|(param|argument|field).{0,40}(unsupported|not supported|unknown|unrecognized|unexpected|not permitted|not allowed)/i.test(
+      said,
+    ) ||
+    /不支持.{0,20}参数|参数.{0,20}不支持|未知参数|不认识的参数/.test(said)
+  );
+}
+
 /** What one notes request reports while it runs. */
 export type NotesHooks = {
   /** A rate limit or server error: the moment to stop running chunks side by side. */
@@ -197,16 +227,27 @@ export type NotesChat = (
 ) => Promise<string>;
 
 /**
- * Chat completions for the notes, streamed, at temperature 0. Reasoning models think as long as
- * they like — slower, but better notes, and people watch the thinking stream in; it is reported
- * beside the answer and never returned as part of it.
+ * Chat completions for the notes, streamed, at temperature 0. Where the API has the switch
+ * (`hasThinkingSwitch`) models are asked not to think first: on 10-01 qwen3.8-flash thought about
+ * 20 000 characters over a 2 200-character transcript, three minutes before writing a word, where
+ * the notes themselves stream in within half a minute. A provider that refuses the switch (a 400
+ * about it) gets the same request once more without it, and the rest of this chat's requests leave
+ * it out. Models that think anyway (thinking-only ones, typed APIs) still have their thinking
+ * reported beside the answer, never returned as part of it.
  */
 export function notesChat(ctx: ChatContext, base: string, credentials: Credentials): NotesChat {
-  return (messages, signal, hooks = {}) => {
+  let switchThinkingOff = hasThinkingSwitch(credentials, base);
+  const once = (
+    messages: ChatMessage[],
+    signal: AbortSignal,
+    hooks: NotesHooks,
+    thinkingOff: boolean,
+  ): Promise<string> => {
     const body = JSON.stringify({
       model: credentials.model,
       temperature: 0,
       stream: true,
+      ...(thinkingOff ? { enable_thinking: false } : {}),
       messages,
     });
     const request = {
@@ -256,6 +297,17 @@ export function notesChat(ctx: ChatContext, base: string, credentials: Credentia
         }
       },
     );
+  };
+  return async (messages, signal, hooks = {}) => {
+    if (switchThinkingOff) {
+      try {
+        return await once(messages, signal, hooks, true);
+      } catch (error) {
+        if (!refusesThinkingSwitch(error)) throw error;
+        switchThinkingOff = false;
+      }
+    }
+    return once(messages, signal, hooks, false);
   };
 }
 

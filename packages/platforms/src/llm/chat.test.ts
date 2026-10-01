@@ -40,8 +40,15 @@ const credentials = (provider: Credentials["provider"]): Credentials => ({
   apiKey: "sk-test",
 });
 
-const ask = (fetch: typeof globalThis.fetch, provider: Credentials["provider"] = "dashscope") =>
-  notesChat({ fetch, userAgent: "test" }, "https://llm.example.com/v1", credentials(provider));
+const ask = (
+  fetch: typeof globalThis.fetch,
+  provider: Credentials["provider"] = "dashscope",
+  base = "https://llm.example.com/v1",
+) => notesChat({ fetch, userAgent: "test" }, base, credentials(provider));
+
+/** A 400 the way OpenAI-style APIs word it. */
+const refused = (message: string) => () =>
+  Response.json({ error: { message, code: "InvalidParameter" } }, { status: 400 });
 
 const messages = [{ role: "user" as const, content: "写笔记" }];
 const signal = () => new AbortController().signal;
@@ -55,15 +62,47 @@ async function reports(response: () => Response, provider?: Credentials["provide
   return { result, seen };
 }
 
-test("no thinking switch or anything else is added to the request, for any provider", async () => {
-  for (const provider of ["dashscope", "siliconflow", "openai_compatible"] as const) {
+test("百炼 and 硅基流动 are asked not to think, typed in or named; other typed APIs get nothing extra", async () => {
+  const cases = [
+    ["dashscope", "https://dashscope.aliyuncs.com/compatible-mode/v1", true],
+    ["siliconflow", "https://api.siliconflow.cn/v1", true],
+    ["openai_compatible", "https://ws-1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", true],
+    ["openai_compatible", "https://api.siliconflow.com/v1", true],
+    ["openai_compatible", "https://api.openai.com/v1", false],
+    ["openai_compatible", "https://notaliyuncs.com/v1", false],
+  ] as const;
+  for (const [provider, base, switched] of cases) {
     const { fetch, bodies } = scripted(() => answer("笔记"));
-    expect(await ask(fetch, provider)(messages, signal())).toBe("笔记");
-    expect({ provider, keys: Object.keys(bodies[0] ?? {}).sort() }).toEqual({
-      provider,
-      keys: ["messages", "model", "stream", "temperature"],
+    expect(await ask(fetch, provider, base)(messages, signal())).toBe("笔记");
+    expect({ base, body: bodies[0] }).toEqual({
+      base,
+      body: {
+        model: "qwen3.5-plus",
+        temperature: 0,
+        stream: true,
+        messages,
+        ...(switched ? { enable_thinking: false } : {}),
+      },
     });
   }
+});
+
+test("a model that refuses the switch is asked again without it, and so is every later request", async () => {
+  const { fetch, bodies } = scripted(
+    refused("The value of the enable_thinking parameter is restricted to True."),
+    () => answer("第一份"),
+    () => answer("第二份"),
+  );
+  const chat = ask(fetch);
+  expect(await chat(messages, signal())).toBe("第一份");
+  expect(await chat(messages, signal())).toBe("第二份");
+  expect(bodies.map((body) => body.enable_thinking)).toEqual([false, undefined, undefined]);
+});
+
+test("a 400 about something else is not taken for a refused switch", async () => {
+  const { fetch, bodies } = scripted(refused("Range of input length should be [1, 98304]"));
+  await expect(ask(fetch)(messages, signal())).rejects.toThrow("HTTP 400");
+  expect(bodies).toHaveLength(1);
 });
 
 test("each report carries the whole answer so far, growing, ending with the answer", async () => {
