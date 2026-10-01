@@ -218,6 +218,8 @@ export const toolHandlers: Handlers = {
     const facts = [
       `- 来源：${videoFacts(video)}`,
       `- 详情页：${detailLink(ctx.publicOrigin, video.id)}`,
+      "- 这是 AI 写的概览和目录。引用原话、用到事实和数字、判断是谁说的、出题之前，" +
+        "用 get_transcript 按小节标题的时间区间（from_seconds / to_seconds）读原文核对，不一致时以原文为准。",
     ];
     if (notes.edited) facts.push("- 这份笔记被人工修改过。");
     if (notes.stale) facts.push("- 转录在笔记写好之后更新过，笔记可能有过时的地方。");
@@ -251,7 +253,8 @@ export const toolHandlers: Handlers = {
     const all = groupParagraphs(await readySegments(ctx, video));
     const render = (p: { startMs: number; text: string }) => `${stamp(video, p.startMs)} ${p.text}`;
     const header = (startMs: number) =>
-      `# ${oneLine(video.title)} — 原文（从 ${formatTimestamp(startMs)} 起）\n\n`;
+      `# ${oneLine(video.title)} — 原文（从 ${formatTimestamp(startMs)} 起）\n\n` +
+      "语音识别原文：没有标注说话人，专名和术语可能有同音错字。\n\n";
     const page = transcriptPage({
       paragraphs: all,
       fromMs,

@@ -154,6 +154,15 @@ test("notes times, ranges too, link to where they start only where the platform 
   expect(douyin.structured.markdown).toBe(markdown);
 });
 
+test("notes come with the pointer back to the transcript, outside the notes themselves", async () => {
+  const ctx = { library: library(), userId: "alice", publicOrigin: "https://v.example.com" };
+  const result = await toolHandlers.get_video_notes(ctx, { video_id: "a1" });
+  const [hint] = result.text.split("\n").filter((line) => line.includes("get_transcript"));
+  expect(hint).toContain("from_seconds");
+  expect(result.text.indexOf(hint ?? "\0")).toBeLessThan(result.text.indexOf("## AI 笔记"));
+  expect(result.structured.markdown).not.toContain("get_transcript");
+});
+
 describe("authentication", () => {
   test("no token is 401 with a Bearer challenge", async () => {
     const response = await endpoint()(post({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
