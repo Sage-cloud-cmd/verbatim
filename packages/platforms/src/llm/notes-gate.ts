@@ -75,6 +75,31 @@ export function withShortTimes(markdown: string): string {
 }
 
 /**
+ * Section ranges with the gaps between them closed: a section that ends before the next one
+ * starts ends where it starts — `[02:50 ~ 03:35]` then `[04:32 ~ 05:35]` makes the first
+ * `[02:50 ~ 04:32]`. Models move a stretch they summed up elsewhere out of the ranges (10-01,
+ * qwen3.8-max, twice), and a click range with a hole in it reads as if that stretch was skipped.
+ * Overlapping or out-of-order ranges are left as written.
+ */
+export function withContiguousRanges(markdown: string): string {
+  const lines = markdown.split("\n");
+  const sections: { index: number; range: RegExpExecArray }[] = [];
+  for (const [index, line] of lines.entries()) {
+    const range = H2.test(line) ? [...line.matchAll(RANGE_STAMP)][0] : undefined;
+    if (range) sections.push({ index, range });
+  }
+  for (const [i, { index, range }] of sections.entries()) {
+    const [whole, , to = ""] = range;
+    const nextFrom = sections[i + 1]?.range[1];
+    if (nextFrom === undefined || seconds(to) >= seconds(nextFrom)) continue;
+    const at = range.index + whole.length - 1 - to.length;
+    const line = lines[index] ?? "";
+    lines[index] = `${line.slice(0, at)}${nextFrom}${line.slice(at + to.length)}`;
+  }
+  return lines.join("\n");
+}
+
+/**
  * Length of notes (or of one line) in `textUnits`, the measure the plan's length is set in:
  * timestamps dropped; Markdown marks, punctuation and spaces count nothing; an English term or
  * quote counts by the word, not by the letter.
