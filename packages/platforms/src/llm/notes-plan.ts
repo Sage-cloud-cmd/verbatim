@@ -18,64 +18,52 @@ export function textUnits(text: string): number {
 
 export type Range = { min: number; max: number };
 
-/** How much the notes for one transcript may hold; the prompt states it and the gates measure it. */
+/** How the notes for one transcript are laid out; the prompt states it and the gates measure it. */
 export type NotesPlan = {
   /** End of the last transcript line. */
   durationMs: number;
   /** The transcript's length in `textUnits`. */
   units: number;
-  /** Key points, in the order the video makes them. */
-  points: Range;
-  /** Stages of 「经过」/「章节」 in time order, with `bullets` under each; null when there are none. */
-  stages: (Range & { bullets: Range }) | null;
-  /** Length of the notes at most, in `textUnits` without timestamps (`notesLength`). */
-  budget: number;
+  /** `##` sections with a start time, between 概览 and the optional 结论. */
+  sections: Range;
+  /** Target length in `textUnits` without timestamps (`notesLength`). */
+  length: Range;
 };
-
-type Shape = Pick<NotesPlan, "points" | "stages">;
 
 const MINUTE = 60_000;
 
-/** Tiers by duration, and one for nearly empty transcripts whatever their duration. */
-function shapeOf(durationMs: number, units: number): Shape {
-  if (units < 300) return { points: { min: 1, max: 3 }, stages: null };
-  if (durationMs <= 10 * MINUTE) {
-    return { points: { min: 3, max: 5 }, stages: { min: 2, max: 4, bullets: { min: 2, max: 3 } } };
-  }
-  if (durationMs <= 30 * MINUTE) {
-    return { points: { min: 4, max: 6 }, stages: { min: 3, max: 6, bullets: { min: 2, max: 4 } } };
-  }
-  if (durationMs <= 90 * MINUTE) {
-    const max = Math.min(10, Math.max(4, Math.round(durationMs / MINUTE / 8)));
-    const stages = { min: Math.max(4, max - 2), max, bullets: { min: 2, max: 4 } };
-    return { points: { min: 5, max: 7 }, stages };
-  }
-  return { points: { min: 5, max: 8 }, stages: { min: 10, max: 14, bullets: { min: 2, max: 3 } } };
+/**
+ * Sections by duration, each boundary in the shorter tier; a nearly empty transcript gets one or
+ * two whatever its duration, since there is nothing to divide.
+ */
+function sectionsOf(durationMs: number, units: number): Range {
+  if (units < 300) return { min: 1, max: 2 };
+  if (durationMs <= 3 * MINUTE) return { min: 2, max: 4 };
+  if (durationMs <= 10 * MINUTE) return { min: 3, max: 6 };
+  if (durationMs <= 30 * MINUTE) return { min: 4, max: 8 };
+  if (durationMs <= 90 * MINUTE) return { min: 6, max: 12 };
+  return { min: 8, max: 15 };
 }
 
+const fifties = (units: number) => Math.round(units / 50) * 50;
+
 /**
- * What the structure holds at its smallest or largest: a 60-character summary, 50 per point, and
- * per stage a 14-character title and 35 per bullet.
+ * A quarter either side of 18·√units + 150, in fifties, centred at most on 1.3× the transcript.
+ * Sublinear, because a dense 2-minute tutorial needs about as many words as it has (the
+ * hand-written Git sample is 521 units for a 558-unit transcript) while an hour needs a few
+ * thousand, not a third of everything; capped, so a 30-second clip is not padded out. On one 5:35
+ * interview, 3614 characters with no limit (09-30) read as 啰嗦, and a 350-character limit (10-01)
+ * gave telegrams with the story gone; the user-approved hand-written samples sit in the middle of
+ * this range (914 units within 700~1200 for that interview, 521 within 450~700 for the tutorial).
  */
-function structure({ points, stages }: Shape, end: keyof Range): number {
-  const perStage = stages === null ? 0 : 14 + stages.bullets[end] * 35;
-  return 60 + points[end] * 50 + (stages === null ? 0 : stages[end] * perStage);
+function lengthOf(units: number): Range {
+  const mid = Math.min(18 * Math.sqrt(units) + 150, 1.3 * units);
+  return { min: Math.max(50, fifties(0.75 * mid)), max: Math.max(100, fifties(1.25 * mid)) };
 }
 
-const tens = (units: number) => Math.round(units / 10) * 10;
-
-/**
- * The plan for a cleaned transcript: the shape for its duration, and a budget of 30 % of the
- * transcript held between what the shape needs at its smallest (rounded up, so the prompt never
- * asks for more items than the words allow) and at its largest (more room only gets filled).
- * Without any limit a 5-minute interview came back as 3600 characters in 68 bullets; with a
- * 350-character limit it came back as telegrams with the story gone.
- */
+/** The plan for a cleaned transcript: sections for its duration, a length for its words. */
 export function notesPlan(clean: readonly SegmentInput[]): NotesPlan {
   const durationMs = clean.at(-1)?.endMs ?? 0;
   const units = clean.reduce((sum, s) => sum + textUnits(s.text), 0);
-  const shape = shapeOf(durationMs, units);
-  const floor = Math.ceil(structure(shape, "min") / 10) * 10;
-  const budget = Math.min(tens(structure(shape, "max")), Math.max(floor, tens(units * 0.3)));
-  return { durationMs, units, ...shape, budget };
+  return { durationMs, units, sections: sectionsOf(durationMs, units), length: lengthOf(units) };
 }

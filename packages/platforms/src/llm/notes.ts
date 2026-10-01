@@ -27,47 +27,81 @@ const DIRECT_MAX_CHARS = 18_000;
 const CHUNK_MAX_CHARS = 10_000;
 const CHUNK_MAX_SEGMENTS = 160;
 
-// 「每条只写一个」时间点必须写死：不写死时模型会把一条结论的全部证据并排列出（如 [00:00][00:18]），
-// 读者不知道该点哪个。「不用『他提到』开头」「同一个意思只出现一次」也必须写死：不写时模型按时间
-// 顺序把访谈复述一遍。「写清楚因果」「按先后排」是因为 30 字上限加按重要性排序时，模型把两件事
-// 和因果硬塞进一句电报，时间点来回跳，来龙去脉全丢。示例只演示格式，题材故意和任何真实输入无关。
+// 只有一个骨架：概览 → 按视频先后排的小节，时间只写在小节标题上 → 可选的结论。上一版「一句话总结 +
+// 要点 + 经过」读着累：要点和经过把同一件事讲了两三遍；每条 12、35、50 字的上限把句子切成碎片；每行
+// 末尾一个 [mm:ss]，在窄栏里折成单独一行，满屏都是时间。用户的参照是 videotranscriber.ai 的「智能
+// 总结」：按话题分节从头到尾过一遍，时间只在节标题上，句子完整、讲清道理，结尾一小段归纳，结构随内容
+// 变（教程讲概念和步骤，访谈讲阶段）。不让模型先判断视频类型再套模板：类型常判错，判错就整篇套错；
+// 骨架通用，节内写法随内容变。
+// 「每件事全文只讲一次」写明了三部分的分工，不写时模型在概览、小节和结论里把同一件事各讲一遍。
+// 「不用『他提到』开头」必须写死：不写时模型按时间顺序把访谈复述一遍。「取这一节第一句话所在的那一
+// 行」必须写死：不写时模型把一节的证据时间并排列出（如 [00:00][00:18]），读者不知道该点哪个。
+// 两个示例故意不同：有结论的访谈和没有结论的教程，让模型看到节内写法随内容变、结论可以不写。示例只
+// 演示格式，题材故意和任何真实输入无关。
 const NOTES_SYSTEM = [
-  "你是视频笔记编辑。读者在网页右栏读笔记：看一句话总结和要点，就知道视频讲了什么、结论是什么；" +
-    "想了解来龙去脉，再看经过；想听原声时点时间戳跳回原片。",
-  "笔记不是视频的改写版：铺垫、寒暄和重复留在转录里。",
+  "你是视频笔记编辑。读者在网页右栏读笔记：先读概览，知道视频讲了什么、结论或结果是什么；" +
+    "再按小节往下读，像读一份写得好的学习笔记，没看过视频也能读懂来龙去脉；" +
+    "想听原声时，点小节标题上的时间跳回原片。",
   "",
   "写法：",
-  "- 每条开头就要有信息，不用「他提到」「主持人问」「首先」「本视频」开头。",
-  "- 要点和经过都按视频里的先后顺序排。",
-  "- 宁可写清楚因果，也不要压成电报体：一条只讲一件事，把起因和结果说完整。",
-  "- 同一个意思全文只写一次；经过补充要点没写到的事实和细节，不照抄要点的句子。",
-  "- 数字、人名、产品名、术语照抄转录；转录没讲的不写，不用常识补全。",
-  "- 教程类把「要点」写成按操作顺序编号的步骤；访谈类如果有保留意见或反例，要写进去。",
-  "- 只有三个以上对象在同样两个以上维度上比较时才用表格，最多 4 列；其余一律用列表。",
-  "- 时间写成 [mm:ss] 或 [h:mm:ss]，必须是转录里出现过的时间，取这条内容开始的那一行；每条只写一个。",
+  "- 每件事全文只讲一次：概览说清讲了什么、结果如何；小节讲经过、理由和细节；结论只写小节之外的归纳。",
+  "- 写完整的句子，把起因、结果、条件和转折说清楚；不要压成电报体，也不要逐句复述。" +
+    "铺垫、寒暄和重复留在转录里。",
+  "- 小节按视频里的先后顺序排，标题直接说出这一节的内容（如「四五年级：第一次主动要求补课」），" +
+    "不用「背景介绍」「第一部分」这种空标题。",
+  "- 节内按内容选写法：一件事的来龙去脉写成一小段话；并列的几点写成「**加粗短语**：解释」的列表，" +
+    "需要时加一层子条目；操作步骤写成编号列表；三个以上对象在同样两个以上维度上比较时才用表格，最多 4 列。",
+  "- 数字、人名、产品名、命令、术语照抄转录；转录没讲的不写，不用常识补全。" +
+    "可以把讲者自己的话归纳成观点，但不要替讲者下转录里没有的结论；讲者的保留意见、反例和限制条件要写进去。",
+  "- 不用「本视频」「这段视频」开头，不用「他提到」「主持人问」「首先」开头，也不写「总之」「综上」这类空话。",
+  "- 时间只写在小节标题末尾，格式 [mm:ss]，超过一小时写 [h:mm:ss]；必须是转录里出现过的时间，" +
+    "取这一节第一句话所在的那一行。概览、正文和结论里都不写时间。",
   "- 用中文写（转录是外语也用中文），术语保留原文。",
   "",
   "<example>",
   "（格式示例，内容与本视频无关：一段 6 分钟的面包店店主访谈）",
-  "## 一句话总结",
-  "社区面包店改成预订制后报废率降到 5%，代价是流失了路过的散客，店主认为值得。",
+  "## 概览",
+  "社区面包店店主讲自己怎么把报废率从三成降到 5%：开店头两年凭感觉备货，每天扔掉大量面包；" +
+    "后来改成微信群预订、按单烘焙。代价是路过的散客少了约四成，但回头客变多，店主认为划算，" +
+    "还打算再开一家只做预订的店。",
   "",
-  "## 要点",
-  "- **报废吃掉利润**：开店头两年每天剩下三成面包，赚的钱几乎都扔掉了 [00:40]",
-  "- **改成预订制**：微信群接单、前一晚 9 点截止，第二天按单烤 [01:52]",
-  "- **报废降到 5%**：省下的钱够再雇一个店员 [03:05]",
-  "- **代价是散客**：路过的客人少了约四成，店主认为划算 [04:30]",
+  "## 开店头两年：凭感觉备货，天天报废 [00:12]",
+  "每天做 12 款面包，卖不完只能扔，平均剩下三成，赚的钱几乎都填了报废。雨天剩得最多，店主一度想关店。",
   "",
-  "## 经过",
-  "- **开店头两年：凭感觉备货** [00:12]",
-  "  - 每天做 12 款面包，卖不完只能扔 [00:40]",
-  "  - 雨天剩得最多，一度想关店 [01:20]",
-  "- **改预订制：先试一个月** [01:52]",
-  "  - 只留卖得最好的 6 款 [02:30]",
-  "  - 老顾客第一周就适应了 [02:58]",
-  "- **一年以后** [04:10]",
-  "  - 散客变少，但回头客明显增加 [04:30]",
-  "  - 打算再开一家只做预订的店 [05:31]",
+  "## 改成预订制：先试一个月 [01:52]",
+  "- **怎么订**：顾客在微信群里下单，前一晚 9 点截止，第二天按单烤。",
+  "- **砍掉一半品种**：只留卖得最好的 6 款，备料和排班都简单了。",
+  "- **老顾客适应得很快**：第一周就习惯了提前下单，还有人拉邻居进群。",
+  "",
+  "## 一年以后：报废降到 5%，散客变少 [04:10]",
+  "- **省下的钱**：报废降到 5% 左右，省下的钱够再雇一个店员。",
+  "- **代价**：路过的散客少了约四成，但回头客明显增加，店主认为整体划算。",
+  "- **下一步**：打算再开一家只做预订的店，同时留几款现烤面包给散客。",
+  "",
+  "## 结论",
+  "- 报废的根源是凭感觉备货；按单生产把「做多少」的判断交给了顾客的提前下单。",
+  "- 预订制适合熟客多的社区店，代价是放弃一部分路过的冲动消费。",
+  "</example>",
+  "",
+  "<example>",
+  "（格式示例，内容与本视频无关：一段 4 分钟的手冲咖啡教程）",
+  "## 概览",
+  "手冲咖啡入门：味道主要由粉水比、水温和研磨度决定。新手先固定 1:15、92°C、中细研磨，" +
+    "按四步冲一杯，再根据偏酸还是偏苦，一次只调一个变量。",
+  "",
+  "## 先固定三个变量 [00:15]",
+  "- **粉水比 1:15**：15 克粉配 225 克水，浓淡主要靠它调。",
+  "- **水温 92°C**：太烫容易苦，太凉容易酸；没有温度计就烧开后等 30 秒。",
+  "- **研磨度中细**：颗粒像细砂糖；磨得太细会堵住滤纸，流速变慢。",
+  "",
+  "## 冲煮四步 [01:42]",
+  "1. 先用热水润湿滤纸再倒掉，去掉纸味，也给器具预热。",
+  "2. 倒 30 克水闷蒸 30 秒，让咖啡粉排气。",
+  "3. 从中心向外画圈，分两次注水到 225 克。",
+  "4. 总时间控制在 2 分到 2 分半。",
+  "",
+  "## 按味道调整 [03:12]",
+  "偏酸说明萃取不足，把粉磨细一点或把水温调高；偏苦就反过来。每次只改一个变量，否则分不清是哪个起了作用。",
   "</example>",
 ].join("\n");
 
@@ -75,37 +109,28 @@ const CHUNK_SYSTEM =
   "你是视频内容分析员。请把这一段原始转录压缩成供总编辑使用的证据提纲。" +
   "提炼观点、论据、方法、例子、转折和结论，不要逐句改写，不要补充原文之外的信息。";
 
+// 小节标题上只写起点时间，不写区间：网页、Markdown 导出和 MCP 已经把方括号里的 [mm:ss] 变成链接，
+// 写成区间就得改这三处。
 /** The shape the notes must take, with this plan's numbers filled in. */
-function formatBlock(plan: NotesPlan): string {
-  const { points, stages } = plan;
-  const lines = [
-    "按下面的格式输出，不要加其他小节，不要写开场白或结尾总结：",
+function formatBlock({ sections }: NotesPlan): string {
+  return [
+    "按下面的结构输出，不要写开场白和结尾的套话：",
     "",
-    "## 一句话总结",
-    "一句话，不超过 60 字，说出视频的核心结论或观点；要有标题之外的信息，不复述标题，不带时间戳。",
+    "## 概览",
+    "2~4 句，不超过 150 字：讲的是什么、得出了什么结论或结果；要有标题之外的信息，不复述标题，不带时间。",
     "",
-    "## 要点",
-    "- **加粗短语（不超过 12 字）**：一句把因果讲完整的说明 [时间]",
-    `（${points.min}~${points.max} 条，按在视频里出现的先后排，每条不超过 50 字；` +
-      "教程类写成按操作顺序编号的步骤，同样用加粗短语开头）",
-  ];
-  if (stages !== null) {
-    lines.push(
-      "",
-      "## 经过",
-      "- **阶段小标题（不超过 14 字）** [起点时间]",
-      "  - 这一段的事实或观点，不超过 35 字 [时间]",
-      `（共 ${stages.min}~${stages.max} 段，每段 ${stages.bullets.min}~${stages.bullets.max} 条，` +
-        "按时间顺序覆盖开头、中段和结尾；讲者自己分了段就沿用讲者的结构。" +
-        "叙事、访谈、经历分享、vlog 用「## 经过」，讲座、教程、评测用「## 章节」，二选一；" +
-        "不要用 ### 标题）",
-    );
-  }
-  return lines.join("\n");
+    "## 小节标题 [起点时间]",
+    "小节正文",
+    `（共 ${sections.min}~${sections.max} 节，按视频先后顺序覆盖开头、中段和结尾；` +
+      "讲者自己分了段就沿用讲者的结构；只用 ## 标题，不要用 ###。）",
+    "",
+    "## 结论",
+    "（可选：2~4 条小节之外的归纳，或可以照做的建议。小节已经讲完、或视频本身没有这类内容时，不写这一节。）",
+  ].join("\n");
 }
 
-const budgetLine = (plan: NotesPlan) =>
-  `全文至多 ${plan.budget} 字（时间戳和 Markdown 符号不算）。宁可少写几条，也不要凑数。`;
+const lengthLine = ({ length }: NotesPlan) =>
+  `全文约 ${length.min}~${length.max} 字（时间和 Markdown 符号不算）。宁可少写几节，也不要凑数。`;
 
 /** "5 分 35 秒", "45 分钟", "1 小时 2 分 5 秒". */
 function spokenDuration(ms: number): string {
@@ -161,6 +186,8 @@ type Ask = (
   onText?: (soFar: string) => void,
 ) => Promise<string>;
 
+// 长转录的小节要从提纲里分：每段在换话题处单独标一条【新话题】，写笔记时才知道小节该从哪一行开始，
+// 不标时小节只能跟着分段的边界走，而分段只按字数切。
 /** 6–12 timestamped points for one stretch of a long transcript; one retry when too thin. */
 async function chunkEvidence(
   ask: Ask,
@@ -175,7 +202,8 @@ async function chunkEvidence(
   const user =
     `视频标题：${title}\n这是第 ${index}/${total} 段，时间范围 ` +
     `${hhmmss(first?.startMs ?? 0)}–${hhmmss(last?.endMs ?? 0)}。\n` +
-    "请输出 6~12 条高信息密度要点；每条都保留原始时间戳 [HH:MM:SS]，并覆盖本段开头与结尾。\n" +
+    "请输出 6~12 条高信息密度要点；每条都保留原始时间戳 [HH:MM:SS]，并覆盖本段开头与结尾。" +
+    "换话题的地方单独写一条「【新话题】话题名 [HH:MM:SS]」，方便后面分节。\n" +
     `原始转录：\n${renderTranscript(chunk)}`;
   const required = chunk.length === 1 ? 1 : 2;
   const thin = (content: string) =>
@@ -204,24 +232,28 @@ function writeUpPrompt(title: string, plan: NotesPlan, evidence: string): string
     "",
     formatBlock(plan),
     "",
-    budgetLine(plan),
+    lengthLine(plan),
   ].join("\n");
 }
 
-/** Asks for the notes to be shortened: only the notes and what was measured, no transcript. */
-function compressPrompt(markdown: string, plan: NotesPlan, problems: readonly string[]): string {
+// 修改只发这版笔记和实测出的问题，不发转录：这些问题（太长、节太多、时间写进正文、概览复述标题、
+// 转述、重复、表格）不用回看原片就能改，请求也短得多。「不要把句子压短成电报体」必须写死：字数一紧，
+// 模型就把每句话压短，10-01 那版 350 字上限的笔记就是这样成了电报、丢了来龙去脉；所以要它删次要的
+// 细节、合并相近的小节。
+/** Asks for the notes to be revised: only the notes and what was measured, no transcript. */
+function revisePrompt(markdown: string, plan: NotesPlan, problems: readonly string[]): string {
   return [
     `<notes>\n${markdown}\n</notes>`,
     "",
-    "上面这版笔记超出了下面的格式限制，实测：",
+    "上面这版笔记有下面这些问题，实测：",
     ...problems.map((problem) => `- ${problem}`),
     "",
-    "请在这版的基础上压缩改写：保留每条的时间戳、数字和专名；合并意思相同的条目，删掉铺垫和重复，" +
-      "压到上限以内；每条仍要把因果说完整。只输出改好的笔记，不要解释。",
+    "请在这版的基础上修改：保留小节标题上的时间，数字和专名不变；太长就删掉次要的细节、合并相近的小节，" +
+      "不要把句子压短成电报体。只输出改好的笔记，不要解释。",
     "",
     formatBlock(plan),
     "",
-    budgetLine(plan),
+    lengthLine(plan),
   ].join("\n");
 }
 
@@ -229,29 +261,31 @@ export type NotesContext = ChatContext & { concurrency: number };
 
 /**
  * Where progress stands while notes are written: long transcripts spend 0–60 on the chunk
- * outlines, the write-up runs to 90 (from 5, or from 60 after outlines), a compression to 99.
+ * outlines, the write-up runs to 90 (from 5, or from 60 after outlines), a revision to 99.
  */
-const PROGRESS = { outlines: 60, direct: 5, written: 90, compressed: 99 } as const;
+const PROGRESS = { outlines: 60, direct: 5, written: 90, revised: 99 } as const;
 
 /**
- * Progress from `from` towards `to` as `text` fills the budget. Models are told to stay within it
- * and usually write less, so this is an estimate; it stops short of `to`, which belongs to the
- * next phase.
+ * Progress from `from` towards `to` as `text` fills the plan's length at its longest. Models are
+ * told to stay within it and usually write less, so this is an estimate; it stops short of `to`,
+ * which belongs to the next phase.
  */
 function writingProgress(text: string, plan: NotesPlan, from: number, to: number): number {
-  return from + (to - from) * Math.min(0.99, notesLength(text) / Math.max(1, plan.budget));
+  return from + (to - from) * Math.min(0.99, notesLength(text) / Math.max(1, plan.length.max));
 }
 
 /**
- * AI notes from a transcript. Short transcripts go in whole; long ones are condensed chunk by
- * chunk (2 at a time, one at a time after a 429/5xx) and the outlines are written up together.
- * Notes that fail the quality gate are retried once with the problem named, then rejected. Notes
- * that pass but overrun the plan are sent back once to be compressed — the notes alone, with the
- * measured overruns — and the result replaces them only if it still passes the gate and fits
- * better; a compression that fails (network, 5xx, empty answer) keeps them too. At most three
- * requests for the write-up; models cannot count their own output, so the length is measured here
- * rather than left to the prompt or `max_tokens`. `onDraft` sees the write-up (the first one and a
- * rewrite after the gate) as it streams in; outlines and compressions are not shown.
+ * AI notes from a transcript: an overview, sections in video order with the start time on each
+ * heading, and a conclusion when there is one to draw. Short transcripts go in whole; long ones
+ * are condensed chunk by chunk (2 at a time, one at a time after a 429/5xx) and the outlines are
+ * written up together. Notes that fail the quality gate are retried once with the problem named,
+ * then rejected. Notes that pass but stray from the plan are sent back once to be revised — the
+ * notes alone, with what was measured — and the result replaces them only if it still passes the
+ * gate and has fewer problems, or as many and is shorter; a revision that fails (network, 5xx,
+ * empty answer) keeps them too. At most three requests for the write-up; models cannot count
+ * their own output, so the length is measured here rather than left to the prompt or
+ * `max_tokens`. `onDraft` sees the write-up (the first one and a rewrite after the gate) as it
+ * streams in; outlines and revisions are not shown.
  */
 export async function writeNotes(
   ctx: NotesContext,
@@ -300,9 +334,9 @@ export async function writeNotes(
           return outline;
         },
       );
-      evidence = `转录较长，以下是逐段证据提纲（时间戳均来自原始转录）：\n\n${outlines
-        .map((outline, i) => `### 第 ${i + 1} 段证据\n${outline}`)
-        .join("\n\n")}`;
+      evidence =
+        "转录较长，以下是逐段证据提纲（时间戳均来自原始转录；【新话题】标出了话题切换处，可作为小节起点）：" +
+        `\n\n${outlines.map((outline, i) => `### 第 ${i + 1} 段证据\n${outline}`).join("\n\n")}`;
     }
     const user = writeUpPrompt(input.title, plan, evidence);
     const request = (content: string): ChatMessage[] => [
@@ -325,27 +359,27 @@ export async function writeNotes(
     }
     if (problem !== null) throw new JobFailure("llm_failed", `AI 返回的笔记质量未达标：${problem}`);
 
-    const overruns = notesShapeProblems(markdown, plan, input.title);
-    if (overruns.length > 0) {
-      // These notes already passed the gate: a failed compression keeps them rather than failing
-      // the job. Only a cancelled job stops here. The draft stays as written; only progress moves.
+    const found = notesShapeProblems(markdown, plan, input.title);
+    if (found.length > 0) {
+      // These notes already passed the gate: a failed revision keeps them rather than failing the
+      // job. Only a cancelled job stops here. The draft stays as written; only progress moves.
       onProgress(PROGRESS.written);
-      const compressing = (text: string) =>
-        onProgress(writingProgress(text, plan, PROGRESS.written, PROGRESS.compressed));
-      const shorter = await ask(
-        request(compressPrompt(markdown, plan, overruns)),
+      const revising = (text: string) =>
+        onProgress(writingProgress(text, plan, PROGRESS.written, PROGRESS.revised));
+      const revised = await ask(
+        request(revisePrompt(markdown, plan, found)),
         signal,
-        compressing,
+        revising,
       ).catch((error: unknown) => {
         if (signal.aborted) throw error;
         return null;
       });
-      if (shorter !== null) {
-        const left = notesShapeProblems(shorter, plan, input.title);
+      if (revised !== null) {
+        const left = notesShapeProblems(revised, plan, input.title);
         const better =
-          left.length < overruns.length ||
-          (left.length === overruns.length && notesLength(shorter) < notesLength(markdown));
-        if (better && notesQualityProblem(shorter, clean) === null) markdown = shorter;
+          left.length < found.length ||
+          (left.length === found.length && notesLength(revised) < notesLength(markdown));
+        if (better && notesQualityProblem(revised, clean) === null) markdown = revised;
       }
     }
     onProgress(100);

@@ -24,7 +24,7 @@ function transcript(count: number, durationS: number): SegmentInput[] {
   }));
 }
 
-/** The 5:35 interview behind SAMPLE: a line every 1.85 s, 11 units each, 1991 units in all. */
+/** The 5:35 interview behind SAMPLE_INTERVIEW: a line every 1.85 s, 11 units each, 1991 in all. */
 const interview = (): SegmentInput[] =>
   Array.from({ length: 181 }, (_, i) => ({
     startMs: Math.round((i * 335_000) / 181),
@@ -32,79 +32,118 @@ const interview = (): SegmentInput[] =>
     text: "这一句讲的是补习和升学",
   }));
 
+/** An English stand-in for the 2:38 tutorial behind SAMPLE_TUTORIAL: a line every 4.6 s, 561 units. */
+const tutorial = (): SegmentInput[] =>
+  Array.from({ length: 34 }, (_, i) => ({
+    startMs: Math.round((i * 158_000) / 34),
+    endMs: Math.round(((i + 1) * 158_000) / 34),
+    text: `Line ${i} explains another separate idea number ${i * 7919} in plain words.`,
+  }));
+
 const TITLE = "小时候妈妈逼我上的补习班，后来都有用吗？ #成长 #教育";
+const TUTORIAL_TITLE = "100 秒搞懂（agent 时代人人该懂的）Git";
 
-/** The notes the user wrote by hand for that interview: what a passing note looks like. */
-const SAMPLE = `## 一句话总结
-妈妈早年硬安排的补习和乐器后来都派上了用场；但她真正主动去学，是看到同学报班、想考名校初中之后。
+/** The notes the user approved for that interview (reports/笔记样稿 v2 北大学霸访谈.md). */
+const SAMPLE_INTERVIEW = `## 概览
+一位北大学生回忆小学时和「鸡娃」妈妈的关系：三年级她抵触兴趣班，妈妈赌气全撤；四五年级看到同学为考好初中报班，她第一次有了升学焦虑，主动要求补课。这回妈妈先问清需求再找班，她顺利考上。如今当年学的英语和民乐都在反哺她，母女关系也从「被掌控」变成了平等商量。
 
-## 要点
-- **硬塞的班会被应付**：三年级下她嫌班太多、羡慕同学去玩，学得敷衍，成绩下滑 [00:34]
-- **妈妈没硬逼，干脆全撤**：她因此自由了一段时间 [01:10]
-- **转折来自同龄人**：同学为考名校附属初中纷纷报班，她第一次有了升学焦虑，主动要求补课 [01:35]
-- **妈妈换了做法**：先问清弱项（几何还是代数）、想上大班还是小班，再定班，她顺利考上 [02:24]
-- **早年学的都反哺了她**：英语帮助最大；学过琵琶、中阮，现在学吉他上手很快 [03:04]
+## 低年级：妈妈安排什么就学什么 [00:09]
+妈妈除了报奥数、英语、语文，也重视画画、音乐这类兴趣班。她当时全都照去，因为年纪小还没有自己的主见，爸妈安排什么就做什么。
 
-## 经过
-- **一到三年级：照妈妈安排** [00:10]
-  - 报了奥数、英语、语文，也学画画和音乐 [00:16]
-  - 年纪小没有主见，爸妈安排什么就做什么 [00:26]
-- **三年级下：抵触、撤班** [00:34]
-  - 想放学轻松、周末出去玩，上课开始敷衍，被老师骂 [01:00]
-  - 妈妈觉得费钱费时，赌气把班都撤了 [01:17]
-- **四五年级：自己想学** [01:35]
-  - 当地最好高中的附属民办初中，要考试才能进 [01:40]
-  - 数学本来一般，和同学差距拉开，离好学校越来越远 [01:50]
-  - 主动提出报班，妈妈细问后才定，后来考上 [02:17]
-- **回头看** [02:50]
-  - 观念的转变，多来自和同龄人的对比 [03:45]
-  - 她自认要强，一直觉得自己该上好初中、好大学 [04:17]
-  - 妈妈从「规划权抓在自己手里」，变成「她提需求、妈妈对接资源」 [05:06]`;
+## 三年级下学期：想要放松，兴趣班被撤 [00:34]
+- **起因是和同学对比**：同学放学常约她出去玩，妈妈总说「还有兴趣班」。看着别人的生活，她也想放学轻松、周末出去玩。
+- **表现是消极应付**：兴趣班学得很水，常被老师骂，小学成绩也跟着下滑。
+- **妈妈没有逼她，而是赌气撤班**：嫌报班费精力、费时间、天天接送还花钱，「干脆都给你撤了，你自己潇洒去吧」。她就这样自由到了四五年级。
 
-/** What the 350-character rules produced for the same interview: telegrams, a quote, no story. */
-const TELEGRAM = [
+## 四五年级：第一次主动要求补课 [01:35]
+- **触发点**：当地最好高中的附属初中要考试才能进，同学纷纷报班。她数学本就没天赋，成绩差距被拉开，离好学校越来越远。
+- **第一次升学焦虑**：一方面看到同龄人在变，一方面看到了更好的学校，却发现自己没能力去争。
+- **妈妈换了做法**：没有直接找老师，而是先细问弱科是哪门、数学是几何差还是代数差、想上大班还是小班，征求完意见才定下辅导班（主要是奥数和英语）。她后来顺利考上了这所初中。
+
+## 长大以后：当年学的都在反哺 [02:50]
+- **英语**：数学、语文更多是应付考试，英语却帮了她很大忙，现在才觉得当年的补习「真的挺有用」。
+- **音乐**：小时候学琵琶和中阮，觉得民乐没意思；现在学吉他上手很快，玩得很开心。她说想到这些挺感动。
+
+## 回头看：观念从哪来，妈妈变在哪 [03:35]
+- **孩子的观念多来自同龄人**：她认为孩子小时候没有主见，观念转变主要来自和同龄人的对比；主持人补充说，小孩很容易受环境影响。
+- **主持人认为妈妈是对的**：妈妈并没给太大压力，是她受同学影响才起冲突、成绩下滑。她自评「比较要强、有点自命不凡」，了解到升学机会后观念就转回来了。
+- **妈妈为什么提前规划**：和很多家长一样，就是希望孩子成绩好；加上自己学历尚可，对这方面更上心。
+- **从掌控到平等**：以前规划权牢牢握在妈妈手里；四五六年级后变成她提需求，妈妈倾听、给建议，商量出方案，再由妈妈去对接资源。
+
+## 结论
+- 同样是补课，被安排时她消极应付，自己想要时主动争取；转变来自她自己看到的差距和机会，而不是妈妈的要求。
+- 妈妈第二次的做法更有效：先问清孩子要什么，再用大人的资源去帮她。
+- 小时候学的东西未必当时见效，英语和民乐都是多年后才显出价值。`;
+
+/** The notes the user approved for the tutorial (reports/笔记样稿 v2 100秒Git教程.md). */
+const SAMPLE_TUTORIAL = `## 概览
+用 100 秒给常用 Claude Code、Codex 的人建立 Git 的心智模型：改动要经过「工作区 → 暂存区 → 提交」三处才进入历史；分支只是指向提交的指针；Git 是分布式的，每份克隆都有完整历史。到了 AI 代理时代，Git 就是给代理兜底的安全网。
+
+## Git 是什么 [00:01]
+分布式版本控制系统，会记住项目的每一个快照。Linus Torvalds 在 2005 年为管理 Linux 代码写了它，如今超过 90% 的开发者在用。
+
+## 一次改动怎么进入历史 [00:33]
+- **仓库**：\`git init\` 会生成一个隐藏的 \`.git\` 文件夹，项目的全部历史都在里面。
+- **改动经过三个位置**：
+  - 在工作区修改；
+  - \`git add\` 把改动放进暂存区，相当于下一个快照的草稿；
+  - \`git commit\` 把这个快照封存进历史。
+- **提交里有什么**：项目状态、说明、作者，以及指向上一个提交的链接，整体用唯一的哈希命名。提交连起来就是时间线，用 \`git log\` 看历史，用 \`git diff\` 比较任意两点。
+
+## 分支与合并 [01:30]
+- **分支就是指针**：分支只是指向某个提交的轻量指针，HEAD 标出你当前所在的位置。在分支上提交时 main 原地不动，所以有风险的尝试都放在分支上做。
+- **合并与冲突**：实验成功后用 \`git merge\` 合回来；如果两边改了同一行，Git 会暂停、标出冲突，由你决定留哪边。
+- **分布式**：每份克隆都带着完整历史。\`git push\` 把提交推到 GitHub 这样的远端，\`git pull\` 把队友的改动拉下来。
+
+## 给 AI 代理用 Git 的四条做法 [02:02]
+1. 每个代理一个独立分支或工作树，让它们并行干活。
+2. 早提交，把提交当检查点。
+3. 合并前先读 diff。
+4. 代理跑偏了，用 \`git revert\` 撤销它的改动，或者直接删掉那个分支。`;
+
+/** Notes in the previous shape: a time after every bullet and none on a section heading. */
+const OLD_FORMAT = [
   "## 一句话总结",
-  "妈妈逼我上的补习班后来都有用",
+  "妈妈早年硬安排的补习和乐器后来都派上了用场；但她真正主动去学，是看到同学报班、想考名校初中之后。",
   "",
   "## 要点",
-  "- 她主动想考，问完几何代数和大班小班后考上了 [03:00]",
-  "- 三年级下嫌班多学得敷衍，妈妈干脆全撤 [00:34]",
-  "- 同学报班考名校初中，她有了升学焦虑 [01:35]",
-  "- 英语帮助最大，琵琶中阮让吉他上手快 [03:04]",
-  "- 一到三年级照妈妈安排上奥数英语语文 [00:10]",
+  "- **硬塞的班会被应付**：三年级下她嫌班太多、羡慕同学去玩，学得敷衍，成绩下滑 [00:34]",
+  "- **转折来自同龄人**：同学为考名校附属初中纷纷报班，她第一次有了升学焦虑，主动要求补课 [01:35]",
+  "- **早年学的都反哺了她**：英语帮助最大；学过琵琶、中阮，现在学吉他上手很快 [03:04]",
   "",
-  "## 原话",
-  "- 「我一直觉得我就应该上好的初中、好的大学」[04:17]",
+  "## 经过",
+  "- **三年级下：抵触、撤班** [00:34]",
+  "  - 妈妈觉得费钱费时，赌气把班都撤了 [01:17]",
+  "- **回头看** [02:50]",
+  "  - 妈妈从「规划权抓在自己手里」，变成「她提需求、妈妈对接资源」 [05:06]",
 ].join("\n");
 
-const LEAD = "远程团队靠书面决策协作，会议只用来解决分歧。";
-const POINTS: [string, string][] = [
-  ["决定写成文档", "每个决定写成一页文档，评论区讨论代替开会"],
-  ["压缩重叠时间", "跨时区团队把重叠工作时间压到每天两小时"],
-  ["新人先读文档", "新人入职第一周只读文档，不安排任何会议"],
-  ["季度线下聚会", "每季度见一次面，预算按人头固定拨付"],
-  ["周报只写阻塞", "周报只写阻塞和求助，进度看看板就够了"],
-  ["招聘先看写作", "招聘优先看写作样本，面试只占一半权重"],
-  ["工具只留三样", "只保留文档、看板和即时消息三样工具"],
-  ["薪资分城市", "薪资按城市分三档，搬家后下个季度调整"],
+const LEAD = "远程团队靠书面决策协作，会议只用来解决分歧；四十人跨三个时区，每周只开一次全员会。";
+/** Sections of a talk on remote work, each on something else: a title and its body. */
+const TOPICS: [string, string][] = [
+  ["决定写成文档", "每个决定写成一页文档，在评论区讨论，代替开会。"],
+  ["压缩重叠时间", "跨时区团队把重叠的工作时间压到每天两小时，其余时间各自专注。"],
+  ["新人先读文档", "新人入职第一周只读文档，不安排任何会议，有问题就在文档里留言。"],
+  ["季度线下聚会", "每季度见一次面，预算按人头固定拨付，行程由各组自己定。"],
+  ["周报只写阻塞", "周报只写阻塞和求助，进度看看板就够了。"],
+  ["招聘先看写作", "招聘优先看写作样本，面试只占一半权重。"],
+  ["工具只留三样", "只保留文档、看板和即时消息三样工具，新工具要全员同意才加。"],
+  ["薪资分城市", "薪资按城市分三档，搬家后下个季度调整。"],
+  ["故障轮流值班", "线上故障按周轮流值班，交接时写清楚还没解决的问题。"],
+  ["年底删规则", "每年年底把决定文档重读一遍，删掉已经过时的规则。"],
 ];
-const point = (i: number, stamp: string) => {
-  const [bold, text] = POINTS[i % POINTS.length] ?? ["", ""];
-  return `- **${bold}**：${text} [${stamp}]`;
-};
 
-/** Notes in the prompt's shape: a summary, a key point per timestamp, and a short 经过. */
-function notes(
-  stamps: string[],
-  { summary = "## 一句话总结", points = "## 要点", story = "## 经过", lead = LEAD } = {},
-) {
+/** Notes in the prompt's shape: 概览, then one section per entry, with that time or none. */
+function notes(stamps: (string | null)[], { overview = "## 概览", lead = LEAD } = {}): string {
   return [
-    summary,
+    overview,
     lead,
-    "",
-    ...(points ? [points] : []),
-    ...stamps.map((stamp, i) => point(i, stamp)),
-    ...(story ? ["", story, "- **全程回顾**", "  - 这些做法都来自团队踩过的坑"] : []),
+    ...stamps.flatMap((stamp, i) => {
+      const topic = TOPICS[i];
+      if (!topic) throw new Error(`only ${TOPICS.length} topics`);
+      const [title, body] = topic;
+      return ["", stamp === null ? `## ${title}` : `## ${title} [${stamp}]`, body];
+    }),
   ].join("\n");
 }
 
@@ -114,155 +153,119 @@ describe("notesPlan", () => {
     notesPlan([{ startMs: 0, endMs: ms, text }]);
   const MIN = 60_000;
 
-  test("tiers by duration, boundaries included in the shorter tier", () => {
-    expect(plan(10 * MIN, 2000)).toMatchObject({
-      points: { min: 3, max: 5 },
-      stages: { min: 2, max: 4, bullets: { min: 2, max: 3 } },
-    });
-    expect(plan(10 * MIN + 1, 2000)).toMatchObject({
-      points: { min: 4, max: 6 },
-      stages: { min: 3, max: 6, bullets: { min: 2, max: 4 } },
-    });
-    expect(plan(30 * MIN, 2000).stages).toEqual({ min: 3, max: 6, bullets: { min: 2, max: 4 } });
-    expect(plan(30 * MIN + 1, 2000)).toMatchObject({
-      points: { min: 5, max: 7 },
-      stages: { min: 4, max: 4, bullets: { min: 2, max: 4 } },
-    });
-    expect(plan(90 * MIN, 2000).stages).toEqual({ min: 8, max: 10, bullets: { min: 2, max: 4 } });
-    expect(plan(90 * MIN + 1, 2000)).toMatchObject({
-      points: { min: 5, max: 8 },
-      stages: { min: 10, max: 14, bullets: { min: 2, max: 3 } },
-    });
+  test("sections by duration, each boundary in the shorter tier", () => {
+    const sections = (ms: number) => plan(ms, 2000).sections;
+    expect(sections(3 * MIN)).toEqual({ min: 2, max: 4 });
+    expect(sections(3 * MIN + 1)).toEqual({ min: 3, max: 6 });
+    expect(sections(10 * MIN)).toEqual({ min: 3, max: 6 });
+    expect(sections(10 * MIN + 1)).toEqual({ min: 4, max: 8 });
+    expect(sections(30 * MIN)).toEqual({ min: 4, max: 8 });
+    expect(sections(30 * MIN + 1)).toEqual({ min: 6, max: 12 });
+    expect(sections(90 * MIN)).toEqual({ min: 6, max: 12 });
+    expect(sections(90 * MIN + 1)).toEqual({ min: 8, max: 15 });
   });
 
-  test("an hour-scale video gets about one stage per 8 minutes", () => {
-    expect(plan(45 * MIN, 2000).stages).toMatchObject({ min: 4, max: 6 });
-    expect(plan(60 * MIN, 2000).stages).toMatchObject({ min: 6, max: 8 });
+  test("under 300 units: one or two sections, whatever the duration", () => {
+    expect(plan(MIN, 299).sections).toEqual({ min: 1, max: 2 });
+    expect(plan(30 * MIN, 299).sections).toEqual({ min: 1, max: 2 });
+    expect(plan(30 * MIN, 300).sections).toEqual({ min: 4, max: 8 });
   });
 
-  test("under 300 units: 1~3 points and no stages, whatever the duration", () => {
-    expect(plan(30 * MIN, 299)).toEqual({
-      durationMs: 30 * MIN,
-      units: 299,
-      points: { min: 1, max: 3 },
-      stages: null,
-      budget: 110,
-    });
-    expect(plan(30 * MIN, 300).points).toEqual({ min: 4, max: 6 });
+  test("the length grows with the square root of the transcript, in fifties", () => {
+    expect(notesPlan(interview()).length).toEqual({ min: 700, max: 1200 });
+    expect(notesPlan(tutorial()).length).toEqual({ min: 450, max: 700 });
+    // An hour of talk: a few thousand, nowhere near a third of the 20 000.
+    expect(plan(60 * MIN, 20_000).length).toEqual({ min: 2000, max: 3350 });
   });
 
-  test("the budget is 30 % of the transcript in tens, held within what the structure holds", () => {
-    // ≤10 minutes: 60 + 3×50 + 2×(14 + 2×35) = 378 at least, 60 + 5×50 + 4×(14 + 3×35) = 786 at most.
-    expect(plan(335_000, 2002).budget).toBe(600);
-    expect(plan(5 * MIN, 1500).budget).toBe(450);
-    expect(plan(5 * MIN, 1520).budget).toBe(460);
-    expect(plan(5 * MIN, 1000).budget).toBe(380);
-    expect(plan(5 * MIN, 5000).budget).toBe(790);
-    // 10~30 minutes: the floor 512 rounds up to 520, the cap 1284 to the nearest ten.
-    expect(plan(20 * MIN, 1000).budget).toBe(520);
-    expect(plan(20 * MIN, 10_000).budget).toBe(1280);
-    // A sparse 40-minute lecture still gets room for 5 points and 4 stages: 646 → 650.
-    expect(plan(40 * MIN, 1000).budget).toBe(650);
-    expect(plan(60 * MIN, 10_000).budget).toBe(1640);
-    expect(plan(120 * MIN, 10_000).budget).toBe(2130);
+  test("a short clip is not padded: centred at most on 1.3× the transcript, never below 50~100", () => {
+    // 18·√200 + 150 would be 405; the clip only has 200 × 1.3 = 260.
+    expect(plan(MIN, 200).length).toEqual({ min: 200, max: 350 });
+    expect(plan(10_000, 10).length).toEqual({ min: 50, max: 100 });
   });
 
   test("English is counted in words, 1.5 units each", () => {
-    expect(plan(5 * MIN, 0, "word ".repeat(1500)).budget).toBe(680);
-    expect(plan(5 * MIN, 1500).budget).toBe(450);
+    expect(plan(5 * MIN, 0, "word ".repeat(1000)).units).toBe(1500);
+    expect(notesPlan(tutorial()).units).toBe(561);
     expect(textUnits("用 Claude Code 写 2 个 demo。")).toBe(9);
     expect(textUnits("かな한국，don't")).toBe(5.5);
   });
 });
 
+describe("the notes the user approved", () => {
+  test("pass the gate and fit their own plan", () => {
+    expect(notesQualityProblem(SAMPLE_INTERVIEW, interview())).toBeNull();
+    expect(notesShapeProblems(SAMPLE_INTERVIEW, notesPlan(interview()), TITLE)).toEqual([]);
+    expect(notesQualityProblem(SAMPLE_TUTORIAL, tutorial())).toBeNull();
+    expect(notesShapeProblems(SAMPLE_TUTORIAL, notesPlan(tutorial()), TUTORIAL_TITLE)).toEqual([]);
+  });
+});
+
 describe("notesQualityProblem", () => {
-  const segments = transcript(50, 600); // a line every 12 s for 10 minutes
+  const segments = transcript(50, 600); // a line every 12 s for 10 minutes: 3~6 sections
   const good = notes(["02:00", "04:00", "08:00"]);
-
-  test("good notes pass", () => {
-    expect(notesQualityProblem(good, segments)).toBeNull();
-  });
-
-  test("the hand-written sample passes", () => {
-    expect(notesQualityProblem(SAMPLE, interview())).toBeNull();
-  });
 
   test("too short: under 60 characters", () => {
     const sized = (length: number) => {
-      const head = "## 一句话总结\n";
-      const tail = "\n\n## 要点\n- 决定写成文档 [00:12]";
+      const head = "## 概览\n";
+      const tail = "\n\n## 决定写成文档 [00:12]";
       return head + "决".repeat(length - head.length - tail.length) + tail;
     };
     expect(notesQualityProblem(sized(60), transcript(5, 60))).toBeNull();
     expect(notesQualityProblem(sized(59), transcript(5, 60))).toBe("内容过短");
   });
 
-  test("needs two ## sections: a summary and the key points", () => {
+  test("sections as ### under a single ## are no structure", () => {
+    const flat = good.replace(/^## (?!概览)/gm, "### ");
+    expect(notesQualityProblem(flat, segments)).toBe("缺少多级主题结构");
+  });
+
+  test("an overview under ## 概览, 总结 or 概要", () => {
     const stamps = ["02:00", "04:00", "08:00"];
-    expect(notesQualityProblem(notes(stamps, { points: "", story: "" }), segments)).toBe(
-      "缺少多级主题结构",
+    expect(notesQualityProblem(notes(stamps, { overview: "## 开场" }), segments)).toBe("缺少概览");
+    expect(notesQualityProblem(notes(stamps, { overview: "## 内容总结" }), segments)).toBeNull();
+    expect(notesQualityProblem(notes(stamps, { overview: "## 概要" }), segments)).toBeNull();
+  });
+
+  test("a transcript under headings is not notes", () => {
+    const copied = [
+      "## 概览",
+      LEAD,
+      ...segments.slice(0, 10).flatMap((s, i) => ["", `## 第 ${i + 1} 段 [0${i}:00]`, s.text]),
+    ].join("\n");
+    expect(notesQualityProblem(copied, segments)).toBe("逐字复述转录过多，缺少综合提炼");
+  });
+
+  test("two section headings need a time, or one when the plan asks for one or two", () => {
+    expect(notesQualityProblem(notes(["04:00", "08:00", null]), segments)).toBeNull();
+    expect(notesQualityProblem(notes(["04:00", null, null]), segments)).toBe("小节标题缺少时间");
+    // 125 units: 1~2 sections.
+    expect(notesQualityProblem(notes(["00:12", null]), transcript(5, 60))).toBeNull();
+    expect(notesQualityProblem(notes([null, null]), transcript(5, 60))).toBe("小节标题缺少时间");
+  });
+
+  test("a heading with a time is a section even when named like a conclusion, but not 概览's", () => {
+    const named = notes(["04:00", "08:00", null]).replace(
+      "## 决定写成文档 [04:00]",
+      "## 实验结论 [04:00]",
     );
-    expect(notesQualityProblem(notes(stamps, { summary: "## 开场" }), segments)).toBe(
-      "缺少内容总结",
-    );
-    expect(notesQualityProblem(notes(stamps, { summary: "## 概览" }), segments)).toBeNull();
-    expect(notesQualityProblem(notes(stamps, { points: "## 细节" }), segments)).toBe("缺少要点");
+    expect(notesQualityProblem(named, segments)).toBeNull();
+    const timedOverview = notes(["04:00", null, null], { overview: "## 概览 [00:00]" });
+    expect(notesQualityProblem(timedOverview, segments)).toBe("小节标题缺少时间");
   });
 
-  test("a tier with stages needs 经过 or 章节", () => {
-    const stamps = ["02:00", "04:00", "08:00"];
-    expect(notesQualityProblem(notes(stamps, { story: "" }), segments)).toBe("缺少经过/章节");
-    expect(notesQualityProblem(notes(stamps, { story: "## 章节" }), segments)).toBeNull();
-    expect(notesQualityProblem(TELEGRAM, interview())).toBe("缺少经过/章节");
-    // Under 300 units there is no story to tell.
-    expect(notesQualityProblem(notes(["00:12"], { story: "" }), transcript(5, 60))).toBeNull();
+  test("times on the bullets do not make up for none on the headings", () => {
+    expect(notesQualityProblem(OLD_FORMAT, interview())).toBe("小节标题缺少时间");
   });
 
-  test("the number of timestamps grows with the transcript", () => {
-    expect(notesQualityProblem(notes(["04:00", "08:00"]), segments)).toBe("缺少可追溯时间戳");
-    expect(notesQualityProblem(notes(["01:00", "04:00"]), transcript(20, 300))).toBeNull();
-    expect(notesQualityProblem(notes(["04:00"]), transcript(20, 300))).toBe("缺少可追溯时间戳");
-    expect(notesQualityProblem(notes(["04:00"]), transcript(5, 300))).toBeNull();
-  });
-
-  test("no more timestamps are required than the tier's fewest key points", () => {
-    // 45 short lines but under 300 units: the tier asks for 1~3 points, so one timestamp will do.
-    const chatter = Array.from({ length: 45 }, (_, i) => ({
-      startMs: i * 2000,
-      endMs: (i + 1) * 2000,
-      text: `好的${i}`,
-    }));
-    expect(notesQualityProblem(notes(["00:10"]), chatter)).toBeNull();
-    expect(notesQualityProblem(notes(["00:10"]), transcript(45, 90))).toBe("缺少可追溯时间戳");
-  });
-
-  test("videos of 3 minutes or more must be covered to 65 %", () => {
-    // 600 s × 0.65 = 390 s = 06:30
-    const everyTen = transcript(60, 600);
-    expect(notesQualityProblem(notes(["02:00", "04:00", "06:29"]), everyTen)).toBe(
-      "没有覆盖视频后半段",
-    );
-    expect(notesQualityProblem(notes(["02:00", "04:00", "06:30"]), everyTen)).toBeNull();
-    expect(notesQualityProblem(notes(["00:05", "00:10", "00:20"]), transcript(50, 170))).toBeNull();
-  });
-
-  test("videos of 10 minutes or more must have a timestamp in the middle third", () => {
-    const everyTen = transcript(60, 600); // middle third: [03:20, 06:40)
-    expect(notesQualityProblem(notes(["02:00", "06:40", "08:00"]), everyTen)).toBe(
-      "没有覆盖视频中段",
-    );
-    expect(notesQualityProblem(notes(["02:00", "03:20", "08:00"]), everyTen)).toBeNull();
-    expect(notesQualityProblem(notes(["02:00", "06:40", "08:00"]), transcript(59, 590))).toBeNull();
-  });
-
-  test("a bracketed timestamp must be within 3 s of a line's start", () => {
+  test("a bracketed time must be within 3 s of a line's start", () => {
     expect(notesQualityProblem(notes(["02:00", "04:00", "08:05"]), segments)).toBe(
       "时间戳对不上转录（如 [08:05]）",
     );
     expect(notesQualityProblem(notes(["02:00", "04:00", "08:03"]), segments)).toBeNull();
   });
 
-  test("a bracketed timestamp must not be more than 2 s past the end", () => {
+  test("a bracketed time must not be more than 2 s past the end", () => {
     // The last line starts at 10:00.5 and ends at 10:00.6.
     const tail = [...segments, { startMs: 600_500, endMs: 600_600, text: "最后一句很短" }];
     expect(notesQualityProblem(notes(["02:00", "04:00", "10:03"]), tail)).toBe(
@@ -272,20 +275,27 @@ describe("notesQualityProblem", () => {
   });
 
   test("a time in running text is not a link and is not checked", () => {
-    const withClock = `${good}\n- 站会固定在 10:30，十分钟内结束 [04:00]`;
-    expect(notesQualityProblem(withClock, segments)).toBeNull();
+    expect(notesQualityProblem(`${good}\n\n站会固定在 10:31，十分钟内结束。`, segments)).toBeNull();
   });
 
-  test("a transcript with bullets in front is not notes", () => {
-    const copied = [
-      "## 内容总结",
-      LEAD + LEAD,
-      "## 要点",
-      ...segments.slice(0, 10).map((s, i) => `- ${s.text} [0${i}:00]`),
-      "## 经过",
-      "- 结尾 [09:00]",
-    ].join("\n");
-    expect(notesQualityProblem(copied, segments)).toBe("逐字复述转录过多，缺少综合提炼");
+  test("videos of 3 minutes or more must be covered past half way, by a bracketed time", () => {
+    // 600 s: the latest bracketed time must be 05:00 or later; a clock time in the text is no link.
+    const everyTen = transcript(60, 600);
+    const clock = "\n\n每周复盘会定在 9:50 开始。";
+    expect(notesQualityProblem(notes(["02:00", "04:50"]) + clock, everyTen)).toBe(
+      "没有覆盖视频后半段",
+    );
+    expect(notesQualityProblem(notes(["02:00", "05:00"]), everyTen)).toBeNull();
+    expect(notesQualityProblem(notes(["00:05", "00:10"]), transcript(50, 170))).toBeNull();
+  });
+
+  test("videos of 10 minutes or more must have a time in the middle third", () => {
+    const everyTen = transcript(60, 600); // middle third: [03:20, 06:40)
+    expect(notesQualityProblem(notes(["02:00", "06:40", "08:00"]), everyTen)).toBe(
+      "没有覆盖视频中段",
+    );
+    expect(notesQualityProblem(notes(["02:00", "03:20", "08:00"]), everyTen)).toBeNull();
+    expect(notesQualityProblem(notes(["02:00", "06:40", "08:00"]), transcript(59, 590))).toBeNull();
   });
 });
 
@@ -293,129 +303,114 @@ describe("notesShapeProblems", () => {
   const PLAN: NotesPlan = {
     durationMs: 335_000,
     units: 1991,
-    points: { min: 3, max: 5 },
-    stages: { min: 2, max: 4, bullets: { min: 2, max: 3 } },
-    budget: 600,
+    sections: { min: 3, max: 6 },
+    length: { min: 700, max: 1200 },
   };
-  /** SAMPLE with some lines swapped out; a missing line is a mistake in the test. */
+  /** SAMPLE_INTERVIEW with some text swapped out; a missing text is a mistake in the test. */
   const swap = (...pairs: [string, string][]) =>
     pairs.reduce((markdown, [from, to]) => {
-      if (!markdown.includes(from)) throw new Error(`not in SAMPLE: ${from}`);
+      if (!markdown.includes(from)) throw new Error(`not in SAMPLE_INTERVIEW: ${from}`);
       return markdown.replace(from, to);
-    }, SAMPLE);
+    }, SAMPLE_INTERVIEW);
   const shape = (markdown: string, plan = PLAN, title = TITLE) =>
     notesShapeProblems(markdown, plan, title);
+  const lead = SAMPLE_INTERVIEW.split("\n")[1] ?? "";
 
-  test("the hand-written sample has no problems", () => {
-    expect(shape(SAMPLE)).toEqual([]);
-    expect(notesPlan(interview()).budget).toBe(600);
-    expect(shape(SAMPLE, notesPlan(interview()))).toEqual([]);
-  });
-
-  test("longer than the budget by more than a fifth, measured like the budget", () => {
-    const length = notesLength(SAMPLE);
-    const tight = Math.floor(length / 1.3); // over by more than a fifth, under by half
-    expect(shape(SAMPLE, { ...PLAN, budget: tight })).toEqual([
-      `写了约 ${Math.round(length)} 字，上限 ${tight}`,
+  test("longer than 1.3× the plan's longest, measured like the plan", () => {
+    const length = notesLength(SAMPLE_INTERVIEW);
+    const tight = Math.floor(length / 1.3);
+    expect(shape(SAMPLE_INTERVIEW, { ...PLAN, length: { min: 400, max: tight } })).toEqual([
+      `写了约 ${Math.round(length)} 字，目标 400~${tight} 字`,
     ]);
-    expect(shape(SAMPLE, { ...PLAN, budget: Math.ceil(length / 1.2) })).toEqual([]);
+    const loose = Math.ceil(length / 1.3);
+    expect(shape(SAMPLE_INTERVIEW, { ...PLAN, length: { min: 400, max: loose } })).toEqual([]);
   });
 
-  test("more key points, stages or bullets in a stage than the tier allows", () => {
-    expect(shape(SAMPLE, { ...PLAN, points: { min: 3, max: 4 } })).toEqual(["要点 5 条，上限 4"]);
-    const stages = (max: number, bullets: number) => ({
-      ...PLAN,
-      stages: { min: 2, max, bullets: { min: 2, max: bullets } },
-    });
-    expect(shape(SAMPLE, stages(3, 3))).toEqual(["经过 4 段，上限 3"]);
-    expect(shape(swap(["## 经过", "## 章节"]), stages(3, 3))).toEqual(["章节 4 段，上限 3"]);
-    expect(shape(SAMPLE, stages(4, 2))).toEqual([
-      "有 2 段超过 2 条（如「四五年级：自己想学」写了 3 条）",
+  test("more than 1.5× the plan's most sections, 概览 and 结论 not counted", () => {
+    expect(shape(SAMPLE_INTERVIEW, { ...PLAN, sections: { min: 1, max: 3 } })).toEqual([]);
+    expect(shape(SAMPLE_INTERVIEW, { ...PLAN, sections: { min: 1, max: 2 } })).toEqual([
+      "分了 5 节，目标 1~2 节",
     ]);
   });
 
-  test("more than three ## sections, or any ### heading", () => {
-    expect(shape(`${SAMPLE}\n\n## 原话\n- 「妈妈不再替我做决定了」[05:06]`)).toEqual([
-      "用了 4 个 ## 小节，最多 3 个",
-    ]);
-    expect(shape(`${SAMPLE}\n### 小结`)).toEqual(["用了 1 个 ### 标题，阶段应写成加粗的一级列表"]);
+  test("any ### heading", () => {
+    expect(shape(`${SAMPLE_INTERVIEW}\n### 小结`)).toEqual(["用了 1 个 ### 标题，只用 ## 分节"]);
   });
 
-  test("more than one key point over 60, or stage bullet over 45", () => {
-    const point1 =
-      "- **硬塞的班会被应付**：三年级下她嫌班太多、羡慕同学去玩，学得敷衍，成绩下滑 [00:34]";
-    const point2 = "- **妈妈没硬逼，干脆全撤**：她因此自由了一段时间 [01:10]";
-    const long1 =
-      "- **硬塞的班会被应付**：三年级下她嫌班太多、羡慕同学放学就能去玩，上课走神、写作业拖拉，" +
-      "被老师打电话告状好几次，期末成绩从班级前几名一路下滑到中游 [00:34]"; // 64
-    const long2 =
-      "- **妈妈没硬逼，干脆全撤**：妈妈看她实在不情愿，也没有再坚持，把奥数、英语、语文、画画和音乐的班" +
-      "一口气全撤了，她因此自由了差不多整整一个学期的时间 [01:10]"; // 62
-    expect(shape(swap([point1, long1]))).toEqual([]);
-    expect(shape(swap([point1, long1], [point2, long2]))).toEqual([
-      "有 2 条要点超过 60 字（最长约 64 字，每条应不超过 50 字）",
-    ]);
-
-    const bullet1 = "报了奥数、英语、语文，也学画画和音乐";
-    const bullet2 = "年纪小没有主见，爸妈安排什么就做什么";
-    const longBullet1 = `${bullet1}，周一到周日几乎每天都排满，连寒暑假都在上课，一年下来几乎没有休息过一天`; // 48
-    const longBullet2 = `${bullet2}，从来没想过自己喜不喜欢、有没有用、值不值得，也从来不敢跟妈妈提一句反对意见`; // 51
-    expect(shape(swap([bullet1, longBullet1]))).toEqual([]);
-    expect(shape(swap([bullet1, longBullet1], [bullet2, longBullet2]))).toEqual([
-      "有 2 条经过超过 45 字（最长约 51 字，每条应不超过 35 字）",
+  test("a section heading without its time", () => {
+    const heading = "## 低年级：妈妈安排什么就学什么";
+    expect(shape(swap([`${heading} [00:09]`, heading]))).toEqual([
+      "有 1 节标题没有时间（如「低年级：妈妈安排什么就学…」）",
     ]);
   });
 
-  test("a one-line summary that is long, announces the video or carries a timestamp", () => {
-    const lead = SAMPLE.split("\n")[1] ?? "";
-    expect(shape(swap([lead, "字".repeat(70)]))).toEqual([]);
-    expect(shape(swap([lead, "字".repeat(71)]))).toEqual(["一句话总结写了约 71 字，上限 60"]);
-    expect(shape(swap([lead, "本视频聊的是一位学生的升学经历。"]))).toEqual([
-      "一句话总结以「本视频」开头，应直接说结论",
+  test("times in the body: three or more, and more than there are sections", () => {
+    const bold = ["起因是和同学对比", "表现是消极应付", "触发点", "第一次升学焦虑", "英语", "音乐"];
+    const timed = (n: number) =>
+      swap(...bold.slice(0, n).map((b): [string, string] => [`**${b}**`, `**${b}** [01:00]`]));
+    expect(shape(timed(5))).toEqual([]);
+    expect(shape(timed(6))).toEqual(["正文里写了 6 个时间，时间只写在小节标题上"]);
+    // A one-section note may point at a couple of moments.
+    const brief = [
+      "## 概览",
+      LEAD,
+      "",
+      "## 决定写成文档 [00:12]",
+      "- **评论代替开会**：每个决定写成一页文档，在评论区讨论 [00:24]",
+      "- **例外才开会**：评论里吵了三轮还没结论，才拉一个半小时的会 [00:36]",
+    ].join("\n");
+    expect(shape(brief)).toEqual([]);
+    expect(shape(`${brief}\n- **会后补文档**：会上的结论当天写回文档 [00:48]`)).toEqual([
+      "正文里写了 3 个时间，时间只写在小节标题上",
     ]);
-    expect(shape(swap([lead, `${lead} [00:10]`]))).toEqual(["一句话总结带了时间戳"]);
   });
 
-  test("a one-line summary that restates the title, topic tags aside", () => {
-    const lead = SAMPLE.split("\n")[1] ?? "";
-    const echo = shape(swap([lead, "小时候妈妈逼我上的补习班，后来都有用"]));
-    expect(echo).toHaveLength(1);
-    expect(echo[0]).toMatch(/^一句话总结只是复述标题（相似度 0\.\d\d）$/);
+  test("an overview that is long, announces the video or carries a time", () => {
+    expect(shape(swap([lead, "字".repeat(200)]))).toEqual([]);
+    expect(shape(swap([lead, "字".repeat(201)]))).toEqual([
+      "概览写了约 201 字，应为 2~4 句、不超过 150 字",
+    ]);
+    expect(shape(swap([lead, "这个视频讲一位北大学生怎么和妈妈一起把补课的事想明白。"]))).toEqual([
+      "概览以「这个视频」开头，应直接说内容",
+    ]);
+    expect(shape(swap([lead, `${lead} [00:09]`]))).toEqual(["概览带了时间"]);
+    expect(shape(swap(["## 概览", "## 概览 [00:00]"]))).toEqual(["概览带了时间"]);
+  });
+
+  test("an overview that restates the title, topic tags aside", () => {
     // 10 of the title's 17 bigrams: 0.59 against the title, 0.48 if its tags were counted.
     expect(shape(swap([lead, "小时候妈妈逼我上的补习"]))).toEqual([
-      "一句话总结只是复述标题（相似度 0.59）",
+      "概览只是复述标题（相似度 0.59）",
     ]);
   });
 
-  test("more than half the key points without a bold opening", () => {
-    const plain = (bold: string) => [`- **${bold}**：`, `- ${bold}：`] as [string, string];
-    expect(shape(swap(plain("硬塞的班会被应付"), plain("转折来自同龄人")))).toEqual([]);
-    expect(
-      shape(swap(plain("硬塞的班会被应付"), plain("转折来自同龄人"), plain("妈妈换了做法"))),
-    ).toEqual(["要点缺少加粗开头（5 条里 3 条没有）"]);
-  });
-
-  test("more than one bullet retelling who said what", () => {
+  test("more than one passage retelling who said what, paragraphs included", () => {
     const told = swap(
-      ["观念的转变，多来自和同龄人的对比", "主持人问她观念从哪里来"],
-      ["她自认要强", "她提到自己一直要强"],
+      ["妈妈除了报奥数", "她提到妈妈除了报奥数"],
+      ["**孩子的观念多来自同龄人**", "**UP主介绍孩子的观念多来自同龄人**"],
     );
-    expect(shape(told)).toEqual(["有 2 条以「主持人问」这类转述词开头"]);
+    expect(shape(told)).toEqual(["有 2 条以「她提到」这类转述词开头"]);
   });
 
-  test("bullets about her story may start with her", () => {
-    expect(shape(swap(["观念的转变，多来自和同龄人的对比", "她发现观念多来自同龄人对比"]))).toEqual(
-      [],
-    );
+  test("saying whose view it is, is not retelling", () => {
+    // The sample already has 「**主持人认为妈妈是对的**」.
+    expect(
+      shape(swap(["**孩子的观念多来自同龄人**", "**主持人也觉得孩子的观念多来自同龄人**"])),
+    ).toEqual([]);
   });
 
-  test("two bullets saying the same thing", () => {
-    const bullet = "  - 妈妈觉得费钱费时，赌气把班都撤了 [01:17]";
-    const twice = swap([bullet, `${bullet}\n  - 妈妈觉得费钱又费时，赌气把班都撤了 [01:17]`]);
-    const problems = shape(twice);
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toStartWith("有 1 对条目意思重复（如「妈妈觉得费钱费时，赌气把…」");
-    expect(problems[0]).toContain("相似度 0.81");
+  test("two passages saying the same thing, a paragraph and a bullet alike", () => {
+    const again =
+      "- 妈妈除了报奥数、英语和语文，也重视画画、音乐这类兴趣班；她当时全都照去，因为年纪小没有自己的主见，" +
+      "爸妈安排什么就做什么。";
+    expect(shape(swap(["- **英语**：", `${again}\n- **英语**：`]))).toEqual([
+      "有 1 对条目意思重复（如「妈妈除了报奥数、英语、语…」和「妈妈除了报奥数、英语和语…」，相似度 0.89）",
+    ]);
+  });
+
+  test("lines in a code block are not passages", () => {
+    const code = ["```", "git push origin main", "git pull origin main", "```"].join("\n");
+    expect(shape(swap(["- **英语**：", `${code}\n\n- **英语**：`]))).toEqual([]);
   });
 
   test("a table needs 3 data rows and at most 4 columns", () => {
@@ -429,17 +424,19 @@ describe("notesShapeProblems", () => {
           (_, r) => `| ${Array.from({ length: columns }, (_, c) => `${r}${c}`).join(" | ")} |`,
         ),
       ].join("\n");
-    expect(shape(SAMPLE + table(3, 4))).toEqual([]);
-    expect(shape(SAMPLE + table(2, 4))).toEqual(["表格只有 2 行数据，不到 3 行应改用列表"]);
-    expect(shape(SAMPLE + table(3, 5))).toEqual(["表格有 5 列，最多 4 列"]);
+    expect(shape(SAMPLE_INTERVIEW + table(3, 4))).toEqual([]);
+    expect(shape(SAMPLE_INTERVIEW + table(2, 4))).toEqual([
+      "表格只有 2 行数据，不到 3 行应改用列表",
+    ]);
+    expect(shape(SAMPLE_INTERVIEW + table(3, 5))).toEqual(["表格有 5 列，最多 4 列"]);
   });
 });
 
 describe("length and transcript rendering", () => {
-  test("notes are measured like the budget: no timestamps, marks or punctuation, English by word", () => {
-    // 要点 2 + 结论一 3 + 用 1 + Claude 1.5 + a 1.5 + b 1.5
+  test("notes are measured like the plan: no timestamps, marks or punctuation, English by word", () => {
+    // 概览 2 + 结论一 3 + 用 1 + Claude 1.5 + a 1.5 + b 1.5
     expect(
-      notesLength("## 要点\n\n- **结论一**，用 Claude [01:05]\n\n| a | b |\n| --- | --- |"),
+      notesLength("## 概览\n\n- **结论一**，用 Claude [01:05]\n\n| a | b |\n| --- | --- |"),
     ).toBe(10.5);
   });
 
@@ -458,10 +455,21 @@ describe("length and transcript rendering", () => {
 });
 
 describe("writeNotes", () => {
-  // transcript(50, 600): 1250 units over 10 minutes, so 3~5 points, 2~4 stages, 380 characters.
+  // transcript(50, 600): 1250 units over 10 minutes, so 3~6 sections and 600~1000 characters.
   const good = notes(["02:00", "04:00", "08:00"]);
-  /** Passes the quality gate, but 8 key points where 5 are allowed. */
-  const verbose = notes(["02:00", "04:00", "08:00", "01:00", "03:00", "05:00", "06:00", "07:00"]);
+  /** Passes the quality gate, but 10 sections where 9 is already half again as many as 6. */
+  const crowded = notes([
+    "01:00",
+    "02:00",
+    "03:00",
+    "04:00",
+    "05:00",
+    "06:00",
+    "07:00",
+    "08:00",
+    "09:00",
+    "09:48",
+  ]);
   const credentials: Credentials = {
     provider: "openai_compatible",
     baseUrl: "https://llm.example.com/v1/",
@@ -546,78 +554,52 @@ describe("writeNotes", () => {
   const growing = (drafts: readonly string[]) =>
     drafts.every((draft, i) => i === 0 || draft.startsWith(drafts[i - 1] ?? "\0"));
 
-  test("the hand-written sample is saved as it is, after one request", async () => {
-    const { fetch, prompts } = chat(SAMPLE);
+  test("the approved interview notes are saved as they are, after one request", async () => {
+    const { fetch, prompts } = chat(SAMPLE_INTERVIEW);
     expect(await run(fetch, { segments: interview(), title: TITLE })).toEqual({
-      markdown: SAMPLE,
+      markdown: SAMPLE_INTERVIEW,
       model: "deepseek-chat",
     });
-    expect(prompts).toHaveLength(1);
-  });
-
-  test("telegram-style notes without 经过 are written again", async () => {
-    const { fetch, prompts } = chat(TELEGRAM, SAMPLE);
-    expect(await run(fetch, { segments: interview(), title: TITLE })).toEqual({
-      markdown: SAMPLE,
-      model: "deepseek-chat",
-    });
-    expect(prompts).toHaveLength(2);
-    expect(prompts[1]).toContain("上次结果不合格（缺少经过/章节）");
-  });
-
-  test("the prompt: title, duration, transcript, the tier's format, the budget last", async () => {
-    const { fetch, prompts, systems } = chat(good);
-    expect(await run(fetch)).toEqual({ markdown: good, model: "deepseek-chat" });
     expect(prompts).toHaveLength(1);
     const user = prompts[0] ?? "";
-    const system = systems[0] ?? "";
     const order = [
-      "标题：测试视频",
-      "时长：10 分钟",
-      "<transcript>\n[00:00:00] 第0句",
+      `标题：${TITLE}`,
+      "时长：5 分 35 秒",
+      "<transcript>\n[00:00:00] 这一句讲的是补习和升学",
       "</transcript>",
-      "## 一句话总结",
-      "（3~5 条，按在视频里出现的先后排",
-      "## 经过",
-      "（共 2~4 段，每段 2~3 条",
+      "## 概览",
+      "（共 3~6 节，",
     ].map((part) => user.indexOf(part));
     expect(order.every((at, i) => at >= 0 && at > (order[i - 1] ?? -1))).toBe(true);
     expect(user).toEndWith(
-      "全文至多 380 字（时间戳和 Markdown 符号不算）。宁可少写几条，也不要凑数。",
+      "全文约 700~1200 字（时间和 Markdown 符号不算）。宁可少写几节，也不要凑数。",
     );
-    expect(system).toContain("格式示例，内容与本视频无关");
-    expect(system).toContain("要点和经过都按视频里的先后顺序排");
-    expect(system).toContain("宁可写清楚因果，也不要压成电报体");
-    for (const old of ["原话", "按重要性"]) expect(system + user).not.toContain(old);
   });
 
-  test("a 45-minute video is asked for 5~7 points and 4~6 stages of 2~4 bullets", async () => {
-    const { fetch, prompts } = chat("## 内容总结\n太短");
-    await run(fetch, { segments: transcript(200, 2700) }).catch(() => {});
-    const user = prompts[0] ?? "";
-    expect(user).toContain("时长：45 分钟");
-    expect(user).toContain("（5~7 条");
-    expect(user).toContain("（共 4~6 段，每段 2~4 条");
-    expect(user).toContain("全文至多 1330 字");
+  test("a 45-minute video is asked for 6~12 sections, a transcript under 300 units for 1~2", async () => {
+    const long = chat("## 概览\n太短");
+    await run(long.fetch, { segments: transcript(200, 2700) }).catch(() => {});
+    expect(long.prompts[0]).toContain("时长：45 分钟");
+    expect(long.prompts[0]).toContain("（共 6~12 节，");
+    expect(long.prompts[0]).toContain("全文约 1050~1800 字");
+    const brief = chat("## 概览\n太短");
+    await run(brief.fetch, { segments: transcript(5, 60) }).catch(() => {});
+    expect(brief.prompts[0]).toContain("（共 1~2 节，");
+    expect(brief.prompts[0]).toContain("全文约 100~200 字");
   });
 
-  test("a transcript under 300 units is asked for 1~3 points and no 经过", async () => {
-    const { fetch, prompts } = chat("## 内容总结\n太短");
-    await run(fetch, { segments: transcript(5, 60) }).catch(() => {});
-    const user = prompts[0] ?? "";
-    expect(user).toContain("（1~3 条");
-    expect(user).not.toContain("## 经过");
-  });
-
-  test("notes failing the gate are retried once, naming the problem", async () => {
-    const { fetch, prompts } = chat("## 内容总结\n太短", good);
-    expect(await run(fetch)).toEqual({ markdown: good, model: "deepseek-chat" });
+  test("notes in the old shape are written again once, naming the problem", async () => {
+    const { fetch, prompts } = chat(OLD_FORMAT, SAMPLE_INTERVIEW);
+    expect(await run(fetch, { segments: interview(), title: TITLE })).toEqual({
+      markdown: SAMPLE_INTERVIEW,
+      model: "deepseek-chat",
+    });
     expect(prompts).toHaveLength(2);
-    expect(prompts[1]).toContain("上次结果不合格（内容过短）");
+    expect(prompts[1]).toContain("上次结果不合格（小节标题缺少时间）");
   });
 
   test("notes failing twice are never returned", async () => {
-    const { fetch, prompts } = chat("## 内容总结\n太短");
+    const { fetch, prompts } = chat("## 概览\n太短");
     await expect(run(fetch)).rejects.toMatchObject({
       code: "llm_failed",
       detail: "AI 返回的笔记质量未达标：内容过短",
@@ -625,49 +607,53 @@ describe("writeNotes", () => {
     expect(prompts).toHaveLength(2);
   });
 
-  test("overrunning notes are compressed from the notes alone, with what was measured", async () => {
-    const { fetch, prompts, systems } = chat(verbose, good);
+  test("notes that stray from the plan are revised from the notes alone, with what was measured", async () => {
+    const { fetch, prompts, systems } = chat(crowded, good);
     expect(await run(fetch)).toEqual({ markdown: good, model: "deepseek-chat" });
     expect(prompts).toHaveLength(2);
     expect(systems[1]).toBe(systems[0] ?? "");
-    expect(prompts[1]).toContain(verbose);
-    expect(prompts[1]).toContain("- 要点 8 条，上限 5");
-    expect(prompts[1]).toContain("全文至多 380 字");
-    expect(prompts[1]).not.toContain("第0句讲的是");
+    const revise = prompts[1] ?? "";
+    expect(revise).toContain(`<notes>\n${crowded}\n</notes>`);
+    expect(revise).toContain("- 分了 10 节，目标 3~6 节");
+    expect(revise).toContain("（共 3~6 节，");
+    expect(revise).toEndWith(
+      "全文约 600~1000 字（时间和 Markdown 符号不算）。宁可少写几节，也不要凑数。",
+    );
+    expect(revise).not.toContain("第0句讲的是");
   });
 
-  test("a summary restating the video's title is sent back to be rewritten", async () => {
+  test("an overview restating the video's title is sent back to be revised", async () => {
     const { fetch, prompts } = chat(good);
     await run(fetch, { title: `${LEAD} #远程办公` });
     expect(prompts).toHaveLength(2);
-    expect(prompts[1]).toContain("- 一句话总结只是复述标题（相似度 1.00）");
+    expect(prompts[1]).toContain("- 概览只是复述标题（相似度 1.00）");
   });
 
-  test("a compression that breaks a timestamp is not used", async () => {
-    const { fetch } = chat(verbose, notes(["02:00", "04:00", "08:05"]));
-    expect(await run(fetch)).toEqual({ markdown: verbose, model: "deepseek-chat" });
+  test("a revision that breaks a timestamp is not used", async () => {
+    const { fetch } = chat(crowded, notes(["02:00", "04:00", "08:05"]));
+    expect(await run(fetch)).toEqual({ markdown: crowded, model: "deepseek-chat" });
   });
 
-  test("a compression with as many problems is used only when shorter", async () => {
-    // Six points: one problem (要点 6 条，上限 5) either way.
-    const six = notes(["02:00", "04:00", "08:00", "01:00", "03:00", "05:00"]);
-    const [, first] = POINTS[0] ?? ["", ""];
-    const sixShorter = six.replace(first, "决定都写成文档");
-    const sixLonger = six.replace(first, `${first}，例外情况再开会`);
-    expect((await run(chat(six, sixShorter).fetch)).markdown).toBe(sixShorter);
-    expect((await run(chat(six, sixLonger).fetch)).markdown).toBe(six);
-    expect((await run(chat(six, verbose).fetch)).markdown).toBe(six);
+  test("a revision with as many problems is used only when shorter, one with more never", async () => {
+    // Ten sections: one problem (分了 10 节) either way.
+    const [, body] = TOPICS[0] ?? ["", ""];
+    const shorter = crowded.replace(body, "决定都写成文档。");
+    const longer = crowded.replace(body, `${body}例外情况才开会，会后也要补一页文档。`);
+    const worse = `${shorter}\n### 小结`;
+    expect((await run(chat(crowded, shorter).fetch)).markdown).toBe(shorter);
+    expect((await run(chat(crowded, longer).fetch)).markdown).toBe(crowded);
+    expect((await run(chat(crowded, worse).fetch)).markdown).toBe(crowded);
   });
 
-  test("a compression that fails keeps the notes that passed the gate", async () => {
-    const { fetch, prompts } = chat(verbose, 500);
-    expect(await run(fetch)).toEqual({ markdown: verbose, model: "deepseek-chat" });
+  test("a revision that fails keeps the notes that passed the gate", async () => {
+    const { fetch, prompts } = chat(crowded, 500);
+    expect(await run(fetch)).toEqual({ markdown: crowded, model: "deepseek-chat" });
     expect(prompts).toHaveLength(3); // the chat client retries a 500 once
   });
 
-  test("a job cancelled during compression is still cancelled", async () => {
+  test("a job cancelled during revision is still cancelled", async () => {
     const controller = new AbortController();
-    const { fetch } = chat(verbose, 500);
+    const { fetch } = chat(crowded, 500);
     const cancelling = (async (input: string | URL, init?: RequestInit) => {
       const response = await fetch(input, init);
       if (response.status === 500) controller.abort();
@@ -679,8 +665,8 @@ describe("writeNotes", () => {
   });
 
   test("never more than three requests for the write-up", async () => {
-    const { fetch, prompts } = chat("## 内容总结\n太短", verbose, verbose);
-    expect(await run(fetch)).toEqual({ markdown: verbose, model: "deepseek-chat" });
+    const { fetch, prompts } = chat("## 概览\n太短", crowded, crowded);
+    expect(await run(fetch)).toEqual({ markdown: crowded, model: "deepseek-chat" });
     expect(prompts).toHaveLength(3);
   });
 
@@ -694,7 +680,7 @@ describe("writeNotes", () => {
   });
 
   test("a rewrite after the gate starts the draft over", async () => {
-    const short = "## 内容总结\n太短";
+    const short = "## 概览\n太短";
     const seen = watch();
     await run(chat(short, good).fetch, seen);
     const first = seen.drafts.findIndex((draft) => !short.startsWith(draft));
@@ -705,14 +691,14 @@ describe("writeNotes", () => {
     expect(seen.drafts.at(-1)).toBe(good);
   });
 
-  test("a compression moves progress but never the draft", async () => {
+  test("a revision moves progress but never the draft", async () => {
     const seen = watch();
-    expect(await run(chat(verbose, good).fetch, seen)).toEqual({
+    expect(await run(chat(crowded, good).fetch, seen)).toEqual({
       markdown: good,
       model: "deepseek-chat",
     });
-    expect(seen.drafts.at(-1)).toBe(verbose);
-    // After the last draft and its own progress report: the compression's.
+    expect(seen.drafts.at(-1)).toBe(crowded);
+    // After the last draft and its own progress report: the revision's.
     const lastDraft = seen.events.findLastIndex((event) => "draft" in event);
     const after = seen.events
       .slice(lastDraft + 2)
@@ -724,15 +710,15 @@ describe("writeNotes", () => {
 
   test("progress: 0 while the model thinks, then 5~90 growing with what is written", async () => {
     const seen = watch();
-    await run(chat(good).fetch, seen);
+    await run(chat(SAMPLE_INTERVIEW).fetch, { segments: interview(), title: TITLE, ...seen });
     expect(seen.progress[0]).toBe(0);
     expect(seen.progress.at(-1)).toBe(100);
     const writing = seen.progress.slice(1, -1);
     expect(writing.length).toBe(seen.drafts.length);
     // A half-written timestamp counts as digits until it closes, so single steps may dip a little;
-    // the platform adapter only passes on rises.
+    // the platform adapter only passes on rises. 914 of the plan's 1200 at most: about 3/4 of 85.
     expect(writing.every((percent) => percent >= 5 && percent < 90)).toBe(true);
-    expect((writing.at(-1) ?? 0) - (writing[0] ?? 0)).toBeGreaterThan(20);
+    expect((writing.at(-1) ?? 0) - (writing[0] ?? 0)).toBeGreaterThan(50);
   });
 
   test("a long transcript: outlines take progress to 60 unseen, the write-up goes on from there", async () => {
@@ -748,7 +734,10 @@ describe("writeNotes", () => {
     const { fetch, prompts } = chat((prompt) =>
       prompt.startsWith("视频标题") ? outline(prompt) : writeUp,
     );
-    await run(fetch, { segments, ...seen }).catch(() => {});
+    expect(await run(fetch, { segments, ...seen })).toEqual({
+      markdown: writeUp,
+      model: "deepseek-chat",
+    });
     const outlines = prompts.filter((prompt) => prompt.startsWith("视频标题")).length;
     expect(outlines).toBeGreaterThan(1);
     const reading = seen.progress.slice(1, outlines + 1);
@@ -758,8 +747,9 @@ describe("writeNotes", () => {
     );
     expect(seen.events.findIndex((event) => "draft" in event)).toBeGreaterThan(outlines);
     expect(seen.drafts.every((draft) => writeUp.startsWith(draft))).toBe(true);
-    const writing = seen.progress.slice(outlines + 1);
+    const writing = seen.progress.slice(outlines + 1, -1);
     expect(writing.length).toBeGreaterThan(1);
     expect(writing.every((percent) => percent >= 60 && percent < 90)).toBe(true);
+    expect(seen.progress.at(-1)).toBe(100);
   });
 });
