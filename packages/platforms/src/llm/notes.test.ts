@@ -151,6 +151,39 @@ const REAL_RETELLING = `## 概览
 - 早期学习的作用可能延迟显现：应试技能在升学时兑现，艺术基础在多年后的兴趣迁移中兑现。
 - 环境比较既可能削弱学习动力，也可能重新点燃目标：三年级羡慕同学放松导致懈怠，四五年级看到同学报班和升学机会后又主动补课。`;
 
+/**
+ * The second real notes (after the tightening): the plan's shape, but 「对话里确认」「对话里提到」
+ * after two bold labels, plus a motive and a misused word the gate cannot see (「故意学水」「中心思想」).
+ */
+const REAL_TELLING = `## 概览
+讲述者小学时被动接受妈妈安排的大量兴趣班，三年级因羡慕同学放松而抵触，成绩下滑。撤班后她看到升学考试与同龄人差距，第一次主动要求补课，妈妈转为细致征询后对接资源，最终考入目标初中。多年后她发现英语、音乐等积累都反哺成长。
+
+## 小学一二三年级：妈妈报满兴趣班，她照单全收 [00:10]
+妈妈比较“鸡娃”，除奥数、英语、语文等常规学科类，还重视画画、音乐等文化类兴趣班。讲述者当时没有太多自己的中心思想，爸妈安排什么就去做什么，所以一开始都很听话。
+
+## 三年级下半学期：羡慕同学放松，故意学水 [00:34]
+她发现兴趣班太多，身边同学放学可以出去玩，周末也有空，自己却常被妈妈以“还有兴趣班”拒绝。为了获得放松生活，她开始在兴趣班不用功、学得比较水，常被老师批评，小学成绩也相对下降。
+
+## 妈妈赌气撤班后，四五年级第一次主动要求补课 [01:10]
+- **妈妈没有硬压**：她没有要求必须继续努力学习，反而带着赌气说报班浪费精力、时间和钱，干脆撤班，让她自己潇洒。
+- **自由后看到差距**：到四五年级，身边同学开始报班，因为当地最好高中的附属民办初中需要考试才能升入；她数学没什么天赋，成绩被拉开，离好学校机会越来越远。
+- **主动提出需求**：她第一次产生升学焦虑，主动要求报对应辅导班。妈妈没有直接找老师，而是详细询问弱势科目、数学是几何还是代数、想上大班还是小班，征询意见后才敲定方案，后来顺利考上初中。
+
+## 长大回想：英语和音乐反哺成长 [02:50]
+- **小时候不理解**：对话里确认，妈妈一开始做了很好的规划，那段时间她一直向上，兴趣班帮助很大；但她当时不理解妈妈为什么报这么多兴趣班，现在回想，妈妈的方式是对的，并不是单纯增加压力。
+- **学科和兴趣都反哺**：数学、语文、英语这些补习可能只在应试教育期间有用，但英语帮助很大；以前学琵琶、中阮等弦拨乐器，当时觉得民族乐器没意思，现在弹吉他上手很快，玩音乐很开心。她觉得这些早年积累现在反过来反哺自己，挺感动。
+- **观念转变来自同龄人对比**：对话里提到，小孩子容易受环境影响；她先因同学的生活状态和妈妈冲突导致下滑，又因看到同学报班和升学机会而转变。她承认自己比较要强，小学时就有自命不凡的感觉，觉得自己应该上比较好的初中、大学。
+
+## 四年级以后重新报班：妈妈从掌控转向平等 [04:32]
+- **重新报班内容**：四年级以后，她主要重新学奥数、英语，这两门帮助很大。
+- **妈妈起初的规划动机**：妈妈一开始和很多家长一样希望孩子成绩好，自己学历尚可，因此关注教育规划。
+- **后期关系变化**：等她主动提出报奥数班时，妈妈不再把规划权牢牢抓在自己手里，而是倾听需求、提出建议，沟通后给出完善方案；她负责提出需求，妈妈作为成年人对接资源。
+
+## 结论
+- 孩子从被动接受到主动补课，转折点不是父母继续施压，而是自己看见同龄人差距和升学机会。
+- 早期规划的价值可能延迟显现：语言和音乐基础在应试之外仍会反哺新技能。
+- 面对孩子主动提出的需求，家长可以先问清弱项和班型，再对接资源，把选择变成共同方案。`;
+
 const LEAD = "远程团队靠书面决策协作，会议只用来解决分歧；四十人跨三个时区，每周只开一次全员会。";
 /** Sections of a talk on remote work, each on something else: a title and its body. */
 const TOPICS: [string, string][] = [
@@ -234,13 +267,20 @@ describe("the notes the user approved", () => {
   });
 });
 
-describe("the first real notes", () => {
+describe("the real notes for that interview", () => {
   test("pass the gate but are sent back: too many sections, a long overview, long paragraphs", () => {
     expect(notesQualityProblem(REAL_RETELLING, interview())).toBeNull();
     expect(notesShapeProblems(REAL_RETELLING, notesPlan(interview()), TITLE)).toEqual([
       "分了 7 节，目标 3~5 节",
       "概览写了约 180 字，应为 2~3 句、不超过 120 字",
       "有 3 段话超过 120 字（如「到三年级下半学期，她感觉…」），一节里有几件事就拆成条目",
+    ]);
+  });
+
+  test("after the tightening, pass in shape but are sent back for telling what the recording does", () => {
+    expect(notesQualityProblem(REAL_TELLING, interview())).toBeNull();
+    expect(notesShapeProblems(REAL_TELLING, notesPlan(interview()), TITLE)).toEqual([
+      "有 2 处转述（如「对话里确认」），应直接写内容",
     ]);
   });
 });
@@ -444,7 +484,20 @@ describe("notesShapeProblems", () => {
       ["妈妈除了报奥数", "她提到妈妈除了报奥数"],
       ["**孩子的观念多来自同龄人**", "**UP主介绍孩子的观念多来自同龄人**"],
     );
-    expect(shape(told)).toEqual(["有 2 条以「她提到」这类转述词开头"]);
+    expect(shape(told)).toEqual(["有 2 处转述（如「她提到」），应直接写内容"]);
+  });
+
+  test("telling what the recording does, anywhere, or retelling after a bold label", () => {
+    const once = swap(["**英语**：", "**英语**：对话里提到，"]);
+    expect(shape(once)).toEqual([]);
+    expect(
+      shape(swap(["**英语**：", "**英语**：对话里提到，"], ["**音乐**：", "**音乐**：她提到"])),
+    ).toEqual(["有 2 处转述（如「对话里提到」），应直接写内容"]);
+    expect(
+      shape(
+        swap(["**英语**：", "**英语**：讲述者表示"], ["**音乐**：", "**音乐**：小时候视频中说"]),
+      ),
+    ).toEqual(["有 2 处转述（如「讲述者表示」），应直接写内容"]);
   });
 
   test("saying whose view it is, is not retelling", () => {
