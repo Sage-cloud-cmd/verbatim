@@ -202,7 +202,9 @@ export function thinkingTitle(thinking: string, done: boolean): string {
 }
 
 /** A timestamp still arriving at the very end: `[`, `[01`, `[01:2`… */
-const HALF_STAMP = /\[\d{0,2}(?::\d{0,2}){0,2}$/;
+/** A time still arriving at the end of a draft: `[00:1`, or a range up to `[00:09 ~ 00:3`. */
+const HALF_STAMP =
+  /\[\d{0,2}(?::\d{0,2}){0,2}(?:\s*(?:[~～\-–—至到]\s*\d{0,2}(?::\d{0,2}){0,2})?)?$/;
 
 /**
  * A draft cut off mid-stream, made safe to render: a timestamp still arriving at the end is

@@ -38,4 +38,64 @@ test("md puts linked notes before the full transcript", () => {
 
 test("stamps stay plain where there is nothing to link to", () => {
   expect(linkTimestamps("看 [1:02:03]", "upload", null)).toBe("看 [1:02:03]");
+  expect(linkTimestamps("## 小节 [00:09 ~ 00:34]", "upload", null)).toBe("## 小节 [00:09 ~ 00:34]");
+});
+
+test("a range links to where it starts, whichever separator it is written with", () => {
+  const bv = "https://www.bilibili.com/video/BV1xx";
+  expect(
+    linkTimestamps(
+      "## 低年级 [00:09 ~ 00:34]\n## 三年级 [00:34-1:35]\n## 长大以后 [1:02:50 至 1:03:35]",
+      "bilibili",
+      bv,
+    ),
+  ).toBe(
+    `## 低年级 [00:09 ~ 00:34](${bv}?t=9)\n` +
+      `## 三年级 [00:34-1:35](${bv}?t=34)\n` +
+      `## 长大以后 [1:02:50 至 1:03:35](${bv}?t=3770)`,
+  );
+  const linked = "## 低年级 [00:09 ~ 00:34](https://x.test)";
+  expect(linkTimestamps(linked, "bilibili", bv)).toBe(linked);
+});
+
+test("md moves notes that have their own title one level under the video title", () => {
+  const notes = [
+    "# 笔记标题",
+    "导语。",
+    "",
+    "## 小节 [00:09 ~ 00:34]",
+    "- 要点",
+    "",
+    "```",
+    "# 代码里的注释",
+    "```",
+    "",
+    "#话题 不是标题",
+    "## 总结",
+    "###### 第六级",
+  ].join("\n");
+  const md = renderExport("md", { ...input, notesMarkdown: notes }).body;
+  expect(md.slice(0, md.indexOf("## 完整转录"))).toBe(
+    [
+      "# 标题",
+      "",
+      "## 笔记标题",
+      "导语。",
+      "",
+      "### 小节 [00:09 ~ 00:34](https://www.bilibili.com/video/BV1xx?t=9)",
+      "- 要点",
+      "",
+      "```",
+      "# 代码里的注释",
+      "```",
+      "",
+      "#话题 不是标题",
+      "### 总结",
+      "###### 第六级",
+      "",
+      "",
+    ].join("\n"),
+  );
+  // Notes without a title of their own keep their headings exactly as written.
+  expect(renderExport("md", input).body).toStartWith("# 标题\n\n## 概要\n\n要点");
 });

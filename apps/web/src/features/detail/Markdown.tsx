@@ -1,41 +1,61 @@
 // Renders notes Markdown as React elements from marked's tokens. No HTML string is ever
 // injected: raw HTML in the source shows as text, and only http(s)/mailto links are live.
-// `[mm:ss]` timestamps (plain, or as link text) become buttons that seek the player.
+// Time marks — `[mm:ss]` and ranges `[mm:ss ~ mm:ss]`, plain or as link text — become buttons
+// that seek the player to where they start.
 import { Lexer, type Token, type Tokens } from "marked";
 import { Fragment, type ReactNode, useMemo } from "react";
-import { bracketedTimestamp, parseTimestamp } from "../../lib/timestamps";
+import { findTimeMarks, type TimeMark, wholeTimeMark } from "../../lib/timestamps";
 
 type Seek = (ms: number) => void;
+/** Where inline content sits. A range after a heading reads as part of it; elsewhere a mark is a chip. */
+type Place = "heading" | "body";
 
 const safeHref = (href: string) => /^(https?:|mailto:)/i.test(href.trim());
 
-function TimestampButton({ label, ms, onSeek }: { label: string; ms: number; onSeek: Seek }) {
+function TimeMarkButton({ mark, place, onSeek }: { mark: TimeMark; place: Place; onSeek: Seek }) {
+  const seek = () => onSeek(mark.startMs);
+  const title = `跳到 ${mark.start}`;
+  if (place === "heading" && mark.end !== null) {
+    return (
+      <button type="button" className="ts-heading" onClick={seek} title={title}>
+        <span className="ts-bracket" aria-hidden="true">
+          [
+        </span>
+        <span className="ts-time">{mark.label}</span>
+        <span className="ts-bracket" aria-hidden="true">
+          ]
+        </span>
+      </button>
+    );
+  }
   return (
-    <button type="button" className="ts-chip" onClick={() => onSeek(ms)} title={`跳到 ${label}`}>
-      {label}
+    <button type="button" className="ts-chip" onClick={seek} title={title}>
+      {mark.label}
     </button>
   );
 }
 
-function textWithTimestamps(text: string, onSeek: Seek, key: string): ReactNode {
+function textWithTimeMarks(text: string, onSeek: Seek, key: string, place: Place): ReactNode {
   const parts: ReactNode[] = [];
   let last = 0;
-  for (const match of text.matchAll(bracketedTimestamp)) {
-    const label = match[1] ?? "";
-    const ms = parseTimestamp(label);
-    if (ms === null || match.index === undefined) continue;
-    if (match.index > last) parts.push(text.slice(last, match.index));
+  for (const mark of findTimeMarks(text)) {
+    if (mark.index > last) parts.push(text.slice(last, mark.index));
     parts.push(
-      <TimestampButton key={`${key}-${match.index}`} label={label} ms={ms} onSeek={onSeek} />,
+      <TimeMarkButton key={`${key}-${mark.index}`} mark={mark} place={place} onSeek={onSeek} />,
     );
-    last = match.index + match[0].length;
+    last = mark.index + mark.length;
   }
   if (parts.length === 0) return text;
   if (last < text.length) parts.push(text.slice(last));
   return <Fragment key={key}>{parts}</Fragment>;
 }
 
-function inline(tokens: Token[] | undefined, onSeek: Seek, prefix: string): ReactNode[] {
+function inline(
+  tokens: Token[] | undefined,
+  onSeek: Seek,
+  prefix: string,
+  place: Place = "body",
+): ReactNode[] {
   return (tokens ?? []).map((token, i) => {
     const key = `${prefix}.${i}`;
     const t = token as Tokens.Generic;
@@ -43,33 +63,32 @@ function inline(tokens: Token[] | undefined, onSeek: Seek, prefix: string): Reac
       case "text": {
         const text = t as Tokens.Text;
         return text.tokens ? (
-          <Fragment key={key}>{inline(text.tokens, onSeek, key)}</Fragment>
+          <Fragment key={key}>{inline(text.tokens, onSeek, key, place)}</Fragment>
         ) : (
-          <Fragment key={key}>{textWithTimestamps(text.text, onSeek, key)}</Fragment>
+          <Fragment key={key}>{textWithTimeMarks(text.text, onSeek, key, place)}</Fragment>
         );
       }
       case "escape":
         return <Fragment key={key}>{(t as Tokens.Escape).text}</Fragment>;
       case "strong":
-        return <strong key={key}>{inline((t as Tokens.Strong).tokens, onSeek, key)}</strong>;
+        return <strong key={key}>{inline((t as Tokens.Strong).tokens, onSeek, key, place)}</strong>;
       case "em":
-        return <em key={key}>{inline((t as Tokens.Em).tokens, onSeek, key)}</em>;
+        return <em key={key}>{inline((t as Tokens.Em).tokens, onSeek, key, place)}</em>;
       case "del":
-        return <del key={key}>{inline((t as Tokens.Del).tokens, onSeek, key)}</del>;
+        return <del key={key}>{inline((t as Tokens.Del).tokens, onSeek, key, place)}</del>;
       case "codespan":
         return <code key={key}>{(t as Tokens.Codespan).text}</code>;
       case "br":
         return <br key={key} />;
       case "link": {
         const link = t as Tokens.Link;
-        const ms = parseTimestamp(link.text.replace(/^\[|\]$/g, ""));
-        if (ms !== null)
-          return <TimestampButton key={key} label={link.text} ms={ms} onSeek={onSeek} />;
+        const mark = wholeTimeMark(link.text);
+        if (mark) return <TimeMarkButton key={key} mark={mark} place={place} onSeek={onSeek} />;
         if (!safeHref(link.href))
-          return <Fragment key={key}>{inline(link.tokens, onSeek, key)}</Fragment>;
+          return <Fragment key={key}>{inline(link.tokens, onSeek, key, place)}</Fragment>;
         return (
           <a key={key} href={link.href} target="_blank" rel="noopener noreferrer">
-            {inline(link.tokens, onSeek, key)}
+            {inline(link.tokens, onSeek, key, place)}
           </a>
         );
       }
@@ -112,7 +131,7 @@ function blocks(tokens: Token[], onSeek: Seek, prefix: string): ReactNode[] {
         // The page title is the <h1>; notes headings start one level below it.
         const level = Math.min(6, heading.depth + 1);
         const Tag = `h${level}` as "h2";
-        return <Tag key={key}>{inline(heading.tokens, onSeek, key)}</Tag>;
+        return <Tag key={key}>{inline(heading.tokens, onSeek, key, "heading")}</Tag>;
       }
       case "paragraph":
         return <p key={key}>{inline((t as Tokens.Paragraph).tokens, onSeek, key)}</p>;
@@ -122,7 +141,7 @@ function blocks(tokens: Token[], onSeek: Seek, prefix: string): ReactNode[] {
           <Fragment key={key}>
             {text.tokens
               ? inline(text.tokens, onSeek, key)
-              : textWithTimestamps(text.text, onSeek, key)}
+              : textWithTimeMarks(text.text, onSeek, key, "body")}
           </Fragment>
         );
       }

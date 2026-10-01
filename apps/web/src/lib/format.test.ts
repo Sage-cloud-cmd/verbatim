@@ -100,6 +100,18 @@ test("a draft cut off mid-stream renders without half-written marks", () => {
   for (const half of ["[", "[0", "[00:", "[00:1"]) {
     expect(tidyDraftTail(`- 方向不变 ${half}`)).toBe("- 方向不变 ");
   }
+  // A section heading's range, still arriving; a whole one stays.
+  for (const half of [
+    "[00:09 ",
+    "[00:09 ~",
+    "[00:09 ~ 0",
+    "[00:09 ~ 00:3",
+    "[00:09 ~ 00:34",
+    "[00:09-00:3",
+  ]) {
+    expect(tidyDraftTail(`## 低年级 ${half}`)).toBe("## 低年级 ");
+  }
+  expect(tidyDraftTail("## 低年级 [00:09 ~ 00:34]")).toBe("## 低年级 [00:09 ~ 00:34]");
   expect(tidyDraftTail("## 概览\n- **特征向")).toBe("## 概览\n- 特征向");
   expect(tidyDraftTail("- **特征向量*")).toBe("- 特征向量");
   expect(tidyDraftTail("- **特征向量**：解特征方程 `det(A")).toBe(
