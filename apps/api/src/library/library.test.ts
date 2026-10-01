@@ -301,7 +301,7 @@ test("an extension media import downloads once and never stores the signed URL",
   expect(claimNextJob(server.db, "w", 60_000)).toBeNull();
 });
 
-test("retry re-queues a failed upload only while its original file is still there", async () => {
+test("retry re-queues a failed or finished upload only while its original file is still there", async () => {
   const at = new Date();
   const id = "upload-video";
   server.db
@@ -317,6 +317,22 @@ test("retry re-queues a failed upload only while its original file is still ther
   writeFileSync(join(server.paths.sources, id, "talk.mp3"), "bytes");
   expect((await library.retry("alice", id)).transcript).toEqual({ state: "queued", position: 1 });
   expect((await errorOf(() => library.retry("alice", id))).code).toBe("conflict");
+
+  // A finished transcript can be done again (to pick up speakers, say); not while one is running.
+  const again = claimNextJob(server.db, "w", 60_000);
+  expect((await errorOf(() => library.retry("alice", id))).code).toBe("conflict");
+  finishJob(server.db, again?.id ?? "", "w", { state: "succeeded" });
+  recordTranscript(
+    server.db,
+    { id, userId: "alice" },
+    {
+      origin: "asr",
+      engine: null,
+      language: null,
+      segments: [{ startMs: 0, endMs: 1_000, text: "你好" }],
+    },
+  );
+  expect((await library.retry("alice", id)).transcript).toEqual({ state: "queued", position: 1 });
 });
 
 test("paging through videos and transcripts visits every item exactly once", async () => {

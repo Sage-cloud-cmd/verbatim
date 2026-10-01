@@ -120,6 +120,8 @@ export const segments = sqliteTable(
     startMs: integer("start_ms").notNull(),
     endMs: integer("end_ms").notNull(),
     text: text("text").notNull(),
+    /** Who is speaking, by voice (see `Speaker` in the contract); null when not told apart. */
+    speaker: integer("speaker"),
   },
   (t) => [
     uniqueIndex("segments_video_idx").on(t.videoId, t.idx),

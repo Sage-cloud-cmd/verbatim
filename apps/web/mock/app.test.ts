@@ -78,3 +78,39 @@ test("the simulated worker moves a new video through every state within the cont
   expect(seen).toContain("ready/generating");
   expect(seen).toContain("ready/ready");
 });
+
+test("a finished transcript is transcribed again while the old text and notes stay readable", async () => {
+  const { app, call } = await signedIn();
+  const page = (await (await call("GET", "/api/videos?limit=100")).json()) as {
+    items: { id: string; title: string }[];
+  };
+  const id = page.items.find((v) => v.title.startsWith("访谈"))?.id;
+  type Detail = {
+    transcript: { state: string };
+    notes: { state: string };
+    transcriptInfo: { revision: number } | null;
+  };
+  const detail = async () => (await (await call("GET", `/api/videos/${id}`)).json()) as Detail;
+  const speakers = async () => {
+    const body = (await (await call("GET", `/api/videos/${id}/transcript`)).json()) as {
+      segments: { speaker?: number }[];
+    };
+    return new Set(body.segments.map((s) => s.speaker));
+  };
+  expect(await speakers()).toEqual(new Set([0, 1]));
+  const before = await detail();
+
+  expect((await call("POST", `/api/videos/${id}/retry`)).status).toBe(200);
+  const running = await detail();
+  expect(running.transcript.state).toBe("queued");
+  expect(running.transcriptInfo).toEqual(before.transcriptInfo);
+  expect(running.notes.state).toBe("ready");
+  expect(await speakers()).toEqual(new Set([0, 1]));
+  expect((await call("POST", `/api/videos/${id}/retry`)).status).toBe(409);
+
+  for (let i = 0; i < 80 && (await detail()).transcript.state !== "ready"; i += 1) app.tick();
+  const after = await detail();
+  expect(after.transcript.state).toBe("ready");
+  expect(after.transcriptInfo?.revision).toBe((before.transcriptInfo?.revision ?? 0) + 1);
+  expect(await speakers()).toEqual(new Set([0, 1]));
+});

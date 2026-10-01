@@ -223,6 +223,30 @@ test("notes a person edits while generation runs are kept; a re-transcript only 
   expect(findTranscript(db, "v")?.revision).toBe(2);
 });
 
+test("speakers stored with the transcript reach the notes model", async () => {
+  configure("llm", "good");
+  addVideo();
+  const segments = [
+    { startMs: 0, endMs: 1_000, text: "你好吗？", speaker: 0 },
+    { startMs: 1_000, endMs: 2_000, text: "很好。", speaker: 1 },
+  ];
+  recordTranscript(
+    db,
+    { id: "v", userId: "u" },
+    { origin: "asr", engine: null, language: null, segments },
+  );
+  const platforms = fakePlatforms();
+  const seen: (number | undefined)[] = [];
+  await runAll({
+    ...platforms,
+    async writeNotes(input, credentials, signal, onProgress) {
+      seen.push(...input.segments.map((s) => s.speaker));
+      return platforms.writeNotes(input, credentials, signal, onProgress);
+    },
+  });
+  expect(seen).toEqual([0, 1]);
+});
+
 test("thinking and draft are saved together while the model works, and gone when the job ends", async () => {
   configure("llm", "good");
   addVideo();

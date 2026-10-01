@@ -99,3 +99,23 @@ test("md moves notes that have their own title one level under the video title",
   // Notes without a title of their own keep their headings exactly as written.
   expect(renderExport("md", input).body).toStartWith("# 标题\n\n## 概要\n\n要点");
 });
+
+test("speakers are named in text exports, and in subtitles where they change", () => {
+  const talk = [
+    { index: 0, startMs: 0, endMs: 1_000, text: "成绩好吗？", speaker: 0 },
+    { index: 1, startMs: 1_000, endMs: 2_000, text: "有过波动，", speaker: 1 },
+    { index: 2, startMs: 2_000, endMs: 3_000, text: "后来好了。", speaker: 1 },
+  ];
+  const withSpeakers = { ...input, segments: talk };
+  expect(renderExport("txt", withSpeakers).body).toBe(
+    "[00:00:00] 说话人 1：成绩好吗？\n[00:00:01] 说话人 2：有过波动，后来好了。\n",
+  );
+  expect(renderExport("md", withSpeakers).body).toContain(
+    "- [00:00:01](https://www.bilibili.com/video/BV1xx?t=1) 说话人 2：有过波动，后来好了。",
+  );
+  expect(
+    renderExport("srt", withSpeakers)
+      .body.split("\n\n")
+      .map((cue) => cue.split("\n")[2]),
+  ).toEqual(["说话人 1：成绩好吗？", "说话人 2：有过波动，", "后来好了。"]);
+});

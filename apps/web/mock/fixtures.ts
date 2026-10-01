@@ -66,6 +66,8 @@ export type MockVideo = {
   /** What the next transcript run will do; `null` succeeds. */
   failWith: JobErrorCode | null;
   origin: TranscriptOrigin;
+  /** What a (re-)transcription hears, when not the default lecture; see `Line`. */
+  script?: readonly Line[];
   segments: Segment[];
   transcriptRevision: number;
   notes: MockNotes | null;
@@ -193,15 +195,44 @@ const enLines = [
   "Let's pause here and look at a concrete example with real numbers.",
 ];
 
-export function makeSegments(durationMs: number, lines: readonly string[]): Segment[] {
+/** One line of a script: plain text, or `[speaker, text]` when speakers are told apart. */
+export type Line = string | readonly [speaker: number, text: string];
+
+/**
+ * A two-person interview as a recogniser that tells voices apart returns it: the host (speaker 0)
+ * and the guest (speaker 1) take turns, sometimes over several sentences.
+ */
+export const interviewLines: readonly Line[] = [
+  [0, "欢迎收听本期节目。今天的嘉宾刚读完博士，我们想聊聊她是怎么学习的。"],
+  [1, "谢谢邀请，很高兴来聊。"],
+  [0, "先从小时候说起吧，你小时候成绩一直都很好吗？"],
+  [1, "其实有过波动，三年级的时候下滑得挺厉害。"],
+  [1, "那时候我妈没有骂我，而是陪我把错题一道一道重新做了一遍。"],
+  [0, "这个习惯后来保留下来了吗？"],
+  [1, "保留下来了，到现在我读论文也会把没看懂的地方单独记下来，过几天再看一遍。"],
+  [0, "很多听众说自己读论文很慢，你有什么建议？"],
+  [1, "第一遍别逐字读，先看摘要、图和结论，判断它值不值得细读。"],
+  [1, "值得的话第二遍再看方法部分，边读边写下自己的问题。"],
+  [0, "那遇到完全看不懂的公式怎么办？"],
+  [1, "先跳过，看作者拿它得出了什么结论；回头再补背景知识，通常就顺了。"],
+  [0, "最后，给正在读研的同学一句话吧。"],
+  [1, "别怕慢，每天往前推一点，半年后回头看会很惊讶。"],
+  [0, "好，谢谢你的分享，我们下期再见。"],
+];
+
+export function makeSegments(durationMs: number, lines: readonly Line[]): Segment[] {
   const segments: Segment[] = [];
   let at = 1_200;
   let index = 0;
   while (at < durationMs - 2_000) {
-    const text = lines[index % lines.length] ?? "";
+    const line = lines[index % lines.length] ?? "";
     const length = 2_800 + ((index * 1_373) % 3_400);
     const end = Math.min(durationMs, at + length);
-    segments.push({ index, startMs: at, endMs: end, text });
+    if (typeof line === "string") {
+      segments.push({ index, startMs: at, endMs: end, text: line });
+    } else {
+      segments.push({ index, startMs: at, endMs: end, text: line[1], speaker: line[0] });
+    }
     // An occasional longer pause starts a new paragraph.
     at = end + (index % 9 === 8 ? 7_500 : 250);
     index += 1;
@@ -240,6 +271,25 @@ export function makeNotesMarkdown(_title: string, segments: readonly Segment[]):
   const at = (i: number) =>
     formatTimestamp(segments[Math.min(i, segments.length - 1)]?.startMs ?? 0);
   const end = formatTimestamp(segments.at(-1)?.endMs ?? 0);
+  if (segments[0]?.speaker !== undefined) {
+    return [
+      "# 一位博士的学习方法：错题重做、论文分两遍读",
+      "嘉宾从小学时一次成绩下滑讲起：母亲陪她把错题重新做一遍，这个习惯一直保留到读论文。" +
+        "她建议论文分两遍读，先判断值不值得细读，再带着问题读方法部分。",
+      "",
+      `## 小时候的波动和一个习惯 [${at(2)} ~ ${at(7)}]`,
+      "- **三年级成绩下滑**：母亲没有责骂，而是陪她把错题一道一道重新做了一遍。",
+      "- **保留至今**：读论文时把没看懂的地方单独记下来，过几天再看一遍。",
+      "",
+      `## 怎么读论文 [${at(7)} ~ ${at(12)}]`,
+      "1. 第一遍不逐字读，先看摘要、图和结论，判断值不值得细读。",
+      "2. 值得的话第二遍再看方法部分，边读边写下自己的问题。",
+      "3. 看不懂的公式先跳过，看作者用它得出了什么结论，回头再补背景知识。",
+      "",
+      `## 给读研同学的话 [${at(12)} ~ ${end}]`,
+      "别怕慢，每天往前推一点，半年后回头看会很惊讶。",
+    ].join("\n");
+  }
   const english = segments[0]?.text.match(/^[A-Za-z]/) !== null;
   if (english) {
     return [
@@ -316,6 +366,8 @@ type SeedVideo = {
   notes?: "ai" | "edited_stale" | null;
   notesJob?: NotesJob | null;
   media?: boolean;
+  /** What is said, when it is not the default lecture for the platform and language. */
+  script?: readonly Line[];
   /** Markdown appended to the generated notes (long-text stress cases). */
   notesExtra?: string;
   notesModel?: string;
@@ -324,7 +376,7 @@ type SeedVideo = {
 function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
   const ready = seed.transcript.phase === "ready";
   const segments = ready
-    ? makeSegments(seed.durationMs, linesFor(seed.platform, seed.language))
+    ? makeSegments(seed.durationMs, seed.script ?? linesFor(seed.platform, seed.language))
     : [];
   const id = randomId("v");
   let notes: MockNotes | null = null;
@@ -369,6 +421,7 @@ function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
     notes,
     notesJob: seed.notesJob ?? null,
     mediaExpiresAt: seed.media ? isoAgo(-5 * DAY, now) : null,
+    script: seed.script,
   };
 }
 
@@ -540,6 +593,18 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       durationMs: 7 * 60_000 + 40_000,
       ageMs: 2 * DAY,
       language: "zh",
+      transcript: { phase: "ready" },
+      notes: "ai",
+      media: true,
+    },
+    {
+      title: "访谈：一位博士的学习方法",
+      platform: "web",
+      sourceUrl: "https://media.example.com/podcast/interview-phd.mp3",
+      durationMs: 76_000,
+      ageMs: 2 * DAY + HOUR,
+      language: "zh",
+      script: interviewLines,
       transcript: { phase: "ready" },
       notes: "ai",
       media: true,

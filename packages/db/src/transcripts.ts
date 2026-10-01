@@ -11,7 +11,7 @@ export function findTranscript(conn: Conn, videoId: string): TranscriptRow | und
   return conn.select().from(transcripts).where(eq(transcripts.videoId, videoId)).get();
 }
 
-// Five bound values per row; stay well under SQLite's limit on bound parameters per statement.
+// Six bound values per row; stay well under SQLite's limit on bound parameters per statement.
 const INSERT_BATCH = 1_000;
 
 /** Replaces a video's segments and bumps the transcript revision. Returns the new revision. */
@@ -35,6 +35,7 @@ export function saveTranscript(
     startMs: Math.round(s.startMs),
     endMs: Math.round(s.endMs),
     text: s.text,
+    speaker: s.speaker ?? null,
   }));
   for (let i = 0; i < rows.length; i += INSERT_BATCH) {
     conn
@@ -82,7 +83,14 @@ export function recordTranscript(
 }
 
 function toSegment(row: typeof segments.$inferSelect): Segment {
-  return { index: row.idx, startMs: row.startMs, endMs: row.endMs, text: row.text };
+  const segment: Segment = {
+    index: row.idx,
+    startMs: row.startMs,
+    endMs: row.endMs,
+    text: row.text,
+  };
+  if (row.speaker !== null) segment.speaker = row.speaker;
+  return segment;
 }
 
 /** One page of segments in order, optionally limited to those overlapping [fromMs, toMs). */

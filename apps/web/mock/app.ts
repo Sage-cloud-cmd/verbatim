@@ -83,6 +83,8 @@ export type MockOptions = { latencyMs?: number; maxUploadBytes?: number; log?: b
 
 const SESSION_COOKIE = "verbatim_mock_session";
 const WORKER_SLOTS = 2;
+/** Sources the server downloads itself, so their audio can always be fetched again. */
+const SERVER_FETCHED = new Set<Platform>(["bilibili", "web"]);
 /**
  * The simulated model reads for a tick, thinks over a few more (its thinking grows), writes its
  * notes over a few more, then tidies up.
@@ -146,14 +148,15 @@ export function createMockApp(options: MockOptions = {}) {
     }
   }
 
+  // As on the server, notes that exist stay readable while the transcript is transcribed again.
   function notesState(v: MockVideo): NotesState {
-    if (v.transcript.phase !== "ready") return { state: "waiting" };
     const job = v.notesJob;
     if (job?.phase === "queued") return { state: "queued" };
     if (job?.phase === "generating") return { state: "generating", progress: job.progress };
     if (job?.phase === "failed")
       return { state: "failed", error: { code: job.error, detail: job.detail } };
     if (v.notes) return { state: "ready", edited: v.notes.edited, stale: v.notes.stale };
+    if (v.transcript.phase !== "ready") return { state: "waiting" };
     if (!hasLlm(v.ownerId)) return { state: "unconfigured" };
     return { state: "queued" };
   }
@@ -171,14 +174,17 @@ export function createMockApp(options: MockOptions = {}) {
     };
   }
 
+  const mediaAvailable = (v: MockVideo) =>
+    v.mediaExpiresAt !== null && new Date(v.mediaExpiresAt).getTime() > Date.now();
+
   function detail(v: MockVideo): VideoDetail {
-    const ready = v.transcript.phase === "ready";
-    const mediaAvailable =
-      v.mediaExpiresAt !== null && new Date(v.mediaExpiresAt).getTime() > Date.now();
+    // The previous transcript is still described while it is transcribed again.
+    const hasTranscript = v.transcript.phase === "ready" || v.segments.length > 0;
+    const media = mediaAvailable(v);
     return {
       ...summary(v),
       language: v.language,
-      transcriptInfo: ready
+      transcriptInfo: hasTranscript
         ? {
             origin: v.origin,
             engine: v.origin === "asr" ? "dashscope/qwen-audio-3.0-asr-flash" : null,
@@ -186,7 +192,7 @@ export function createMockApp(options: MockOptions = {}) {
             revision: Math.max(1, v.transcriptRevision),
           }
         : null,
-      media: { available: mediaAvailable, expiresAt: mediaAvailable ? v.mediaExpiresAt : null },
+      media: { available: media, expiresAt: media ? v.mediaExpiresAt : null },
       notesDraft: v.notesJob?.phase === "generating" ? (v.notesJob.draft ?? null) : null,
       notesThinking: v.notesJob?.phase === "generating" ? (v.notesJob.thinking ?? null) : null,
     };
@@ -303,7 +309,7 @@ export function createMockApp(options: MockOptions = {}) {
   function finishTranscript(v: MockVideo) {
     const duration = v.durationMs ?? 6 * 60_000;
     v.language ??= v.platform === "youtube" ? "en" : "zh";
-    v.segments = makeSegments(duration, linesFor(v.platform, v.language));
+    v.segments = makeSegments(duration, v.script ?? linesFor(v.platform, v.language));
     v.transcript = { phase: "ready" };
     v.transcriptRevision += 1;
     if (v.platform !== "youtube") v.mediaExpiresAt = isoAgo(-7 * 24 * 3_600_000);
@@ -601,7 +607,14 @@ export function createMockApp(options: MockOptions = {}) {
     },
     retryVideo: ({ me, params }) => {
       const v = ownVideo(me, params.id);
-      if (v.transcript.phase !== "failed") fail("conflict", "只有失败的转录可以重试");
+      if (v.transcript.phase !== "failed" && v.transcript.phase !== "ready") {
+        fail("conflict", "转录还在进行，完成后才能重新转录");
+      }
+      // Like the server: Bilibili and web links are fetched again; what the extension imported
+      // (Douyin, Xiaoe, YouTube) only while its audio is still kept.
+      if (!SERVER_FETCHED.has(v.platform) && v.platform !== "upload" && !mediaAvailable(v)) {
+        fail("conflict", "原始音频已经不在了，请回到视频页面用浏览器扩展重新导入");
+      }
       requireCapacity(me.id);
       v.failWith = null;
       enqueueTranscript(v);

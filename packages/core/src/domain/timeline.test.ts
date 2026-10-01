@@ -46,3 +46,20 @@ test("no paragraph grows past maxMs even without pauses", () => {
   expect(paragraphs.length).toBeGreaterThan(1);
   for (const p of paragraphs) expect(p.endMs - p.startMs).toBeLessThanOrEqual(95_000);
 });
+
+test("someone else speaking starts a new paragraph, which says who speaks", () => {
+  const paragraphs = groupParagraphs([
+    { ...seg(0, 0, 2_000, "你小时候成绩好吗？"), speaker: 0 },
+    { ...seg(1, 2_000, 4_000, "有过波动，"), speaker: 1 },
+    { ...seg(2, 4_000, 6_000, "三年级下滑了。"), speaker: 1 },
+    { ...seg(3, 6_000, 8_000, "后来呢？"), speaker: 0 },
+  ]);
+  expect(paragraphs.map((p) => [p.firstIndex, p.speaker, p.text])).toEqual([
+    [0, 0, "你小时候成绩好吗？"],
+    [1, 1, "有过波动，三年级下滑了。"],
+    [3, 0, "后来呢？"],
+  ]);
+  // Without speakers, nothing changes and no paragraph claims one.
+  const plain = groupParagraphs([seg(0, 0, 2_000, "你好"), seg(1, 2_000, 4_000, "世界")]);
+  expect(plain).toEqual([{ firstIndex: 0, startMs: 0, endMs: 4_000, text: "你好 世界" }]);
+});

@@ -45,11 +45,9 @@ export async function runNotes(ctx: JobContext): Promise<void> {
         title: video.title,
         platform: video.platform,
         sourceUrl: video.sourceUrl,
-        segments: allSegments(db, video.id).map(({ startMs, endMs, text }) => ({
-          startMs,
-          endMs,
-          text,
-        })),
+        segments: allSegments(db, video.id).map(({ startMs, endMs, text, speaker }) =>
+          speaker === undefined ? { startMs, endMs, text } : { startMs, endMs, text, speaker },
+        ),
       },
       credentials,
       ctx.signal,

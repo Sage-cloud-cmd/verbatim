@@ -714,6 +714,15 @@ describe("length and transcript rendering", () => {
     );
   });
 
+  test("lines say who speaks when speakers were told apart", () => {
+    expect(
+      renderTranscript([
+        { startMs: 0, endMs: 1_000, text: "成绩好吗？", speaker: 0 },
+        { startMs: 1_000, endMs: 2_000, text: "有过波动。", speaker: 1 },
+      ]),
+    ).toBe("[00:00:00] 说话人 1：成绩好吗？\n[00:00:01] 说话人 2：有过波动。");
+  });
+
   test("timestamps are read in every form the notes use", () => {
     expect(notesTimestamps("a [01:05] b 1:02:03 c [12:00:00]")).toEqual([65, 3723, 43_200]);
   });

@@ -30,7 +30,19 @@ export function timestampLink(
   return sourceUrl;
 }
 
-export type Paragraph = { firstIndex: number; startMs: number; endMs: number; text: string };
+export type Paragraph = {
+  firstIndex: number;
+  startMs: number;
+  endMs: number;
+  text: string;
+  /** Who is speaking throughout, when speakers were told apart. */
+  speaker?: number;
+};
+
+/** `说话人 1` for speaker 0: how a speaker number is shown to people and to models. */
+export function speakerLabel(speaker: number): string {
+  return `说话人 ${speaker + 1}`;
+}
 
 /** Chinese / full-width punctuation: a line ending in one reads on without a space. */
 const CJK_PUNCTUATION =
@@ -43,8 +55,9 @@ function joinText(left: string, right: string): string {
 }
 
 /**
- * Groups segments into reading paragraphs: a new paragraph starts after a pause of more than
- * `gapMs`, or once the current one reaches `targetMs` or `targetChars`; none grows past `maxMs`.
+ * Groups segments into reading paragraphs: a new paragraph starts when someone else speaks, after
+ * a pause of more than `gapMs`, or once the current one reaches `targetMs` or `targetChars`; none
+ * grows past `maxMs`.
  */
 export function groupParagraphs(
   segments: readonly Segment[],
@@ -57,12 +70,14 @@ export function groupParagraphs(
     if (text === "") continue;
     const startNew =
       current === null ||
+      segment.speaker !== current.speaker ||
       segment.startMs - current.endMs > gapMs ||
       current.endMs - current.startMs >= targetMs ||
       current.text.length >= targetChars ||
       segment.endMs - current.startMs > maxMs;
     if (startNew || current === null) {
       current = { firstIndex: segment.index, startMs: segment.startMs, endMs: segment.endMs, text };
+      if (segment.speaker !== undefined) current.speaker = segment.speaker;
       paragraphs.push(current);
     } else {
       current.endMs = Math.max(current.endMs, segment.endMs);

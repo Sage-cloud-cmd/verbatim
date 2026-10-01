@@ -16,13 +16,27 @@ export function isSentenceBoundary(text: string, nextText: string): boolean {
   return !(marks.size === 1 && marks.has(".") && /^[a-z0-9]$/.test(next));
 }
 
-/** A recognised word with absolute times. */
-export type Word = { startMs: number; endMs: number; text: string; punctuation: string };
+/**
+ * A recognised word with absolute times. `speaker` is set on every word or on none: only when
+ * speakers were told apart (see `assignSpeakers`).
+ */
+export type Word = {
+  startMs: number;
+  endMs: number;
+  text: string;
+  punctuation: string;
+  speaker?: number;
+};
+
+function segment(startMs: number, endMs: number, text: string, speaker?: number): SegmentInput {
+  return speaker === undefined ? { startMs, endMs, text } : { startMs, endMs, text, speaker };
+}
 
 /**
- * Joins timed words into sentences at punctuation. A sentence whose words have no duration
- * (clamped to a chunk's end) waits for the next word; a zero-length tail joins the sentence
- * before it. Text is never dropped.
+ * Joins timed words into sentences at punctuation and wherever the speaker changes. A sentence
+ * whose words have no duration (clamped to a chunk's end) waits for the next word, and belongs to
+ * whoever says the word that ends it; a zero-length tail joins the sentence before it when the
+ * same speaker said both. Text is never dropped.
  */
 export function sentencesFromWords(words: readonly Word[]): SegmentInput[] {
   const segments: SegmentInput[] = [];
@@ -33,9 +47,11 @@ export function sentencesFromWords(words: readonly Word[]): SegmentInput[] {
     buffer.push(word);
     length += word.text.length + word.punctuation.length;
     const last = index === words.length - 1;
-    const next = words[index + 1]?.text ?? "";
+    const nextWord = words[index + 1];
     const boundary =
-      isSentenceBoundary(word.text + word.punctuation, next) || length >= MAX_SENTENCE_CHARS;
+      isSentenceBoundary(word.text + word.punctuation, nextWord?.text ?? "") ||
+      length >= MAX_SENTENCE_CHARS ||
+      (nextWord !== undefined && nextWord.speaker !== word.speaker);
     if (!boundary && !last) return;
     const text = body(buffer).trim();
     const first = buffer[0] ?? word;
@@ -43,16 +59,17 @@ export function sentencesFromWords(words: readonly Word[]): SegmentInput[] {
       buffer = [];
       length = 0;
     } else if (word.endMs > first.startMs) {
-      segments.push({ startMs: first.startMs, endMs: word.endMs, text });
+      segments.push(segment(first.startMs, word.endMs, text, word.speaker));
       buffer = [];
       length = 0;
     } else if (last) {
       const previous = segments.at(-1);
-      if (previous && first.startMs >= previous.endMs) {
+      if (previous && first.startMs >= previous.endMs && previous.speaker === word.speaker) {
         previous.text = `${previous.text}${body(buffer)}`.trim();
         previous.endMs = Math.max(previous.endMs, word.endMs);
       } else {
-        segments.push({ startMs: first.startMs, endMs: Math.max(first.startMs, word.endMs), text });
+        const endMs = Math.max(first.startMs, word.endMs);
+        segments.push(segment(first.startMs, endMs, text, word.speaker));
       }
       buffer = [];
     }

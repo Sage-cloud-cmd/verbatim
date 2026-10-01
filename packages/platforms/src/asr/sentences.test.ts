@@ -61,6 +61,30 @@ describe("sentencesFromWords", () => {
     const words = [word(0, 1_000, "好的", "。"), word(1_000, 1_000, "嗯", "。")];
     expect(sentencesFromWords(words)).toEqual([{ startMs: 0, endMs: 1_000, text: "好的。嗯。" }]);
   });
+
+  test("words without speakers give sentences without a speaker field", () => {
+    const words = [word(0, 300, "你好"), word(300, 600, "世界", "。")];
+    expect(sentencesFromWords(words)).toStrictEqual([
+      { startMs: 0, endMs: 600, text: "你好世界。" },
+    ]);
+  });
+
+  test("a change of speaker ends the sentence; each sentence carries its speaker", () => {
+    const said = (speaker: number, w: Word): Word => ({ ...w, speaker });
+    const words = [
+      said(0, word(0, 300, "你")),
+      said(0, word(300, 600, "好")),
+      said(1, word(700, 900, "是")),
+      said(1, word(900, 1_200, "的", "。")),
+      said(0, word(1_200, 1_200, "嗯")),
+    ];
+    expect(sentencesFromWords(words)).toStrictEqual([
+      { startMs: 0, endMs: 600, text: "你好", speaker: 0 },
+      { startMs: 700, endMs: 1_200, text: "是的。", speaker: 1 },
+      // A zero-length tail from someone else stays theirs.
+      { startMs: 1_200, endMs: 1_200, text: "嗯", speaker: 0 },
+    ]);
+  });
 });
 
 describe("wordsFromResponse", () => {
