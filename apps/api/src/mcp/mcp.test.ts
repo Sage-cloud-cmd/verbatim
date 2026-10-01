@@ -132,6 +132,28 @@ test("get_transcript pages cover the whole transcript exactly once and always en
   expect(seen.sort()).toEqual(expected.sort());
 });
 
+test("notes times, ranges too, link to where they start only where the platform can jump", async () => {
+  const markdown = "# 笔记标题\n\n## 小节 [00:09 ~ 00:34]\n- 要点 [01:05]";
+  const lib = fakeLibrary([
+    fakeVideo("alice", "bv", {}, fakeSegments(5), { ...notes, markdown }),
+    fakeVideo(
+      "alice",
+      "dy",
+      { platform: "douyin", sourceUrl: "https://www.douyin.com/video/7400000000000000001" },
+      fakeSegments(5),
+      { ...notes, markdown },
+    ),
+  ]);
+  const ctx = { library: lib, userId: "alice", publicOrigin: "https://v.example.com" };
+  const bv = "https://www.bilibili.com/video/BV1bvxxxxxxx";
+  const bilibili = await toolHandlers.get_video_notes(ctx, { video_id: "bv" });
+  expect(bilibili.structured.markdown).toBe(
+    `# 笔记标题\n\n## 小节 [00:09 ~ 00:34](${bv}?t=9)\n- 要点 [01:05](${bv}?t=65)`,
+  );
+  const douyin = await toolHandlers.get_video_notes(ctx, { video_id: "dy" });
+  expect(douyin.structured.markdown).toBe(markdown);
+});
+
 describe("authentication", () => {
   test("no token is 401 with a Bearer challenge", async () => {
     const response = await endpoint()(post({ jsonrpc: "2.0", id: 1, method: "tools/list" }));

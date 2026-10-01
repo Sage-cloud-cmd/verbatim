@@ -6,7 +6,7 @@ export type ExportInput = {
   platform: Platform;
   sourceUrl: string | null;
   segments: readonly Segment[];
-  /** The notes as stored (with plain `[mm:ss]` stamps); null when there are none. */
+  /** The notes as stored (plain `[mm:ss]` stamps and `[mm:ss ~ mm:ss]` ranges); null when none. */
   notesMarkdown: string | null;
 };
 
@@ -28,18 +28,102 @@ export function cueTime(ms: number, separator: "," | "."): string {
   return `${clockTime(clamped)}${separator}${pad(clamped % 1000, 3)}`;
 }
 
-const STAMP = /\[(\d{1,2}:\d{2}(?::\d{2})?)\](?!\()/g;
+const TIME = String.raw`(?:\d{1,2}:)?\d{1,2}:\d{2}`;
+/** `[03:05]`, `[1:02:03]`, or a range `[00:09 ~ 00:34]` whose `~` may also be ～ - – — 至 到. */
+const TIME_MARK = new RegExp(String.raw`\[(${TIME})(?:\s*[~～\-–—至到]\s*(${TIME}))?\]`, "g");
 
-function stampMs(stamp: string): number {
-  return stamp.split(":").reduce((total, part) => total * 60 + Number(part), 0) * 1000;
+/** A time mark as the notes write it. The web page, the Markdown export and MCP all read these. */
+export type TimeMark = {
+  /** Where the mark starts in the text (its `[`) and how long it is, brackets included. */
+  index: number;
+  length: number;
+  /** The times as written; `end` only for a range. */
+  start: string;
+  end: string | null;
+  startMs: number;
+};
+
+function timeMs(time: string): number {
+  return time.split(":").reduce((total, part) => total * 60 + Number(part), 0) * 1000;
 }
 
-/** Turns bare `[mm:ss]` / `[h:mm:ss]` stamps into links to the source; stamps already linked stay. */
-export function linkTimestamps(markdown: string, platform: Platform, sourceUrl: string | null) {
-  return markdown.replace(STAMP, (whole, stamp: string) => {
-    const link = timestampLink(platform, sourceUrl, stampMs(stamp));
-    return link ? `[${stamp}](${link})` : whole;
+/** Every time mark in a text, single stamps and ranges alike, in order. */
+export function findTimeMarks(text: string): TimeMark[] {
+  return [...text.matchAll(TIME_MARK)].map((match) => {
+    const start = match[1] ?? "";
+    return {
+      index: match.index ?? 0,
+      length: match[0].length,
+      start,
+      end: match[2] ?? null,
+      startMs: timeMs(start),
+    };
   });
+}
+
+/**
+ * Turns each bare time mark into a link to where it starts (a range links to its start);
+ * marks already linked, and marks `linkFor` has no link for, stay as they are.
+ */
+export function linkTimeMarks(markdown: string, linkFor: (ms: number) => string | null): string {
+  let linked = "";
+  let last = 0;
+  for (const mark of findTimeMarks(markdown)) {
+    const end = mark.index + mark.length;
+    if (markdown[end] === "(") continue;
+    const link = linkFor(mark.startMs);
+    if (!link) continue;
+    linked += `${markdown.slice(last, end)}(${link})`;
+    last = end;
+  }
+  return linked + markdown.slice(last);
+}
+
+/** Turns bare `[mm:ss]` / `[h:mm:ss]` stamps and ranges into links to the source. */
+export function linkTimestamps(markdown: string, platform: Platform, sourceUrl: string | null) {
+  return linkTimeMarks(markdown, (ms) => timestampLink(platform, sourceUrl, ms));
+}
+
+/** A fence that opens or closes a code block: three or more backticks or tildes. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+/** An ATX heading: up to three spaces, one to six `#`, then a space or the end of the line. */
+const HEADING = /^( {0,3})(#{1,6})(?=[ \t\r]|$)/;
+
+/** Each line, and whether it is part of a fenced code block (the fences included). */
+function markdownLines(markdown: string): { line: string; code: boolean }[] {
+  let fence: string | null = null;
+  return markdown.split("\n").map((line) => {
+    const marks = FENCE.exec(line)?.[1];
+    if (fence === null) {
+      if (marks !== undefined) fence = marks;
+      return { line, code: fence !== null };
+    }
+    const closes =
+      marks !== undefined &&
+      marks[0] === fence[0] &&
+      marks.length >= fence.length &&
+      line.trim() === marks;
+    if (closes) fence = null;
+    return { line, code: true };
+  });
+}
+
+/**
+ * Notes with their own `# title` move one level down (`#` → `##` … `######` stays), so the export
+ * keeps a single `#`, the video title. Notes without one are left exactly as they are.
+ */
+function underVideoTitle(notes: string): string {
+  const lines = markdownLines(notes);
+  if (!lines.some(({ line, code }) => !code && HEADING.exec(line)?.[2] === "#")) return notes;
+  return lines
+    .map(({ line, code }) =>
+      code
+        ? line
+        : line.replace(HEADING, (whole, indent: string, hashes: string) =>
+            hashes.length < 6 ? `${indent}#${hashes}` : whole,
+          ),
+    )
+    .join("\n");
 }
 
 function cues(segments: readonly Segment[], separator: "," | "."): string {
@@ -83,7 +167,7 @@ export function renderExport(format: ExportFormat, input: ExportInput): Rendered
         return `- ${stamp} ${p.text}`;
       });
       const notes = input.notesMarkdown?.trim()
-        ? `${linkTimestamps(input.notesMarkdown.trim(), input.platform, input.sourceUrl)}\n\n`
+        ? `${linkTimestamps(underVideoTitle(input.notesMarkdown.trim()), input.platform, input.sourceUrl)}\n\n`
         : "";
       return {
         body: `# ${input.title}\n\n${notes}## 完整转录\n\n${lines.join("\n")}\n`,

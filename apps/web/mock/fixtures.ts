@@ -213,11 +213,6 @@ export function linesFor(platform: Platform, language: string | null): readonly 
   return platform === "youtube" || language === "en" ? enLines : zhLines;
 }
 
-/**
- * Notes in the shape the real writer asks for: 概览, sections in video order with the start time
- * on each heading only, and an optional 结论. Always in Chinese, English terms kept, as the real
- * notes are; the English video's notes show a note without 结论.
- */
 /** What the simulated model thinks before writing notes, revealed a few ticks at a time. */
 export const MOCK_THINKING = [
   "先通读转录。开头在讲为什么要关心某一类特殊的向量，中间给了一个二乘二矩阵的例子，" +
@@ -234,21 +229,28 @@ export const MOCK_THINKING = [
   "篇幅大约八百字以内，宁可少一节也不要凑。好，开始写。",
 ].join("\n");
 
+/**
+ * Notes in the shape the real writer asks for: a `#` title with a short overview under it, then
+ * sections in video order with a time range `[start ~ end]` on each heading only (a section ends
+ * where the next starts, the last at the end of the transcript), and an optional `## 总结`. Always
+ * in Chinese, English terms kept, as the real notes are; the English video's notes show a note
+ * without 总结.
+ */
 export function makeNotesMarkdown(_title: string, segments: readonly Segment[]): string {
   const at = (i: number) =>
     formatTimestamp(segments[Math.min(i, segments.length - 1)]?.startMs ?? 0);
+  const end = formatTimestamp(segments.at(-1)?.endMs ?? 0);
   const english = segments[0]?.text.match(/^[A-Za-z]/) !== null;
   if (english) {
     return [
-      "## 概览",
-      "Transformer 读文本的流程：先用 tokenization 把输入切成 token，再把每个 token 映射成 embedding；" +
-        "attention 让每个 token 看到序列里的所有其他 token，之后经过 feed-forward 网络；" +
-        "很多个这样的 block 堆叠起来，最后由一个 linear 层预测下一个 token。看懂之后，整个架构出奇地简单。",
+      "# Transformer 怎么读文本：从 token 到预测下一个 token",
+      "输入先被切成 token、映射成 embedding，再由 attention 让每个 token 看到序列里的其他所有 token。" +
+        "很多个这样的 block 堆叠起来，最后由一个 linear 层预测下一个 token；看懂之后，整个架构出奇地简单。",
       "",
-      `## 从文字到向量 [${at(1)}]`,
+      `## 从文字到向量 [${at(1)} ~ ${at(3)}]`,
       "输入先经过 tokenization 切成小片段，也就是 token；每个 token 再映射成一个向量，称为 embedding。",
       "",
-      `## Attention 怎么算 [${at(3)}]`,
+      `## Attention 怎么算 [${at(3)} ~ ${at(10)}]`,
       "Attention 让序列里的每个 token 都能看到其他所有 token，计算分四步：",
       "",
       "1. 用三个学出来的矩阵，把 token 投影成 query、key 和 value。",
@@ -259,41 +261,43 @@ export function makeNotesMarkdown(_title: string, segments: readonly Segment[]):
       "- **Multi-head attention**：把上面的计算并行跑好几份。",
       "- **Positional information**：额外加入位置信息，模型才知道 token 的先后顺序。",
       "",
-      `## Attention 之后：一个 block 的其余部分 [${at(10)}]`,
-      "- **Feed-forward network**：attention 之后，对每个位置各自做一次前馈计算。",
-      "- **Residual connection 与 layer normalization**：让训练保持稳定。",
+      `## Attention 之后：一个 block 的其余部分 [${at(10)} ~ ${end}]`,
+      "- **一个 block 里还有两样**：",
+      "  - feed-forward network：attention 之后，对每个位置各自做一次前馈计算。",
+      "  - residual connection 和 layer normalization：让训练保持稳定。",
       "- **堆叠**：很多个这样的 block 叠起来，模型才有深度；最后由一个 linear 层预测下一个 token。",
     ].join("\n");
   }
   return [
-    "## 概览",
+    "# 特征值与特征向量：方向不变的向量，怎么求，有什么用",
     "特征向量是线性变换下方向不变、只被拉长或缩短的向量，拉伸的倍数就是特征值。" +
-      "求法是解特征方程 `det(A − λI) = 0`，再把每个 λ 代回去求零空间。" +
-      "有了足够多的特征向量就能把矩阵对角化，高次幂、斐波那契通项、振动频率和主成分分析都因此好算；" +
-      "旋转矩阵则说明特征值可能是复数。",
+      "求法是解特征方程 `det(A − λI) = 0`，再把每个 λ 代回去求零空间；" +
+      "有了足够多的特征向量就能把矩阵对角化，高次幂、振动频率和主成分分析都因此好算。",
     "",
-    `## 特征向量与特征值是什么 [${at(1)}]`,
+    `## 特征向量与特征值是什么 [${at(1)} ~ ${at(9)}]`,
     "矩阵乘向量会把空间里的每个点搬到别处，大多数向量的方向随之改变；少数向量只被拉长或缩短，" +
       "这些方向不变的向量就是特征向量，拉伸的倍数就是特征值，可以是正数、负数，甚至是零。" +
       "课上的二乘二矩阵里，x 轴上的单位向量变换后离开了 x 轴，沿对角线的向量却仍在这条线上，" +
       "所以对角线是一个特征方向，拉伸倍数是三。",
     "",
-    `## 怎么求出来 [${at(9)}]`,
+    `## 怎么求出来 [${at(9)} ~ ${at(14)}]`,
     "1. 解特征方程 `det(A − λI) = 0`：行列式为零意味着变换把空间压扁了，至少丢掉一个维度。",
     "2. 把解出的每个 λ 代回去求零空间，得到对应的特征向量。",
     "3. 特征向量不唯一，任何非零倍数都算，所以通常归一化到长度为一，方便比较。",
     "",
-    `## 为什么有用 [${at(14)}]`,
-    "- **对角化**：特征向量足够多时可以把矩阵对角化，计算高次幂就变得非常简单。",
-    "  - 斐波那契数列的通项公式就能用这个方法直接写出来。",
+    `## 为什么有用 [${at(14)} ~ ${at(20)}]`,
+    "- **对角化**：",
+    "  - 特征向量足够多时，可以把矩阵对角化。",
+    "  - 对角化之后，计算高次幂就变得非常简单，斐波那契数列的通项公式就能这样直接写出来。",
     "- **物理**：特征值对应振动的固有频率。",
     "- **数据分析**：主成分分析本质上是在找协方差矩阵的特征向量。",
     "",
-    `## 旋转矩阵与复数特征值 [${at(20)}]`,
+    `## 旋转矩阵与复数特征值 [${at(20)} ~ ${end}]`,
     "旋转会改变所有非零向量的方向，所以旋转矩阵一般没有实数特征值。" +
       "这正好说明特征值可能是复数，而复数特征值和旋转关系密切。",
     "",
-    "## 结论",
+    "## 总结",
+    "- 特征向量是变换下方向不变的向量，特征值是它被拉伸的倍数。",
     "- 课后练习：证明对称矩阵的特征值一定是实数。",
     "- 下节课讲奇异值分解，它可以看成特征分解的推广。",
   ].join("\n");

@@ -7,7 +7,7 @@ import type {
   TranscriptState,
   VideoSummary,
 } from "@verbatim/contract";
-import { formatTimestamp, timestampLink } from "@verbatim/core";
+import { formatTimestamp, linkTimeMarks, timestampLink } from "@verbatim/core";
 
 // Wording shared by the tools. Models read these lines, so they stay short, factual and Chinese.
 
@@ -122,16 +122,12 @@ export function stamp(video: Linkable, ms: number): string {
   return link ? `${label}(${link})` : label;
 }
 
-const bareStamp = /\[((?:\d{1,2}:)?\d{1,2}:\d{2})\](?!\()/g;
-
-/** Turns the notes' bare `[mm:ss]` / `[h:mm:ss]` markers into links back to the original video. */
+/**
+ * Turns the notes' bare `[mm:ss]` / `[h:mm:ss]` markers and `[mm:ss ~ mm:ss]` ranges into links
+ * back to the original video (a range to where it starts), where the platform can jump to a time.
+ */
 export function linkTimestamps(markdown: string, video: Linkable): string {
-  return markdown.replace(bareStamp, (whole, time: string) => {
-    const parts = time.split(":").map(Number);
-    const seconds = parts.reduce((total, part) => total * 60 + part, 0);
-    const link = momentLink(video, seconds * 1000);
-    return link ? `${whole}(${link})` : whole;
-  });
+  return linkTimeMarks(markdown, (ms) => momentLink(video, ms));
 }
 
 /** Hosts the server cannot fetch; their videos arrive through the browser extension. */
