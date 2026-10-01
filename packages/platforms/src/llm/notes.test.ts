@@ -43,59 +43,74 @@ const tutorial = (): SegmentInput[] =>
 const TITLE = "小时候妈妈逼我上的补习班，后来都有用吗？ #成长 #教育";
 const TUTORIAL_TITLE = "100 秒搞懂（agent 时代人人该懂的）Git";
 
-/** The notes the user approved for that interview (reports/笔记样稿 v2 北大学霸访谈.md). */
-const SAMPLE_INTERVIEW = `## 概览
-一位北大学生回忆小学时和「鸡娃」妈妈的关系：三年级她抵触兴趣班，妈妈赌气全撤；四五年级看到同学为考好初中报班，她第一次有了升学焦虑，主动要求补课。这回妈妈先问清需求再找班，她顺利考上。如今当年学的英语和民乐都在反哺她，母女关系也从「被掌控」变成了平等商量。
+/**
+ * The notes the user approved for that interview, in the format that combines videotranscriber.ai's
+ * look with ours (reports/笔记样稿 v3 北大学霸访谈.md): a title, the overview under it, sections with a
+ * time range, two-level points, 总结.
+ */
+const SAMPLE_INTERVIEW = `# 补课从被安排到主动要求：一位北大学生的回忆
+一位北大学生回忆小学时和「鸡娃」妈妈的关系：三年级她抵触兴趣班，妈妈赌气全撤；四五年级看到同学为考好初中报班，她第一次有了升学焦虑，主动要求补课，这回妈妈先问清需求再找班，她顺利考上。如今当年学的英语和民乐都在反哺她，母女关系也从「被掌控」变成了平等商量。
 
-## 低年级：妈妈安排什么就学什么 [00:09]
+## 低年级：妈妈安排什么就学什么 [00:09 ~ 00:34]
 妈妈除了报奥数、英语、语文，也重视画画、音乐这类兴趣班。她当时全都照去，因为年纪小还没有自己的主见，爸妈安排什么就做什么。
 
-## 三年级下学期：想要放松，兴趣班被撤 [00:34]
-- **起因是和同学对比**：同学放学常约她出去玩，妈妈总说「还有兴趣班」。看着别人的生活，她也想放学轻松、周末出去玩。
+## 三年级下学期：想要放松，兴趣班被撤 [00:34 ~ 01:35]
+- **起因是和同学对比**：同学放学常约她出去玩，妈妈总说「还有兴趣班」；看着别人的生活，她也想放学轻松、周末出去玩。
 - **表现是消极应付**：兴趣班学得很水，常被老师骂，小学成绩也跟着下滑。
-- **妈妈没有逼她，而是赌气撤班**：嫌报班费精力、费时间、天天接送还花钱，「干脆都给你撤了，你自己潇洒去吧」。她就这样自由到了四五年级。
+- **妈妈没有逼她，而是赌气撤班**：
+  - 嫌报班费精力、费时间，天天接送还花钱。
+  - 撂下一句「干脆都给你撤了，你自己潇洒去吧」，她就这样自由到了四五年级。
 
-## 四五年级：第一次主动要求补课 [01:35]
-- **触发点**：当地最好高中的附属初中要考试才能进，同学纷纷报班。她数学本就没天赋，成绩差距被拉开，离好学校越来越远。
+## 四五年级：第一次主动要求补课 [01:35 ~ 02:50]
+- **触发点**：当地最好高中的附属初中要考试才能进，同学纷纷报班；她数学本就没天赋，成绩差距被拉开，离好学校越来越远。
 - **第一次升学焦虑**：一方面看到同龄人在变，一方面看到了更好的学校，却发现自己没能力去争。
-- **妈妈换了做法**：没有直接找老师，而是先细问弱科是哪门、数学是几何差还是代数差、想上大班还是小班，征求完意见才定下辅导班（主要是奥数和英语）。她后来顺利考上了这所初中。
+- **妈妈换了做法**：
+  - 没有直接找老师，先细问她弱科是哪门、数学是几何差还是代数差、想上大班还是小班。
+  - 征求完意见才定下辅导班，主要补奥数和英语。
+  - 她后来顺利考上了这所初中。
 
-## 长大以后：当年学的都在反哺 [02:50]
+## 长大以后：当年学的都在反哺 [02:50 ~ 03:35]
 - **英语**：数学、语文更多是应付考试，英语却帮了她很大忙，现在才觉得当年的补习「真的挺有用」。
 - **音乐**：小时候学琵琶和中阮，觉得民乐没意思；现在学吉他上手很快，玩得很开心。她说想到这些挺感动。
 
-## 回头看：观念从哪来，妈妈变在哪 [03:35]
+## 回头看：观念从哪来，妈妈变在哪 [03:35 ~ 05:35]
 - **孩子的观念多来自同龄人**：她认为孩子小时候没有主见，观念转变主要来自和同龄人的对比；主持人补充说，小孩很容易受环境影响。
-- **主持人认为妈妈是对的**：妈妈并没给太大压力，是她受同学影响才起冲突、成绩下滑。她自评「比较要强、有点自命不凡」，了解到升学机会后观念就转回来了。
-- **妈妈为什么提前规划**：和很多家长一样，就是希望孩子成绩好；加上自己学历尚可，对这方面更上心。
+- **主持人认为妈妈是对的**：
+  - 妈妈并没给太大压力，是她受同学影响才起冲突、成绩下滑。
+  - 她自评「比较要强、有点自命不凡」，了解到升学机会后观念就转回来了。
+- **妈妈为什么提前规划**：和很多家长一样，希望孩子成绩好；加上自己学历尚可，对这方面更上心。
 - **从掌控到平等**：以前规划权牢牢握在妈妈手里；四五六年级后变成她提需求，妈妈倾听、给建议，商量出方案，再由妈妈去对接资源。
 
-## 结论
+## 总结
 - 同样是补课，被安排时她消极应付，自己想要时主动争取；转变来自她自己看到的差距和机会，而不是妈妈的要求。
 - 妈妈第二次的做法更有效：先问清孩子要什么，再用大人的资源去帮她。
 - 小时候学的东西未必当时见效，英语和民乐都是多年后才显出价值。`;
 
-/** The notes the user approved for the tutorial (reports/笔记样稿 v2 100秒Git教程.md). */
-const SAMPLE_TUTORIAL = `## 概览
-用 100 秒给常用 Claude Code、Codex 的人建立 Git 的心智模型：改动要经过「工作区 → 暂存区 → 提交」三处才进入历史；分支只是指向提交的指针；Git 是分布式的，每份克隆都有完整历史。到了 AI 代理时代，Git 就是给代理兜底的安全网。
+/** The notes the user approved for the tutorial, in the same format (reports/笔记样稿 v3 100秒Git教程.md). */
+const SAMPLE_TUTORIAL = `# Git 心智模型：快照、分支与代理协作
+用 100 秒给常用 Claude Code、Codex 的人建立 Git 的心智模型：改动要经过「工作区 → 暂存区 → 提交」三处才进入历史，分支只是指向提交的指针，每份克隆都有完整历史。到了 AI 代理时代，Git 就是给代理兜底的安全网。
 
-## Git 是什么 [00:01]
+## Git 是什么 [00:01 ~ 00:33]
 分布式版本控制系统，会记住项目的每一个快照。Linus Torvalds 在 2005 年为管理 Linux 代码写了它，如今超过 90% 的开发者在用。
 
-## 一次改动怎么进入历史 [00:33]
+## 一次改动怎么进入历史 [00:33 ~ 01:30]
 - **仓库**：\`git init\` 会生成一个隐藏的 \`.git\` 文件夹，项目的全部历史都在里面。
 - **改动经过三个位置**：
   - 在工作区修改；
   - \`git add\` 把改动放进暂存区，相当于下一个快照的草稿；
   - \`git commit\` 把这个快照封存进历史。
-- **提交里有什么**：项目状态、说明、作者，以及指向上一个提交的链接，整体用唯一的哈希命名。提交连起来就是时间线，用 \`git log\` 看历史，用 \`git diff\` 比较任意两点。
+- **提交里有什么**：
+  - 项目状态、说明、作者，以及指向上一个提交的链接，整体用唯一的哈希命名。
+  - 提交连起来就是时间线：用 \`git log\` 看历史，用 \`git diff\` 比较任意两点。
 
-## 分支与合并 [01:30]
-- **分支就是指针**：分支只是指向某个提交的轻量指针，HEAD 标出你当前所在的位置。在分支上提交时 main 原地不动，所以有风险的尝试都放在分支上做。
+## 分支与合并 [01:30 ~ 02:02]
+- **分支就是指针**：
+  - 分支只是指向某个提交的轻量指针，HEAD 标出你当前所在的位置。
+  - 在分支上提交时 main 原地不动，所以有风险的尝试都放在分支上做。
 - **合并与冲突**：实验成功后用 \`git merge\` 合回来；如果两边改了同一行，Git 会暂停、标出冲突，由你决定留哪边。
-- **分布式**：每份克隆都带着完整历史。\`git push\` 把提交推到 GitHub 这样的远端，\`git pull\` 把队友的改动拉下来。
+- **分布式**：每份克隆都带着完整历史；\`git push\` 把提交推到 GitHub 这样的远端，\`git pull\` 把队友的改动拉下来。
 
-## 给 AI 代理用 Git 的四条做法 [02:02]
+## 给 AI 代理用 Git 的四条做法 [02:02 ~ 02:38]
 1. 每个代理一个独立分支或工作树，让它们并行干活。
 2. 早提交，把提交当检查点。
 3. 合并前先读 diff。
@@ -341,9 +356,43 @@ describe("notesQualityProblem", () => {
     expect(notesQualityProblem(sized(59), transcript(5, 60))).toBe("内容过短");
   });
 
-  test("sections as ### under a single ## are no structure", () => {
-    const flat = good.replace(/^## (?!概览)/gm, "### ");
+  test("notes without a single ## section are no structure", () => {
+    const flat = good.replace(/^## /gm, "### ");
     expect(notesQualityProblem(flat, segments)).toBe("缺少多级主题结构");
+  });
+
+  test("a short clip's note may be a title, its overview and one section", () => {
+    const one = `# 远程团队怎么协作\n${LEAD}\n\n## 决定写成文档 [00:12 ~ 01:00]\n每个决定写成一页文档，在评论区讨论，代替开会。`;
+    expect(notesQualityProblem(one, transcript(5, 60))).toBeNull();
+  });
+
+  test("the overview is the paragraph under the notes title, or a first ## 概览", () => {
+    const sections = good.slice(good.indexOf("\n\n## "));
+    expect(notesQualityProblem(`# 远程团队怎么协作${"\n"}${LEAD}${sections}`, segments)).toBeNull();
+    expect(notesQualityProblem(`# 远程团队怎么协作${sections}`, segments)).toBe("缺少概览");
+    // 总结 heads the overview only without a time: with one it is a section, and there is no 概览.
+    const timed = notes(["02:00", "04:00", "08:00"], { overview: "## 阶段总结 [00:12]" });
+    expect(notesQualityProblem(timed, segments)).toBe("缺少概览");
+  });
+
+  test("a section's time range starts at a line and ends after it, within the video", () => {
+    expect(
+      notesQualityProblem(notes(["02:00 ~ 04:00", "04:00 ~ 08:00", "08:00 ~ 10:00"]), segments),
+    ).toBeNull();
+    expect(
+      notesQualityProblem(notes(["02:00-04:00", "04:00 – 08:00", "08:00～10:00"]), segments),
+    ).toBeNull();
+    expect(notesQualityProblem(notes(["02:05 ~ 04:00", "04:00", "08:00"]), segments)).toBe(
+      "时间戳对不上转录（如 [02:05 ~ 04:00]）",
+    );
+    expect(notesQualityProblem(notes(["02:00", "04:00 ~ 02:00", "08:00"]), segments)).toBe(
+      "时间戳对不上转录（如 [04:00 ~ 02:00]）",
+    );
+    // The video ends at 10:00.
+    expect(notesQualityProblem(notes(["02:00", "04:00", "08:00 ~ 10:02"]), segments)).toBeNull();
+    expect(notesQualityProblem(notes(["02:00", "04:00", "08:00 ~ 10:03"]), segments)).toBe(
+      "时间戳对不上转录（如 [08:00 ~ 10:03]）",
+    );
   });
 
   test("an overview under ## 概览, 总结 or 概要", () => {
@@ -465,7 +514,7 @@ describe("notesShapeProblems", () => {
 
   test("a section heading without its time", () => {
     const heading = "## 低年级：妈妈安排什么就学什么";
-    expect(shape(swap([`${heading} [00:09]`, heading]))).toEqual([
+    expect(shape(swap([`${heading} [00:09 ~ 00:34]`, heading]))).toEqual([
       "有 1 节标题没有时间（如「低年级：妈妈安排什么就学…」）",
     ]);
   });
@@ -500,7 +549,8 @@ describe("notesShapeProblems", () => {
       "概览以「这个视频」开头，应直接说内容",
     ]);
     expect(shape(swap([lead, `${lead} [00:09]`]))).toEqual(["概览带了时间"]);
-    expect(shape(swap(["## 概览", "## 概览 [00:00]"]))).toEqual(["概览带了时间"]);
+    const title = SAMPLE_INTERVIEW.split("\n")[0] ?? "";
+    expect(shape(swap([title, `${title} [00:00]`]))).toEqual(["概览带了时间"]);
   });
 
   test("a paragraph over 120 outside the 概览 is to be split into points; a list item is not one", () => {
@@ -529,7 +579,7 @@ describe("notesShapeProblems", () => {
     expect(shape(told)).toEqual(["有 2 处转述（如「她提到」），应直接写内容"]);
   });
 
-  test("a section of more than 5 points, sub-points not counted, the 结论 included", () => {
+  test("a section of more than 5 points, sub-points not counted, the 总结 included", () => {
     const last = "- **从掌控到平等**：";
     const more = (n: number) =>
       Array.from(
@@ -544,7 +594,7 @@ describe("notesShapeProblems", () => {
     expect(shape(swap([last, `${more(1)}\n${nested}\n${last}`]))).toEqual([]);
     const conclusions = `${SAMPLE_INTERVIEW}\n${more(3)}`;
     expect(shape(conclusions)).toEqual([
-      "有 1 节超过 5 条（如「结论」写了 6 条），一节只讲一个话题，按话题拆开",
+      "有 1 节超过 5 条（如「总结」写了 6 条），一节只讲一个话题，按话题拆开",
     ]);
   });
 
@@ -753,7 +803,7 @@ describe("writeNotes", () => {
       "时长：5 分 35 秒",
       "<transcript>\n[00:00:00] 这一句讲的是补习和升学",
       "</transcript>",
-      "## 概览",
+      "# 标题",
       "（共 3~5 节，",
     ].map((part) => user.indexOf(part));
     expect(order.every((at, i) => at >= 0 && at > (order[i - 1] ?? -1))).toBe(true);

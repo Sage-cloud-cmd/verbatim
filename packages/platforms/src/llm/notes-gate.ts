@@ -5,16 +5,24 @@ import { type NotesPlan, notesPlan, textUnits } from "./notes-plan";
 const ANY_STAMP = /\[?\d{1,2}:\d{2}(?::\d{2})?\]?/g;
 /** A time in square brackets: the form the web page turns into a link. */
 const LINK_STAMP = /\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]/g;
+const TIME = String.raw`(?:\d{1,2}:)?\d{1,2}:\d{2}`;
+/** `[00:09 ~ 00:34]`: where a section starts and ends, as its heading carries it. */
+const RANGE_STAMP = new RegExp(String.raw`\[(${TIME})\s*[~～\-–—至到]\s*(${TIME})\]`, "g");
 const LIST_ITEM = /^\s*(?:[-*+]\s+|\d+[.)]\s+|\d+、\s*)(.*)$/;
 const HEADING = /^#{1,6}\s/;
+const H1 = /^#\s+\S/;
 const H2 = /^##\s+\S/;
 const H3 = /^###\s+\S/;
 const TABLE_ROW = /^\s*\|/;
 const CODE_FENCE = /^\s*(?:```|~~~)/;
-/** The heading of 概览, which models also call 总结 or 概要. */
-const OVERVIEW = /概览|总结|概要/;
-/** `##` headings that are not sections of the video: 概览 and the optional 结论. */
-const NOT_A_SECTION = /概览|总结|概要|结论/;
+/**
+ * A first `##` heading that holds the overview, as notes before the notes title wrote it: 概览 or
+ * 概要 even with a stray time, 总结 only without one (「## 实验总结 [00:12]」 is a section).
+ */
+const isOverviewHeading = (line: string) =>
+  /概览|概要/.test(line) || (/总结/.test(line) && linkStamps(line).length === 0);
+/** `##` headings without a time that are not sections of the video: 概览, and 总结 at the end. */
+const NOT_A_SECTION = /概览|概要|总结|结论|启发|收获/;
 
 /** Every `[m:ss]`, `mm:ss` or `h:mm:ss` time in the text, in seconds. */
 export function notesTimestamps(markdown: string): number[] {
@@ -23,11 +31,31 @@ export function notesTimestamps(markdown: string): number[] {
   );
 }
 
-/** Only the bracketed times, in seconds: the ones a reader can click. */
+const seconds = (time: string) =>
+  time.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+
+type TimeMark = { text: string; at: number; start: number; end: number | null };
+
+/** The times a reader can click — `[mm:ss]` and `[mm:ss ~ mm:ss]` — in the order written. */
+function timeMarks(text: string): TimeMark[] {
+  const ranges = [...text.matchAll(RANGE_STAMP)].map(([whole, from = "", to = ""], i, all) => ({
+    text: whole,
+    at: all[i]?.index ?? 0,
+    start: seconds(from),
+    end: seconds(to),
+  }));
+  const singles = [...text.matchAll(LINK_STAMP)].map((match) => ({
+    text: match[0],
+    at: match.index ?? 0,
+    start: seconds(match[0].slice(1, -1)),
+    end: null,
+  }));
+  return [...ranges, ...singles].sort((a, b) => a.at - b.at);
+}
+
+/** Where the clickable times start, in seconds. */
 function linkStamps(text: string): number[] {
-  return [...text.matchAll(LINK_STAMP)].map(
-    ([, h, m, s]) => Number(h ?? 0) * 3600 + Number(m) * 60 + Number(s),
-  );
+  return timeMarks(text).map(({ start }) => start);
 }
 
 /**
@@ -64,30 +92,70 @@ function looksLikeTranscriptCopy(markdown: string, clean: readonly SegmentInput[
 }
 
 /**
- * The first bracketed time that no transcript line starts at (within 3 s) or that lies past the
- * end, as written; null when every one checks out. Times in running text (「10:30 开会」) are
- * not links and are not checked.
+ * The first clickable time that no transcript line starts at (within 3 s) or that lies past the
+ * end, as written; null when every one checks out. A range must also end after it starts and not
+ * past the end of the video. Times in running text (「10:30 开会」) are not links and are not
+ * checked.
  */
 function strayTimestamp(markdown: string, clean: readonly SegmentInput[]): string | null {
-  const endMs = clean.at(-1)?.endMs ?? 0;
+  const endSeconds = (clean.at(-1)?.endMs ?? 0) / 1000;
   const starts = new Set(clean.map((s) => Math.floor(s.startMs / 1000)));
-  for (const [text, h, m, s] of markdown.matchAll(LINK_STAMP)) {
-    const seconds = Number(h ?? 0) * 3600 + Number(m) * 60 + Number(s);
-    const near = [-3, -2, -1, 0, 1, 2, 3].some((d) => starts.has(seconds + d));
-    if (!near || seconds * 1000 > endMs + 2000) return text;
+  const pastEnd = (time: number) => time > endSeconds + 2;
+  for (const { text, start, end } of timeMarks(markdown)) {
+    const near = [-3, -2, -1, 0, 1, 2, 3].some((d) => starts.has(start + d));
+    if (!near || pastEnd(start)) return text;
+    if (end !== null && (end <= start || pastEnd(end))) return text;
   }
   return null;
 }
 
+const listText = (line: string) => line.replace(LIST_ITEM, "$1").trim();
+
 /**
- * The `##` headings that are sections of the video, as written: every one with a time but the
- * 概览's, and the others unless they are 概览 or 结论 — 「## 实验结论 [03:00]」 is a section.
+ * The 概览 and the lines it spans (`from` to `to`, title or heading included): the paragraph under
+ * the notes title, above the first `##` — or, as notes before the title wrote it, a first `##`
+ * section called 概览, 概要 or 总结. `heading` is the title or that heading line, "" when none.
+ */
+function overviewOf(lines: readonly string[]): {
+  text: string;
+  heading: string;
+  at: number;
+  from: number;
+  to: number;
+} {
+  const firstH2 = lines.findIndex((line) => H2.test(line));
+  const top = firstH2 < 0 ? lines.length : firstH2;
+  const titleAt = lines.findIndex((line, i) => i < top && H1.test(line));
+  const title = lines[titleAt] ?? "";
+  const lede = lines
+    .slice(0, top)
+    .filter((line) => !HEADING.test(line))
+    .map(listText)
+    .filter((line) => line !== "");
+  if (lede.length > 0) return { text: lede.join(""), heading: title, at: -1, from: 0, to: top };
+  const first = lines[firstH2] ?? "";
+  if (firstH2 >= 0 && isOverviewHeading(first)) {
+    const next = lines.findIndex((line, i) => i > firstH2 && /^#{1,2}\s/.test(line));
+    const to = next < 0 ? lines.length : next;
+    const text = lines
+      .slice(firstH2 + 1, to)
+      .map(listText)
+      .filter((line) => line !== "")
+      .join("");
+    return { text, heading: first, at: firstH2, from: firstH2, to };
+  }
+  return { text: "", heading: title, at: -1, from: 0, to: top };
+}
+
+/**
+ * The `##` headings that are sections of the video, as written: every one with a time, and the
+ * others unless they are the 概览 or the 总结 at the end — 「## 实验结论 [03:00]」 is a section.
  */
 function sectionHeadings(lines: readonly string[]): string[] {
-  const overview = lines.findIndex((line) => H2.test(line) && OVERVIEW.test(line));
+  const { at } = overviewOf(lines);
   return lines.filter(
     (line, i) =>
-      H2.test(line) && i !== overview && (linkStamps(line).length > 0 || !NOT_A_SECTION.test(line)),
+      H2.test(line) && i !== at && (linkStamps(line).length > 0 || !NOT_A_SECTION.test(line)),
   );
 }
 
@@ -109,8 +177,8 @@ export function notesQualityProblem(
   const plan = notesPlan(clean);
   const lines = markdown.split("\n");
   if (markdown.trim().length < 60) return "内容过短";
-  if (lines.filter((line) => H2.test(line)).length < 2) return "缺少多级主题结构";
-  if (!lines.some((line) => H2.test(line) && OVERVIEW.test(line))) return "缺少概览";
+  if (!lines.some((line) => H2.test(line))) return "缺少多级主题结构";
+  if (overviewOf(lines).text === "") return "缺少概览";
   if (looksLikeTranscriptCopy(markdown, clean)) return "逐字复述转录过多，缺少综合提炼";
   // A one-section note is a whole note when the plan asks for one or two.
   const stamped = sectionHeadings(lines).filter((line) => linkStamps(line).length > 0).length;
@@ -126,14 +194,6 @@ export function notesQualityProblem(
   const inMiddle = (seconds: number) => seconds * 3000 >= endMs && seconds * 3000 < endMs * 2;
   if (endMs >= 600_000 && !stamps.some(inMiddle)) return "没有覆盖视频中段";
   return null;
-}
-
-/** The lines of the first `##` section whose title matches, up to the next `#` or `##`. */
-function section(lines: readonly string[], title: RegExp): string[] {
-  const start = lines.findIndex((line) => H2.test(line) && title.test(line));
-  if (start < 0) return [];
-  const end = lines.findIndex((line, i) => i > start && /^#{1,2}\s/.test(line));
-  return lines.slice(start + 1, end < 0 ? undefined : end);
 }
 
 /**
@@ -156,18 +216,19 @@ function passages(lines: readonly string[]): { text: string; item: boolean }[] {
 
 /** Each `##` heading but the 概览's, with the number of top-level list items under it. */
 function sectionItems(lines: readonly string[]): { heading: string; items: number }[] {
-  const found: { heading: string; items: number }[] = [];
+  const { at } = overviewOf(lines);
+  const found: { heading: string; at: number; items: number }[] = [];
   let code = false;
-  for (const line of lines) {
+  lines.forEach((line, i) => {
     if (CODE_FENCE.test(line)) code = !code;
-    else if (code) continue;
-    else if (H2.test(line)) found.push({ heading: line, items: 0 });
+    else if (code) return;
+    else if (H2.test(line)) found.push({ heading: line, at: i, items: 0 });
     else if (LIST_ITEM.test(line) && !/^\s{2}/.test(line.replace(/\t/g, "  "))) {
       const current = found.at(-1);
       if (current) current.items++;
     }
-  }
-  return found.filter(({ heading }) => !OVERVIEW.test(heading) || linkStamps(heading).length > 0);
+  });
+  return found.filter((section) => section.at !== at);
 }
 
 const OVERVIEW_OPENERS = /^(本视频|这段|视频中|在这期|本期|这期|该视频|这个视频)/;
@@ -284,30 +345,19 @@ export function notesShapeProblems(markdown: string, plan: NotesPlan, title: str
     problems.push(`正文里写了 ${inBody.length} 个时间，时间只写在小节标题上`);
   }
 
-  const overview = section(lines, OVERVIEW)
-    .map((line) => line.replace(LIST_ITEM, "$1").trim())
-    .filter((line) => line !== "")
-    .join("");
+  // The 概览 is the paragraph under the notes title (or, in notes without one, a first ## 概览).
+  const { text: overview, heading: overviewHeading, from, to } = overviewOf(lines);
   const overviewUnits = notesLength(overview);
   if (overviewUnits > 150) {
     problems.push(`概览写了约 ${Math.round(overviewUnits)} 字，应为 2~3 句、不超过 120 字`);
   }
   const opener = OVERVIEW_OPENERS.exec(overview.replace(/^[*_\s]+/, ""))?.[1];
   if (opener) problems.push(`概览以「${opener}」开头，应直接说内容`);
-  const overviewHeading = lines.find((line) => H2.test(line) && OVERVIEW.test(line)) ?? "";
   if (linkStamps(overviewHeading + overview).length > 0) problems.push("概览带了时间");
   const echo = jaccard(bigrams(overview), bigrams(title.replace(TRAILING_TAGS, "")));
   if (echo >= 0.5) problems.push(`概览只是复述标题（相似度 ${echo.toFixed(2)}）`);
 
-  const overviewAt = lines.indexOf(overviewHeading);
-  const overviewEnd = lines.findIndex((line, i) => i > overviewAt && /^#{1,2}\s/.test(line));
-  const body =
-    overviewAt < 0
-      ? lines
-      : [
-          ...lines.slice(0, overviewAt),
-          ...lines.slice(overviewEnd < 0 ? lines.length : overviewEnd),
-        ];
+  const body = [...lines.slice(0, from), ...lines.slice(to)];
   const long = passages(body).filter(({ text, item }) => !item && notesLength(text) > 120);
   const [longest] = long;
   if (longest !== undefined) {
