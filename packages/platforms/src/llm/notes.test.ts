@@ -184,6 +184,41 @@ const REAL_TELLING = `## 概览
 - 早期规划的价值可能延迟显现：语言和音乐基础在应试之外仍会反哺新技能。
 - 面对孩子主动提出的需求，家长可以先问清弱项和班型，再对接资源，把选择变成共同方案。`;
 
+/**
+ * The third real notes (after asking for faithful, direct wording): faithful and direct, but only
+ * three sections, the last with three topics in 8 points — and 「中心思想」 still copied.
+ */
+const REAL_CROWDED = `## 概览
+她小学时先由妈妈安排学科和兴趣班，三年级因羡慕同学放松而懈怠，妈妈赌气撤班；四五年级她看到升学机会后主动要求补课，妈妈转为平等沟通，她顺利考上民办初中。如今她认为早期学习在英语和音乐上反哺成长。
+
+## 小学低年级到三年级：被安排、懈怠与撤班 [00:10]
+- **课程安排**：小学一二三年级，妈妈比较「鸡娃」，报了奥数、英语、语文等学科课，也重视画画、音乐等兴趣班。
+- **听话执行**：她当时还没有太多自己的中心思想，爸妈安排什么就做什么，什么班都会去。
+- **想放松**：三年级下半学期，她觉得兴趣班太多；同学放学邀请出去玩，妈妈以还有兴趣班为由拒绝，她开始想要放松的生活。
+- **懈怠与撤班**：她在兴趣班里学得不扎实，常被老师批评，成绩也下降。妈妈没有严苛要求她继续努力，而是赌气说报班浪费精力、时间和钱，干脆撤班，让她自由到四五年级。
+
+## 四五年级：主动要求报班并考上民办初中 [01:35]
+- **升学机会出现**：当地最好的高中有一所附属民办初中，升入这所初中需要考试；她发现身边同学开始报班。
+- **成绩差距引发焦虑**：她自认数学基础一般、没什么天赋，成绩与同学拉开差距，离好学校机会越来越远。
+- **第一次主动报班**：她看到同龄人的变化和更好的学校，却觉得自己当时没有能力去追，于是主动提出想报辅导班考这所初中。
+- **妈妈询问需求**：妈妈没有直接找老师，而是详细询问她的弱势科目、数学是几何还是代数薄弱、想上大班还是小班，征询意见后才确定辅导班。
+- **结果**：后来她比较顺利地考上了这所初中。
+
+## 长大后回望：早期学习反哺与沟通方式变化 [02:59]
+- **学科补习主要对应试有用**：她认为数学、语文、英语等学科补习主要对应试教育有用，但英语帮助很大。
+- **民族乐器后来反哺音乐**：她小时候学过琵琶和中阮，当时觉得民族乐器没什么意思；现在弹吉他上手很快，玩音乐很开心。
+- **小时候不理解，主持人认为规划有帮助**：她承认小时候并不理解妈妈为什么报这么多兴趣班。主持人认为，小孩子容易受环境影响，妈妈早期方式并不是单纯增加压力，规划一直对她有帮助。
+- **她同意并补充转变原因**：她同意，并补充自己小时候比较要强，一直想上好初中、好大学；了解更多信息渠道和升学机会后，观念才发生转变。
+- **四年级以后重新报班**：她主要学奥数和英语，认为这两门帮助很大。
+- **妈妈一开始关注规划**：她认为妈妈一开始和很多家长一样，希望孩子成绩好，加上自身学历尚可，比较关注教育规划。
+- **四五年级后关系变平等**：四五年级她主动提出报班时，妈妈的状态已经不同：以前规划权牢牢掌握在妈妈手里，她有种被掌控的感觉；到四五六年级，两人关系变得更平等。
+- **分工形成方案**：她提出需求，妈妈倾听并给出建议，多次沟通后形成方案；她负责表达需求，妈妈作为成年人帮她对接资源。
+
+## 结论
+- 早期安排的价值不一定在当时显现，可能多年后才通过语言、音乐等能力反哺。
+- 孩子对学业的态度常由同伴状态和升学信息触发；目标出现后，主动表达需求更容易形成方案。
+- 家长从直接安排转向倾听和对接资源，能让孩子在关键选择中参与决策。`;
+
 const LEAD = "远程团队靠书面决策协作，会议只用来解决分歧；四十人跨三个时区，每周只开一次全员会。";
 /** Sections of a talk on remote work, each on something else: a title and its body. */
 const TOPICS: [string, string][] = [
@@ -281,6 +316,13 @@ describe("the real notes for that interview", () => {
     expect(notesQualityProblem(REAL_TELLING, interview())).toBeNull();
     expect(notesShapeProblems(REAL_TELLING, notesPlan(interview()), TITLE)).toEqual([
       "有 2 处转述（如「对话里确认」），应直接写内容",
+    ]);
+  });
+
+  test("after asking for direct wording, pass in shape but are sent back for a crowded section", () => {
+    expect(notesQualityProblem(REAL_CROWDED, interview())).toBeNull();
+    expect(notesShapeProblems(REAL_CROWDED, notesPlan(interview()), TITLE)).toEqual([
+      "有 1 节超过 5 条（如「长大后回望：早期学习反哺…」写了 8 条），一节只讲一个话题，按话题拆开",
     ]);
   });
 });
@@ -485,6 +527,25 @@ describe("notesShapeProblems", () => {
       ["**孩子的观念多来自同龄人**", "**UP主介绍孩子的观念多来自同龄人**"],
     );
     expect(shape(told)).toEqual(["有 2 处转述（如「她提到」），应直接写内容"]);
+  });
+
+  test("a section of more than 5 points, sub-points not counted, the 结论 included", () => {
+    const last = "- **从掌控到平等**：";
+    const more = (n: number) =>
+      Array.from(
+        { length: n },
+        (_, i) => `- **补充${i}**：第${i}件完全不同的事，编号${i * 7919}。`,
+      ).join("\n");
+    expect(shape(swap([last, `${more(1)}\n${last}`]))).toEqual([]);
+    expect(shape(swap([last, `${more(2)}\n${last}`]))).toEqual([
+      "有 1 节超过 5 条（如「回头看：观念从哪来，妈妈…」写了 6 条），一节只讲一个话题，按话题拆开",
+    ]);
+    const nested = "  - 子条目一，讲一个细节。\n  - 子条目二，讲另一个细节。";
+    expect(shape(swap([last, `${more(1)}\n${nested}\n${last}`]))).toEqual([]);
+    const conclusions = `${SAMPLE_INTERVIEW}\n${more(3)}`;
+    expect(shape(conclusions)).toEqual([
+      "有 1 节超过 5 条（如「结论」写了 6 条），一节只讲一个话题，按话题拆开",
+    ]);
   });
 
   test("telling what the recording does, anywhere, or retelling after a bold label", () => {
