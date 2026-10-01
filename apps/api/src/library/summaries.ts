@@ -6,7 +6,7 @@ import {
   findTranscript,
   loadStatusInputs,
   type NotesRow,
-  runningNotesDraft,
+  runningNotesLive,
   type TranscriptRow,
   type VideoRow,
 } from "@verbatim/db";
@@ -54,6 +54,10 @@ export function detail(
   const available =
     media !== undefined && media.expiresAt.getTime() > now && mediaAvailable(media.path);
   const brief = summary(conn, video);
+  const live =
+    brief.notes.state === "generating"
+      ? runningNotesLive(conn, video.userId, video.id)
+      : { draft: null, thinking: null };
   return {
     ...brief,
     language: video.language ?? transcript?.language ?? null,
@@ -69,8 +73,8 @@ export function detail(
       available,
       expiresAt: available && media ? media.expiresAt.toISOString() : null,
     },
-    notesDraft:
-      brief.notes.state === "generating" ? runningNotesDraft(conn, video.userId, video.id) : null,
+    notesDraft: live.draft,
+    notesThinking: live.thinking,
   };
 }
 

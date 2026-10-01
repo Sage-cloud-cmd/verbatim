@@ -97,15 +97,16 @@ export interface Platforms {
   ): Promise<Recognized>;
   /**
    * `onDraft` receives the whole text written so far each time more arrives, so people can watch
-   * the notes being written; a retry starts the draft over. It is never called with the long-video
-   * outlines or with a compression rewrite.
+   * the notes being written; `onThinking` does the same for the model's reasoning before it
+   * writes. A retry starts both over. Neither is called for the long-video outlines or for a
+   * compression rewrite.
    */
   writeNotes(
     input: NotesInput,
     credentials: Credentials,
     signal: AbortSignal,
     onProgress: Progress,
-    onDraft?: (draft: string) => void,
+    live?: { onDraft?: (draft: string) => void; onThinking?: (thinking: string) => void },
   ): Promise<{ markdown: string; model: string }>;
   /**
    * Settings-page calls. A provider that refuses or answers nonsense is `{ ok: false }`; only

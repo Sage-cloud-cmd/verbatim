@@ -4,14 +4,14 @@ import { JobFailure } from "@verbatim/core";
 import { providerFailure } from "../failures";
 import { runPool } from "../pool";
 import { openAiBase, providerLabel } from "../providers/endpoints";
-import { type ChatContext, type ChatMessage, notesChat } from "./chat";
+import { type ChatContext, type ChatMessage, notesChat, type SoFar } from "./chat";
 import {
   notesLength,
   notesQualityProblem,
   notesShapeProblems,
   notesTimestamps,
 } from "./notes-gate";
-import { type NotesPlan, notesPlan } from "./notes-plan";
+import { type NotesPlan, notesPlan, textUnits } from "./notes-plan";
 
 export {
   notesLength,
@@ -45,6 +45,8 @@ const CHUNK_MAX_SEGMENTS = 160;
 // 「用词不准的说法按意思改写」「不加讲者没说过的动机、态度和程度」「不写『对话里提到』」来自第二次实测：
 // 篇幅和结构都对了，但「没有太多自己的中心思想」照抄，「学得比较水」写成「故意学水」，条目里写「对话里
 // 确认」「对话里提到」。改写的例子故意不取自那条视频，免得只在那条上对。
+// 「除了数字、专名……都用自己的话写」「一节只讲一个话题、最多 5 条」来自第三次实测：加了「忠于转录」后，
+// 模型更爱照搬原句（「中心思想」还在），又把三个话题、8 条塞进最后一节。
 const NOTES_SYSTEM = [
   "你是视频笔记编辑。读者在网页右栏读笔记：先读概览，知道视频讲了什么、结论或结果是什么；" +
     "再按小节往下读，像读一份写得好的学习笔记，没看过视频也能读懂来龙去脉；" +
@@ -54,11 +56,13 @@ const NOTES_SYSTEM = [
   "- 笔记是提炼，不是复述：每节只留读者要记住的事实、原因和结果；铺垫、寒暄、口头语和重复都留在转录里，" +
     "不要把讲者的话按顺序换个说法再讲一遍。",
   "- 每件事全文只讲一次：概览只说主线和结果；小节讲经过、理由和细节；结论只写小节之外的归纳。",
-  "- 写完整的句子，把起因、结果、条件和转折说清楚，不要压成电报体；口语和用词不准的说法按讲者的意思" +
-    "改写成简洁的书面语（如「贼多」写成「很多」，「整个人都懵了」写成「一时不知所措」），" +
+  "- 写完整的句子，把起因、结果、条件和转折说清楚，不要压成电报体。除了数字、专名、命令和术语，" +
+    "都用自己的话写，不照搬讲者的原句：口语改成简洁的书面语（如「贼多」写成「很多」），" +
+    "用词不准的地方按意思换成准确的词（讲者把「主见」说成「立场」，就写「主见」）；" +
     "讲者的原话只在特别传神时用「」引一句。",
   "- 小节按视频里的先后顺序排，标题直接说出这一节的内容（如「四五年级：第一次主动要求补课」），" +
-    "不用「背景介绍」「第一部分」这种空标题；相邻两节讲的是同一件事的前后，就合成一节。",
+    "不用「背景介绍」「第一部分」这种空标题。一节只讲一个话题，最多 5 条，超过就按话题拆成两节；" +
+    "相邻两节讲的是同一件事，才合成一节。",
   "- 节内按内容选写法：一节里有两件以上的事，就拆成「**加粗短语**：解释」的条目，每条讲清一件事，" +
     "需要时加一层子条目；只讲一件事时才写成一段话，不超过 3 句；操作步骤写成编号列表；" +
     "三个以上对象在同样两个以上维度上比较时才用表格，最多 4 列。",
@@ -200,7 +204,7 @@ function transcriptChunks(clean: readonly SegmentInput[]): SegmentInput[][] {
 type Ask = (
   messages: ChatMessage[],
   signal: AbortSignal,
-  onText?: (soFar: string) => void,
+  onSoFar?: (soFar: SoFar) => void,
 ) => Promise<string>;
 
 // 长转录的小节要从提纲里分：每段在换话题处单独标一条【新话题】，写笔记时才知道小节该从哪一行开始，
@@ -279,9 +283,22 @@ export type NotesContext = ChatContext & { concurrency: number };
 
 /**
  * Where progress stands while notes are written: long transcripts spend 0–60 on the chunk
- * outlines, the write-up runs to 90 (from 5, or from 60 after outlines), a revision to 99.
+ * outlines; a short one spends 0–4 on the model's thinking; the write-up runs to 90 (from 5, or
+ * from 60 after outlines), a revision to 99.
  */
 const PROGRESS = { outlines: 60, direct: 5, written: 90, revised: 99 } as const;
+
+/** Thinking of this many units takes a short transcript's progress halfway through its 0–4. */
+const THINKING_HALFWAY = 1_500;
+
+/**
+ * Progress while the model thinks before writing a short transcript up: rising with the thinking
+ * but slower and slower, since nobody knows how long it will think, and never into the write-up.
+ */
+function thinkingProgress(thinking: string): number {
+  const units = textUnits(thinking);
+  return Math.min(PROGRESS.direct - 1, (PROGRESS.direct * units) / (units + THINKING_HALFWAY));
+}
 
 /**
  * Progress from `from` towards `to` as `text` fills the plan's length at its longest. Models are
@@ -302,8 +319,9 @@ function writingProgress(text: string, plan: NotesPlan, from: number, to: number
  * gate and has fewer problems, or as many and is shorter; a revision that fails (network, 5xx,
  * empty answer) keeps them too. At most three requests for the write-up; models cannot count
  * their own output, so the length is measured here rather than left to the prompt or
- * `max_tokens`. `onDraft` sees the write-up (the first one and a rewrite after the gate) as it
- * streams in; outlines and revisions are not shown.
+ * `max_tokens`. `live` sees the write-up (the first one and a rewrite after the gate) as it streams
+ * in: the model's thinking, then the notes. A rewrite starts both over — its first report empties
+ * whichever of the two the new attempt has not reached yet. Outlines and revisions are not shown.
  */
 export async function writeNotes(
   ctx: NotesContext,
@@ -311,19 +329,19 @@ export async function writeNotes(
   credentials: Credentials,
   signal: AbortSignal,
   onProgress: Progress,
-  onDraft?: (draft: string) => void,
+  live?: { onDraft?: (draft: string) => void; onThinking?: (thinking: string) => void },
 ): Promise<{ markdown: string; model: string }> {
   const base = openAiBase(credentials, "llm");
   const clean = cleanSegments(input.segments);
   if (clean.length === 0) throw new JobFailure("llm_failed", "转录为空，无法生成笔记");
   let limit = ctx.concurrency;
   const chat = notesChat(ctx, base, credentials);
-  const ask: Ask = (messages, askSignal, onText) =>
+  const ask: Ask = (messages, askSignal, onSoFar) =>
     chat(messages, askSignal, {
       onCongestion: () => {
         limit = 1;
       },
-      onText,
+      onSoFar,
     });
   try {
     onProgress(0);
@@ -362,9 +380,19 @@ export async function writeNotes(
       { role: "user", content },
     ];
 
-    const writing = (text: string) => {
-      onDraft?.(text);
-      onProgress(writingProgress(text, plan, writeFrom, PROGRESS.written));
+    // What was last passed on, so a rewrite's first report can empty what it has not reached.
+    const shown: SoFar = { thinking: "", answer: "" };
+    const writing = ({ thinking, answer }: SoFar) => {
+      if (thinking !== shown.thinking) {
+        shown.thinking = thinking;
+        live?.onThinking?.(thinking);
+      }
+      if (answer !== shown.answer) {
+        shown.answer = answer;
+        live?.onDraft?.(answer);
+      }
+      if (answer !== "") onProgress(writingProgress(answer, plan, writeFrom, PROGRESS.written));
+      else if (writeFrom === PROGRESS.direct) onProgress(thinkingProgress(thinking));
     };
     let markdown = await ask(request(user), signal, writing);
     let problem = notesQualityProblem(markdown, clean);
@@ -380,10 +408,11 @@ export async function writeNotes(
     const found = notesShapeProblems(markdown, plan, input.title);
     if (found.length > 0) {
       // These notes already passed the gate: a failed revision keeps them rather than failing the
-      // job. Only a cancelled job stops here. The draft stays as written; only progress moves.
+      // job. Only a cancelled job stops here. The draft and thinking stay as they were; only
+      // progress moves.
       onProgress(PROGRESS.written);
-      const revising = (text: string) =>
-        onProgress(writingProgress(text, plan, PROGRESS.written, PROGRESS.revised));
+      const revising = ({ answer }: SoFar) =>
+        onProgress(writingProgress(answer, plan, PROGRESS.written, PROGRESS.revised));
       const revised = await ask(
         request(revisePrompt(markdown, plan, found)),
         signal,

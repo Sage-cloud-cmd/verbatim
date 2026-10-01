@@ -70,6 +70,12 @@ export const VideoDetail = VideoSummary.extend({
    * state. Not shown to MCP clients.
    */
   notesDraft: z.string().max(40_000).nullable(),
+  /**
+   * While `notes.state` is `generating` and the model reasons before writing: its reasoning so
+   * far (the latest part when long), shown greyed and collapsible. Null in every other state and
+   * for models that do not reason. Not shown to MCP clients.
+   */
+  notesThinking: z.string().max(40_000).nullable(),
 });
 export type VideoDetail = z.infer<typeof VideoDetail>;
 

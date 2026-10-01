@@ -76,6 +76,7 @@ export function claimNextJob(db: Db, workerId: string, leaseMs: number, now = Da
           errorCode: null,
           errorDetail: null,
           draft: null,
+          thinking: null,
         })
         .where(and(eq(jobs.id, next.id), eq(jobs.state, "queued")))
         .returning()
@@ -126,32 +127,56 @@ export function reportProgress(
   );
 }
 
-/** The longest draft kept, as `VideoDetail.notesDraft` allows; a runaway answer stops there. */
-export const MAX_DRAFT_CHARS = 40_000;
+/**
+ * The longest draft or thinking kept, as `VideoDetail.notesDraft` and `notesThinking` allow: a
+ * runaway draft stops there, and long thinking keeps its latest part.
+ */
+export const MAX_LIVE_CHARS = 40_000;
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+/** The first `MAX_LIVE_CHARS`, never ending on half an emoji; null for nothing. */
+function head(text: string): string | null {
+  if (text.length <= MAX_LIVE_CHARS) return text === "" ? null : text;
+  const cut = text.slice(0, MAX_LIVE_CHARS);
+  return isHighSurrogate(cut.charCodeAt(cut.length - 1)) ? cut.slice(0, -1) : cut;
+}
+
+/** The last `MAX_LIVE_CHARS`, never starting on half an emoji; null for nothing. */
+function tail(text: string): string | null {
+  if (text.length <= MAX_LIVE_CHARS) return text === "" ? null : text;
+  const cut = text.slice(-MAX_LIVE_CHARS);
+  return isLowSurrogate(cut.charCodeAt(0)) ? cut.slice(1) : cut;
+}
+
+/** What a running notes job shows while it works: the notes written so far and the thinking. */
+export type NotesLive = { draft: string | null; thinking: string | null };
 
 /**
- * Stores what a running notes job has written so far; an empty draft stores nothing. Like
- * progress, only the worker holding the lease can write it.
+ * Stores what a running notes job has written and thought so far, in one write; empty text stores
+ * nothing. Like progress, only the worker holding the lease can write it.
  */
-export function reportDraft(conn: Conn, jobId: string, workerId: string, draft: string): boolean {
-  let kept = draft.length > MAX_DRAFT_CHARS ? draft.slice(0, MAX_DRAFT_CHARS) : draft;
-  // Never end on the first half of a surrogate pair.
-  const last = kept.charCodeAt(kept.length - 1);
-  if (last >= 0xd800 && last <= 0xdbff) kept = kept.slice(0, -1);
+export function reportLive(
+  conn: Conn,
+  jobId: string,
+  workerId: string,
+  live: { draft: string; thinking: string },
+): boolean {
   return (
     conn
       .update(jobs)
-      .set({ draft: kept === "" ? null : kept })
+      .set({ draft: head(live.draft), thinking: tail(live.thinking) })
       .where(held(jobId, workerId))
       .returning({ id: jobs.id })
       .all().length === 1
   );
 }
 
-/** The draft of the video's notes job while one is running for this person; null otherwise. */
-export function runningNotesDraft(conn: Conn, userId: string, videoId: string): string | null {
+/** The draft and thinking of the video's notes job while one is running for this person. */
+export function runningNotesLive(conn: Conn, userId: string, videoId: string): NotesLive {
   const row = conn
-    .select({ draft: jobs.draft })
+    .select({ draft: jobs.draft, thinking: jobs.thinking })
     .from(jobs)
     .where(
       and(
@@ -164,7 +189,7 @@ export function runningNotesDraft(conn: Conn, userId: string, videoId: string): 
     .orderBy(desc(jobs.createdAt), desc(jobs.id))
     .limit(1)
     .get();
-  return row?.draft ?? null;
+  return { draft: row?.draft ?? null, thinking: row?.thinking ?? null };
 }
 
 export type JobOutcome =
@@ -190,6 +215,7 @@ export function finishJob(
         state: outcome.state,
         ...failure,
         draft: null,
+        thinking: null,
         leaseOwner: null,
         leaseExpiresAt: null,
         finishedAt: new Date(now),
@@ -210,6 +236,7 @@ export function releaseJob(conn: Conn, jobId: string, workerId: string): boolean
         stage: null,
         progress: 0,
         draft: null,
+        thinking: null,
         attempt: sql`max(${jobs.attempt} - 1, 0)`,
         leaseOwner: null,
         leaseExpiresAt: null,
@@ -235,6 +262,7 @@ export function requeueExpiredLeases(db: Db, now = Date.now()) {
           errorCode: "internal",
           errorDetail: `处理中断了 ${MAX_ATTEMPTS} 次，已停止重试`,
           draft: null,
+          thinking: null,
           leaseOwner: null,
           leaseExpiresAt: null,
           finishedAt: new Date(now),
@@ -249,6 +277,7 @@ export function requeueExpiredLeases(db: Db, now = Date.now()) {
           stage: null,
           progress: 0,
           draft: null,
+          thinking: null,
           leaseOwner: null,
           leaseExpiresAt: null,
         })

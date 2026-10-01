@@ -9,8 +9,10 @@ import { ErrorNote, Loading, LongText, ProgressBar } from "../../components/comm
 import { ConfirmDialog, Dialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { showToast, toast } from "../../components/toast";
-import { formatRelative, notesWritingLabel } from "../../lib/format";
+import { formatRelative, notesWritingLabel, tidyDraftTail } from "../../lib/format";
+import { useReveal } from "../../lib/useReveal";
 import { Markdown } from "./Markdown";
+import { Thinking } from "./Thinking";
 
 type Draft = { text: string; baseRevision: number };
 
@@ -52,8 +54,10 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
 
-  // What the model has written so far takes the old notes' place while they are regenerated.
+  // What the model has written so far takes the old notes' place while they are regenerated; its
+  // thinking shows above that, and is gone once the notes are done.
   const live = n.state === "generating" ? video.notesDraft : null;
+  const thinking = n.state === "generating" ? video.notesThinking : null;
   const lastLive = useRef<string | null>(null);
   const [held, setHeld] = useState<string | null>(null);
 
@@ -153,6 +157,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
 
   const running = n.state === "queued" || n.state === "generating";
   const writing = live || held || null;
+  const shownDraft = useReveal(writing);
   const reading = notes.data && !draft && !writing ? notes.data : null;
 
   return (
@@ -241,10 +246,16 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
                 ? "正在整理笔记"
                 : writing
                   ? "正在写笔记"
-                  : "正在生成笔记"}
+                  : thinking
+                    ? "正在深度思考"
+                    : "正在生成笔记"}
           </span>
           <div className="notes-progress-line" aria-hidden="true">
-            <b>{n.state === "queued" ? "笔记排队中…" : notesWritingLabel(n.progress, writing)}</b>
+            <b>
+              {n.state === "queued"
+                ? "笔记排队中…"
+                : notesWritingLabel(n.progress, writing, thinking)}
+            </b>
             {writing ? (
               <span>{notes.data ? "写完会自动整理，替换旧版本。" : "写完会自动整理。"}</span>
             ) : notes.data ? (
@@ -254,6 +265,8 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
           {n.state === "generating" ? <ProgressBar value={n.progress} label="笔记进度" /> : null}
         </div>
       ) : null}
+
+      {thinking && !draft ? <Thinking text={thinking} done={live !== null && live !== ""} /> : null}
 
       {n.state === "failed" ? (
         <div className="note note-error notes-alert" role="alert">
@@ -302,9 +315,9 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
 
       {reading ? <Markdown source={reading.markdown} onSeek={onSeek} /> : null}
 
-      {writing && !draft ? (
+      {shownDraft && !draft ? (
         <div className="notes-writing" aria-busy="true">
-          <Markdown source={writing} onSeek={onSeek} />
+          <Markdown source={tidyDraftTail(shownDraft)} onSeek={onSeek} />
         </div>
       ) : null}
 

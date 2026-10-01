@@ -4,7 +4,7 @@ import {
   findTranscript,
   finishJob,
   loadCredentials,
-  reportDraft,
+  reportLive,
   videoById,
   writeGeneratedNotes,
 } from "@verbatim/db";
@@ -12,13 +12,13 @@ import { type JobContext, LeaseLost } from "../context";
 import { latestEvery } from "../throttle";
 import { redactKey } from "./transcribe";
 
-/** How often the draft people watch is saved while the model writes. */
-const DRAFT_EVERY_MS = 1_000;
+/** How often the thinking and draft people watch are saved while the model works. */
+const LIVE_EVERY_MS = 1_000;
 
 /**
  * Writes AI notes from the current transcript and records which revision they came from. While
- * the model writes, the text so far is saved on the job at most once a second; the last one is
- * not saved at the end, since the finished notes replace it at once.
+ * the model thinks and writes, both so far are saved on the job together, at most once a second;
+ * the last ones are not saved at the end, since the finished notes replace them at once.
  */
 export async function runNotes(ctx: JobContext): Promise<void> {
   const { db, job, settings } = ctx;
@@ -30,11 +30,12 @@ export async function runNotes(ctx: JobContext): Promise<void> {
   if (!credentials) throw new JobFailure("llm_not_configured", "请先在设置里配置 LLM");
 
   ctx.progress("generating", 0);
-  const draft = latestEvery<string>(DRAFT_EVERY_MS, (text) => {
+  const live = { draft: "", thinking: "" };
+  const saved = latestEvery<typeof live>(LIVE_EVERY_MS, (latest) => {
     try {
-      reportDraft(db, job.id, settings.workerId, text);
+      reportLive(db, job.id, settings.workerId, latest);
     } catch {
-      // A busy database: the next draft (a second later) tries again.
+      // A busy database: the next save (a second later) tries again.
     }
   });
   let written: { markdown: string; model: string };
@@ -53,12 +54,21 @@ export async function runNotes(ctx: JobContext): Promise<void> {
       credentials,
       ctx.signal,
       (p) => ctx.progress("generating", p),
-      draft.push,
+      {
+        onDraft: (draft) => {
+          live.draft = draft;
+          saved.push({ ...live });
+        },
+        onThinking: (thinking) => {
+          live.thinking = thinking;
+          saved.push({ ...live });
+        },
+      },
     );
   } catch (error) {
     throw redactKey(error, credentials);
   } finally {
-    draft.stop();
+    saved.stop();
   }
 
   const at = ctx.now();

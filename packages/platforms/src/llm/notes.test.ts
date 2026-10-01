@@ -585,11 +585,17 @@ describe("writeNotes", () => {
     apiKey: "sk-test",
   };
 
+  /** An answer from a reasoning model: `reasoning_content` first, then the notes. */
+  type Thought = { thinking: string; notes: string };
+  const pieces = (text: string) => text.match(/[\s\S]{1,7}/g) ?? [];
+
   /**
    * Streams each answer as server-sent events, one network chunk per 7 characters; a number
    * answers with that HTTP status instead, a function picks the answer from the prompt.
    */
-  function chat(...answers: (string | number | ((prompt: string) => string))[]) {
+  function chat(
+    ...answers: (string | number | Thought | ((prompt: string) => string | Thought))[]
+  ) {
     const prompts: string[] = [];
     const systems: string[] = [];
     const encoder = new TextEncoder();
@@ -602,10 +608,14 @@ describe("writeNotes", () => {
       const answer =
         typeof scripted === "function" ? scripted(body.messages.at(-1).content) : scripted;
       if (typeof answer === "number") return new Response("{}", { status: answer });
+      const { thinking, notes } =
+        typeof answer === "string" ? { thinking: "", notes: answer } : answer;
+      const deltas = [
+        ...pieces(thinking).map((piece) => ({ reasoning_content: piece })),
+        ...pieces(notes).map((piece) => ({ content: piece })),
+      ];
       const events = [
-        ...(answer.match(/[\s\S]{1,7}/g) ?? []).map(
-          (piece) => `data: ${JSON.stringify({ choices: [{ delta: { content: piece } }] })}\n\n`,
-        ),
+        ...deltas.map((delta) => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`),
         "data: [DONE]\n\n",
       ];
       const stream = new ReadableStream({
@@ -627,6 +637,7 @@ describe("writeNotes", () => {
       signal = new AbortController().signal,
       onProgress = (_percent: number) => {},
       onDraft = undefined as ((draft: string) => void) | undefined,
+      onThinking = undefined as ((thinking: string) => void) | undefined,
     } = {},
   ) =>
     writeNotes(
@@ -635,21 +646,27 @@ describe("writeNotes", () => {
       credentials,
       signal,
       onProgress,
-      onDraft,
+      { onDraft, onThinking },
     );
 
-  /** Every draft and progress report of one run, in the order they came. */
+  /** Every draft, thinking and progress report of one run, in the order they came. */
   function watch() {
     const drafts: string[] = [];
+    const thoughts: string[] = [];
     const progress: number[] = [];
-    const events: ({ draft: string } | { progress: number })[] = [];
+    const events: ({ draft: string } | { thinking: string } | { progress: number })[] = [];
     return {
       drafts,
+      thoughts,
       progress,
       events,
       onDraft: (draft: string) => {
         drafts.push(draft);
         events.push({ draft });
+      },
+      onThinking: (thinking: string) => {
+        thoughts.push(thinking);
+        events.push({ thinking });
       },
       onProgress: (percent: number) => {
         progress.push(percent);
@@ -840,7 +857,9 @@ describe("writeNotes", () => {
     const writeUp = notes(["00:30:00", "00:45:00"]);
     const seen = watch();
     const { fetch, prompts } = chat((prompt) =>
-      prompt.startsWith("视频标题") ? outline(prompt) : writeUp,
+      prompt.startsWith("视频标题")
+        ? { thinking: "这一段讲了什么", notes: outline(prompt) }
+        : { thinking: "把各段提纲串起来", notes: writeUp },
     );
     expect(await run(fetch, { segments, ...seen })).toEqual({
       markdown: writeUp,
@@ -855,9 +874,75 @@ describe("writeNotes", () => {
     );
     expect(seen.events.findIndex((event) => "draft" in event)).toBeGreaterThan(outlines);
     expect(seen.drafts.every((draft) => writeUp.startsWith(draft))).toBe(true);
+    // Only the write-up's thinking is shown, and it holds progress where the outlines left it.
+    expect(seen.thoughts.at(-1)).toBe("把各段提纲串起来");
+    expect(seen.thoughts.every((thinking) => "把各段提纲串起来".startsWith(thinking))).toBe(true);
     const writing = seen.progress.slice(outlines + 1, -1);
     expect(writing.length).toBeGreaterThan(1);
     expect(writing.every((percent) => percent >= 60 && percent < 90)).toBe(true);
     expect(seen.progress.at(-1)).toBe(100);
+  });
+
+  test("a reasoning model's thinking is passed on in full as it grows, before the notes and never in them", async () => {
+    const thinking = "先通读转录，找出主线。再按话题分三节，每节先讲结论。";
+    const seen = watch();
+    expect(await run(chat({ thinking, notes: good }).fetch, seen)).toEqual({
+      markdown: good,
+      model: "deepseek-chat",
+    });
+    expect(seen.thoughts.length).toBeGreaterThan(3);
+    expect(growing(seen.thoughts)).toBe(true);
+    expect(seen.thoughts.at(-1)).toBe(thinking);
+    const firstDraft = seen.events.findIndex((event) => "draft" in event);
+    const lastThought = seen.events.findLastIndex((event) => "thinking" in event);
+    expect(lastThought).toBeLessThan(firstDraft);
+    expect(growing(seen.drafts)).toBe(true);
+    expect(seen.drafts.at(-1)).toBe(good);
+  });
+
+  test("progress: 0~4 while a short transcript's model thinks, rising with the thinking", async () => {
+    const seen = watch();
+    await run(chat({ thinking: "想".repeat(4_000), notes: good }).fetch, seen);
+    const firstDraft = seen.events.findIndex((event) => "draft" in event);
+    const thinking = seen.events
+      .slice(1, firstDraft)
+      .flatMap((event) => ("progress" in event ? [event.progress] : []));
+    expect(thinking.length).toBeGreaterThan(100);
+    expect(thinking.every((percent) => percent >= 0 && percent <= 4)).toBe(true);
+    expect(thinking.at(-1)).toBeGreaterThan(3);
+    expect(thinking.at(-1)).toBeGreaterThan(thinking[0] ?? 4);
+  });
+
+  test("a rewrite after the gate starts thinking and draft over", async () => {
+    const short = "## 概览\n太短";
+    const seen = watch();
+    await run(
+      chat({ thinking: "第一遍的思考", notes: short }, { thinking: "第二遍的思考", notes: good })
+        .fetch,
+      seen,
+    );
+    // The rewrite's first report brings its own thinking and empties the rejected draft.
+    const restart = seen.events.findIndex(
+      (event) => "thinking" in event && event.thinking.startsWith("第二"),
+    );
+    expect(seen.events[restart + 1]).toEqual({ draft: "" });
+    expect(seen.drafts.slice(0, seen.drafts.indexOf("")).at(-1)).toBe(short);
+    const later = seen.thoughts.slice(seen.thoughts.findIndex((t) => t.startsWith("第二")));
+    expect(later.every((thinking) => "第二遍的思考".startsWith(thinking))).toBe(true);
+    expect(later.at(-1)).toBe("第二遍的思考");
+    expect(seen.drafts.at(-1)).toBe(good);
+  });
+
+  test("a revision passes on neither its thinking nor its notes", async () => {
+    const seen = watch();
+    expect(
+      await run(
+        chat({ thinking: "写的时候想", notes: crowded }, { thinking: "修改时想", notes: good })
+          .fetch,
+        seen,
+      ),
+    ).toEqual({ markdown: good, model: "deepseek-chat" });
+    expect(seen.thoughts.at(-1)).toBe("写的时候想");
+    expect(seen.drafts.at(-1)).toBe(crowded);
   });
 });

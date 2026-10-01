@@ -223,7 +223,7 @@ test("notes a person edits while generation runs are kept; a re-transcript only 
   expect(findTranscript(db, "v")?.revision).toBe(2);
 });
 
-test("the notes draft is saved while the model writes and gone when the job ends", async () => {
+test("thinking and draft are saved together while the model works, and gone when the job ends", async () => {
   configure("llm", "good");
   addVideo();
   const segments = [{ startMs: 0, endMs: 1_000, text: "一" }];
@@ -232,31 +232,45 @@ test("the notes draft is saved while the model writes and gone when the job ends
     { id: "v", userId: "u" },
     { origin: "asr", engine: null, language: null, segments },
   );
-  const draftNow = () => latestJobs(db, ["v"], "notes").get("v")?.draft ?? null;
+  const liveNow = () => {
+    const job = latestJobs(db, ["v"], "notes").get("v");
+    return { draft: job?.draft ?? null, thinking: job?.thinking ?? null };
+  };
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
   const platforms = fakePlatforms();
-  const seen: (string | null)[] = [];
+  const seen: ReturnType<typeof liveNow>[] = [];
   await runAll({
     ...platforms,
-    async writeNotes(input, credentials, signal, onProgress, onDraft) {
-      onDraft?.("## 一句话");
-      seen.push(draftNow());
+    async writeNotes(input, credentials, signal, onProgress, live) {
+      live?.onThinking?.("先通读转录");
+      await pause();
+      seen.push(liveNow());
+      live?.onThinking?.("先通读转录，再分节");
+      live?.onDraft?.("## 概览");
+      await pause();
       return platforms.writeNotes(input, credentials, signal, onProgress);
     },
   });
-  expect(seen).toEqual(["## 一句话"]);
+  expect(seen).toEqual([{ draft: null, thinking: "先通读转录" }]);
   expect(latestJobs(db, ["v"], "notes").get("v")?.state).toBe("succeeded");
-  expect(draftNow()).toBeNull();
+  expect(liveNow()).toEqual({ draft: null, thinking: null });
 
-  // A failed job keeps no draft either.
+  // A failed job keeps neither.
   enqueueJob(db, { videoId: "v", userId: "u", kind: "notes" });
   await runAll({
     ...platforms,
-    async writeNotes(_input, _credentials, _signal, _onProgress, onDraft) {
-      onDraft?.("## 写到一半");
-      seen.push(draftNow());
+    async writeNotes(_input, _credentials, _signal, _onProgress, live) {
+      live?.onThinking?.("想好了");
+      live?.onDraft?.("## 写到一半");
+      await pause();
+      seen.push(liveNow());
       throw new JobFailure("llm_failed", "断了");
     },
   });
-  expect(seen).toEqual(["## 一句话", "## 写到一半"]);
-  expect(latestJobs(db, ["v"], "notes").get("v")).toMatchObject({ state: "failed", draft: null });
+  expect(seen.at(-1)).toEqual({ draft: "## 写到一半", thinking: "想好了" });
+  expect(latestJobs(db, ["v"], "notes").get("v")).toMatchObject({
+    state: "failed",
+    draft: null,
+    thinking: null,
+  });
 });

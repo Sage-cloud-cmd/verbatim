@@ -28,6 +28,7 @@ import {
   isoAgo,
   LONG_PROVIDER_MESSAGE,
   linesFor,
+  MOCK_THINKING,
   type MockProvider,
   type MockToken,
   type MockUser,
@@ -82,8 +83,12 @@ export type MockOptions = { latencyMs?: number; maxUploadBytes?: number; log?: b
 
 const SESSION_COOKIE = "verbatim_mock_session";
 const WORKER_SLOTS = 2;
-/** The simulated model thinks for a few ticks, writes its notes over a few more, then tidies up. */
-const THINK_TICKS = 2;
+/**
+ * The simulated model reads for a tick, thinks over a few more (its thinking grows), writes its
+ * notes over a few more, then tidies up.
+ */
+const READ_TICKS = 1;
+const THINK_TICKS = 4;
 const WRITE_TICKS = 8;
 const MAX_TOKENS_PER_KIND = 5;
 
@@ -183,6 +188,7 @@ export function createMockApp(options: MockOptions = {}) {
         : null,
       media: { available: mediaAvailable, expiresAt: mediaAvailable ? v.mediaExpiresAt : null },
       notesDraft: v.notesJob?.phase === "generating" ? (v.notesJob.draft ?? null) : null,
+      notesThinking: v.notesJob?.phase === "generating" ? (v.notesJob.thinking ?? null) : null,
     };
   }
 
@@ -234,22 +240,32 @@ export function createMockApp(options: MockOptions = {}) {
           finishTranscript(v);
         }
       } else if (v.notesJob?.phase === "generating") {
-        // Progress bands as the real notes writer reports them: nothing while thinking, 5–90 while
+        // Progress bands as the real notes writer reports them: 0–4 while thinking, 5–90 while
         // writing (the draft grows), above 90 while tidying.
         const job = v.notesJob;
         const ticks = (job.ticks ?? 0) + 1;
-        if (ticks <= THINK_TICKS) {
+        const thought = ticks - READ_TICKS;
+        const written = thought - THINK_TICKS;
+        if (thought <= 0) {
           v.notesJob = { ...job, ticks };
-        } else if (ticks <= THINK_TICKS + WRITE_TICKS) {
-          const share = (ticks - THINK_TICKS) / WRITE_TICKS;
+        } else if (thought <= THINK_TICKS) {
+          const share = thought / THINK_TICKS;
+          v.notesJob = {
+            ...job,
+            ticks,
+            progress: Math.max(job.progress, Math.floor(4 * share)),
+            thinking: MOCK_THINKING.slice(0, Math.ceil(MOCK_THINKING.length * share)),
+          };
+        } else if (written <= WRITE_TICKS) {
+          const share = written / WRITE_TICKS;
           const final = makeNotesMarkdown(v.title, v.segments);
           v.notesJob = {
-            phase: "generating",
+            ...job,
             ticks,
             progress: Math.max(job.progress, Math.floor(5 + 84 * share)),
             draft: final.slice(0, Math.ceil(final.length * share)),
           };
-        } else if (ticks === THINK_TICKS + WRITE_TICKS + 1) {
+        } else if (written === WRITE_TICKS + 1) {
           v.notesJob = { ...job, ticks, progress: 95 };
         } else {
           const model = slotsOf(v.ownerId).find((p) => p.slot === "llm")?.model ?? null;

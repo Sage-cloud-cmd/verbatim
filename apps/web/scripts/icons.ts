@@ -16,6 +16,7 @@ const NAMES = [
   "chevron_right",
   "close",
   "cloud_off",
+  "contrast",
   "content_copy",
   "delete",
   "description",

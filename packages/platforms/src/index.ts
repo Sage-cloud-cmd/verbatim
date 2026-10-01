@@ -73,14 +73,14 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
         steadyProgress(onProgress),
       ),
 
-    writeNotes: (input, credentials, signal, onProgress, onDraft) =>
+    writeNotes: (input, credentials, signal, onProgress, live) =>
       writeNotes(
         { ...providerHttp, concurrency: config.notesConcurrency },
         input,
         credentials,
         signal,
         steadyProgress(onProgress),
-        onDraft,
+        live,
       ),
 
     testProvider: (slot, credentials, signal) =>

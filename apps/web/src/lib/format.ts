@@ -159,29 +159,69 @@ const WORD = /[\p{L}\p{M}\p{N}]+/gu;
 const STAMP = /\[\d{1,2}:\d{2}(?::\d{2})?\]/g;
 
 /**
- * About how much a notes draft says, in 字: a Chinese (or kana, hangul) character or a word in
- * any other script counts one; timestamps, Markdown marks, punctuation and spaces count nothing.
+ * About how much a notes draft or the model's thinking says, in 字: a Chinese (or kana, hangul)
+ * character or a word in any other script counts one; timestamps, Markdown marks, punctuation and
+ * spaces count nothing.
  */
-export function draftLength(draft: string): number {
-  const text = draft.replace(STAMP, " ");
-  const cjk = text.match(CJK)?.length ?? 0;
-  const words = text.replace(CJK, " ").match(WORD)?.length ?? 0;
+export function liveLength(text: string): number {
+  const plain = text.replace(STAMP, " ");
+  const cjk = plain.match(CJK)?.length ?? 0;
+  const words = plain.replace(CJK, " ").match(WORD)?.length ?? 0;
   return cjk + words;
 }
 
+/** "约 N 字" without a figure that flickers every second: tens from 100 on. */
+function about(text: string): number {
+  const length = liveLength(text);
+  return length < 100 ? length : Math.round(length / 10) * 10;
+}
+
 /**
- * What a notes job is doing, from its progress and its draft. The bands are the ones the notes
- * writer reports in: long transcripts are read in chunks up to 60 % before anything is written,
- * the write-up stays under 90 %, and from 90 % the notes are being tidied (shortened).
+ * What a notes job is doing, from its progress, its draft and the model's thinking. The bands are
+ * the ones the notes writer reports in: long transcripts are read in chunks up to 60 % before
+ * anything is written, the write-up stays under 90 %, and from 90 % the notes are being tidied.
  */
-export function notesWritingLabel(progress: number, draft: string | null): string {
+export function notesWritingLabel(
+  progress: number,
+  draft: string | null,
+  thinking: string | null,
+): string {
   if (progress >= 90) return "正在整理";
-  if (draft) {
-    const length = draftLength(draft);
-    return `正在写笔记 · 已写约 ${length < 100 ? length : Math.round(length / 10) * 10} 字`;
-  }
+  if (draft) return `正在写笔记 · 已写约 ${about(draft)} 字`;
+  if (thinking) return `正在深度思考 · 已想约 ${about(thinking)} 字`;
   if (progress > 0 && progress < 60) return `正在读转录 ${progress}%`;
   return "模型正在阅读和思考…";
+}
+
+/**
+ * The thinking panel's title. While the model thinks the progress card above already counts the
+ * characters, so the panel only names itself.
+ */
+export function thinkingTitle(thinking: string, done: boolean): string {
+  return done ? `已深度思考（约 ${about(thinking)} 字）` : "思考过程";
+}
+
+/** A timestamp still arriving at the very end: `[`, `[01`, `[01:2`… */
+const HALF_STAMP = /\[\d{0,2}(?::\d{0,2}){0,2}$/;
+
+/**
+ * A draft cut off mid-stream, made safe to render: a timestamp still arriving at the end is
+ * dropped, and on the last line a `**` or `` ` `` that has not been closed yet (or a lone `*`, half
+ * of one) is left out, so the half-written text never flashes up as stray marks. A code fence
+ * line is left alone.
+ */
+export function tidyDraftTail(draft: string): string {
+  const text = draft.replace(HALF_STAMP, "");
+  const at = text.lastIndexOf("\n") + 1;
+  let line = text.slice(at);
+  if (/(^|[^*])\*$/.test(line)) line = line.slice(0, -1);
+  const dropLast = (mark: string) => {
+    const index = line.lastIndexOf(mark);
+    line = line.slice(0, index) + line.slice(index + mark.length);
+  };
+  if ((line.split("**").length - 1) % 2 === 1) dropLast("**");
+  if (!line.trimStart().startsWith("```") && (line.split("`").length - 1) % 2 === 1) dropLast("`");
+  return text.slice(0, at) + line;
 }
 
 export function transcriptIcon(t: TranscriptState): IconName {
