@@ -6,7 +6,14 @@ import type {
   Segment,
   VideoDetail,
 } from "@verbatim/contract";
-import { DomainError, formatTimestamp, groupParagraphs, type Library } from "@verbatim/core";
+import {
+  DomainError,
+  formatTimestamp,
+  groupParagraphs,
+  type Library,
+  type Paragraph,
+  speakerLabel,
+} from "@verbatim/core";
 import type { z } from "zod";
 import { ToolFailure } from "./errors";
 import {
@@ -251,10 +258,13 @@ export const toolHandlers: Handlers = {
     if (video.transcript.state !== "ready") throw notReady(ctx, video);
 
     const all = groupParagraphs(await readySegments(ctx, video));
-    const render = (p: { startMs: number; text: string }) => `${stamp(video, p.startMs)} ${p.text}`;
+    const render = (p: Paragraph) =>
+      `${stamp(video, p.startMs)} ${p.speaker === undefined ? "" : `${speakerLabel(p.speaker)}：`}${p.text}`;
+    const voices = all.some((p) => p.speaker !== undefined)
+      ? "语音识别原文：说话人按声音区分并编号，编号不代表身份，谁是主持人、谁是嘉宾要结合上下文判断；专名和术语可能有同音错字。"
+      : "语音识别原文：没有标注说话人，专名和术语可能有同音错字。";
     const header = (startMs: number) =>
-      `# ${oneLine(video.title)} — 原文（从 ${formatTimestamp(startMs)} 起）\n\n` +
-      "语音识别原文：没有标注说话人，专名和术语可能有同音错字。\n\n";
+      `# ${oneLine(video.title)} — 原文（从 ${formatTimestamp(startMs)} 起）\n\n${voices}\n\n`;
     const page = transcriptPage({
       paragraphs: all,
       fromMs,
@@ -271,6 +281,7 @@ export const toolHandlers: Handlers = {
         start_seconds: p.startMs / 1000,
         end_seconds: p.endMs / 1000,
         text: p.text,
+        ...(p.speaker === undefined ? {} : { speaker: p.speaker }),
         link: momentLink(video, p.startMs),
       })),
       next_from_seconds: nextFromSeconds,

@@ -117,11 +117,18 @@ export const PatchVideoRequest = z.object({ title: Title });
 
 // ---------------------------------------------------------------- transcript
 
+/**
+ * Who is speaking, told apart by voice: 0, 1, … in order of first appearance in the video. Only
+ * set when recognition found two or more speakers; the number says nothing about who they are.
+ */
+export const Speaker = z.number().int().nonnegative().max(99);
+
 export const Segment = z.object({
   index: z.number().int().nonnegative(),
   startMs: Milliseconds,
   endMs: Milliseconds,
   text: z.string(),
+  speaker: Speaker.optional(),
 });
 export type Segment = z.infer<typeof Segment>;
 

@@ -391,7 +391,10 @@ export function createLibrary(deps: LibraryDeps): Library {
 
     async retry(userId, id) {
       const video = owned(userId, id);
-      if (!failed(video)) throw new DomainError("conflict", "只有失败的转录可以重试");
+      const state = summary(db, video).transcript.state;
+      if (state !== "failed" && state !== "ready") {
+        throw new DomainError("conflict", "转录还在进行，完成后才能重新转录");
+      }
       if (!canRefetch(video)) {
         throw new DomainError("conflict", "原始音频已经不在了，请回到视频页面用浏览器扩展重新导入");
       }

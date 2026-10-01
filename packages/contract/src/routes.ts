@@ -109,7 +109,11 @@ export const routes = {
     params: IdParams,
     response: "empty",
   }),
-  /** Re-run a failed transcript. Fails with `conflict` unless the transcript is `failed`. */
+  /**
+   * Transcribe again: a failed transcript, or a finished one (to pick up a better recogniser, such
+   * as speakers told apart). Fails with `conflict` while transcription is under way, or when the
+   * audio can no longer be fetched.
+   */
   retryVideo: route({
     method: "POST",
     path: "/api/videos/:id/retry",

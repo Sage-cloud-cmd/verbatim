@@ -33,7 +33,7 @@ export function useRetry(maxActive: number | undefined) {
     onError: (e) => {
       toast.error(
         describeError(e, {
-          conflict: "这个视频已经不在失败状态了",
+          conflict: "转录还在进行，完成后才能重新转录",
           limit_reached: `同时最多 ${maxActive ?? 3} 个视频在转录，等其中一个完成后再重试`,
         }),
       );

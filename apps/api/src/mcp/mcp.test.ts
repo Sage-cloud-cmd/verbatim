@@ -163,6 +163,36 @@ test("notes come with the pointer back to the transcript, outside the notes them
   expect(result.structured.markdown).not.toContain("get_transcript");
 });
 
+test("a transcript with speakers names them and says the numbers are not identities", async () => {
+  const talk = fakeSegments(4).map((s) => ({ ...s, speaker: s.index < 2 ? 0 : 1 }));
+  const lib = fakeLibrary([
+    fakeVideo("alice", "talk", {}, talk, notes),
+    fakeVideo("alice", "plain", {}, fakeSegments(4), notes),
+  ]);
+  const ctx = { library: lib, userId: "alice", publicOrigin: "https://v.example.com" };
+  const result = await toolHandlers.get_transcript(ctx, {
+    video_id: "talk",
+    from_seconds: 0,
+    max_chars: 8000,
+  });
+  expect(result.structured.paragraphs.map((p) => p.speaker)).toEqual([0, 1]);
+  const lines = result.text.split("\n").filter((line) => line.startsWith("["));
+  expect(lines.map((line) => line.replace(/^\[[^\]]*\]\([^)]*\) /, "").slice(0, 6))).toEqual([
+    "说话人 1：",
+    "说话人 2：",
+  ]);
+  expect(result.text).toContain("编号不代表身份");
+
+  const plain = await toolHandlers.get_transcript(ctx, {
+    video_id: "plain",
+    from_seconds: 0,
+    max_chars: 8000,
+  });
+  expect(plain.text).toContain("没有标注说话人");
+  expect(plain.text).not.toContain("说话人 1");
+  expect(plain.structured.paragraphs.every((p) => !("speaker" in p))).toBe(true);
+});
+
 describe("authentication", () => {
   test("no token is 401 with a Bearer challenge", async () => {
     const response = await endpoint()(post({ jsonrpc: "2.0", id: 1, method: "tools/list" }));

@@ -1,6 +1,6 @@
 import type { SegmentInput } from "@verbatim/contract";
 import type { Credentials, NotesInput, Progress } from "@verbatim/core";
-import { JobFailure } from "@verbatim/core";
+import { JobFailure, speakerLabel } from "@verbatim/core";
 import { providerFailure } from "../failures";
 import { runPool } from "../pool";
 import { openAiBase, providerLabel } from "../providers/endpoints";
@@ -95,6 +95,9 @@ const NOTES_SYSTEM = [
   "- 访谈和对话里，双方的看法、反思和分歧也要写进小节，不能只写事情经过；每个看法写清是谁的" +
     "（「主持人认为……」「她认为……」），对照转录确认是谁说的，不要把一方的话安到另一方头上；" +
     "讲者的保留意见、反例和限制条件要写进去。",
+  "- 转录行首标了「说话人 1」「说话人 2」时，那是按声音分出的不同的人，编号不代表身份：" +
+    "根据开场介绍、称呼、谁提问谁回答，判断谁是主持人、谁是嘉宾（转录里说了名字就用名字）；" +
+    "笔记里写身份或名字，不写「说话人 1」；实在判断不了，写「一方」「另一方」。",
   "- 直接写内容，不写转述：不用「本视频」「这段视频」开头，不写「他提到」「对话里提到」「视频里说」" +
     "「主持人问」这类话；要分清是谁的看法时，写成「主持人认为……」。也不写「首先」「总之」「综上」这类空话。",
   "- 时间只写在小节标题末尾，写成区间 [起 ~ 止]（如 [01:35 ~ 02:50]，超过一小时写 [1:02:05 ~ 1:10:30]）：" +
@@ -206,8 +209,14 @@ function hhmmss(ms: number): string {
   return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
 }
 
+/** `[HH:MM:SS] text` per line, with who says it in front when speakers were told apart. */
 export function renderTranscript(segments: readonly SegmentInput[]): string {
-  return segments.map((s) => `[${hhmmss(s.startMs)}] ${s.text}`).join("\n");
+  return segments
+    .map((s) => {
+      const who = s.speaker === undefined ? "" : `${speakerLabel(s.speaker)}：`;
+      return `[${hhmmss(s.startMs)}] ${who}${s.text}`;
+    })
+    .join("\n");
 }
 
 function transcriptChunks(clean: readonly SegmentInput[]): SegmentInput[][] {
@@ -254,7 +263,8 @@ async function chunkEvidence(
     `视频标题：${title}\n这是第 ${index}/${total} 段，时间范围 ` +
     `${hhmmss(first?.startMs ?? 0)}–${hhmmss(last?.endMs ?? 0)}。\n` +
     "请输出 6~12 条高信息密度要点；每条都保留原始时间戳 [HH:MM:SS]，并覆盖本段开头与结尾。" +
-    "换话题的地方单独写一条「【新话题】话题名 [HH:MM:SS]」，方便后面分节。\n" +
+    "换话题的地方单独写一条「【新话题】话题名 [HH:MM:SS]」，方便后面分节。" +
+    "转录标了说话人的，每条写明是哪位说的（如「说话人 2：……」），开场的自我介绍和称呼要保留。\n" +
     `原始转录：\n${renderTranscript(chunk)}`;
   const required = chunk.length === 1 ? 1 : 2;
   const thin = (content: string) =>

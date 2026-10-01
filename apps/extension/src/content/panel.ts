@@ -1,5 +1,5 @@
 import type { Notes, Segment, VideoDetail } from "@verbatim/contract";
-import { formatTimestamp, groupParagraphs } from "@verbatim/core";
+import { formatTimestamp, groupParagraphs, speakerLabel } from "@verbatim/core";
 import { recognizePage } from "../capture/pages";
 import { inProgress, notesStatus, transcriptStatus } from "../lib/labels";
 import { ask } from "../lib/runtime";
@@ -152,7 +152,9 @@ export function createPanel() {
           row.className = "para";
           row.append(
             stampButton(formatTimestamp(paragraph.startMs), paragraph.startMs, seek),
-            paragraph.text,
+            paragraph.speaker === undefined
+              ? paragraph.text
+              : `${speakerLabel(paragraph.speaker)}：${paragraph.text}`,
           );
           return row;
         }),

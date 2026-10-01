@@ -16,12 +16,20 @@ const END_SLACK_MS = 500;
 
 export type DashscopeContext = { fetch: Fetch; userAgent: string };
 
-function authHeaders(ctx: DashscopeContext, credentials: Credentials): Record<string, string> {
+/** The key, for requests to `DASHSCOPE_BASE` only. */
+export function authHeaders(
+  ctx: DashscopeContext,
+  credentials: Credentials,
+): Record<string, string> {
   return { Authorization: `Bearer ${credentials.apiKey}`, "User-Agent": ctx.userAgent };
 }
 
-/** The OSS host from an upload policy: https on `*.aliyuncs.com`, nothing else. */
-function uploadHost(value: unknown): string {
+/**
+ * An address 百炼 handed back (an upload host, a result link): https on `*.aliyuncs.com` with no
+ * credentials, port or fragment, and no query unless `query` allows one (signed links carry their
+ * signature there). Anything else is a broken response and is never contacted.
+ */
+export function aliyunUrl(value: unknown, { query = false } = {}): string {
   if (typeof value !== "string") throw invalidResponse();
   let url: URL;
   try {
@@ -35,26 +43,28 @@ function uploadHost(value: unknown): string {
     url.username === "" &&
     url.password === "" &&
     url.port === "" &&
-    url.search === "" &&
+    (query || url.search === "") &&
     url.hash === "";
   if (!valid) throw invalidResponse();
   return url.toString();
 }
 
 /**
- * Uploads audio to 百炼's temporary OSS space and returns its `oss://` address. The key goes only
- * to the policy request; the OSS upload is authorised by the policy's signature. The object gets
- * a random name: no filename, title or user id leaves the server.
+ * Uploads audio to 百炼's temporary OSS space and returns its `oss://` address, usable only with
+ * `model` (the policy binds the file to the model it was asked for). The key goes only to the
+ * policy request; the OSS upload is authorised by the policy's signature. The object gets a random
+ * name: no filename, title or user id leaves the server. A `Blob` (a file on disk) is streamed.
  */
-async function upload(
+export async function upload(
   ctx: DashscopeContext,
   credentials: Credentials,
-  audio: Uint8Array,
+  model: string,
+  audio: Uint8Array | Blob,
   format: "mp3" | "wav",
   policy: CallPolicy,
   signal: AbortSignal,
 ): Promise<string> {
-  const policyUrl = `${DASHSCOPE_BASE}/api/v1/uploads?action=getPolicy&model=${encodeURIComponent(credentials.model)}`;
+  const policyUrl = `${DASHSCOPE_BASE}/api/v1/uploads?action=getPolicy&model=${encodeURIComponent(model)}`;
   const payload = parseJson(
     await callProvider({
       fetch: ctx.fetch,
@@ -80,7 +90,7 @@ async function upload(
     return field;
   };
   if (value("x_oss_object_acl") !== "private") throw invalidResponse();
-  const host = uploadHost(data.upload_host);
+  const host = aliyunUrl(data.upload_host);
   const name = `${crypto.randomUUID().replaceAll("-", "")}.${format}`;
   const key = `${value("upload_dir").replace(/\/+$/, "")}/${name}`;
   const form = new FormData();
@@ -92,11 +102,8 @@ async function upload(
   form.append("key", key);
   form.append("success_action_status", "200");
   // OSS requires the file to be the last field.
-  form.append(
-    "file",
-    new Blob([audio], { type: format === "mp3" ? "audio/mpeg" : "audio/wav" }),
-    name,
-  );
+  const type = format === "mp3" ? "audio/mpeg" : "audio/wav";
+  form.append("file", audio instanceof Blob ? audio : new Blob([audio], { type }), name);
   await callProvider({
     fetch: ctx.fetch,
     url: host,
@@ -196,7 +203,7 @@ export async function transcribeDashscopeChunk(
   policy: CallPolicy,
   signal: AbortSignal,
 ): Promise<Word[]> {
-  const resource = await upload(ctx, credentials, mp3, "mp3", policy, signal);
+  const resource = await upload(ctx, credentials, credentials.model, mp3, "mp3", policy, signal);
   const payload = await recognize(ctx, credentials, resource, "mp3", policy, signal);
   return wordsFromResponse(payload, chunk);
 }
@@ -212,7 +219,15 @@ export async function probeDashscope(
   policy: CallPolicy,
   signal: AbortSignal,
 ): Promise<void> {
-  const resource = await upload(ctx, credentials, silenceWav, "wav", policy, signal);
+  const resource = await upload(
+    ctx,
+    credentials,
+    credentials.model,
+    silenceWav,
+    "wav",
+    policy,
+    signal,
+  );
   try {
     await recognize(ctx, credentials, resource, "wav", policy, signal);
   } catch (error) {

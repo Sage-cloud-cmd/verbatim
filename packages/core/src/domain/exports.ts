@@ -1,5 +1,5 @@
 import type { ExportFormat, Platform, Segment } from "@verbatim/contract";
-import { groupParagraphs, timestampLink } from "./timeline";
+import { groupParagraphs, speakerLabel, timestampLink } from "./timeline";
 
 export type ExportInput = {
   title: string;
@@ -126,12 +126,18 @@ function underVideoTitle(notes: string): string {
     .join("\n");
 }
 
+/** Text with who says it in front, when speakers were told apart. */
+function spoken(text: string, speaker: number | undefined): string {
+  return speaker === undefined ? text : `${speakerLabel(speaker)}：${text}`;
+}
+
+/** Subtitle cues; a cue names its speaker only where the speaker changes. */
 function cues(segments: readonly Segment[], separator: "," | "."): string {
   return segments
-    .map(
-      (s, i) =>
-        `${i + 1}\n${cueTime(s.startMs, separator)} --> ${cueTime(s.endMs, separator)}\n${s.text}`,
-    )
+    .map((s, i) => {
+      const text = s.speaker === segments[i - 1]?.speaker ? s.text : spoken(s.text, s.speaker);
+      return `${i + 1}\n${cueTime(s.startMs, separator)} --> ${cueTime(s.endMs, separator)}\n${text}`;
+    })
     .join("\n\n");
 }
 
@@ -152,7 +158,7 @@ export function renderExport(format: ExportFormat, input: ExportInput): Rendered
       };
     case "txt": {
       const lines = groupParagraphs(input.segments).map(
-        (p) => `[${clockTime(p.startMs)}] ${p.text}`,
+        (p) => `[${clockTime(p.startMs)}] ${spoken(p.text, p.speaker)}`,
       );
       return {
         body: `${lines.join("\n")}\n`,
@@ -164,7 +170,7 @@ export function renderExport(format: ExportFormat, input: ExportInput): Rendered
       const lines = groupParagraphs(input.segments).map((p) => {
         const link = timestampLink(input.platform, input.sourceUrl, p.startMs);
         const stamp = link ? `[${clockTime(p.startMs)}](${link})` : `[${clockTime(p.startMs)}]`;
-        return `- ${stamp} ${p.text}`;
+        return `- ${stamp} ${spoken(p.text, p.speaker)}`;
       });
       const notes = input.notesMarkdown?.trim()
         ? `${linkTimestamps(underVideoTitle(input.notesMarkdown.trim()), input.platform, input.sourceUrl)}\n\n`

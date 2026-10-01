@@ -150,7 +150,7 @@ function DetailPage() {
           activeMs={position}
           scrollRequest={scrollRequest}
           onSeek={seek}
-          onRetry={() => retry.mutate(v.id)}
+          onRetry={(onSettled) => retry.mutate(v.id, { onSettled: () => onSettled?.() })}
           retrying={retry.isPending}
         />
       </div>

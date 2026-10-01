@@ -252,6 +252,16 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The label takes the free space, so the info and the re-transcribe button sit together on the
+   right. The button overhangs the head's padding instead of making the head taller. */
+.transcript-head > .eyebrow {
+  margin-right: auto;
+}
+.transcript-redo {
+  flex: none;
+  align-self: center;
+  margin: -10px -10px -10px 0;
+}
 .transcript-body {
   flex: 1;
   min-height: 0;
@@ -349,6 +359,18 @@
   font-size: 16px;
   line-height: 1.9;
   text-wrap: pretty;
+}
+/* Who speaks, when recognition told speakers apart: a quiet label opening the paragraph, teal and
+   gray in turn, so a change of speaker shows at a glance without a color per person. */
+.paragraph .speaker {
+  margin-right: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.paragraph .speaker[data-speaker="1"] {
+  color: var(--tab-off);
 }
 
 /* ------------------------------------------------------------------ notes */
@@ -848,6 +870,9 @@
   }
   .transcript-head {
     padding: 10px 12px 4px;
+  }
+  .transcript-redo {
+    margin: -14px -10px;
   }
   .transcript-body {
     padding: 0;

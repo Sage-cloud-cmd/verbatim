@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { VideoDetail } from "@verbatim/contract";
-import { formatTimestamp, groupParagraphs, type Paragraph } from "@verbatim/core";
+import { formatTimestamp, groupParagraphs, type Paragraph, speakerLabel } from "@verbatim/core";
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { describeError, isSettingsProblem } from "../../api/errors";
 import { transcriptQuery } from "../../api/queries";
 import { ErrorNote, Loading, LongText, ProgressBar, Tag } from "../../components/common";
+import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { transcriptIcon, transcriptLabel, transcriptTone } from "../../lib/format";
 import { useReducedMotion } from "../../lib/useMediaQuery";
@@ -43,15 +44,21 @@ export function Transcript({
   activeMs: number | null;
   scrollRequest: ScrollRequest | null;
   onSeek: (ms: number) => void;
-  onRetry: () => void;
+  /** Transcribe again; `onSettled` runs once the server has answered either way. */
+  onRetry: (onSettled?: () => void) => void;
   retrying: boolean;
 }) {
   const t = video.transcript;
-  const revision = video.transcriptInfo?.revision ?? 0;
+  const info = video.transcriptInfo;
+  const revision = info?.revision ?? 0;
+  // While a finished transcript is transcribed again (or that run failed), the previous text stays
+  // readable under the status until the new revision replaces it.
+  const readable = t.state === "ready" || info !== null;
   const segments = useQuery({
     ...transcriptQuery(video.id, revision),
-    enabled: t.state === "ready",
+    enabled: readable,
   });
+  const [confirmRetry, setConfirmRetry] = useState(false);
   const paragraphs = useMemo(() => groupParagraphs(segments.data ?? []), [segments.data]);
   const active = activeMs === null ? -1 : paragraphAt(paragraphs, activeMs);
   const list = useRef<HTMLDivElement>(null);
@@ -83,7 +90,6 @@ export function Transcript({
     });
   }, [scrollRequest, paragraphs, reduced]);
 
-  const info = video.transcriptInfo;
   return (
     <section className="transcript" aria-label="转录">
       <div className="transcript-head">
@@ -94,6 +100,18 @@ export function Transcript({
             {info.origin === "platform_subtitles" ? "平台字幕" : "语音识别"}
             {info.engine ? <span className="only-wide"> · {info.engine}</span> : null}
           </span>
+        ) : null}
+        {t.state === "ready" ? (
+          <button
+            type="button"
+            className="tool-btn transcript-redo"
+            aria-label="重新转录"
+            title="重新转录"
+            onClick={() => setConfirmRetry(true)}
+            disabled={retrying}
+          >
+            <Icon name="refresh" />
+          </button>
         ) : null}
       </div>
 
@@ -110,7 +128,11 @@ export function Transcript({
               <ProgressBar value={t.progress} label="转录进度" />
             ) : null}
             {t.state === "queued" || t.state === "fetching" || t.state === "transcribing" ? (
-              <p>完成后会自动显示，不用刷新。</p>
+              <p>
+                {segments.data?.length
+                  ? "完成后会替换下面的旧转录，不用刷新。"
+                  : "完成后会自动显示，不用刷新。"}
+              </p>
             ) : null}
             {t.state === "failed" ? (
               <div className="transcript-actions">
@@ -122,7 +144,7 @@ export function Transcript({
                 <button
                   type="button"
                   className="btn btn-tinted btn-sm"
-                  onClick={onRetry}
+                  onClick={() => onRetry()}
                   disabled={retrying}
                 >
                   <Icon name="refresh" />
@@ -133,7 +155,7 @@ export function Transcript({
           </div>
         ) : null}
 
-        {t.state === "ready" && segments.isPending ? <Loading label="正在载入转录…" /> : null}
+        {readable && segments.isPending ? <Loading label="正在载入转录…" /> : null}
         {segments.isError ? (
           <ErrorNote
             message={describeError(segments.error)}
@@ -168,11 +190,29 @@ export function Transcript({
               >
                 {formatTimestamp(p.startMs)}
               </button>
-              <p>{p.text}</p>
+              <p>
+                {p.speaker === undefined ? null : (
+                  <span className="speaker" data-speaker={p.speaker % 2}>
+                    {speakerLabel(p.speaker)}
+                  </span>
+                )}
+                {p.text}
+              </p>
             </div>
           ))}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmRetry}
+        title="重新转录？"
+        body="会从原视频重新识别一遍，替换现在的转录；用百炼识别时，还会分出不同的说话人。AI 笔记会随之重写，你手动改过的笔记会保留。"
+        confirmLabel="重新转录"
+        icon="refresh"
+        busy={retrying}
+        onConfirm={() => onRetry(() => setConfirmRetry(false))}
+        onClose={() => setConfirmRetry(false)}
+      />
     </section>
   );
 }
