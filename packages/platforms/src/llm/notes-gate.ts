@@ -58,6 +58,22 @@ function linkStamps(text: string): number[] {
   return timeMarks(text).map(({ start }) => start);
 }
 
+/** `00:01:30` → `01:30`: an hour mark that is zero, dropped; anything else as it is. */
+const shortTime = (time: string) => time.replace(/^0{1,2}:(?=\d{2}:\d{2}$)/, "");
+
+/**
+ * The clickable times with a zero hour dropped: `[00:00:06 ~ 00:01:30]` → `[00:06 ~ 01:30]`.
+ * Models copy the transcript's `[HH:MM:SS]` lines; under an hour the hour only adds noise.
+ */
+export function withShortTimes(markdown: string): string {
+  return markdown
+    .replace(RANGE_STAMP, (whole, from: string, to: string) => {
+      const middle = whole.slice(1 + from.length, whole.length - 1 - to.length);
+      return `[${shortTime(from)}${middle}${shortTime(to)}]`;
+    })
+    .replace(LINK_STAMP, (whole) => `[${shortTime(whole.slice(1, -1))}]`);
+}
+
 /**
  * Length of notes (or of one line) in `textUnits`, the measure the plan's length is set in:
  * timestamps dropped; Markdown marks, punctuation and spaces count nothing; an English term or
