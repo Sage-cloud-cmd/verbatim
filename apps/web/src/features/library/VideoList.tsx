@@ -4,7 +4,7 @@ import type { VideoSummary } from "@verbatim/contract";
 import { api } from "../../api/client";
 import { describeError, isApiError, isSettingsProblem } from "../../api/errors";
 import { applySummary, videosQuery } from "../../api/queries";
-import { ErrorNote, ProgressBar, Tag } from "../../components/common";
+import { ErrorNote, ProgressBar, Tag, TitleTags } from "../../components/common";
 import { Icon } from "../../components/Icon";
 import { toast } from "../../components/toast";
 import {
@@ -14,6 +14,8 @@ import {
   notesLabel,
   notesTone,
   platformLabel,
+  shortTitle,
+  splitHashtags,
   transcriptIcon,
   transcriptLabel,
   transcriptTone,
@@ -77,6 +79,7 @@ function VideoRow({
   generating: boolean;
 }) {
   const queryClient = useQueryClient();
+  const title = splitHashtags(video.title);
   const t = video.transcript;
   const n = video.notes;
   const progress =
@@ -86,8 +89,14 @@ function VideoRow({
     <div className="row-fold" data-gone={gone} inert={gone}>
       <div className="row-clip">
         <div className="row" data-first={first}>
-          <Link to="/videos/$id" params={{ id: video.id }} className="row-title">
-            {video.title || "（无标题）"}
+          <Link
+            to="/videos/$id"
+            params={{ id: video.id }}
+            className="row-title"
+            title={video.title}
+          >
+            {title.text || "（无标题）"}
+            <TitleTags tags={title.tags} />
           </Link>
           <div className="row-meta">
             <span>{platformLabel[video.platform]}</span>
@@ -152,7 +161,7 @@ function VideoRow({
           <button
             type="button"
             className="icon-btn danger-hover row-del"
-            aria-label={`删除「${video.title}」`}
+            aria-label={`删除「${shortTitle(video.title)}」`}
             title="删除"
             onClick={() => scheduleDelete(queryClient, video.id, video.title)}
           >

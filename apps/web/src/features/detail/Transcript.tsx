@@ -5,7 +5,7 @@ import { formatTimestamp, groupParagraphs, type Paragraph } from "@verbatim/core
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { describeError, isSettingsProblem } from "../../api/errors";
 import { transcriptQuery } from "../../api/queries";
-import { ErrorNote, Loading, ProgressBar, Tag } from "../../components/common";
+import { ErrorNote, Loading, LongText, ProgressBar, Tag } from "../../components/common";
 import { Icon } from "../../components/Icon";
 import { transcriptIcon, transcriptLabel, transcriptTone } from "../../lib/format";
 import { useReducedMotion } from "../../lib/useMediaQuery";
@@ -89,7 +89,7 @@ export function Transcript({
       <div className="transcript-head">
         <span className="eyebrow only-wide">转录</span>
         {t.state === "ready" && info ? (
-          <span className="transcript-info">
+          <span className="transcript-info" title={info.engine ?? undefined}>
             {info.segmentCount} 句 ·{" "}
             {info.origin === "platform_subtitles" ? "平台字幕" : "语音识别"}
             {info.engine ? <span className="only-wide"> · {info.engine}</span> : null}
@@ -103,6 +103,9 @@ export function Transcript({
             <Tag tone={transcriptTone(t)} icon={transcriptIcon(t)}>
               {transcriptLabel(t)}
             </Tag>
+            {t.state === "failed" && t.error.detail ? (
+              <LongText className="job-detail" text={t.error.detail} lines={3} />
+            ) : null}
             {t.state === "transcribing" ? (
               <ProgressBar value={t.progress} label="转录进度" />
             ) : null}

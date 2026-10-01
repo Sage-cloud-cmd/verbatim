@@ -5,9 +5,9 @@ import { Fragment, useEffect, useState } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { keys } from "../../api/queries";
-import { ErrorNote } from "../../components/common";
+import { ErrorNote, TitleTags } from "../../components/common";
 import { Icon } from "../../components/Icon";
-import { platformLabel } from "../../lib/format";
+import { platformLabel, splitHashtags } from "../../lib/format";
 
 function useDebounced<T>(value: T, ms: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -55,6 +55,17 @@ function Highlight({ text, term }: { text: string; term: string }) {
         ),
       )}
     </>
+  );
+}
+
+/** Two lines at most; trailing hashtags quieter than the words. */
+function HitTitle({ title, term }: { title: string; term: string }) {
+  const { text, tags } = splitHashtags(title);
+  return (
+    <span className="hit-title" title={title}>
+      <Highlight text={text} term={term} />
+      <TitleTags tags={tags} render={(tag) => <Highlight text={tag} term={term} />} />
+    </span>
   );
 }
 
@@ -109,9 +120,7 @@ export function SearchResults({ search: { q, typing, search } }: { search: Libra
             search={hit.startMs === null ? {} : { t: hit.startMs }}
             className="hit"
           >
-            <span className="hit-title">
-              <Highlight text={hit.title} term={q} />
-            </span>
+            <HitTitle title={hit.title} term={q} />
             <span className="hit-meta">
               <span>{platformLabel[hit.platform]}</span>
               <span className="hit-at">

@@ -11,7 +11,7 @@ import { type FormEvent, useId, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeTestFailure, isApiError } from "../../api/errors";
 import { keys, providersQuery } from "../../api/queries";
-import { ErrorNote } from "../../components/common";
+import { ErrorNote, LongText } from "../../components/common";
 import { Icon, type IconName } from "../../components/Icon";
 import { Segmented } from "../../components/Segmented";
 import { Field, Sheet } from "../../components/Sheet";
@@ -349,6 +349,7 @@ function SlotEditor({
                   key={m}
                   type="button"
                   className="model-chip"
+                  title={m}
                   aria-pressed={m === form.model.trim()}
                   onClick={() => setForm({ ...form, model: m })}
                 >
@@ -378,7 +379,8 @@ function SlotEditor({
             role={message.tone === "error" ? "alert" : "status"}
           >
             <Icon name={messageIcon[message.tone]} />
-            <span className="note-text">{message.text}</span>
+            {/* The provider's own words can run long; four lines, then 展开全部. */}
+            <LongText className="note-text" text={message.text} />
           </p>
         ) : null}
 
@@ -468,11 +470,13 @@ export function ProvidersSection() {
               </span>
               <span className="group-text">
                 <b>{info.title}</b>
-                <span>
-                  {s
-                    ? `${providerLabels[s.provider]} · ${s.model}${s.keyHint ? ` · ····${s.keyHint}` : ""}`
-                    : info.hint}
-                </span>
+                {s ? (
+                  <span title={s.baseUrl ? `${s.model}\n${s.baseUrl}` : s.model}>
+                    {`${providerLabels[s.provider]} · ${s.model}${s.keyHint ? ` · ····${s.keyHint}` : ""}`}
+                  </span>
+                ) : (
+                  <span>{info.hint}</span>
+                )}
               </span>
               <span className="group-status" data-on={s !== undefined}>
                 {providers.isPending ? "" : s ? "已配置" : "未配置"}

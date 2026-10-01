@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeJobError, isApiError, isSettingsProblem } from "../../api/errors";
 import { applySummary, keys, notesQuery } from "../../api/queries";
-import { ErrorNote, Loading, ProgressBar } from "../../components/common";
+import { ErrorNote, Loading, LongText, ProgressBar } from "../../components/common";
 import { ConfirmDialog, Dialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { showToast, toast } from "../../components/toast";
@@ -149,7 +149,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
         <div className="notes-title">
           <span className="eyebrow only-wide">笔记</span>
           {reading ? (
-            <span className="notes-meta">
+            <span className="notes-meta" title={reading.model ?? undefined}>
               {reading.edited ? "已编辑" : "AI 生成"}
               {reading.model ? <span className="only-wide"> · {reading.model}</span> : null} ·{" "}
               {formatRelative(reading.updatedAt)}
@@ -232,7 +232,12 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       {n.state === "failed" ? (
         <div className="note note-error notes-alert" role="alert">
           <Icon name="error" />
-          <span className="note-text">笔记生成失败：{describeJobError(n.error.code)}</span>
+          <span className="note-text">
+            笔记生成失败：{describeJobError(n.error.code)}
+            {n.error.detail ? (
+              <LongText className="job-detail" text={n.error.detail} lines={3} />
+            ) : null}
+          </span>
           {isSettingsProblem(n.error.code) ? (
             <Link to="/settings" hash="providers" className="btn btn-card btn-sm">
               去设置

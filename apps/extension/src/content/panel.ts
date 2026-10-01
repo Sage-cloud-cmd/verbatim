@@ -12,17 +12,18 @@ const css = `
 .panel { position: fixed; top: 72px; right: 16px; z-index: 2147483646; width: 380px;
   max-height: calc(100vh - 96px); display: flex; flex-direction: column; box-sizing: border-box;
   background: #fff; color: #1d1d1f; border: 1px solid rgba(0,0,0,.12); border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(0,0,0,.18);
+  box-shadow: 0 12px 32px rgba(0,0,0,.18); overflow-wrap: anywhere;
   font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
 @media (prefers-color-scheme: dark) {
   .panel { background: #1f1f22; color: #ececf0; border-color: rgba(255,255,255,.14); }
   .tabs button[aria-selected="true"] { color: #ececf0; }
   .stamp { background: rgba(255,255,255,.1); color: #ececf0; }
 }
-header { padding: 12px 14px 8px; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
-.title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header { padding: 12px 14px 8px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; }
+.title { font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; }
 .status { grid-column: 1 / -1; font-size: 12px; opacity: .7; }
-.actions { display: flex; gap: 8px; align-items: center; }
+.actions { display: flex; gap: 8px; align-items: center; align-self: start; }
 .actions a { font-size: 12px; color: inherit; opacity: .75; }
 .close { border: 0; background: none; color: inherit; font-size: 18px; line-height: 1; cursor: pointer; opacity: .6; }
 .tabs { display: flex; gap: 4px; padding: 0 10px; border-bottom: 1px solid rgba(127,127,127,.2); }
@@ -168,6 +169,7 @@ export function createPanel() {
       }
       const v: VideoDetail = video.value;
       title.textContent = v.title;
+      title.title = v.title;
       status.textContent = `${transcriptStatus(v.transcript)} · ${notesStatus(v.notes)}`;
 
       if (v.transcript.state === "ready" && !segmentsShown) {

@@ -8,7 +8,7 @@ import { keys } from "../../api/queries";
 import { ProgressBar } from "../../components/common";
 import { Icon } from "../../components/Icon";
 import { showToast } from "../../components/toast";
-import { formatBytes } from "../../lib/format";
+import { formatBytes, truncate } from "../../lib/format";
 import { extractUrl } from "../../lib/shareText";
 import { useUpload } from "./useUpload";
 
@@ -165,7 +165,9 @@ export function Composer({
         <div className="upload">
           <div className="upload-line">
             <Icon name="audio_file" className="only-wide" />
-            <span className="upload-name">{u.name}</span>
+            <span className="upload-name" title={u.name}>
+              {u.name}
+            </span>
             <span className="upload-status only-wide">{uploadStatus(u)}</span>
             {u.phase !== "creating" ? (
               <button type="button" className="upload-cancel" onClick={upload.cancel}>
@@ -191,7 +193,8 @@ export function Composer({
         <div className="note note-warn" role="alert">
           <Icon name="warning" />
           <span className="note-text">
-            「{upload.stalled.name}」已经传完，但还没能加入转录：{upload.stalled.reason}
+            「{truncate(upload.stalled.name, 40)}」已经传完，但还没能加入转录：
+            {upload.stalled.reason}
           </span>
           <button
             type="button"

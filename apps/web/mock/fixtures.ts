@@ -113,6 +113,17 @@ export const seedUsers = (): MockUser[] => [
     password: "mock-member-pass",
   },
   {
+    id: "u_longname",
+    // Long-text stress: a 50-character name (the contract's maximum) and a long address.
+    email:
+      "ouyang.zhangsan.graduate-school.computer-science@mail.department.university.example.edu.cn",
+    name: "欧阳长名字测试用户（研究生院计算机科学与技术系人工智能方向二〇二六级博士研究生兼助教团队负责人）",
+    role: "member",
+    disabled: false,
+    createdAt: isoAgo(12 * DAY),
+    password: "mock-longname-pass",
+  },
+  {
     id: "u_disabled",
     email: "former@verbatim.test",
     name: "老周",
@@ -255,6 +266,9 @@ type SeedVideo = {
   notes?: "ai" | "edited_stale" | null;
   notesJob?: NotesJob | null;
   media?: boolean;
+  /** Markdown appended to the generated notes (long-text stress cases). */
+  notesExtra?: string;
+  notesModel?: string;
 };
 
 function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
@@ -265,14 +279,16 @@ function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
   const id = randomId("v");
   let notes: MockNotes | null = null;
   if (ready && seed.notes) {
-    const markdown = makeNotesMarkdown(seed.title, segments);
+    const base = makeNotesMarkdown(seed.title, segments);
+    const markdown = seed.notesExtra ? `${base}\n\n${seed.notesExtra}` : base;
+    const model = seed.notesModel ?? "deepseek-chat";
     notes =
       seed.notes === "ai"
         ? {
             markdown,
             revision: 1,
             edited: false,
-            model: "deepseek-chat",
+            model,
             stale: false,
             updatedAt: isoAgo(seed.ageMs - 10 * 60_000, now),
           }
@@ -280,7 +296,7 @@ function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
             markdown: `${markdown}\n\n我自己的补充：这一段第二遍再看。`,
             revision: 3,
             edited: true,
-            model: "deepseek-chat",
+            model,
             stale: true,
             updatedAt: isoAgo(seed.ageMs - 2 * HOUR, now),
           };
@@ -306,8 +322,93 @@ function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
   };
 }
 
+// ---------------------------------------------------------------- long-text stress cases
+
+/** A real Bilibili title: 80 characters, a run of hashtags at the end. */
+export const LONG_HASHTAG_TITLE =
+  "北大学霸：小时候不理解妈妈，给我安排各种学习，长大了才发现，妈妈让我学的东西最终都反哺到我成长当中#家庭教育 #育儿经验分享 #智慧父母 #家长必看 #教育规划";
+
+export const LONG_MODEL = "Qwen/Qwen3-235B-A22B-Instruct-2507-FP8-long-context-preview";
+
+const LONG_SOURCE_URL =
+  "https://www.bilibili.com/video/BV1Xx4y1z7Ab/?spm_id_from=333.1007.tianma.3-2-7.click&vd_source=4f8e2a9c0b1d3e5f7a9c1e3b5d7f9a1c&share_source=copy_web&share_medium=iphone&bbid=XY1234567890ABCDEF&ts=1727654400";
+
+/** What a provider sends back verbatim when it refuses: long, JSON, no spaces in places. */
+const LONG_JOB_ERROR =
+  '百炼返回 HTTP 400（InvalidParameter）：{"request_id":"7c1e0f3a-9b2d-4e8f-a1c3-5d7e9f0b2a4c","code":"InvalidParameter","message":"The audio duration exceeds the limit for a single request or the file could not be decoded. Supported formats: wav, mp3, m4a, aac, flac, opus, webm; maximum duration per segment is 300 seconds; sample rate must be at least 8000 Hz.","param":"input.audio","details":[{"segment":17,"offset_ms":5100000,"reason":"decode_failed:invalid_data_found_when_processing_input"},{"segment":18,"offset_ms":5400000,"reason":"duration_exceeded"}],"trace":"dashscope-gateway/v2/asr/qwen-audio-3.0-asr-flash/aliyun-cn-beijing-b/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d"}';
+
+const LONG_NOTES_EXTRA = [
+  "## 参考链接",
+  "",
+  "原始讲义：https://mirrors.example-university.edu.cn/courses/2026-fall/linear-algebra/lecture-notes/chapter-07-eigenvalues-and-eigenvectors/handout-final-version-with-exercises-and-solutions.pdf?download=1&token=abcdef0123456789abcdef0123456789",
+  "",
+  "命令行里复现：",
+  "",
+  "```",
+  "python -m numpy.linalg.eig --matrix '[[2, 1, 0, 0, 0, 0], [1, 2, 1, 0, 0, 0], [0, 1, 2, 1, 0, 0], [0, 0, 1, 2, 1, 0], [0, 0, 0, 1, 2, 1], [0, 0, 0, 0, 1, 2]]' --precision 12 --output eigen.json",
+  "```",
+  "",
+  "行内的长代码：`np.linalg.eigh(np.array([[2.0, 1.0, 0.0], [1.0, 2.0, 1.0], [0.0, 1.0, 2.0]]), UPLO='L')`",
+  "",
+  "| 方法 | 适用矩阵 | 时间复杂度 | 数值稳定性 | 是否需要对称 | 常见实现 | 备注 |",
+  "| --- | --- | --- | --- | --- | --- | --- |",
+  "| 幂迭代 | 稀疏大矩阵 | O(kn²) | 一般 | 否 | ARPACK | 只求最大特征值 |",
+  "| QR 算法 | 稠密中小矩阵 | O(n³) | 好 | 否 | LAPACK dgeev | 求全部特征值 |",
+  "| Jacobi | 对称矩阵 | O(n³) 每轮 | 很好 | 是 | LAPACK dsyevj | 精度最高 |",
+].join("\n");
+
 export function seedVideos(now = Date.now()): MockVideo[] {
   const admin: SeedVideo[] = [
+    {
+      title: LONG_HASHTAG_TITLE,
+      platform: "bilibili",
+      sourceUrl: LONG_SOURCE_URL,
+      durationMs: 5 * 60_000 + 48_000,
+      ageMs: 20 * 60_000,
+      language: "zh",
+      transcript: { phase: "ready" },
+      notes: "ai",
+      notesExtra: LONG_NOTES_EXTRA,
+      notesModel: LONG_MODEL,
+      media: true,
+    },
+    {
+      title:
+        "How to Read a Research Paper Efficiently: A Step-by-Step Guide for Graduate Students, Including Note-Taking Strategies, Citation Management and Common Pitfalls to Avoid",
+      platform: "youtube",
+      sourceUrl:
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf&index=17&t=0s&pp=iAQB8AUB",
+      durationMs: 47 * 60_000 + 3_000,
+      ageMs: 40 * 60_000,
+      language: "en",
+      origin: "platform_subtitles",
+      transcript: { phase: "ready" },
+      notes: "ai",
+      notesModel: LONG_MODEL,
+    },
+    {
+      title:
+        "Supercalifragilisticexpialidocious_lecture_recording_2026-09-30_final_FINAL_v3_compressed_audio_only_do_not_delete.m4a",
+      platform: "upload",
+      sourceUrl: null,
+      durationMs: 12 * 60_000,
+      ageMs: 50 * 60_000,
+      language: "zh",
+      // Ready, so the admin still has room for new jobs (the mock tests submit one).
+      transcript: { phase: "ready" },
+      notesJob: { phase: "generating", progress: 40 },
+    },
+    {
+      title:
+        "期末复习：数据结构与算法全集（第 7 讲 图论与最短路径，含 Dijkstra、Bellman-Ford、Floyd）",
+      platform: "web",
+      sourceUrl:
+        "https://media.example-university.edu.cn/lectures/2026-fall/data-structures-and-algorithms/week-07/graph-theory-shortest-paths-dijkstra-bellman-ford-floyd-warshall/recording-full-length-1080p.mp4?signature=0123456789abcdef0123456789abcdef&expires=1727654400",
+      durationMs: 95 * 60_000,
+      ageMs: 70 * 60_000,
+      language: null,
+      transcript: { phase: "failed", error: "asr_failed", detail: LONG_JOB_ERROR },
+    },
     {
       title: "【线性代数】特征值与特征向量的几何意义",
       platform: "bilibili",
@@ -338,7 +439,12 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       ageMs: 8 * HOUR,
       language: "zh",
       transcript: { phase: "ready" },
-      notesJob: { phase: "failed", error: "llm_quota_exceeded", detail: null },
+      notesJob: {
+        phase: "failed",
+        error: "llm_quota_exceeded",
+        detail:
+          'LLM 返回 HTTP 429（insufficient_quota）：{"error":{"message":"You exceeded your current quota, please check your plan and billing details. For more information on this error, read the docs: https://platform.example.com/docs/guides/error-codes/api-errors.","type":"insufficient_quota","param":null,"code":"insufficient_quota"}}',
+      },
       media: true,
     },
     {
@@ -445,8 +551,10 @@ export function seedProviders(now = Date.now()): Map<string, MockProvider[]> {
         {
           slot: "llm",
           provider: "openai_compatible",
-          baseUrl: "https://api.deepseek.com/v1",
-          model: "deepseek-chat",
+          // Long-text stress: a gateway address and a model name near the contract's limits.
+          baseUrl:
+            "https://my-company-gateway.openai-compatible-proxy.internal.example-cloud.com.cn/api/proxy/openai/v1",
+          model: LONG_MODEL,
           apiKey: "mock-llm-key-9fA1",
           updatedAt: isoAgo(10 * DAY, now),
         },
@@ -467,6 +575,25 @@ export function seedTokens(now = Date.now()): MockToken[] {
       createdAt: isoAgo(7 * DAY, now),
       lastUsedAt: isoAgo(3 * HOUR, now),
     },
+    {
+      id: "t_seed_long",
+      ownerId: "u_admin",
+      // Long-text stress: the contract allows 50 characters.
+      name: "DeepTutor 学习空间 · 研究生院计算机系实验室共享机器（2026 秋季学期专用）",
+      kind: "mcp",
+      secret: `vbt_${crypto.randomUUID().replaceAll("-", "")}`,
+      createdAt: isoAgo(2 * DAY, now),
+      lastUsedAt: null,
+    },
+    {
+      id: "t_seed_nospace",
+      ownerId: "u_admin",
+      name: "MacBook-Pro-of-Zhangsan-Lab-Server-Shared-Account",
+      kind: "extension",
+      secret: `vbt_${crypto.randomUUID().replaceAll("-", "")}`,
+      createdAt: isoAgo(1 * DAY, now),
+      lastUsedAt: isoAgo(20 * 60_000, now),
+    },
   ];
 }
 
@@ -476,4 +603,15 @@ export const speechModels = [
   "FunAudioLLM/SenseVoiceSmall",
   "Qwen/Qwen3-ASR-1.7B",
 ];
-export const chatModels = ["deepseek-chat", "deepseek-reasoner", "qwen-plus", "qwen-max"];
+export const chatModels = [
+  "deepseek-chat",
+  "deepseek-reasoner",
+  "qwen-plus",
+  "qwen-max",
+  LONG_MODEL,
+  "meta-llama/Llama-3.3-70B-Instruct-Turbo-with-an-unusually-long-deployment-suffix-v2",
+];
+
+/** The provider's own words when a key is refused (contract: one line, at most 200 characters). */
+export const LONG_PROVIDER_MESSAGE =
+  'Incorrect API key provided: sk-****9fA1. You can find your API key at https://platform.example.com/account/api-keys. {"error":{"type":"invalid_request_error","code":"invalid_api_key"}}';

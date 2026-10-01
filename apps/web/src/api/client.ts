@@ -202,12 +202,16 @@ export function createApiClient({
 
 export const api = createApiClient();
 
-/** Saves a downloaded file through a temporary object URL. */
-export function saveFile(file: DownloadedFile, fallbackName: string): void {
+/**
+ * Saves a downloaded file through a temporary object URL, as `name`. The page names it rather than
+ * the server's `Content-Disposition`: the server builds its name from the whole title, hashtags
+ * and all, up to 180 characters.
+ */
+export function saveFile(file: DownloadedFile, name: string): void {
   const url = URL.createObjectURL(file.blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = file.filename ?? fallbackName;
+  link.download = name;
   document.body.append(link);
   link.click();
   link.remove();

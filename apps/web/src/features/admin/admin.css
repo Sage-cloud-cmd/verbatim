@@ -137,21 +137,27 @@
   flex-direction: column;
   gap: 1px;
 }
+/* A long name ends in "…" before the role column; "（你）" always stays. */
 .user-names b {
+  display: flex;
+  min-width: 0;
   font-size: 15px;
   font-weight: 600;
   white-space: nowrap;
 }
-.user-names b span {
+.user-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-me {
+  flex: none;
   font-weight: 400;
   color: var(--mute);
 }
 .user-names > span {
   font-size: 13px;
   color: var(--mute);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .user-cells {
   display: contents;
@@ -235,12 +241,11 @@
   font-size: 19px;
   color: inherit;
 }
+/* The one place a phone shows the whole address: it wraps here rather than ending in "…". */
 .user-menu-email {
   padding: 8px 12px 6px;
   font-size: 12.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .menu-item-text {
   display: flex;
@@ -290,6 +295,11 @@
   .user-names b {
     font-size: 15.5px;
     white-space: normal;
+  }
+  .user-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
   .user-more {
     grid-column: 2;

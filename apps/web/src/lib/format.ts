@@ -1,7 +1,7 @@
 import type { NotesState, Platform, TranscriptState, VideoSummary } from "@verbatim/contract";
 import { formatTimestamp } from "@verbatim/core";
 import { describeJobError } from "../api/errors";
-import type { IconName } from "../components/Icon";
+import type { IconName } from "../components/icons.gen";
 
 export const platformLabel: Record<Platform, string> = {
   bilibili: "B 站",
@@ -11,6 +11,72 @@ export const platformLabel: Record<Platform, string> = {
   web: "网页链接",
   upload: "本地上传",
 };
+
+// ---------------------------------------------------------------- long titles
+
+/** One hashtag: `#` and letters, digits, `_`, `-` or `·`, not only digits (`#1` is a number). */
+const TRAILING_TAG = /#(?![0-9]+$)[\p{L}\p{M}\p{N}_\-·]+$/u;
+const GLUED_TO_WORD = /[A-Za-z0-9]$/;
+
+/**
+ * A title split into its own words and the run of hashtags at its end, as Bilibili and Douyin
+ * titles carry them ("…当中#家庭教育 #育儿经验分享"). Only the trailing run counts. A `#` glued to a
+ * Latin letter or digit is part of a word ("学习C#编程"), unless that letter ends another tag
+ * ("#study#tips"). A title made only of tags is kept whole, so there is always text to show.
+ */
+export function splitHashtags(title: string): { text: string; tags: string[] } {
+  const whole = title.trim();
+  let rest = whole;
+  const tags: string[] = [];
+  for (let tag = TRAILING_TAG.exec(rest); tag; tag = TRAILING_TAG.exec(rest)) {
+    const before = rest.slice(0, tag.index);
+    if (GLUED_TO_WORD.test(before) && !TRAILING_TAG.test(before)) break;
+    tags.unshift(tag[0]);
+    rest = before.trimEnd();
+  }
+  return tags.length > 0 && rest !== "" ? { text: rest, tags } : { text: whole, tags: [] };
+}
+
+/** At most `max` characters (code points, so an emoji is never cut in half), then "…". */
+export function truncate(text: string, max: number): string {
+  const chars = Array.from(text.trim());
+  return chars.length <= max ? chars.join("") : `${chars.slice(0, max).join("").trimEnd()}…`;
+}
+
+/** A video title quoted inside a sentence (toasts, confirmations, labels): no tags, kept short. */
+export function shortTitle(title: string, max = 24): string {
+  return truncate(splitHashtags(title).text, max) || "（无标题）";
+}
+
+/**
+ * The name an export downloads as: the title without its tags, cut to `max` characters, with the
+ * characters Windows and macOS refuse in file names replaced.
+ */
+export function exportFilename(title: string, extension: string, max = 60): string {
+  const clean = splitHashtags(title)
+    .text.replace(/\s+/g, " ")
+    .replace(/[\\/:*?"<>|\p{Cc}]+/gu, "_");
+  const base = Array.from(clean)
+    .slice(0, max)
+    .join("")
+    .replace(/^[\s._]+|[\s.]+$/g, "");
+  return `${base || "verbatim"}.${extension}`;
+}
+
+export type TitleSize = "l" | "m" | "s" | "xs";
+
+/**
+ * How large the detail page sets a title: short ones keep the full display size, longer ones step
+ * down. Length is measured in CJK characters; a Latin letter is about half as wide.
+ */
+export function titleSize(text: string): TitleSize {
+  let width = 0;
+  for (const char of text) width += (char.codePointAt(0) ?? 0) <= 0x24f ? 0.55 : 1;
+  if (width <= 22) return "l";
+  if (width <= 40) return "m";
+  if (width <= 64) return "s";
+  return "xs";
+}
 
 export function formatDuration(ms: number | null): string {
   return ms === null ? "" : formatTimestamp(ms);

@@ -33,10 +33,65 @@
   font-weight: 800;
   letter-spacing: -0.03em;
   text-wrap: pretty;
+  --rename-top: 4px;
+}
+/* Longer titles step down (see titleSize), so the notes are not pushed off the first screen. */
+.heading-title[data-size="m"] {
+  font-size: 28px;
+  line-height: 1.25;
+  --rename-top: 1px;
+}
+.heading-title[data-size="s"] {
+  font-size: 24px;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  --rename-top: -1px;
+}
+.heading-title[data-size="xs"] {
+  font-size: 21px;
+  line-height: 1.32;
+  letter-spacing: -0.015em;
+  --rename-top: -3px;
+}
+/* Three lines at most; a cut-off title becomes a button that shows the rest. */
+.heading-text {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.heading-text[data-open="true"] {
+  display: block;
+  overflow: visible;
+}
+.heading-more,
+.heading-tags-more {
+  min-width: 0;
+  max-width: 100%;
+  text-align: left;
+  letter-spacing: inherit;
+  text-wrap: inherit;
+}
+.heading-tags-more {
+  display: block;
+}
+/* The hashtags: one quiet line ending in "…"; all of them once the heading is opened. */
+.heading-tags {
+  display: block;
+  margin-top: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  color: var(--mute);
+}
+.heading-tags[data-open="true"] {
+  white-space: normal;
 }
 .heading-rename {
   flex: none;
-  margin-top: 4px;
+  margin-top: var(--rename-top);
   width: 34px;
   height: 34px;
   border-radius: 17px;
@@ -63,19 +118,25 @@
   flex-direction: column;
   gap: 10px;
 }
-.rename input {
+.rename textarea {
+  display: block;
   width: 100%;
-  height: 52px;
-  padding: 0 14px;
+  min-height: 52px;
+  /* Grows with the title up to five lines, then scrolls. */
+  max-height: calc(5 * 1.35em + 26px);
+  field-sizing: content;
+  padding: 13px 14px;
   border: 0;
   border-radius: 14px;
   background: var(--field);
   box-shadow: var(--focus-ring);
   color: var(--ink);
-  font-size: 22px;
+  font-size: 20px;
+  line-height: 1.35;
   font-weight: 700;
   letter-spacing: -0.02em;
   outline: 0;
+  resize: none;
 }
 .rename-actions {
   display: flex;
@@ -217,6 +278,18 @@
   font-size: 13px;
   color: var(--mute);
 }
+/* What the provider or worker said about a failure: readable in full, three lines until opened. */
+.job-detail {
+  max-width: 560px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--mute);
+}
+.note .job-detail {
+  margin-top: 2px;
+  color: inherit;
+  opacity: 0.85;
+}
 .transcript-actions {
   display: flex;
   gap: 6px;
@@ -289,17 +362,23 @@
   min-height: 38px;
 }
 .notes-title {
+  flex: 1;
   display: flex;
   align-items: baseline;
   gap: 10px;
   min-width: 0;
 }
+/* A long model name ends in "…" (whole name on hover) instead of running under the buttons. */
 .notes-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   color: var(--mute-2);
   white-space: nowrap;
 }
 .notes-tools {
+  flex: none;
   display: flex;
   gap: 2px;
 }
@@ -490,6 +569,12 @@
   border-collapse: collapse;
   font-size: 15px;
 }
+/* A wide table scrolls inside .table-scroll instead of squeezing every cell to a character or
+   two: each column keeps a readable width and words are only split when nothing else fits. */
+.markdown :is(th, td) {
+  min-width: 5em;
+  overflow-wrap: break-word;
+}
 .markdown th {
   padding: 8px 16px 8px 0;
   border-bottom: 0.5px solid var(--sep);
@@ -627,21 +712,35 @@
     font-size: 12.5px;
   }
   .heading-title {
-    display: block;
     margin: 6px 4px 0;
+    gap: 2px;
     font-size: 26px;
     line-height: 1.26;
+    --rename-top: 0px;
+  }
+  .heading-title[data-size="m"] {
+    font-size: 23px;
+  }
+  .heading-title[data-size="s"] {
+    font-size: 21px;
+  }
+  .heading-title[data-size="xs"] {
+    font-size: 19px;
   }
   .heading-rename {
-    display: inline-flex;
-    width: auto;
-    height: auto;
-    margin: 0;
-    padding: 0 0 0 6px;
-    vertical-align: -3px;
+    width: 32px;
+    height: 32px;
+    margin-right: -6px;
   }
   .heading-rename:hover {
     background: none;
+  }
+  .heading-tags {
+    margin: 4px 4px 0;
+    font-size: 12.5px;
+  }
+  .rename textarea {
+    font-size: 18px;
   }
   .frame-box {
     border-radius: 16px;

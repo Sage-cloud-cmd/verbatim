@@ -82,7 +82,9 @@ export function TopBar({
           </button>
         </div>
         <Menu id={accountId} anchor={rightRef}>
-          <span className="menu-title">{name}</span>
+          <span className="menu-title" title={name}>
+            {name}
+          </span>
           <span className="menu-sep" />
           <MenuItem icon="logout" onSelect={onSignOut}>
             退出

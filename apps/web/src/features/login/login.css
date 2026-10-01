@@ -574,6 +574,11 @@
   font-size: 26px;
   font-weight: 800;
   letter-spacing: -0.03em;
+  /* A long name stops at two lines. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 .login-welcome p {
   font-size: 14.5px;

@@ -7,7 +7,7 @@ import { api } from "../../api/client";
 import { describeError, isApiError } from "../../api/errors";
 import { keys } from "../../api/queries";
 import { contentTypeOf, putFile } from "../../api/upload";
-import { formatBytes } from "../../lib/format";
+import { formatBytes, truncate } from "../../lib/format";
 
 export type UploadState =
   | { phase: "preparing"; name: string }
@@ -83,7 +83,7 @@ export function useUpload({
       const { limits: l, activeJobs: active } = latest.current;
       if (l && file.size > l.maxUploadBytes) {
         setError(
-          `文件太大：本地文件最大 ${formatBytes(l.maxUploadBytes)}，「${file.name}」有 ${formatBytes(file.size)}。可以先压缩音轨，或者把视频传到 B 站后粘贴链接。`,
+          `文件太大：本地文件最大 ${formatBytes(l.maxUploadBytes)}，「${truncate(file.name, 40)}」有 ${formatBytes(file.size)}。可以先压缩音轨，或者把视频传到 B 站后粘贴链接。`,
         );
         return;
       }
