@@ -1,4 +1,5 @@
-import { beforeEach, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { user } from "./auth-schema";
 import { type Db, openDatabase } from "./open";
 import {
@@ -8,11 +9,15 @@ import {
   finishJob,
   latestJobs,
   MAX_ATTEMPTS,
+  MAX_DRAFT_CHARS,
   queuePositions,
+  releaseJob,
   renewLease,
+  reportDraft,
   requeueExpiredLeases,
+  runningNotesDraft,
 } from "./queue";
-import { videos } from "./schema";
+import { jobs, videos } from "./schema";
 
 let db: Db;
 const LEASE = 60_000;
@@ -23,13 +28,13 @@ function addUser(id: string, banned = false) {
     .run();
 }
 
-function addJob(userId: string, at: number) {
+function addJob(userId: string, at: number, kind: "transcribe" | "notes" = "transcribe") {
   const videoId = `v-${userId}-${at}`;
   const now = new Date(at);
   db.insert(videos)
     .values({ id: videoId, userId, platform: "web", title: "t", createdAt: now, updatedAt: now })
     .run();
-  return enqueueJob(db, { videoId, userId, kind: "transcribe" }, at);
+  return enqueueJob(db, { videoId, userId, kind }, at);
 }
 
 beforeEach(() => {
@@ -98,4 +103,55 @@ test("a job queued in the same millisecond as the previous one is still the late
     const next = enqueueJob(db, { videoId, userId: "u1", kind: "transcribe" }, 1_000);
     expect(latestJobs(db, [videoId], "transcribe").get(videoId)?.id).toBe(next);
   }
+});
+
+describe("notes drafts", () => {
+  /** A notes job claimed by w1 at 10 s, with a draft written. */
+  function writing() {
+    const id = addJob("u1", 1_000, "notes");
+    const videoId = findJob(db, id)?.videoId ?? "";
+    claimNextJob(db, "w1", LEASE, 10_000);
+    expect(reportDraft(db, id, "w1", "## 一句话总结")).toBe(true);
+    return { id, videoId };
+  }
+
+  test("only the worker holding the lease writes the draft, and only its owner reads it", () => {
+    const { id, videoId } = writing();
+    expect(runningNotesDraft(db, "u1", videoId)).toBe("## 一句话总结");
+    expect(runningNotesDraft(db, "u2", videoId)).toBeNull();
+    expect(reportDraft(db, id, "w2", "别的 worker")).toBe(false);
+    expect(runningNotesDraft(db, "u1", videoId)).toBe("## 一句话总结");
+  });
+
+  test("a draft longer than the contract allows is cut at the limit", () => {
+    const { id, videoId } = writing();
+    reportDraft(db, id, "w1", `${"字".repeat(MAX_DRAFT_CHARS - 1)}😀`);
+    expect(runningNotesDraft(db, "u1", videoId)).toBe("字".repeat(MAX_DRAFT_CHARS - 1));
+  });
+
+  const endings: [string, (id: string) => unknown][] = [
+    ["succeeded", (id) => finishJob(db, id, "w1", { state: "succeeded" })],
+    [
+      "failed",
+      (id) => finishJob(db, id, "w1", { state: "failed", code: "canceled", detail: null }),
+    ],
+    ["handed back", (id) => releaseJob(db, id, "w1")],
+    ["taken back", () => requeueExpiredLeases(db, 10_000 + LEASE + 1)],
+  ];
+  for (const [how, end] of endings) {
+    test(`the draft is gone once the job is ${how}`, () => {
+      const { id } = writing();
+      end(id);
+      expect(findJob(db, id)?.draft).toBeNull();
+      expect(reportDraft(db, id, "w1", "太晚了")).toBe(false);
+      expect(findJob(db, id)?.draft).toBeNull();
+    });
+  }
+
+  test("the draft is gone once a third lost lease fails the job", () => {
+    const { id } = writing();
+    db.update(jobs).set({ attempt: MAX_ATTEMPTS }).where(eq(jobs.id, id)).run();
+    expect(requeueExpiredLeases(db, 10_000 + LEASE + 1)).toEqual({ requeued: 0, failed: 1 });
+    expect(findJob(db, id)?.draft).toBeNull();
+  });
 });

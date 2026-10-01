@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
 import type { Notes as NotesData, VideoDetail } from "@verbatim/contract";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeJobError, isApiError, isSettingsProblem } from "../../api/errors";
 import { applySummary, keys, notesQuery } from "../../api/queries";
@@ -9,7 +9,7 @@ import { ErrorNote, Loading, LongText, ProgressBar } from "../../components/comm
 import { ConfirmDialog, Dialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { showToast, toast } from "../../components/toast";
-import { formatRelative } from "../../lib/format";
+import { formatRelative, notesWritingLabel } from "../../lib/format";
 import { Markdown } from "./Markdown";
 
 type Draft = { text: string; baseRevision: number };
@@ -52,14 +52,25 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
 
-  // When a generation finishes, fetch the new text.
+  // What the model has written so far takes the old notes' place while they are regenerated.
+  const live = n.state === "generating" ? video.notesDraft : null;
+  const lastLive = useRef<string | null>(null);
+  const [held, setHeld] = useState<string | null>(null);
+
+  // When a generation finishes, fetch the new text. Until it arrives the last draft stays on
+  // screen, so the old version does not flash up in between (a layout effect: before paint).
   const previous = useRef(n.state);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (live) lastLive.current = live;
     if (previous.current !== n.state && n.state === "ready") {
-      void queryClient.invalidateQueries({ queryKey: keys.notes(video.id) });
+      setHeld(previous.current === "generating" ? lastLive.current : null);
+      lastLive.current = null;
+      void queryClient
+        .invalidateQueries({ queryKey: keys.notes(video.id) })
+        .finally(() => setHeld(null));
     }
     previous.current = n.state;
-  }, [n.state, queryClient, video.id]);
+  }, [n.state, live, queryClient, video.id]);
 
   const dirty = draft !== null && draft.text !== notes.data?.markdown;
   const leaving = useBlocker({
@@ -141,7 +152,8 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
   }
 
   const running = n.state === "queued" || n.state === "generating";
-  const reading = notes.data && !draft ? notes.data : null;
+  const writing = live || held || null;
+  const reading = notes.data && !draft && !writing ? notes.data : null;
 
   return (
     <section className="notes" aria-label="笔记">
@@ -220,10 +232,24 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       ) : null}
 
       {running ? (
-        <div className="notes-progress" role="status">
-          <div className="notes-progress-line">
-            <b>{n.state === "queued" ? "笔记排队中…" : `正在生成笔记 ${n.progress}%`}</b>
-            {notes.data ? <span>生成完成后会替换下面的旧版本。</span> : null}
+        <div className="notes-progress">
+          {/* Announce the phase only; the visible count changes every second. */}
+          <span className="sr-only" role="status">
+            {n.state === "queued"
+              ? "笔记排队中"
+              : n.progress >= 90
+                ? "正在整理笔记"
+                : writing
+                  ? "正在写笔记"
+                  : "正在生成笔记"}
+          </span>
+          <div className="notes-progress-line" aria-hidden="true">
+            <b>{n.state === "queued" ? "笔记排队中…" : notesWritingLabel(n.progress, writing)}</b>
+            {writing ? (
+              <span>{notes.data ? "写完会自动整理，替换旧版本。" : "写完会自动整理。"}</span>
+            ) : notes.data ? (
+              <span>生成完成后会替换下面的旧版本。</span>
+            ) : null}
           </div>
           {n.state === "generating" ? <ProgressBar value={n.progress} label="笔记进度" /> : null}
         </div>
@@ -269,12 +295,18 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
         </div>
       ) : null}
 
-      {notes.isPending && hasAny ? <Loading label="正在载入笔记…" /> : null}
+      {notes.isPending && hasAny && !writing ? <Loading label="正在载入笔记…" /> : null}
       {notes.isError ? (
         <ErrorNote message={describeError(notes.error)} onRetry={() => void notes.refetch()} />
       ) : null}
 
       {reading ? <Markdown source={reading.markdown} onSeek={onSeek} /> : null}
+
+      {writing && !draft ? (
+        <div className="notes-writing" aria-busy="true">
+          <Markdown source={writing} onSeek={onSeek} />
+        </div>
+      ) : null}
 
       {notes.data === null && !running && n.state !== "failed" ? (
         <p className="notes-empty">还没有笔记。</p>

@@ -30,7 +30,8 @@ export type TranscriptJob =
 
 export type NotesJob =
   | { phase: "queued"; queuedAt: number }
-  | { phase: "generating"; progress: number }
+  /** `ticks` since the simulated model started; `draft` is what it has written so far. */
+  | { phase: "generating"; progress: number; ticks?: number; draft?: string | null }
   | { phase: "failed"; error: JobErrorCode; detail: string | null };
 
 export type MockNotes = {

@@ -95,11 +95,17 @@ export interface Platforms {
     signal: AbortSignal,
     onProgress: Progress,
   ): Promise<Recognized>;
+  /**
+   * `onDraft` receives the whole text written so far each time more arrives, so people can watch
+   * the notes being written; a retry starts the draft over. It is never called with the long-video
+   * outlines or with a compression rewrite.
+   */
   writeNotes(
     input: NotesInput,
     credentials: Credentials,
     signal: AbortSignal,
     onProgress: Progress,
+    onDraft?: (draft: string) => void,
   ): Promise<{ markdown: string; model: string }>;
   /**
    * Settings-page calls. A provider that refuses or answers nonsense is `{ ok: false }`; only

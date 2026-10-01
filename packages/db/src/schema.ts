@@ -69,6 +69,11 @@ export const jobs = sqliteTable(
     attempt: integer("attempt").notNull().default(0),
     errorCode: text("error_code"),
     errorDetail: text("error_detail"),
+    /**
+     * A running notes job's Markdown written so far, for people watching it appear. Emptied
+     * whenever the job stops running (finished, failed, handed back or taken back).
+     */
+    draft: text("draft"),
     leaseOwner: text("lease_owner"),
     leaseExpiresAt: ms("lease_expires_at"),
     createdAt: ms("created_at").notNull(),

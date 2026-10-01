@@ -4,7 +4,7 @@ import { JobFailure } from "@verbatim/core";
 import { providerFailure } from "../failures";
 import { runPool } from "../pool";
 import { openAiBase, providerLabel } from "../providers/endpoints";
-import { type ChatContext, type ChatMessage, chatForNotes } from "./chat";
+import { type ChatContext, type ChatMessage, notesChat } from "./chat";
 import {
   notesLength,
   notesQualityProblem,
@@ -155,7 +155,11 @@ function transcriptChunks(clean: readonly SegmentInput[]): SegmentInput[][] {
   return chunks;
 }
 
-type Ask = (messages: ChatMessage[], signal: AbortSignal) => Promise<string>;
+type Ask = (
+  messages: ChatMessage[],
+  signal: AbortSignal,
+  onText?: (soFar: string) => void,
+) => Promise<string>;
 
 /** 6–12 timestamped points for one stretch of a long transcript; one retry when too thin. */
 async function chunkEvidence(
@@ -224,6 +228,21 @@ function compressPrompt(markdown: string, plan: NotesPlan, problems: readonly st
 export type NotesContext = ChatContext & { concurrency: number };
 
 /**
+ * Where progress stands while notes are written: long transcripts spend 0–60 on the chunk
+ * outlines, the write-up runs to 90 (from 5, or from 60 after outlines), a compression to 99.
+ */
+const PROGRESS = { outlines: 60, direct: 5, written: 90, compressed: 99 } as const;
+
+/**
+ * Progress from `from` towards `to` as `text` fills the budget. Models are told to stay within it
+ * and usually write less, so this is an estimate; it stops short of `to`, which belongs to the
+ * next phase.
+ */
+function writingProgress(text: string, plan: NotesPlan, from: number, to: number): number {
+  return from + (to - from) * Math.min(0.99, notesLength(text) / Math.max(1, plan.budget));
+}
+
+/**
  * AI notes from a transcript. Short transcripts go in whole; long ones are condensed chunk by
  * chunk (2 at a time, one at a time after a 429/5xx) and the outlines are written up together.
  * Notes that fail the quality gate are retried once with the problem named, then rejected. Notes
@@ -231,7 +250,8 @@ export type NotesContext = ChatContext & { concurrency: number };
  * measured overruns — and the result replaces them only if it still passes the gate and fits
  * better; a compression that fails (network, 5xx, empty answer) keeps them too. At most three
  * requests for the write-up; models cannot count their own output, so the length is measured here
- * rather than left to the prompt or `max_tokens`.
+ * rather than left to the prompt or `max_tokens`. `onDraft` sees the write-up (the first one and a
+ * rewrite after the gate) as it streams in; outlines and compressions are not shown.
  */
 export async function writeNotes(
   ctx: NotesContext,
@@ -239,20 +259,27 @@ export async function writeNotes(
   credentials: Credentials,
   signal: AbortSignal,
   onProgress: Progress,
+  onDraft?: (draft: string) => void,
 ): Promise<{ markdown: string; model: string }> {
   const base = openAiBase(credentials, "llm");
   const clean = cleanSegments(input.segments);
   if (clean.length === 0) throw new JobFailure("llm_failed", "转录为空，无法生成笔记");
   let limit = ctx.concurrency;
-  const ask: Ask = (messages, askSignal) =>
-    chatForNotes(ctx, base, credentials, messages, askSignal, () => {
-      limit = 1;
+  const chat = notesChat(ctx, base, credentials);
+  const ask: Ask = (messages, askSignal, onText) =>
+    chat(messages, askSignal, {
+      onCongestion: () => {
+        limit = 1;
+      },
+      onText,
     });
   try {
     onProgress(0);
     const plan = notesPlan(clean);
     let evidence = renderTranscript(clean);
+    let writeFrom: number = PROGRESS.direct;
     if (evidence.length > DIRECT_MAX_CHARS) {
+      writeFrom = PROGRESS.outlines;
       const chunks = transcriptChunks(clean);
       let done = 0;
       const outlines = await runPool(
@@ -269,7 +296,7 @@ export async function writeNotes(
             poolSignal,
           );
           done++;
-          onProgress(Math.floor((done * 100) / (chunks.length + 1)));
+          onProgress((done * PROGRESS.outlines) / chunks.length);
           return outline;
         },
       );
@@ -283,13 +310,17 @@ export async function writeNotes(
       { role: "user", content },
     ];
 
-    let markdown = await ask(request(user), signal);
+    const writing = (text: string) => {
+      onDraft?.(text);
+      onProgress(writingProgress(text, plan, writeFrom, PROGRESS.written));
+    };
+    let markdown = await ask(request(user), signal, writing);
     let problem = notesQualityProblem(markdown, clean);
     if (problem !== null) {
       const retry =
         `\n\n上次结果不合格（${problem}）。` +
         "请重新生成完整笔记，必须综合提炼而不是逐句复述，并严格满足全部输出要求。";
-      markdown = await ask(request(user + retry), signal);
+      markdown = await ask(request(user + retry), signal, writing);
       problem = notesQualityProblem(markdown, clean);
     }
     if (problem !== null) throw new JobFailure("llm_failed", `AI 返回的笔记质量未达标：${problem}`);
@@ -297,13 +328,18 @@ export async function writeNotes(
     const overruns = notesShapeProblems(markdown, plan, input.title);
     if (overruns.length > 0) {
       // These notes already passed the gate: a failed compression keeps them rather than failing
-      // the job. Only a cancelled job stops here.
-      const shorter = await ask(request(compressPrompt(markdown, plan, overruns)), signal).catch(
-        (error: unknown) => {
-          if (signal.aborted) throw error;
-          return null;
-        },
-      );
+      // the job. Only a cancelled job stops here. The draft stays as written; only progress moves.
+      onProgress(PROGRESS.written);
+      const compressing = (text: string) =>
+        onProgress(writingProgress(text, plan, PROGRESS.written, PROGRESS.compressed));
+      const shorter = await ask(
+        request(compressPrompt(markdown, plan, overruns)),
+        signal,
+        compressing,
+      ).catch((error: unknown) => {
+        if (signal.aborted) throw error;
+        return null;
+      });
       if (shorter !== null) {
         const left = notesShapeProblems(shorter, plan, input.title);
         const better =

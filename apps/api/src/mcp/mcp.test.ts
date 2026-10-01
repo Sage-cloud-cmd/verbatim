@@ -160,6 +160,37 @@ test("someone else's video id fails exactly like a missing one", async () => {
   }
 });
 
+test("a notes draft being written never reaches MCP clients", async () => {
+  const draft = "## 一句话总结\n还没写完的草稿句子";
+  const handle = mcpEndpoint({
+    library: fakeLibrary([
+      fakeVideo(
+        "alice",
+        "g1",
+        { notes: { state: "generating", progress: 40 }, notesDraft: draft },
+        fakeSegments(20),
+        notes,
+      ),
+    ]),
+    tokens: fakeTokens({ "alice-token": "alice" }),
+    publicOrigin: "https://verbatim.example.com",
+  });
+  const calls: [McpToolName, Record<string, unknown>][] = [
+    ["list_videos", {}],
+    ["search_videos", { query: "视频 g1" }],
+    ["get_video_status", { video_id: "g1" }],
+    ["get_video_notes", { video_id: "g1" }],
+  ];
+  for (const [name, args] of calls) {
+    const result = await callTool(handle, name, args);
+    expect(result.isError).toBeFalsy();
+    expect({ name, leaked: JSON.stringify(result).includes("还没写完") }).toEqual({
+      name,
+      leaked: false,
+    });
+  }
+});
+
 test("each person gets 120 requests a minute, independently", () => {
   let now = 0;
   const allow = createRateLimiter({ limit: 120, windowMs: 60_000, now: () => now });

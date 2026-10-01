@@ -9,6 +9,7 @@ import {
   finishJob,
   providerSettings,
   recordTranscript,
+  reportDraft,
   user,
   videos,
   writeGeneratedNotes,
@@ -190,6 +191,34 @@ test("edited notes survive a new transcript as stale; regenerate replaces them",
   await library.regenerateNotes("alice", video.id);
   expect(claimNextJob(server.db, "w", 60_000)?.kind).toBe("notes");
   expect(claimNextJob(server.db, "w", 60_000)).toBeNull();
+});
+
+test("the notes draft shows only while that person's notes are being generated", async () => {
+  giveLlm("alice");
+  const { video } = await library.importFromExtension("alice", subtitles(BILI));
+  expect(await library.getVideo("alice", video.id)).toMatchObject({
+    notes: { state: "queued" },
+    notesDraft: null,
+  });
+  const job = claimNextJob(server.db, "w", 60_000);
+  expect(job?.kind).toBe("notes");
+  const jobId = job?.id ?? "";
+  expect((await library.getVideo("alice", video.id)).notesDraft).toBeNull();
+  reportDraft(server.db, jobId, "w", "## 一句话总结\n写到一半");
+  expect(await library.getVideo("alice", video.id)).toMatchObject({
+    notes: { state: "generating" },
+    notesDraft: "## 一句话总结\n写到一半",
+  });
+  const foreign = await errorOf(() => library.getVideo("bob", video.id));
+  expect(foreign).toEqual(await errorOf(() => library.getVideo("bob", "no-such-video")));
+  expect(foreign.code).toBe("not_found");
+
+  // A newer request waiting behind it: the video shows that one, with no draft.
+  enqueueJob(server.db, { videoId: video.id, userId: "alice", kind: "notes" });
+  expect(await library.getVideo("alice", video.id)).toMatchObject({
+    notes: { state: "queued" },
+    notesDraft: null,
+  });
 });
 
 test("regenerating needs a ready transcript and an LLM", async () => {

@@ -12,6 +12,8 @@ import { api } from "./client";
 import { isApiError } from "./errors";
 
 export const POLL_MS = 3_000;
+/** While notes are being written the page shows the draft, so it follows more closely. */
+export const DRAFT_POLL_MS = 1_000;
 export const PAGE_SIZE = 20;
 
 export const keys = {
@@ -54,8 +56,11 @@ export const videoQuery = (id: string) =>
   queryOptions({
     queryKey: keys.video(id),
     queryFn: ({ signal }) => api("getVideo", { params: { id } }, { signal }),
-    refetchInterval: (query) =>
-      query.state.data && isInProgress(query.state.data) ? POLL_MS : false,
+    refetchInterval: (query) => {
+      const video = query.state.data;
+      if (!video || !isInProgress(video)) return false;
+      return video.notes.state === "generating" ? DRAFT_POLL_MS : POLL_MS;
+    },
   });
 
 /** The whole transcript, following cursors page by page. Keyed by revision so a re-run refetches. */

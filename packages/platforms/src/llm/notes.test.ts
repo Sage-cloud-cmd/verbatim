@@ -469,23 +469,36 @@ describe("writeNotes", () => {
     apiKey: "sk-test",
   };
 
-  /** Streams each answer as server-sent events; a number answers with that HTTP status instead. */
-  function chat(...answers: (string | number)[]) {
+  /**
+   * Streams each answer as server-sent events, one network chunk per 7 characters; a number
+   * answers with that HTTP status instead, a function picks the answer from the prompt.
+   */
+  function chat(...answers: (string | number | ((prompt: string) => string))[]) {
     const prompts: string[] = [];
     const systems: string[] = [];
+    const encoder = new TextEncoder();
     const fetch = (async (input: string | URL, init?: RequestInit) => {
       expect(String(input)).toBe("https://llm.example.com/v1/chat/completions");
       const body = JSON.parse(String(init?.body));
       systems.push(body.messages[0].content);
       prompts.push(body.messages.at(-1).content);
-      const answer = answers[Math.min(prompts.length, answers.length) - 1] ?? "";
+      const scripted = answers[Math.min(prompts.length, answers.length) - 1] ?? "";
+      const answer =
+        typeof scripted === "function" ? scripted(body.messages.at(-1).content) : scripted;
       if (typeof answer === "number") return new Response("{}", { status: answer });
-      const events = (answer.match(/[\s\S]{1,7}/g) ?? []).map(
-        (piece) => `data: ${JSON.stringify({ choices: [{ delta: { content: piece } }] })}\n\n`,
-      );
-      return new Response(`${events.join("")}data: [DONE]\n\n`, {
-        headers: { "content-type": "text/event-stream" },
+      const events = [
+        ...(answer.match(/[\s\S]{1,7}/g) ?? []).map(
+          (piece) => `data: ${JSON.stringify({ choices: [{ delta: { content: piece } }] })}\n\n`,
+        ),
+        "data: [DONE]\n\n",
+      ];
+      const stream = new ReadableStream({
+        start(controller) {
+          for (const event of events) controller.enqueue(encoder.encode(event));
+          controller.close();
+        },
       });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
     }) as unknown as typeof globalThis.fetch;
     return { fetch, prompts, systems };
   }
@@ -496,6 +509,8 @@ describe("writeNotes", () => {
       segments = transcript(50, 600),
       title = "测试视频",
       signal = new AbortController().signal,
+      onProgress = (_percent: number) => {},
+      onDraft = undefined as ((draft: string) => void) | undefined,
     } = {},
   ) =>
     writeNotes(
@@ -503,8 +518,33 @@ describe("writeNotes", () => {
       { title, platform: "upload", sourceUrl: null, segments },
       credentials,
       signal,
-      () => {},
+      onProgress,
+      onDraft,
     );
+
+  /** Every draft and progress report of one run, in the order they came. */
+  function watch() {
+    const drafts: string[] = [];
+    const progress: number[] = [];
+    const events: ({ draft: string } | { progress: number })[] = [];
+    return {
+      drafts,
+      progress,
+      events,
+      onDraft: (draft: string) => {
+        drafts.push(draft);
+        events.push({ draft });
+      },
+      onProgress: (percent: number) => {
+        progress.push(percent);
+        events.push({ progress: percent });
+      },
+    };
+  }
+
+  /** Each draft extends the one before it. */
+  const growing = (drafts: readonly string[]) =>
+    drafts.every((draft, i) => i === 0 || draft.startsWith(drafts[i - 1] ?? "\0"));
 
   test("the hand-written sample is saved as it is, after one request", async () => {
     const { fetch, prompts } = chat(SAMPLE);
@@ -642,5 +682,84 @@ describe("writeNotes", () => {
     const { fetch, prompts } = chat("## 内容总结\n太短", verbose, verbose);
     expect(await run(fetch)).toEqual({ markdown: verbose, model: "deepseek-chat" });
     expect(prompts).toHaveLength(3);
+  });
+
+  test("the draft is the whole write-up so far, ending with the notes", async () => {
+    const seen = watch();
+    const { fetch } = chat(good);
+    expect(await run(fetch, seen)).toEqual({ markdown: good, model: "deepseek-chat" });
+    expect(seen.drafts.length).toBeGreaterThan(10);
+    expect(growing(seen.drafts)).toBe(true);
+    expect(seen.drafts.at(-1)).toBe(good);
+  });
+
+  test("a rewrite after the gate starts the draft over", async () => {
+    const short = "## 内容总结\n太短";
+    const seen = watch();
+    await run(chat(short, good).fetch, seen);
+    const first = seen.drafts.findIndex((draft) => !short.startsWith(draft));
+    expect(first).toBeGreaterThan(0);
+    expect(growing(seen.drafts.slice(0, first))).toBe(true);
+    expect(growing(seen.drafts.slice(first))).toBe(true);
+    expect(good.startsWith(seen.drafts[first] ?? "\0")).toBe(true);
+    expect(seen.drafts.at(-1)).toBe(good);
+  });
+
+  test("a compression moves progress but never the draft", async () => {
+    const seen = watch();
+    expect(await run(chat(verbose, good).fetch, seen)).toEqual({
+      markdown: good,
+      model: "deepseek-chat",
+    });
+    expect(seen.drafts.at(-1)).toBe(verbose);
+    // After the last draft and its own progress report: the compression's.
+    const lastDraft = seen.events.findLastIndex((event) => "draft" in event);
+    const after = seen.events
+      .slice(lastDraft + 2)
+      .map((event) => ("progress" in event ? event.progress : -1));
+    expect(after.slice(0, -1).length).toBeGreaterThan(1);
+    expect(after.slice(0, -1).every((percent) => percent >= 90 && percent < 100)).toBe(true);
+    expect(after.at(-1)).toBe(100);
+  });
+
+  test("progress: 0 while the model thinks, then 5~90 growing with what is written", async () => {
+    const seen = watch();
+    await run(chat(good).fetch, seen);
+    expect(seen.progress[0]).toBe(0);
+    expect(seen.progress.at(-1)).toBe(100);
+    const writing = seen.progress.slice(1, -1);
+    expect(writing.length).toBe(seen.drafts.length);
+    // A half-written timestamp counts as digits until it closes, so single steps may dip a little;
+    // the platform adapter only passes on rises.
+    expect(writing.every((percent) => percent >= 5 && percent < 90)).toBe(true);
+    expect((writing.at(-1) ?? 0) - (writing[0] ?? 0)).toBeGreaterThan(20);
+  });
+
+  test("a long transcript: outlines take progress to 60 unseen, the write-up goes on from there", async () => {
+    // 600 lines over an hour: about 24 000 characters rendered, so it is read in chunks first.
+    const segments = transcript(600, 3600);
+    const outline = (prompt: string) => {
+      const stamps = [...prompt.matchAll(/\[(\d{2}:\d{2}:\d{2})\]/g)].map((m) => m[1]);
+      const [first, last] = [stamps[0], stamps.at(-1)];
+      return `- 先讲背景和方法 [${first}]\n- 结尾的结论 [${last}]\n${"补充说明".repeat(20)}`;
+    };
+    const writeUp = notes(["00:30:00", "00:45:00"]);
+    const seen = watch();
+    const { fetch, prompts } = chat((prompt) =>
+      prompt.startsWith("视频标题") ? outline(prompt) : writeUp,
+    );
+    await run(fetch, { segments, ...seen }).catch(() => {});
+    const outlines = prompts.filter((prompt) => prompt.startsWith("视频标题")).length;
+    expect(outlines).toBeGreaterThan(1);
+    const reading = seen.progress.slice(1, outlines + 1);
+    expect(reading.at(-1)).toBe(60);
+    expect(reading.every((percent, i) => percent > (reading[i - 1] ?? 0) && percent <= 60)).toBe(
+      true,
+    );
+    expect(seen.events.findIndex((event) => "draft" in event)).toBeGreaterThan(outlines);
+    expect(seen.drafts.every((draft) => writeUp.startsWith(draft))).toBe(true);
+    const writing = seen.progress.slice(outlines + 1);
+    expect(writing.length).toBeGreaterThan(1);
+    expect(writing.every((percent) => percent >= 60 && percent < 90)).toBe(true);
   });
 });

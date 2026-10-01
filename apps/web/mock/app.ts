@@ -82,6 +82,9 @@ export type MockOptions = { latencyMs?: number; maxUploadBytes?: number; log?: b
 
 const SESSION_COOKIE = "verbatim_mock_session";
 const WORKER_SLOTS = 2;
+/** The simulated model thinks for a few ticks, writes its notes over a few more, then tidies up. */
+const THINK_TICKS = 2;
+const WRITE_TICKS = 8;
 const MAX_TOKENS_PER_KIND = 5;
 
 export function createMockApp(options: MockOptions = {}) {
@@ -179,6 +182,7 @@ export function createMockApp(options: MockOptions = {}) {
           }
         : null,
       media: { available: mediaAvailable, expiresAt: mediaAvailable ? v.mediaExpiresAt : null },
+      notesDraft: v.notesJob?.phase === "generating" ? (v.notesJob.draft ?? null) : null,
     };
   }
 
@@ -230,9 +234,23 @@ export function createMockApp(options: MockOptions = {}) {
           finishTranscript(v);
         }
       } else if (v.notesJob?.phase === "generating") {
-        const progress = Math.min(100, v.notesJob.progress + 25);
-        if (progress < 100) {
-          v.notesJob = { phase: "generating", progress };
+        // Progress bands as the real notes writer reports them: nothing while thinking, 5–90 while
+        // writing (the draft grows), above 90 while tidying.
+        const job = v.notesJob;
+        const ticks = (job.ticks ?? 0) + 1;
+        if (ticks <= THINK_TICKS) {
+          v.notesJob = { ...job, ticks };
+        } else if (ticks <= THINK_TICKS + WRITE_TICKS) {
+          const share = (ticks - THINK_TICKS) / WRITE_TICKS;
+          const final = makeNotesMarkdown(v.title, v.segments);
+          v.notesJob = {
+            phase: "generating",
+            ticks,
+            progress: Math.max(job.progress, Math.floor(5 + 84 * share)),
+            draft: final.slice(0, Math.ceil(final.length * share)),
+          };
+        } else if (ticks === THINK_TICKS + WRITE_TICKS + 1) {
+          v.notesJob = { ...job, ticks, progress: 95 };
         } else {
           const model = slotsOf(v.ownerId).find((p) => p.slot === "llm")?.model ?? null;
           v.notes = {
