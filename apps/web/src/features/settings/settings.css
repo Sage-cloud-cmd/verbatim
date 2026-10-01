@@ -173,6 +173,14 @@ button.group-row:active:not(:disabled) {
   font-size: 20px;
   color: var(--mute-2);
 }
+.group-row.theme-row {
+  padding-right: 12px;
+}
+.theme-seg {
+  flex: none;
+  width: 204px;
+  height: 36px;
+}
 .group-empty {
   padding: 18px 16px;
   font-size: 14px;

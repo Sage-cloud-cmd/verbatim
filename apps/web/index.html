@@ -4,8 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f2f2f7" />
+    <script>
+      // Pick light or dark before the first paint so the page never flashes the other one.
+      // Same rule as src/lib/theme.ts, which takes over once the app loads.
+      (() => {
+        let choice = null;
+        try {
+          choice = localStorage.getItem("verbatim:theme");
+        } catch {}
+        const dark =
+          choice === "dark" ||
+          (choice !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        const theme = dark ? "dark" : "light";
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="color-scheme"]').content = theme;
+        document.querySelector('meta[name="theme-color"]').content = dark ? "#000000" : "#f2f2f7";
+      })();
+    </script>
     <title>Verbatim</title>
   </head>
   <body>

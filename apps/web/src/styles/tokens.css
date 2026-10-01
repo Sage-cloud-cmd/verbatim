@@ -1,7 +1,10 @@
 /* Design tokens from the Claude Design handoff (designs/00-设计规范). Every color, material and
-   curve used by the pages comes from here; pages never hard-code a color. */
+   curve used by the pages comes from here; pages never hard-code a color.
+   Dark styles go under `:where([data-theme="dark"])`, not `@media (prefers-color-scheme: dark)`:
+   the theme is picked in Settings (src/lib/theme.ts), and a media query would ignore that choice.
+   `:where()` keeps each dark rule exactly as specific as the light rule it overrides. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
   --font:
     -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Text", "Helvetica Neue",
@@ -93,60 +96,60 @@
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #000000;
-    --card: #1c1c1e;
-    --field: #2c2c2e;
-    --ink: #f2f2f7;
-    --ink-2: rgba(235, 235, 245, 0.78);
-    --mute: rgba(235, 235, 245, 0.55);
-    --mute-2: rgba(235, 235, 245, 0.35);
-    --chip: rgba(255, 255, 255, 0.08);
-    --sep: rgba(84, 84, 88, 0.5);
-    --hairline: rgba(255, 255, 255, 0.09);
-    --track: rgba(255, 255, 255, 0.1);
-    --avatar: #636366;
-    --player-bg: #2c2c2e;
-    --editor-bg: #141416;
-    --scrim: rgba(0, 0, 0, 0.5);
+:root:where([data-theme="dark"]) {
+  color-scheme: dark;
 
-    --accent: #4fc3c9;
-    --on-accent: #002326;
-    --accent-press: #43adb3;
-    --accent-soft: rgba(79, 195, 201, 0.15);
-    --accent-tint: rgba(79, 195, 201, 0.16);
-    --accent-track: rgba(79, 195, 201, 0.2);
-    --accent-shadow: 0 10px 24px -8px rgba(79, 195, 201, 0.45);
-    --focus-ring: 0 0 0 2px var(--accent), 0 0 0 6px rgba(79, 195, 201, 0.18);
-    --soft-ring: 0 0 0 3px rgba(79, 195, 201, 0.25);
+  --bg: #000000;
+  --card: #1c1c1e;
+  --field: #2c2c2e;
+  --ink: #f2f2f7;
+  --ink-2: rgba(235, 235, 245, 0.78);
+  --mute: rgba(235, 235, 245, 0.55);
+  --mute-2: rgba(235, 235, 245, 0.35);
+  --chip: rgba(255, 255, 255, 0.08);
+  --sep: rgba(84, 84, 88, 0.5);
+  --hairline: rgba(255, 255, 255, 0.09);
+  --track: rgba(255, 255, 255, 0.1);
+  --avatar: #636366;
+  --player-bg: #2c2c2e;
+  --editor-bg: #141416;
+  --scrim: rgba(0, 0, 0, 0.5);
 
-    --warn: #ffb340;
-    --warn-bg: rgba(255, 159, 10, 0.15);
-    --error: #ff6961;
-    --error-bg: rgba(255, 69, 58, 0.14);
-    --danger: #ff453a;
-    --danger-bg: rgba(255, 69, 58, 0.14);
-    --error-ring: 0 0 0 2px var(--danger), 0 0 0 6px rgba(255, 69, 58, 0.16);
-    --success: #30d158;
-    --ok: #4ade80;
-    --ok-bg: rgba(48, 209, 88, 0.14);
+  --accent: #4fc3c9;
+  --on-accent: #002326;
+  --accent-press: #43adb3;
+  --accent-soft: rgba(79, 195, 201, 0.15);
+  --accent-tint: rgba(79, 195, 201, 0.16);
+  --accent-track: rgba(79, 195, 201, 0.2);
+  --accent-shadow: 0 10px 24px -8px rgba(79, 195, 201, 0.45);
+  --focus-ring: 0 0 0 2px var(--accent), 0 0 0 6px rgba(79, 195, 201, 0.18);
+  --soft-ring: 0 0 0 3px rgba(79, 195, 201, 0.25);
 
-    --glass: rgba(44, 44, 46, 0.72);
-    --glass-border: rgba(255, 255, 255, 0.1);
-    --glass-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
-    --pop: rgba(44, 44, 46, 0.9);
-    --sheet: rgba(44, 44, 46, 0.92);
-    --panel: rgba(36, 36, 38, 0.96);
-    --panel-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
-    --pop-shadow: 0 16px 44px rgba(0, 0, 0, 0.6);
-    --tab-on: rgba(255, 255, 255, 0.16);
-    --tab-on-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.2);
-    --tab-off: rgba(235, 235, 245, 0.6);
-    --seg-track: rgba(118, 118, 128, 0.24);
-    --seg-thumb: #636366;
-    --seg-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-  }
+  --warn: #ffb340;
+  --warn-bg: rgba(255, 159, 10, 0.15);
+  --error: #ff6961;
+  --error-bg: rgba(255, 69, 58, 0.14);
+  --danger: #ff453a;
+  --danger-bg: rgba(255, 69, 58, 0.14);
+  --error-ring: 0 0 0 2px var(--danger), 0 0 0 6px rgba(255, 69, 58, 0.16);
+  --success: #30d158;
+  --ok: #4ade80;
+  --ok-bg: rgba(48, 209, 88, 0.14);
+
+  --glass: rgba(44, 44, 46, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  --pop: rgba(44, 44, 46, 0.9);
+  --sheet: rgba(44, 44, 46, 0.92);
+  --panel: rgba(36, 36, 38, 0.96);
+  --panel-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+  --pop-shadow: 0 16px 44px rgba(0, 0, 0, 0.6);
+  --tab-on: rgba(255, 255, 255, 0.16);
+  --tab-on-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.2);
+  --tab-off: rgba(235, 235, 245, 0.6);
+  --seg-track: rgba(118, 118, 128, 0.24);
+  --seg-thumb: #636366;
+  --seg-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
 /* Without a working blur the glass would let text show through: make it nearly solid. */
@@ -156,11 +159,9 @@
     --pop: rgba(255, 255, 255, 0.98);
     --sheet: rgba(255, 255, 255, 0.98);
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --glass: rgba(44, 44, 46, 0.97);
-      --pop: rgba(44, 44, 46, 0.98);
-      --sheet: rgba(44, 44, 46, 0.98);
-    }
+  :root:where([data-theme="dark"]) {
+    --glass: rgba(44, 44, 46, 0.97);
+    --pop: rgba(44, 44, 46, 0.98);
+    --sheet: rgba(44, 44, 46, 0.98);
   }
 }

@@ -992,10 +992,8 @@ mark {
     background: rgba(0, 0, 0, 0);
   }
 }
-@media (prefers-color-scheme: dark) {
-  .dialog[open]::backdrop {
-    background: rgba(0, 0, 0, 0.5);
-  }
+:where([data-theme="dark"]) .dialog[open]::backdrop {
+  background: rgba(0, 0, 0, 0.5);
 }
 .dialog-inner {
   display: flex;
@@ -1105,10 +1103,8 @@ mark {
     background: rgba(0, 0, 0, 0);
   }
 }
-@media (prefers-color-scheme: dark) {
-  .sheet[open]::backdrop {
-    background: rgba(0, 0, 0, 0.5);
-  }
+:where([data-theme="dark"]) .sheet[open]::backdrop {
+  background: rgba(0, 0, 0, 0.5);
 }
 .sheet-inner {
   display: flex;
@@ -1310,10 +1306,8 @@ mark {
 .switch-row[aria-checked="true"] .switch::after {
   left: 22px;
 }
-@media (prefers-color-scheme: dark) {
-  .switch {
-    background: rgba(120, 120, 128, 0.36);
-  }
+:where([data-theme="dark"]) .switch {
+  background: rgba(120, 120, 128, 0.36);
 }
 
 /* A secret or address with a copy button beside it. */

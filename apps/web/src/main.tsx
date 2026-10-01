@@ -8,6 +8,7 @@ import { ApiError } from "./api/client";
 import { keys } from "./api/queries";
 import { markServerDown, markServerUp, markSessionExpired } from "./components/status";
 import { installDeleteFlush } from "./features/library/deleteQueue";
+import { installTheme } from "./lib/theme";
 import { routeTree } from "./routeTree.gen";
 
 /** A 401 after we knew who the person was means the session ended: stop and ask to sign in. */
@@ -54,6 +55,7 @@ declare module "@tanstack/react-router" {
 }
 
 installDeleteFlush(queryClient);
+installTheme();
 
 const root = document.getElementById("root");
 if (root) {
