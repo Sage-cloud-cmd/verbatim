@@ -10,6 +10,7 @@ import {
   notesQualityProblem,
   notesShapeProblems,
   notesTimestamps,
+  withContiguousRanges,
   withShortTimes,
 } from "./notes-gate";
 import { type NotesPlan, notesPlan, textUnits } from "./notes-plan";
@@ -19,6 +20,7 @@ export {
   notesQualityProblem,
   notesShapeProblems,
   notesTimestamps,
+  withContiguousRanges,
   withShortTimes,
 } from "./notes-gate";
 export { type NotesPlan, notesPlan, textUnits } from "./notes-plan";
@@ -62,6 +64,8 @@ const CHUNK_MAX_SEGMENTS = 160;
 // 模型判断不了「算几件事」，所以改成看得见的标准：有并列的几项，或要写三句以上。
 // 10-01 晚用户要 videotranscriber.ai 那样的速度（几秒出字、半分钟写完）：实测开思考时 qwen3.8-flash 先想约
 // 2 万字、近 3 分钟才写第一个字，所以百炼和硅基流动关掉深度思考（chat.ts），修改轮也随之变短。
+// 但 flash 不思考就加原文没有的判断、记错人；同一提示词换 qwen3.8-max 不思考，两次 19~34 秒写完，
+// 忠实度和开思考的 flash 相当。所以质量靠选模型，速度靠不思考。
 const NOTES_SYSTEM = [
   "你是视频笔记编辑。读者在网页右栏读笔记：先看标题和标题下的概览，知道视频讲了什么、结论或结果是什么；" +
     "再按小节往下读，像读一份写得好的学习笔记，没看过视频也能读懂来龙去脉；" +
@@ -456,7 +460,7 @@ export async function writeNotes(
       }
     }
     onProgress(100);
-    return { markdown: withShortTimes(markdown), model: credentials.model };
+    return { markdown: withContiguousRanges(withShortTimes(markdown)), model: credentials.model };
   } catch (error) {
     throw providerFailure("llm", providerLabel(credentials), error);
   }

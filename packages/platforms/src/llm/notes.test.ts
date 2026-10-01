@@ -11,6 +11,7 @@ import {
   notesTimestamps,
   renderTranscript,
   textUnits,
+  withContiguousRanges,
   withShortTimes,
   writeNotes,
 } from "./notes";
@@ -677,6 +678,42 @@ describe("length and transcript rendering", () => {
     expect(withShortTimes("10:30 开会，00:00:10 结束")).toBe("10:30 开会，00:00:10 结束");
   });
 
+  test("a section that ends before the next one starts is stretched to it; nothing else moves", () => {
+    const notes = [
+      "# 标题",
+      "导语提到 [03:00 ~ 03:10]。",
+      "## 甲 [00:00 ~ 01:30]",
+      "- 要点 [02:00 ~ 02:10]",
+      "## 乙 [02:50 ~ 03:35]",
+      "## 丙 [04:32 ~ 05:35]",
+      "## 总结",
+    ].join("\n");
+    expect(withContiguousRanges(notes).split("\n")).toEqual([
+      "# 标题",
+      "导语提到 [03:00 ~ 03:10]。",
+      "## 甲 [00:00 ~ 02:50]",
+      "- 要点 [02:00 ~ 02:10]",
+      "## 乙 [02:50 ~ 04:32]",
+      "## 丙 [04:32 ~ 05:35]",
+      "## 总结",
+    ]);
+    // Already joined, overlapping, or out of order: as written.
+    for (const kept of [
+      "## 甲 [00:00 ~ 01:30]\n## 乙 [01:30 ~ 02:00]",
+      "## 甲 [00:00 ~ 01:40]\n## 乙 [01:30 ~ 02:00]",
+      "## 甲 [03:00 ~ 03:30]\n## 乙 [01:30 ~ 02:00]",
+    ]) {
+      expect(withContiguousRanges(kept)).toBe(kept);
+    }
+    // The separator and the rest of the line are kept.
+    expect(withContiguousRanges("## 甲 [00:00-01:20] 和 [05:00]\n## 乙 [01:30–02:00]")).toBe(
+      "## 甲 [00:00-01:30] 和 [05:00]\n## 乙 [01:30–02:00]",
+    );
+    expect(withContiguousRanges("## 甲 [1:00:00 ~ 1:05:00]\n## 乙 [1:10:00 ~ 1:20:00]")).toBe(
+      "## 甲 [1:00:00 ~ 1:10:00]\n## 乙 [1:10:00 ~ 1:20:00]",
+    );
+  });
+
   test("timestamps are read in every form the notes use", () => {
     expect(notesTimestamps("a [01:05] b 1:02:03 c [12:00:00]")).toEqual([65, 3723, 43_200]);
   });
@@ -828,6 +865,15 @@ describe("writeNotes", () => {
     );
     expect(withHours).not.toBe(SAMPLE_INTERVIEW);
     const { fetch } = chat(withHours);
+    expect((await run(fetch, { segments: interview(), title: TITLE })).markdown).toBe(
+      SAMPLE_INTERVIEW,
+    );
+  });
+
+  test("a section range that stops short of the next section is saved reaching it", async () => {
+    const gapped = SAMPLE_INTERVIEW.replace("[02:50 ~ 03:35]", "[02:50 ~ 03:05]");
+    expect(gapped).not.toBe(SAMPLE_INTERVIEW);
+    const { fetch } = chat(gapped);
     expect((await run(fetch, { segments: interview(), title: TITLE })).markdown).toBe(
       SAMPLE_INTERVIEW,
     );
