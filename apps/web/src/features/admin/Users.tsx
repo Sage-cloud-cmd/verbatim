@@ -11,7 +11,7 @@ import { Menu, MenuItem } from "../../components/Menu";
 import { Field, Sheet } from "../../components/Sheet";
 import { initialOf } from "../../components/TopBar";
 import { toast } from "../../components/toast";
-import { formatDateTime } from "../../lib/format";
+import { formatDateTime, truncate } from "../../lib/format";
 
 const adminErrors = {
   conflict: "不能这样做：不能停用或删除自己，也不能让系统里没有管理员",
@@ -69,7 +69,7 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
     mutationFn: () =>
       api("createUser", { body: { email: email.trim(), name: name.trim(), password } }),
     onSuccess: (user) => {
-      toast.success(`已创建 ${user.email}，请把密码告诉对方`);
+      toast.success(`已创建 ${truncate(user.email, 32)}，请把密码告诉对方`);
       void queryClient.invalidateQueries({ queryKey: keys.users });
       onDone();
     },
@@ -239,10 +239,14 @@ function UserRow({
         </span>
         <span className="user-names">
           <b>
-            {user.name}
-            {isMe ? <span>（你）</span> : null}
+            <span className="user-name" title={user.name}>
+              {user.name}
+            </span>
+            {isMe ? <span className="user-me">（你）</span> : null}
           </b>
-          <span>{user.email}</span>
+          <span className="ellipsis" title={user.email}>
+            {user.email}
+          </span>
         </span>
       </div>
       <div className="user-cells">
@@ -265,7 +269,9 @@ function UserRow({
         <Icon name="more_horiz" />
       </button>
       <Menu id={menuId} anchor={moreRef} className="user-menu">
-        <span className="menu-label user-menu-email">{user.email}</span>
+        <span className="menu-label user-menu-email" title={user.email}>
+          {user.email}
+        </span>
         <MenuItem
           icon={user.role === "admin" ? "person" : "shield_person"}
           onSelect={() => update.mutate({ role: user.role === "admin" ? "member" : "admin" })}
@@ -376,8 +382,15 @@ export function UsersAdmin() {
       </Sheet>
       <Sheet
         open={resetting !== null}
-        title={`重设 ${resetting?.email ?? ""} 的密码`}
-        subtitle="保存后把新密码告诉对方，对方登录后可以自己改。"
+        title="重设密码"
+        subtitle={
+          <>
+            <span className="ellipsis sheet-subject" title={resetting?.email}>
+              {resetting?.email}
+            </span>
+            保存后把新密码告诉对方，对方登录后可以自己改。
+          </>
+        }
         onClose={() => setResetting(null)}
       >
         {resetting ? (
@@ -386,8 +399,15 @@ export function UsersAdmin() {
       </Sheet>
       <ConfirmDialog
         open={deleting !== null}
-        title={`删除用户 ${deleting?.email ?? ""}？`}
-        body="会同时删除他的全部视频、笔记、令牌和服务商设置，不能恢复。只是暂时不让他用的话，请选择「停用」。"
+        title="删除这个用户？"
+        body={
+          <>
+            <span className="ellipsis dialog-subject" title={deleting?.email}>
+              {deleting?.email}
+            </span>
+            会同时删除他的全部视频、笔记、令牌和服务商设置，不能恢复。只是暂时不让他用的话，请选择「停用」。
+          </>
+        }
         confirmLabel="永久删除"
         severe
         busy={remove.isPending}

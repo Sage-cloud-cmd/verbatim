@@ -6,6 +6,7 @@ import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { keys } from "../../api/queries";
 import { dismissToast, showToast, toast } from "../../components/toast";
+import { shortTitle } from "../../lib/format";
 
 const UNDO_MS = 6_000;
 
@@ -38,7 +39,7 @@ async function commit(client: QueryClient, id: string, keepalive = false) {
 
 export function scheduleDelete(client: QueryClient, id: string, title: string) {
   if (pending.has(id)) return;
-  const toastId = showToast(`已删除「${title}」`, {
+  const toastId = showToast(`已删除「${shortTitle(title)}」`, {
     tone: "undo",
     durationMs: UNDO_MS,
     action: { label: "撤销", onClick: () => undoDelete(id) },

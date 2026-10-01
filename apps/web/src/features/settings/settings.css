@@ -135,10 +135,16 @@ button.group-row:active:not(:disabled) {
   flex-direction: column;
   gap: 2px;
 }
+/* Names people typed (a token's name) can be long: two lines at most, whole name on hover. */
 .group-text b {
   font-size: 15.5px;
   font-weight: 600;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
+/* A summary of machine strings (provider · model · key): one line, whole value on hover. */
 .group-text span {
   font-size: 13px;
   color: var(--mute);
@@ -146,8 +152,13 @@ button.group-row:active:not(:disabled) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Rows that are read rather than tapped (tokens, the extension) keep their facts on phones. */
 .group-row.static .group-text span {
   font-size: 12.5px;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .group-status {
   flex: none;
@@ -189,6 +200,7 @@ button.group-row:active:not(:disabled) {
   font-size: 18px;
   font-weight: 700;
 }
+/* Your own name and address are shown whole here, wrapped if need be. */
 .profile-text span {
   font-size: 13.5px;
   color: var(--mute);
@@ -203,7 +215,12 @@ button.group-row:active:not(:disabled) {
   gap: 6px;
   padding-top: 2px;
 }
+/* A long model name ends in "…" on its chip; the whole name is in `title`. */
 .model-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   height: 30px;
   padding: 0 10px;
   border-radius: 15px;

@@ -46,9 +46,11 @@ function showVideo(state: TabState, tabId: number, video: VideoSummary, note?: s
   });
   const row = el("div", undefined, "row");
   row.append(detail, panel);
+  const title = el("p", video.title, "title");
+  title.title = video.title;
   app.replaceChildren(
     ...(note ? [el("p", note, "muted")] : []),
-    el("p", video.title, "title"),
+    title,
     el("p", `${transcriptStatus(video.transcript)} · ${notesStatus(video.notes)}`, "muted"),
     row,
     problem,
@@ -58,6 +60,7 @@ function showVideo(state: TabState, tabId: number, video: VideoSummary, note?: s
 async function render(tabId: number): Promise<void> {
   const state = await ask({ type: "tab_state", tabId });
   serverLabel.textContent = state.serverOrigin.replace(/^https?:\/\//, "");
+  serverLabel.title = state.serverOrigin;
 
   if (!state.paired) {
     const connect = el("button", "打开 Verbatim 连接扩展", "primary");

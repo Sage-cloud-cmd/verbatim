@@ -8,8 +8,10 @@
     <style>
       body { width: 320px; padding: 14px; }
       footer { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
-      .link { border: 0; padding: 0; color: var(--muted); font-size: 12px; text-decoration: underline; }
-      .title { font-weight: 600; word-break: break-word; }
+      #server { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .link { flex: none; border: 0; padding: 0; color: var(--muted); font-size: 12px; text-decoration: underline; }
+      /* Three lines at most; the whole title is in the tooltip and on the detail page. */
+      .title { font-weight: 600; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
     </style>
   </head>
   <body>

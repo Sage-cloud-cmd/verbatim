@@ -1,15 +1,24 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { ExportFormat, VideoDetail } from "@verbatim/contract";
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { api, saveFile } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { applySummary } from "../../api/queries";
+import { TitleTags } from "../../components/common";
 import { Icon } from "../../components/Icon";
 import { Menu, MenuItem } from "../../components/Menu";
 import { TopBarActions, TopBarBack, TopBarMenu } from "../../components/TopBar";
 import { showToast, toast } from "../../components/toast";
-import { formatDateTime, formatDuration, platformLabel } from "../../lib/format";
+import {
+  exportFilename,
+  formatDateTime,
+  formatDuration,
+  platformLabel,
+  splitHashtags,
+  titleSize,
+} from "../../lib/format";
+import { useClamped } from "../../lib/useClamped";
 import { scheduleDelete } from "../library/deleteQueue";
 
 const formats: { format: ExportFormat; label: string }[] = [
@@ -29,7 +38,7 @@ export function DetailBar({ video }: { video: VideoDetail }) {
     mutationFn: (format: ExportFormat) =>
       api("exportVideo", { params: { id: video.id }, query: { format } }),
     onSuccess: (file, format) => {
-      saveFile(file, `${video.title}.${format}`);
+      saveFile(file, exportFilename(video.title, format));
       showToast("已开始下载", { icon: "download" });
     },
     onError: (e) =>
@@ -123,16 +132,22 @@ function Rename({ video, onDone }: { video: VideoDetail; onDone: () => void }) {
       <label className="sr-only" htmlFor="rename-input">
         标题
       </label>
-      <input
+      {/* A textarea so a long title can be read whole while it is edited; Enter still saves. */}
+      <textarea
         id="rename-input"
         // biome-ignore lint/a11y/noAutofocus: the field appears because the person asked to edit it
         autoFocus
+        rows={2}
         value={title}
         maxLength={200}
         onFocus={(e) => e.currentTarget.select()}
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => setTitle(e.target.value.replace(/\s*[\r\n]+\s*/g, " "))}
         onKeyDown={(e) => {
           if (e.key === "Escape") onDone();
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+          }
         }}
         disabled={rename.isPending}
       />
@@ -148,9 +163,51 @@ function Rename({ video, onDone }: { video: VideoDetail; onDone: () => void }) {
   );
 }
 
-/** Platform, length, dates and the title (renamable). */
+/**
+ * Wraps cut-off heading text in a button that shows all of it. Text that fits stays plain, so it
+ * reads as a heading rather than a control.
+ */
+function Expandable({
+  cut,
+  open,
+  onToggle,
+  className,
+  children,
+}: {
+  cut: boolean;
+  open: boolean;
+  onToggle: () => void;
+  className: string;
+  children: ReactNode;
+}) {
+  if (!cut && !open) return children;
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-expanded={open}
+      title={open ? "收起" : "展开完整标题"}
+      onClick={onToggle}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * Platform, length, dates and the title (renamable). The title shows at most three lines and its
+ * hashtags one quiet line below it; when either is cut off, a tap on it shows both in full.
+ */
 export function VideoHeading({ video }: { video: VideoDetail }) {
   const [renaming, setRenaming] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [titleEl, setTitleEl] = useState<HTMLElement | null>(null);
+  const [tagsEl, setTagsEl] = useState<HTMLElement | null>(null);
+  const { text, tags } = splitHashtags(video.title);
+  const tagLine = tags.join(" ");
+  const titleCut = useClamped(titleEl, open, text);
+  const tagsCut = useClamped(tagsEl, open, tagLine);
+  const toggle = () => setOpen((o) => !o);
   return (
     <div className="heading">
       <div className="heading-meta">
@@ -164,7 +221,12 @@ export function VideoHeading({ video }: { video: VideoDetail }) {
         </span>
         {video.language ? <span>语言 {video.language}</span> : null}
         {video.sourceUrl ? (
-          <a href={video.sourceUrl} target="_blank" rel="noopener noreferrer">
+          <a
+            href={video.sourceUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={video.sourceUrl}
+          >
             原链接 ↗
           </a>
         ) : null}
@@ -172,8 +234,17 @@ export function VideoHeading({ video }: { video: VideoDetail }) {
       {renaming ? (
         <Rename video={video} onDone={() => setRenaming(false)} />
       ) : (
-        <h1 className="heading-title">
-          {video.title || "（无标题）"}
+        <h1 className="heading-title" data-size={titleSize(text)}>
+          <Expandable
+            cut={titleCut || tagsCut}
+            open={open}
+            onToggle={toggle}
+            className="heading-more"
+          >
+            <span ref={setTitleEl} className="heading-text" data-open={open}>
+              {text || "（无标题）"}
+            </span>
+          </Expandable>
           <button
             type="button"
             className="heading-rename"
@@ -185,6 +256,18 @@ export function VideoHeading({ video }: { video: VideoDetail }) {
           </button>
         </h1>
       )}
+      {tags.length > 0 && !renaming ? (
+        <Expandable
+          cut={titleCut || tagsCut}
+          open={open}
+          onToggle={toggle}
+          className="heading-tags-more"
+        >
+          <span ref={setTagsEl} className="heading-tags" data-open={open} title={tagLine}>
+            <TitleTags tags={tags} />
+          </span>
+        </Expandable>
+      ) : null}
     </div>
   );
 }

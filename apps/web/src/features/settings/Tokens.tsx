@@ -10,7 +10,7 @@ import { Icon } from "../../components/Icon";
 import { Segmented } from "../../components/Segmented";
 import { Field, Sheet } from "../../components/Sheet";
 import { toast } from "../../components/toast";
-import { formatRelative } from "../../lib/format";
+import { formatRelative, truncate } from "../../lib/format";
 
 const tokenKindLabel: Record<TokenKind, string> = {
   mcp: "MCP（AI 工具）",
@@ -246,7 +246,7 @@ export function TokensSection() {
               <Icon name={t.kind === "mcp" ? "hub" : "extension"} />
             </span>
             <span className="group-text">
-              <b>{t.name}</b>
+              <b title={t.name}>{t.name}</b>
               <span>
                 {t.kind === "mcp" ? "MCP" : "扩展"} · {t.start}… · 创建于{" "}
                 {formatRelative(t.createdAt)} ·{" "}
@@ -256,7 +256,7 @@ export function TokensSection() {
             <button
               type="button"
               className="icon-btn danger-hover"
-              aria-label={`删除令牌「${t.name}」`}
+              aria-label={`删除令牌「${truncate(t.name, 24)}」`}
               title="删除"
               onClick={() => setDeleting(t)}
             >
@@ -293,7 +293,7 @@ export function TokensSection() {
 
       <ConfirmDialog
         open={deleting !== null}
-        title={`删除令牌「${deleting?.name ?? ""}」？`}
+        title={`删除令牌「${truncate(deleting?.name ?? "", 24)}」？`}
         body="用这个令牌的工具会立刻失去访问，需要重新配置新令牌。"
         confirmLabel="删除"
         busy={remove.isPending}

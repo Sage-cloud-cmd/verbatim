@@ -61,7 +61,7 @@ export function MenuItem({
       }}
     >
       {icon ? <Icon name={icon} /> : null}
-      {children}
+      <span className="menu-item-label">{children}</span>
     </button>
   );
 }

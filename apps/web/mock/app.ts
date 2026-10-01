@@ -26,6 +26,7 @@ import type { z } from "zod";
 import {
   chatModels,
   isoAgo,
+  LONG_PROVIDER_MESSAGE,
   linesFor,
   type MockProvider,
   type MockToken,
@@ -458,7 +459,8 @@ export function createMockApp(options: MockOptions = {}) {
     const fails = (reason: ProviderTestFailure) => ({ ok: false as const, reason });
     if (baseUrl?.includes("timeout")) return fails("timeout");
     if (baseUrl?.includes("unreachable")) return fails("unreachable");
-    if (key.toLowerCase().includes("bad")) return fails("auth_failed");
+    if (key.toLowerCase().includes("bad"))
+      return { ...fails("auth_failed"), providerMessage: LONG_PROVIDER_MESSAGE };
     if (key.toLowerCase().includes("quota")) return fails("quota_exceeded");
     return null;
   }
