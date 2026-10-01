@@ -24,25 +24,88 @@ function transcript(count: number, durationS: number): SegmentInput[] {
   }));
 }
 
-const LEAD = "远程团队靠书面决策协作，会议只用来解决分歧。";
-const POINTS = [
-  "每个决定写成一页文档，评论区讨论代替开会",
-  "跨时区团队把重叠工作时间压到每天两小时",
-  "新人入职第一周只读文档，不安排任何会议",
-  "季度线下聚会一次，预算按人头固定拨付",
-  "周报只写阻塞和求助，进度看看板就够了",
-  "招聘优先看写作样本，面试只占一半权重",
-  "工具只保留三样：文档、看板和即时消息",
-  "薪资按城市分三档，搬家后下个季度调整",
-];
+/** The 5:35 interview behind SAMPLE: a line every 1.85 s, 11 units each, 1991 units in all. */
+const interview = (): SegmentInput[] =>
+  Array.from({ length: 181 }, (_, i) => ({
+    startMs: Math.round((i * 335_000) / 181),
+    endMs: Math.round(((i + 1) * 335_000) / 181),
+    text: "这一句讲的是补习和升学",
+  }));
 
-/** Notes in the shape the prompt asks for: a one-line summary, then one key point per timestamp. */
+const TITLE = "小时候妈妈逼我上的补习班，后来都有用吗？ #成长 #教育";
+
+/** The notes the user wrote by hand for that interview: what a passing note looks like. */
+const SAMPLE = `## 一句话总结
+妈妈早年硬安排的补习和乐器后来都派上了用场；但她真正主动去学，是看到同学报班、想考名校初中之后。
+
+## 要点
+- **硬塞的班会被应付**：三年级下她嫌班太多、羡慕同学去玩，学得敷衍，成绩下滑 [00:34]
+- **妈妈没硬逼，干脆全撤**：她因此自由了一段时间 [01:10]
+- **转折来自同龄人**：同学为考名校附属初中纷纷报班，她第一次有了升学焦虑，主动要求补课 [01:35]
+- **妈妈换了做法**：先问清弱项（几何还是代数）、想上大班还是小班，再定班，她顺利考上 [02:24]
+- **早年学的都反哺了她**：英语帮助最大；学过琵琶、中阮，现在学吉他上手很快 [03:04]
+
+## 经过
+- **一到三年级：照妈妈安排** [00:10]
+  - 报了奥数、英语、语文，也学画画和音乐 [00:16]
+  - 年纪小没有主见，爸妈安排什么就做什么 [00:26]
+- **三年级下：抵触、撤班** [00:34]
+  - 想放学轻松、周末出去玩，上课开始敷衍，被老师骂 [01:00]
+  - 妈妈觉得费钱费时，赌气把班都撤了 [01:17]
+- **四五年级：自己想学** [01:35]
+  - 当地最好高中的附属民办初中，要考试才能进 [01:40]
+  - 数学本来一般，和同学差距拉开，离好学校越来越远 [01:50]
+  - 主动提出报班，妈妈细问后才定，后来考上 [02:17]
+- **回头看** [02:50]
+  - 观念的转变，多来自和同龄人的对比 [03:45]
+  - 她自认要强，一直觉得自己该上好初中、好大学 [04:17]
+  - 妈妈从「规划权抓在自己手里」，变成「她提需求、妈妈对接资源」 [05:06]`;
+
+/** What the 350-character rules produced for the same interview: telegrams, a quote, no story. */
+const TELEGRAM = [
+  "## 一句话总结",
+  "妈妈逼我上的补习班后来都有用",
+  "",
+  "## 要点",
+  "- 她主动想考，问完几何代数和大班小班后考上了 [03:00]",
+  "- 三年级下嫌班多学得敷衍，妈妈干脆全撤 [00:34]",
+  "- 同学报班考名校初中，她有了升学焦虑 [01:35]",
+  "- 英语帮助最大，琵琶中阮让吉他上手快 [03:04]",
+  "- 一到三年级照妈妈安排上奥数英语语文 [00:10]",
+  "",
+  "## 原话",
+  "- 「我一直觉得我就应该上好的初中、好的大学」[04:17]",
+].join("\n");
+
+const LEAD = "远程团队靠书面决策协作，会议只用来解决分歧。";
+const POINTS: [string, string][] = [
+  ["决定写成文档", "每个决定写成一页文档，评论区讨论代替开会"],
+  ["压缩重叠时间", "跨时区团队把重叠工作时间压到每天两小时"],
+  ["新人先读文档", "新人入职第一周只读文档，不安排任何会议"],
+  ["季度线下聚会", "每季度见一次面，预算按人头固定拨付"],
+  ["周报只写阻塞", "周报只写阻塞和求助，进度看看板就够了"],
+  ["招聘先看写作", "招聘优先看写作样本，面试只占一半权重"],
+  ["工具只留三样", "只保留文档、看板和即时消息三样工具"],
+  ["薪资分城市", "薪资按城市分三档，搬家后下个季度调整"],
+];
+const point = (i: number, stamp: string) => {
+  const [bold, text] = POINTS[i % POINTS.length] ?? ["", ""];
+  return `- **${bold}**：${text} [${stamp}]`;
+};
+
+/** Notes in the prompt's shape: a summary, a key point per timestamp, and a short 经过. */
 function notes(
   stamps: string[],
-  { summary = "## 一句话总结", points = "## 要点", lead = LEAD } = {},
+  { summary = "## 一句话总结", points = "## 要点", story = "## 经过", lead = LEAD } = {},
 ) {
-  const items = stamps.map((s, i) => `- ${POINTS[i % POINTS.length]} [${s}]`);
-  return [summary, lead, "", ...(points ? [points] : []), ...items].join("\n");
+  return [
+    summary,
+    lead,
+    "",
+    ...(points ? [points] : []),
+    ...stamps.map((stamp, i) => point(i, stamp)),
+    ...(story ? ["", story, "- **全程回顾**", "  - 这些做法都来自团队踩过的坑"] : []),
+  ].join("\n");
 }
 
 describe("notesPlan", () => {
@@ -52,71 +115,61 @@ describe("notesPlan", () => {
   const MIN = 60_000;
 
   test("tiers by duration, boundaries included in the shorter tier", () => {
-    expect(plan(10 * MIN, 2190)).toMatchObject({
+    expect(plan(10 * MIN, 2000)).toMatchObject({
       points: { min: 3, max: 5 },
-      chapters: null,
-      quotes: 2,
+      stages: { min: 2, max: 4, bullets: { min: 2, max: 3 } },
     });
-    expect(plan(10 * MIN + 1, 2190)).toMatchObject({
+    expect(plan(10 * MIN + 1, 2000)).toMatchObject({
       points: { min: 4, max: 6 },
-      chapters: { min: 3, max: 4, per: 3 },
-      quotes: 2,
+      stages: { min: 3, max: 6, bullets: { min: 2, max: 4 } },
     });
-    expect(plan(30 * MIN, 2190).chapters).toEqual({ min: 3, max: 4, per: 3 });
-    expect(plan(30 * MIN + 1, 2190)).toMatchObject({
+    expect(plan(30 * MIN, 2000).stages).toEqual({ min: 3, max: 6, bullets: { min: 2, max: 4 } });
+    expect(plan(30 * MIN + 1, 2000)).toMatchObject({
       points: { min: 5, max: 7 },
-      chapters: { min: 4, max: 4, per: 2 },
-      quotes: 3,
+      stages: { min: 4, max: 4, bullets: { min: 2, max: 4 } },
     });
-    expect(plan(90 * MIN, 2190).chapters).toEqual({ min: 8, max: 10, per: 2 });
-    expect(plan(90 * MIN + 1, 2190)).toMatchObject({
-      points: { min: 5, max: 7 },
-      chapters: { min: 10, max: 12, per: 2 },
-      quotes: 3,
+    expect(plan(90 * MIN, 2000).stages).toEqual({ min: 8, max: 10, bullets: { min: 2, max: 4 } });
+    expect(plan(90 * MIN + 1, 2000)).toMatchObject({
+      points: { min: 5, max: 8 },
+      stages: { min: 10, max: 14, bullets: { min: 2, max: 3 } },
     });
   });
 
-  test("an hour-scale video gets about one chapter per 8 minutes", () => {
-    expect(plan(45 * MIN, 2190).chapters).toEqual({ min: 4, max: 6, per: 2 });
-    expect(plan(60 * MIN, 2190).chapters).toEqual({ min: 6, max: 8, per: 2 });
+  test("an hour-scale video gets about one stage per 8 minutes", () => {
+    expect(plan(45 * MIN, 2000).stages).toMatchObject({ min: 4, max: 6 });
+    expect(plan(60 * MIN, 2000).stages).toMatchObject({ min: 6, max: 8 });
   });
 
-  test("under 300 units: up to 3 points, no chapters or quotes, whatever the duration", () => {
+  test("under 300 units: 1~3 points and no stages, whatever the duration", () => {
     expect(plan(30 * MIN, 299)).toEqual({
       durationMs: 30 * MIN,
       units: 299,
       points: { min: 1, max: 3 },
-      chapters: null,
-      quotes: 0,
-      budget: 150,
+      stages: null,
+      budget: 110,
     });
     expect(plan(30 * MIN, 300).points).toEqual({ min: 4, max: 6 });
   });
 
-  test("the budget is a quarter of the transcript in tens, at least 150, at most the tier's cap", () => {
-    expect(plan(5 * MIN, 1000).budget).toBe(250);
-    expect(plan(5 * MIN, 1020).budget).toBe(260);
-    expect(plan(5 * MIN, 400).budget).toBe(150);
-    expect(plan(5 * MIN, 2190).budget).toBe(350);
-    expect(plan(20 * MIN, 10_000).budget).toBe(800);
-    expect(plan(60 * MIN, 10_000).budget).toBe(1300);
-    expect(plan(120 * MIN, 10_000).budget).toBe(1500);
-  });
-
-  test("the budget never drops below what the tier's structure needs", () => {
-    // 40 minutes, 1000 characters: a quarter is 250, but 40 + 5 × 30 + 4 × (16 + 30) = 374 → 380.
-    expect(plan(40 * MIN, 1000)).toMatchObject({
-      points: { min: 5, max: 7 },
-      chapters: { min: 4, max: 5, per: 2 },
-      budget: 380,
-    });
-    expect(plan(20 * MIN, 1000).budget).toBe(300); // 40 + 4 × 30 + 3 × 46 = 298
-    expect(plan(100 * MIN, 1000).budget).toBe(650); // 40 + 5 × 30 + 10 × 46
+  test("the budget is 30 % of the transcript in tens, held within what the structure holds", () => {
+    // ≤10 minutes: 60 + 3×50 + 2×(14 + 2×35) = 378 at least, 60 + 5×50 + 4×(14 + 3×35) = 786 at most.
+    expect(plan(335_000, 2002).budget).toBe(600);
+    expect(plan(5 * MIN, 1500).budget).toBe(450);
+    expect(plan(5 * MIN, 1520).budget).toBe(460);
+    expect(plan(5 * MIN, 1000).budget).toBe(380);
+    expect(plan(5 * MIN, 5000).budget).toBe(790);
+    // 10~30 minutes: the floor 512 rounds up to 520, the cap 1284 to the nearest ten.
+    expect(plan(20 * MIN, 1000).budget).toBe(520);
+    expect(plan(20 * MIN, 10_000).budget).toBe(1280);
+    // A sparse 40-minute lecture still gets room for 5 points and 4 stages: 646 → 650.
+    expect(plan(40 * MIN, 1000).budget).toBe(650);
+    expect(plan(60 * MIN, 10_000).budget).toBe(1640);
+    expect(plan(120 * MIN, 10_000).budget).toBe(2130);
   });
 
   test("English is counted in words, 1.5 units each", () => {
-    expect(plan(5 * MIN, 0, "word ".repeat(800)).budget).toBe(300);
-    expect(plan(5 * MIN, 800).budget).toBe(200);
+    expect(plan(5 * MIN, 0, "word ".repeat(1500)).budget).toBe(680);
+    expect(plan(5 * MIN, 1500).budget).toBe(450);
     expect(textUnits("用 Claude Code 写 2 个 demo。")).toBe(9);
     expect(textUnits("かな한국，don't")).toBe(5.5);
   });
@@ -130,6 +183,10 @@ describe("notesQualityProblem", () => {
     expect(notesQualityProblem(good, segments)).toBeNull();
   });
 
+  test("the hand-written sample passes", () => {
+    expect(notesQualityProblem(SAMPLE, interview())).toBeNull();
+  });
+
   test("too short: under 60 characters", () => {
     const sized = (length: number) => {
       const head = "## 一句话总结\n";
@@ -141,18 +198,24 @@ describe("notesQualityProblem", () => {
   });
 
   test("needs two ## sections: a summary and the key points", () => {
-    expect(notesQualityProblem(notes(["02:00", "04:00", "08:00"], { points: "" }), segments)).toBe(
+    const stamps = ["02:00", "04:00", "08:00"];
+    expect(notesQualityProblem(notes(stamps, { points: "", story: "" }), segments)).toBe(
       "缺少多级主题结构",
     );
-    expect(
-      notesQualityProblem(notes(["02:00", "04:00", "08:00"], { summary: "## 开场" }), segments),
-    ).toBe("缺少内容总结");
-    expect(
-      notesQualityProblem(notes(["02:00", "04:00", "08:00"], { summary: "## 概览" }), segments),
-    ).toBeNull();
-    expect(
-      notesQualityProblem(notes(["02:00", "04:00", "08:00"], { points: "## 细节" }), segments),
-    ).toBe("缺少要点");
+    expect(notesQualityProblem(notes(stamps, { summary: "## 开场" }), segments)).toBe(
+      "缺少内容总结",
+    );
+    expect(notesQualityProblem(notes(stamps, { summary: "## 概览" }), segments)).toBeNull();
+    expect(notesQualityProblem(notes(stamps, { points: "## 细节" }), segments)).toBe("缺少要点");
+  });
+
+  test("a tier with stages needs 经过 or 章节", () => {
+    const stamps = ["02:00", "04:00", "08:00"];
+    expect(notesQualityProblem(notes(stamps, { story: "" }), segments)).toBe("缺少经过/章节");
+    expect(notesQualityProblem(notes(stamps, { story: "## 章节" }), segments)).toBeNull();
+    expect(notesQualityProblem(TELEGRAM, interview())).toBe("缺少经过/章节");
+    // Under 300 units there is no story to tell.
+    expect(notesQualityProblem(notes(["00:12"], { story: "" }), transcript(5, 60))).toBeNull();
   });
 
   test("the number of timestamps grows with the transcript", () => {
@@ -169,9 +232,8 @@ describe("notesQualityProblem", () => {
       endMs: (i + 1) * 2000,
       text: `好的${i}`,
     }));
-    const onePoint = ["## 一句话总结", LEAD, "", "## 要点", `- ${POINTS[0]} [00:10]`].join("\n");
-    expect(notesQualityProblem(onePoint, chatter)).toBeNull();
-    expect(notesQualityProblem(onePoint, transcript(45, 90))).toBe("缺少可追溯时间戳");
+    expect(notesQualityProblem(notes(["00:10"]), chatter)).toBeNull();
+    expect(notesQualityProblem(notes(["00:10"]), transcript(45, 90))).toBe("缺少可追溯时间戳");
   });
 
   test("videos of 3 minutes or more must be covered to 65 %", () => {
@@ -220,6 +282,7 @@ describe("notesQualityProblem", () => {
       LEAD + LEAD,
       "## 要点",
       ...segments.slice(0, 10).map((s, i) => `- ${s.text} [0${i}:00]`),
+      "## 经过",
       "- 结尾 [09:00]",
     ].join("\n");
     expect(notesQualityProblem(copied, segments)).toBe("逐字复述转录过多，缺少综合提炼");
@@ -227,165 +290,148 @@ describe("notesQualityProblem", () => {
 });
 
 describe("notesShapeProblems", () => {
-  const SHORT: NotesPlan = {
+  const PLAN: NotesPlan = {
     durationMs: 335_000,
-    units: 2190,
+    units: 1991,
     points: { min: 3, max: 5 },
-    chapters: null,
-    quotes: 2,
-    budget: 350,
+    stages: { min: 2, max: 4, bullets: { min: 2, max: 3 } },
+    budget: 600,
   };
-  const MEDIUM: NotesPlan = {
-    durationMs: 1_200_000,
-    units: 6000,
-    points: { min: 4, max: 6 },
-    chapters: { min: 3, max: 4, per: 3 },
-    quotes: 2,
-    budget: 800,
-  };
-  const ENGLISH_QUOTE =
-    "- 「We stopped holding status meetings and nobody noticed for a whole month」[05:10]";
-  const point = (i: number) => `- ${POINTS[i]} [0${i}:00]`;
-  /** The notes for a 5-minute interview, with the pieces a test wants swapped in. */
-  const short = ({
-    lead = LEAD,
-    points = [0, 1, 2, 3].map(point),
-    quotes = ["- 「会议是用来吵架的，不是用来同步的」[05:10]"],
-    extra = [] as string[],
-  } = {}) =>
-    ["## 一句话总结", lead, "", "## 要点", ...points, "", "## 原话", ...quotes, ...extra].join(
-      "\n",
-    );
+  /** SAMPLE with some lines swapped out; a missing line is a mistake in the test. */
+  const swap = (...pairs: [string, string][]) =>
+    pairs.reduce((markdown, [from, to]) => {
+      if (!markdown.includes(from)) throw new Error(`not in SAMPLE: ${from}`);
+      return markdown.replace(from, to);
+    }, SAMPLE);
+  const shape = (markdown: string, plan = PLAN, title = TITLE) =>
+    notesShapeProblems(markdown, plan, title);
 
-  test("notes within the plan have no problems", () => {
-    expect(notesShapeProblems(short(), SHORT)).toEqual([]);
+  test("the hand-written sample has no problems", () => {
+    expect(shape(SAMPLE)).toEqual([]);
+    expect(notesPlan(interview()).budget).toBe(600);
+    expect(shape(SAMPLE, notesPlan(interview()))).toEqual([]);
   });
 
   test("longer than the budget by more than a fifth, measured like the budget", () => {
-    // The English quote counts 12 words × 1.5, not 59 letters.
-    const quoted = short({ quotes: [ENGLISH_QUOTE] });
-    const length = notesLength(quoted);
+    const length = notesLength(SAMPLE);
     const tight = Math.floor(length / 1.3); // over by more than a fifth, under by half
-    expect(notesShapeProblems(quoted, { ...SHORT, budget: tight })).toEqual([
+    expect(shape(SAMPLE, { ...PLAN, budget: tight })).toEqual([
       `写了约 ${Math.round(length)} 字，上限 ${tight}`,
     ]);
-    expect(notesShapeProblems(quoted, { ...SHORT, budget: Math.ceil(length / 1.2) })).toEqual([]);
+    expect(shape(SAMPLE, { ...PLAN, budget: Math.ceil(length / 1.2) })).toEqual([]);
   });
 
-  test("more key points than the tier allows", () => {
-    expect(notesShapeProblems(short(), { ...SHORT, points: { min: 3, max: 4 } })).toEqual([]);
-    expect(notesShapeProblems(short(), { ...SHORT, points: { min: 3, max: 3 } })).toEqual([
-      "要点 4 条，上限 3",
+  test("more key points, stages or bullets in a stage than the tier allows", () => {
+    expect(shape(SAMPLE, { ...PLAN, points: { min: 3, max: 4 } })).toEqual(["要点 5 条，上限 4"]);
+    const stages = (max: number, bullets: number) => ({
+      ...PLAN,
+      stages: { min: 2, max, bullets: { min: 2, max: bullets } },
+    });
+    expect(shape(SAMPLE, stages(3, 3))).toEqual(["经过 4 段，上限 3"]);
+    expect(shape(swap(["## 经过", "## 章节"]), stages(3, 3))).toEqual(["章节 4 段，上限 3"]);
+    expect(shape(SAMPLE, stages(4, 2))).toEqual([
+      "有 2 段超过 2 条（如「四五年级：自己想学」写了 3 条）",
     ]);
   });
 
-  test("more bullets in all than points, chapter bullets and quotes together", () => {
-    const quotes = [
-      "- 「会议是用来吵架的，不是用来同步的」[05:10]",
-      "- 「文档写不清楚就是没想清楚」[05:20]",
-    ];
-    const plan = { ...SHORT, points: { min: 3, max: 4 }, quotes: 1 };
-    expect(notesShapeProblems(short({ quotes }), plan)).toEqual(["全文共 6 条，上限 5"]);
-
-    const chapters = (bullets: number) =>
-      [1, 2, 3, 4].flatMap((c) => [
-        `### [0${c}:00] 第${c}章`,
-        ...Array.from(
-          { length: bullets },
-          (_, b) => `- 第${c}章第${b}条各不相同的内容${c * 31 + b * 7}`,
-        ),
-      ]);
-    const total = (bullets: number) =>
-      notesShapeProblems(
-        short({ points: [0, 1, 2, 3, 4, 5].map(point), extra: ["## 章节", ...chapters(bullets)] }),
-        MEDIUM,
-      ).filter((problem) => problem.startsWith("全文共"));
-    // 6 points + 4 chapters × 3 + 2 quotes = 20; one quote is written, so 4 × 3 fits and 4 × 4 does not.
-    expect(total(3)).toEqual([]);
-    expect(total(4)).toEqual(["全文共 23 条，上限 20"]);
-  });
-
-  test("more ## sections or ### chapters than the tier has", () => {
-    expect(
-      notesShapeProblems(short({ extra: ["", "## 背景", "这段访谈录于去年冬天。"] }), SHORT),
-    ).toEqual(["用了 4 个 ## 小节，最多 3 个"]);
-    const chapter = (c: number) => `### [0${c}:00] 第${c}章`;
-    expect(notesShapeProblems(short({ extra: [chapter(1)] }), SHORT)).toEqual([
-      "用了 1 个 ### 章节，最多 0 个",
+  test("more than three ## sections, or any ### heading", () => {
+    expect(shape(`${SAMPLE}\n\n## 原话\n- 「妈妈不再替我做决定了」[05:06]`)).toEqual([
+      "用了 4 个 ## 小节，最多 3 个",
     ]);
-    const headed = (count: number) =>
-      notesShapeProblems(
-        short({ extra: ["## 章节", ...[1, 2, 3, 4, 5].slice(0, count).map(chapter)] }),
-        MEDIUM,
-      );
-    expect(headed(4)).toEqual([]);
-    expect(headed(5)).toEqual(["用了 5 个 ### 章节，最多 4 个"]);
+    expect(shape(`${SAMPLE}\n### 小结`)).toEqual(["用了 1 个 ### 标题，阶段应写成加粗的一级列表"]);
   });
 
-  test("more than one bullet over 40 characters, counting English in words", () => {
-    const long = (chars: string, n: number) => `- ${chars.repeat(n).slice(0, n * 7)} [01:00]`;
-    expect(
-      notesShapeProblems(
-        short({ points: [long("甲乙丙丁戊己庚", 6), point(1), point(2)], quotes: [ENGLISH_QUOTE] }),
-        SHORT,
-      ),
-    ).toEqual([]);
-    expect(
-      notesShapeProblems(
-        short({ points: [long("甲乙丙丁戊己庚", 6), long("子丑寅卯辰巳午", 7), point(2)] }),
-        SHORT,
-      ),
-    ).toEqual(["有 2 条超过 40 字（最长约 49 字）"]);
+  test("more than one key point over 60, or stage bullet over 45", () => {
+    const point1 =
+      "- **硬塞的班会被应付**：三年级下她嫌班太多、羡慕同学去玩，学得敷衍，成绩下滑 [00:34]";
+    const point2 = "- **妈妈没硬逼，干脆全撤**：她因此自由了一段时间 [01:10]";
+    const long1 =
+      "- **硬塞的班会被应付**：三年级下她嫌班太多、羡慕同学放学就能去玩，上课走神、写作业拖拉，" +
+      "被老师打电话告状好几次，期末成绩从班级前几名一路下滑到中游 [00:34]"; // 64
+    const long2 =
+      "- **妈妈没硬逼，干脆全撤**：妈妈看她实在不情愿，也没有再坚持，把奥数、英语、语文、画画和音乐的班" +
+      "一口气全撤了，她因此自由了差不多整整一个学期的时间 [01:10]"; // 62
+    expect(shape(swap([point1, long1]))).toEqual([]);
+    expect(shape(swap([point1, long1], [point2, long2]))).toEqual([
+      "有 2 条要点超过 60 字（最长约 64 字，每条应不超过 50 字）",
+    ]);
+
+    const bullet1 = "报了奥数、英语、语文，也学画画和音乐";
+    const bullet2 = "年纪小没有主见，爸妈安排什么就做什么";
+    const longBullet1 = `${bullet1}，周一到周日几乎每天都排满，连寒暑假都在上课，一年下来几乎没有休息过一天`; // 48
+    const longBullet2 = `${bullet2}，从来没想过自己喜不喜欢、有没有用、值不值得，也从来不敢跟妈妈提一句反对意见`; // 51
+    expect(shape(swap([bullet1, longBullet1]))).toEqual([]);
+    expect(shape(swap([bullet1, longBullet1], [bullet2, longBullet2]))).toEqual([
+      "有 2 条经过超过 45 字（最长约 51 字，每条应不超过 35 字）",
+    ]);
   });
 
   test("a one-line summary that is long, announces the video or carries a timestamp", () => {
-    expect(notesShapeProblems(short({ lead: "字".repeat(50) }), SHORT)).toEqual([]);
-    expect(notesShapeProblems(short({ lead: "字".repeat(51) }), SHORT)).toEqual([
-      "一句话总结写了约 51 字，上限 40",
-    ]);
-    expect(notesShapeProblems(short({ lead: "本视频介绍远程团队怎样协作。" }), SHORT)).toEqual([
+    const lead = SAMPLE.split("\n")[1] ?? "";
+    expect(shape(swap([lead, "字".repeat(70)]))).toEqual([]);
+    expect(shape(swap([lead, "字".repeat(71)]))).toEqual(["一句话总结写了约 71 字，上限 60"]);
+    expect(shape(swap([lead, "本视频聊的是一位学生的升学经历。"]))).toEqual([
       "一句话总结以「本视频」开头，应直接说结论",
     ]);
-    expect(notesShapeProblems(short({ lead: `${LEAD} [00:40]` }), SHORT)).toEqual([
-      "一句话总结带了时间戳",
+    expect(shape(swap([lead, `${lead} [00:10]`]))).toEqual(["一句话总结带了时间戳"]);
+  });
+
+  test("a one-line summary that restates the title, topic tags aside", () => {
+    const lead = SAMPLE.split("\n")[1] ?? "";
+    const echo = shape(swap([lead, "小时候妈妈逼我上的补习班，后来都有用"]));
+    expect(echo).toHaveLength(1);
+    expect(echo[0]).toMatch(/^一句话总结只是复述标题（相似度 0\.\d\d）$/);
+    // 10 of the title's 17 bigrams: 0.59 against the title, 0.48 if its tags were counted.
+    expect(shape(swap([lead, "小时候妈妈逼我上的补习"]))).toEqual([
+      "一句话总结只是复述标题（相似度 0.59）",
     ]);
+  });
+
+  test("more than half the key points without a bold opening", () => {
+    const plain = (bold: string) => [`- **${bold}**：`, `- ${bold}：`] as [string, string];
+    expect(shape(swap(plain("硬塞的班会被应付"), plain("转折来自同龄人")))).toEqual([]);
+    expect(
+      shape(swap(plain("硬塞的班会被应付"), plain("转折来自同龄人"), plain("妈妈换了做法"))),
+    ).toEqual(["要点缺少加粗开头（5 条里 3 条没有）"]);
   });
 
   test("more than one bullet retelling who said what", () => {
-    const told = ["- 他提到决定都写成文档 [00:40]", "- 主持人问跨时区怎么协作 [01:52]"];
-    expect(
-      notesShapeProblems(short({ points: [told[0] ?? "", point(1), point(2)] }), SHORT),
-    ).toEqual([]);
-    expect(notesShapeProblems(short({ points: [...told, point(2)] }), SHORT)).toEqual([
-      "有 2 条以「他」这类转述词开头",
-    ]);
+    const told = swap(
+      ["观念的转变，多来自和同龄人的对比", "主持人问她观念从哪里来"],
+      ["她自认要强", "她提到自己一直要强"],
+    );
+    expect(shape(told)).toEqual(["有 2 条以「主持人问」这类转述词开头"]);
+  });
+
+  test("bullets about her story may start with her", () => {
+    expect(shape(swap(["观念的转变，多来自和同龄人的对比", "她发现观念多来自同龄人对比"]))).toEqual(
+      [],
+    );
   });
 
   test("two bullets saying the same thing", () => {
-    const twice = [point(0), "- 每个决定写成一页文档，用评论区讨论来代替开会 [00:41]", point(1)];
-    const problems = notesShapeProblems(short({ points: twice }), SHORT);
+    const bullet = "  - 妈妈觉得费钱费时，赌气把班都撤了 [01:17]";
+    const twice = swap([bullet, `${bullet}\n  - 妈妈觉得费钱又费时，赌气把班都撤了 [01:17]`]);
+    const problems = shape(twice);
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toStartWith("有 1 对条目意思重复（如「每个决定写成一页文档，评…」");
-    expect(problems[0]).toContain("相似度 0.73");
+    expect(problems[0]).toStartWith("有 1 对条目意思重复（如「妈妈觉得费钱费时，赌气把…」");
+    expect(problems[0]).toContain("相似度 0.81");
   });
 
   test("a table needs 3 data rows and at most 4 columns", () => {
-    const table = (rows: number, columns: number) => [
-      "",
-      `| ${Array.from({ length: columns }, (_, c) => `列${c}`).join(" | ")} |`,
-      `|${" --- |".repeat(columns)}`,
-      ...Array.from(
-        { length: rows },
-        (_, r) => `| ${Array.from({ length: columns }, (_, c) => `${r}${c}`).join(" | ")} |`,
-      ),
-    ];
-    expect(notesShapeProblems(short({ extra: table(3, 4) }), SHORT)).toEqual([]);
-    expect(notesShapeProblems(short({ extra: table(2, 4) }), SHORT)).toEqual([
-      "表格只有 2 行数据，不到 3 行应改用要点",
-    ]);
-    expect(notesShapeProblems(short({ extra: table(3, 5) }), SHORT)).toEqual([
-      "表格有 5 列，最多 4 列",
-    ]);
+    const table = (rows: number, columns: number) =>
+      [
+        "",
+        `| ${Array.from({ length: columns }, (_, c) => `列${c}`).join(" | ")} |`,
+        `|${" --- |".repeat(columns)}`,
+        ...Array.from(
+          { length: rows },
+          (_, r) => `| ${Array.from({ length: columns }, (_, c) => `${r}${c}`).join(" | ")} |`,
+        ),
+      ].join("\n");
+    expect(shape(SAMPLE + table(3, 4))).toEqual([]);
+    expect(shape(SAMPLE + table(2, 4))).toEqual(["表格只有 2 行数据，不到 3 行应改用列表"]);
+    expect(shape(SAMPLE + table(3, 5))).toEqual(["表格有 5 列，最多 4 列"]);
   });
 });
 
@@ -412,7 +458,7 @@ describe("length and transcript rendering", () => {
 });
 
 describe("writeNotes", () => {
-  // transcript(50, 600): 1250 units over 10 minutes, so 3~5 points, 2 quotes, 310 characters.
+  // transcript(50, 600): 1250 units over 10 minutes, so 3~5 points, 2~4 stages, 380 characters.
   const good = notes(["02:00", "04:00", "08:00"]);
   /** Passes the quality gate, but 8 key points where 5 are allowed. */
   const verbose = notes(["02:00", "04:00", "08:00", "01:00", "03:00", "05:00", "06:00", "07:00"]);
@@ -423,8 +469,7 @@ describe("writeNotes", () => {
     apiKey: "sk-test",
   };
 
-  /** Streams each answer as server-sent events, a few characters per event. */
-  /** A number answers with that HTTP status instead. */
+  /** Streams each answer as server-sent events; a number answers with that HTTP status instead. */
   function chat(...answers: (string | number)[]) {
     const prompts: string[] = [];
     const systems: string[] = [];
@@ -447,47 +492,81 @@ describe("writeNotes", () => {
 
   const run = (
     fetch: typeof globalThis.fetch,
-    segments = transcript(50, 600),
-    signal = new AbortController().signal,
+    {
+      segments = transcript(50, 600),
+      title = "测试视频",
+      signal = new AbortController().signal,
+    } = {},
   ) =>
     writeNotes(
       { fetch, userAgent: "test", concurrency: 2 },
-      { title: "测试视频", platform: "upload", sourceUrl: null, segments },
+      { title, platform: "upload", sourceUrl: null, segments },
       credentials,
       signal,
       () => {},
     );
+
+  test("the hand-written sample is saved as it is, after one request", async () => {
+    const { fetch, prompts } = chat(SAMPLE);
+    expect(await run(fetch, { segments: interview(), title: TITLE })).toEqual({
+      markdown: SAMPLE,
+      model: "deepseek-chat",
+    });
+    expect(prompts).toHaveLength(1);
+  });
+
+  test("telegram-style notes without 经过 are written again", async () => {
+    const { fetch, prompts } = chat(TELEGRAM, SAMPLE);
+    expect(await run(fetch, { segments: interview(), title: TITLE })).toEqual({
+      markdown: SAMPLE,
+      model: "deepseek-chat",
+    });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("上次结果不合格（缺少经过/章节）");
+  });
 
   test("the prompt: title, duration, transcript, the tier's format, the budget last", async () => {
     const { fetch, prompts, systems } = chat(good);
     expect(await run(fetch)).toEqual({ markdown: good, model: "deepseek-chat" });
     expect(prompts).toHaveLength(1);
     const user = prompts[0] ?? "";
+    const system = systems[0] ?? "";
     const order = [
       "标题：测试视频",
       "时长：10 分钟",
       "<transcript>\n[00:00:00] 第0句",
       "</transcript>",
-    ]
-      .concat(["## 一句话总结", "- 3~5 条"])
-      .map((part) => user.indexOf(part));
+      "## 一句话总结",
+      "（3~5 条，按在视频里出现的先后排",
+      "## 经过",
+      "（共 2~4 段，每段 2~3 条",
+    ].map((part) => user.indexOf(part));
     expect(order.every((at, i) => at >= 0 && at > (order[i - 1] ?? -1))).toBe(true);
-    expect(user).not.toContain("## 章节");
-    expect(user).toContain("最多 2 条");
-    expect(user).toEndWith("全文至多 310 字（时间戳和 Markdown 符号不算）。宁可少写，不要凑数。");
-    expect(systems[0]).toContain("格式示例，内容与本视频无关");
+    expect(user).toEndWith(
+      "全文至多 380 字（时间戳和 Markdown 符号不算）。宁可少写几条，也不要凑数。",
+    );
+    expect(system).toContain("格式示例，内容与本视频无关");
+    expect(system).toContain("要点和经过都按视频里的先后顺序排");
+    expect(system).toContain("宁可写清楚因果，也不要压成电报体");
+    for (const old of ["原话", "按重要性"]) expect(system + user).not.toContain(old);
   });
 
-  test("a 45-minute video is asked for 5~7 points, 4~6 chapters and 3 quotes", async () => {
+  test("a 45-minute video is asked for 5~7 points and 4~6 stages of 2~4 bullets", async () => {
     const { fetch, prompts } = chat("## 内容总结\n太短");
-    await run(fetch, transcript(200, 2700)).catch(() => {});
+    await run(fetch, { segments: transcript(200, 2700) }).catch(() => {});
     const user = prompts[0] ?? "";
     expect(user).toContain("时长：45 分钟");
-    expect(user).toContain("- 5~7 条");
-    expect(user).toContain("每章 1~2 条");
-    expect(user).toContain("共 4~6 章");
-    expect(user).toContain("最多 3 条");
-    expect(user).toContain("全文至多 1250 字");
+    expect(user).toContain("（5~7 条");
+    expect(user).toContain("（共 4~6 段，每段 2~4 条");
+    expect(user).toContain("全文至多 1330 字");
+  });
+
+  test("a transcript under 300 units is asked for 1~3 points and no 经过", async () => {
+    const { fetch, prompts } = chat("## 内容总结\n太短");
+    await run(fetch, { segments: transcript(5, 60) }).catch(() => {});
+    const user = prompts[0] ?? "";
+    expect(user).toContain("（1~3 条");
+    expect(user).not.toContain("## 经过");
   });
 
   test("notes failing the gate are retried once, naming the problem", async () => {
@@ -513,8 +592,15 @@ describe("writeNotes", () => {
     expect(systems[1]).toBe(systems[0] ?? "");
     expect(prompts[1]).toContain(verbose);
     expect(prompts[1]).toContain("- 要点 8 条，上限 5");
-    expect(prompts[1]).toContain("全文至多 310 字");
+    expect(prompts[1]).toContain("全文至多 380 字");
     expect(prompts[1]).not.toContain("第0句讲的是");
+  });
+
+  test("a summary restating the video's title is sent back to be rewritten", async () => {
+    const { fetch, prompts } = chat(good);
+    await run(fetch, { title: `${LEAD} #远程办公` });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("- 一句话总结只是复述标题（相似度 1.00）");
   });
 
   test("a compression that breaks a timestamp is not used", async () => {
@@ -525,8 +611,9 @@ describe("writeNotes", () => {
   test("a compression with as many problems is used only when shorter", async () => {
     // Six points: one problem (要点 6 条，上限 5) either way.
     const six = notes(["02:00", "04:00", "08:00", "01:00", "03:00", "05:00"]);
-    const sixShorter = six.replace(POINTS[0] ?? "", "决定写成文档");
-    const sixLonger = six.replace(POINTS[0] ?? "", `${POINTS[0]}，例外情况再开会`);
+    const [, first] = POINTS[0] ?? ["", ""];
+    const sixShorter = six.replace(first, "决定都写成文档");
+    const sixLonger = six.replace(first, `${first}，例外情况再开会`);
     expect((await run(chat(six, sixShorter).fetch)).markdown).toBe(sixShorter);
     expect((await run(chat(six, sixLonger).fetch)).markdown).toBe(six);
     expect((await run(chat(six, verbose).fetch)).markdown).toBe(six);
@@ -546,7 +633,7 @@ describe("writeNotes", () => {
       if (response.status === 500) controller.abort();
       return response;
     }) as unknown as typeof globalThis.fetch;
-    await expect(run(cancelling, undefined, controller.signal)).rejects.toMatchObject({
+    await expect(run(cancelling, { signal: controller.signal })).rejects.toMatchObject({
       code: "canceled",
     });
   });
