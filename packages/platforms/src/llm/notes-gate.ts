@@ -140,7 +140,7 @@ function section(lines: readonly string[], title: RegExp): string[] {
  * What the reader reads line by line: list items and paragraph lines, not headings, tables or
  * code blocks (`git push origin main` and `git pull origin main` are two commands, not a repeat).
  */
-function passages(lines: readonly string[]): string[] {
+function passages(lines: readonly string[]): { text: string; item: boolean }[] {
   let code = false;
   return lines.flatMap((line) => {
     if (CODE_FENCE.test(line)) {
@@ -148,8 +148,9 @@ function passages(lines: readonly string[]): string[] {
       return [];
     }
     if (code || HEADING.test(line) || TABLE_ROW.test(line)) return [];
-    const text = (LIST_ITEM.exec(line)?.[1] ?? line.replace(/^\s*>\s?/, "")).trim();
-    return text === "" ? [] : [text];
+    const item = LIST_ITEM.exec(line)?.[1];
+    const text = (item ?? line.replace(/^\s*>\s?/, "")).trim();
+    return text === "" ? [] : [{ text, item: item !== undefined }];
   });
 }
 
@@ -225,7 +226,9 @@ function tables(lines: readonly string[]): { rows: number; columns: number }[] {
  *
  * Nothing here caps a single sentence: per-item caps of 12, 35 and 50 characters chopped sentences
  * into fragments the user found unpleasant to read. Length is judged on the whole, and only well
- * past the plan; the section count likewise.
+ * past the plan; the section count likewise. What is capped is a paragraph outside the 概览: the
+ * first real run wrote every section as one long paragraph retelling the speaker in order, and the
+ * fix is to split it into bold-led points, not to shorten its sentences.
  */
 export function notesShapeProblems(markdown: string, plan: NotesPlan, title: string): string[] {
   const problems: string[] = [];
@@ -237,7 +240,7 @@ export function notesShapeProblems(markdown: string, plan: NotesPlan, title: str
     const target = `${plan.length.min}~${plan.length.max}`;
     problems.push(`写了约 ${Math.round(length)} 字，目标 ${target} 字`);
   }
-  if (sections.length > Math.ceil(plan.sections.max * 1.5)) {
+  if (sections.length > plan.sections.max + 1) {
     const target = `${plan.sections.min}~${plan.sections.max}`;
     problems.push(`分了 ${sections.length} 节，目标 ${target} 节`);
   }
@@ -262,8 +265,8 @@ export function notesShapeProblems(markdown: string, plan: NotesPlan, title: str
     .filter((line) => line !== "")
     .join("");
   const overviewUnits = notesLength(overview);
-  if (overviewUnits > 200) {
-    problems.push(`概览写了约 ${Math.round(overviewUnits)} 字，应为 2~4 句、不超过 150 字`);
+  if (overviewUnits > 150) {
+    problems.push(`概览写了约 ${Math.round(overviewUnits)} 字，应为 2~3 句、不超过 120 字`);
   }
   const opener = OVERVIEW_OPENERS.exec(overview.replace(/^[*_\s]+/, ""))?.[1];
   if (opener) problems.push(`概览以「${opener}」开头，应直接说内容`);
@@ -272,7 +275,24 @@ export function notesShapeProblems(markdown: string, plan: NotesPlan, title: str
   const echo = jaccard(bigrams(overview), bigrams(title.replace(TRAILING_TAGS, "")));
   if (echo >= 0.5) problems.push(`概览只是复述标题（相似度 ${echo.toFixed(2)}）`);
 
-  const read = passages(lines);
+  const overviewAt = lines.indexOf(overviewHeading);
+  const overviewEnd = lines.findIndex((line, i) => i > overviewAt && /^#{1,2}\s/.test(line));
+  const body =
+    overviewAt < 0
+      ? lines
+      : [
+          ...lines.slice(0, overviewAt),
+          ...lines.slice(overviewEnd < 0 ? lines.length : overviewEnd),
+        ];
+  const long = passages(body).filter(({ text, item }) => !item && notesLength(text) > 120);
+  const [longest] = long;
+  if (longest !== undefined) {
+    problems.push(
+      `有 ${long.length} 段话超过 120 字（如「${snippet(longest.text)}」），一节里有几件事就拆成条目`,
+    );
+  }
+
+  const read = passages(lines).map(({ text }) => text);
   const retelling = read
     .map((text) => RETELLING_OPENERS.exec(text.replace(ANY_STAMP, "").replace(/^[*_\s]+/, ""))?.[1])
     .filter((word) => word !== undefined);

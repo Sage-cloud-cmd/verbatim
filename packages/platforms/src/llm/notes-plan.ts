@@ -34,12 +34,14 @@ const MINUTE = 60_000;
 
 /**
  * Sections by duration, each boundary in the shorter tier; a nearly empty transcript gets one or
- * two whatever its duration, since there is nothing to divide.
+ * two whatever its duration, since there is nothing to divide. Up to 10 minutes, at most five: the
+ * first real run on the 5:35 interview made seven, splitting one event (撤班, then the freedom it
+ * bought) across two sections.
  */
 function sectionsOf(durationMs: number, units: number): Range {
   if (units < 300) return { min: 1, max: 2 };
   if (durationMs <= 3 * MINUTE) return { min: 2, max: 4 };
-  if (durationMs <= 10 * MINUTE) return { min: 3, max: 6 };
+  if (durationMs <= 10 * MINUTE) return { min: 3, max: 5 };
   if (durationMs <= 30 * MINUTE) return { min: 4, max: 8 };
   if (durationMs <= 90 * MINUTE) return { min: 6, max: 12 };
   return { min: 8, max: 15 };
