@@ -160,14 +160,19 @@ test("someone else's video id fails exactly like a missing one", async () => {
   }
 });
 
-test("a notes draft being written never reaches MCP clients", async () => {
+test("a notes draft or thinking being written never reaches MCP clients", async () => {
   const draft = "## 一句话总结\n还没写完的草稿句子";
+  const thinking = "模型还在想的思考内容";
   const handle = mcpEndpoint({
     library: fakeLibrary([
       fakeVideo(
         "alice",
         "g1",
-        { notes: { state: "generating", progress: 40 }, notesDraft: draft },
+        {
+          notes: { state: "generating", progress: 40 },
+          notesDraft: draft,
+          notesThinking: thinking,
+        },
         fakeSegments(20),
         notes,
       ),
@@ -184,7 +189,8 @@ test("a notes draft being written never reaches MCP clients", async () => {
   for (const [name, args] of calls) {
     const result = await callTool(handle, name, args);
     expect(result.isError).toBeFalsy();
-    expect({ name, leaked: JSON.stringify(result).includes("还没写完") }).toEqual({
+    const said = JSON.stringify(result);
+    expect({ name, leaked: said.includes("还没写完") || said.includes("还在想") }).toEqual({
       name,
       leaked: false,
     });

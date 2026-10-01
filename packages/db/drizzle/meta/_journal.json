@@ -22,6 +22,13 @@
       "when": 1790844277587,
       "tag": "0002_job_draft",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1790856807476,
+      "tag": "0003_job_thinking",
+      "breakpoints": true
     }
   ]
 }

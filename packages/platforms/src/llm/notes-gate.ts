@@ -154,6 +154,22 @@ function passages(lines: readonly string[]): { text: string; item: boolean }[] {
   });
 }
 
+/** Each `##` heading but the 概览's, with the number of top-level list items under it. */
+function sectionItems(lines: readonly string[]): { heading: string; items: number }[] {
+  const found: { heading: string; items: number }[] = [];
+  let code = false;
+  for (const line of lines) {
+    if (CODE_FENCE.test(line)) code = !code;
+    else if (code) continue;
+    else if (H2.test(line)) found.push({ heading: line, items: 0 });
+    else if (LIST_ITEM.test(line) && !/^\s{2}/.test(line.replace(/\t/g, "  "))) {
+      const current = found.at(-1);
+      if (current) current.items++;
+    }
+  }
+  return found.filter(({ heading }) => !OVERVIEW.test(heading) || linkStamps(heading).length > 0);
+}
+
 const OVERVIEW_OPENERS = /^(本视频|这段|视频中|在这期|本期|这期|该视频|这个视频)/;
 /**
  * "She said…", "the host asks…": retelling who said what instead of what was said. A bare 她/他
@@ -298,6 +314,14 @@ export function notesShapeProblems(markdown: string, plan: NotesPlan, title: str
     problems.push(
       `有 ${long.length} 段话超过 120 字（如「${snippet(longest.text)}」），一节里有几件事就拆成条目`,
     );
+  }
+
+  // One topic to a section: the third real run put three topics and 8 points under one heading.
+  const crowded = sectionItems(lines).filter(({ items }) => items > 5);
+  const [busiest] = crowded;
+  if (busiest !== undefined) {
+    const example = `如「${snippet(busiest.heading.replace(/^##\s+/, ""))}」写了 ${busiest.items} 条`;
+    problems.push(`有 ${crowded.length} 节超过 5 条（${example}），一节只讲一个话题，按话题拆开`);
   }
 
   const read = passages(lines).map(({ text }) => text);

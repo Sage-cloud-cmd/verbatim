@@ -70,10 +70,12 @@ export const jobs = sqliteTable(
     errorCode: text("error_code"),
     errorDetail: text("error_detail"),
     /**
-     * A running notes job's Markdown written so far, for people watching it appear. Emptied
-     * whenever the job stops running (finished, failed, handed back or taken back).
+     * A running notes job's Markdown written so far, and the model's thinking before it (its
+     * latest part when long), for people watching them appear. Both are emptied whenever the job
+     * stops running (finished, failed, handed back or taken back).
      */
     draft: text("draft"),
+    thinking: text("thinking"),
     leaseOwner: text("lease_owner"),
     leaseExpiresAt: ms("lease_expires_at"),
     createdAt: ms("created_at").notNull(),

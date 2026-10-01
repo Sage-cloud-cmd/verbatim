@@ -421,6 +421,48 @@
   height: 5px;
   border-radius: 3px;
 }
+/* The model's thinking: grey, quiet, and only its latest lines while it thinks. */
+.notes-thinking {
+  margin-top: 10px;
+  max-width: 660px;
+  border-radius: 12px;
+  background: var(--chip);
+  color: var(--mute);
+}
+.notes-thinking-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.notes-thinking-head .icon {
+  font-size: 18px;
+}
+.notes-thinking-head[aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+.notes-thinking-body {
+  /* Five whole lines plus the bottom padding: scrolled to the end, no line is cut at the top. */
+  max-height: calc(5 * 1.65em + 10px);
+  overflow-y: auto;
+  padding: 0 14px 10px 36px;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.notes-thinking[data-done] .notes-thinking-body {
+  max-height: min(24em, 50vh);
+}
 .notes-alert {
   margin-top: 14px;
   max-width: 660px;

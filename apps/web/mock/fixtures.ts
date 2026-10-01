@@ -30,8 +30,17 @@ export type TranscriptJob =
 
 export type NotesJob =
   | { phase: "queued"; queuedAt: number }
-  /** `ticks` since the simulated model started; `draft` is what it has written so far. */
-  | { phase: "generating"; progress: number; ticks?: number; draft?: string | null }
+  /**
+   * `ticks` since the simulated model started; `thinking` and `draft` are what it has thought and
+   * written so far.
+   */
+  | {
+      phase: "generating";
+      progress: number;
+      ticks?: number;
+      thinking?: string | null;
+      draft?: string | null;
+    }
   | { phase: "failed"; error: JobErrorCode; detail: string | null };
 
 export type MockNotes = {
@@ -209,6 +218,22 @@ export function linesFor(platform: Platform, language: string | null): readonly 
  * on each heading only, and an optional 结论. Always in Chinese, English terms kept, as the real
  * notes are; the English video's notes show a note without 结论.
  */
+/** What the simulated model thinks before writing notes, revealed a few ticks at a time. */
+export const MOCK_THINKING = [
+  "先通读转录。开头在讲为什么要关心某一类特殊的向量，中间给了一个二乘二矩阵的例子，" +
+    "后半段讲怎么求、为什么有用，最后提醒了一个常见误区。",
+  "",
+  "概览要说清主线：这类向量是什么、怎么求、拿来做什么。不复述标题，也不写「本视频介绍了」。",
+  "",
+  "分节按视频顺序：定义和几何直觉一节，求法一节（特征方程、代回求零空间），" +
+    "用途一节（对角化、斐波那契通项、振动频率、主成分分析），最后单独一节讲误区。",
+  "",
+  "用途那节有四件事，拆成加粗条目；求法是步骤，写成编号列表。时间只写在小节标题上，" +
+    "取每节开始那一句的时间。数字和术语照抄转录，讲者没说的不补。",
+  "",
+  "篇幅大约八百字以内，宁可少一节也不要凑。好，开始写。",
+].join("\n");
+
 export function makeNotesMarkdown(_title: string, segments: readonly Segment[]): string {
   const at = (i: number) =>
     formatTimestamp(segments[Math.min(i, segments.length - 1)]?.startMs ?? 0);

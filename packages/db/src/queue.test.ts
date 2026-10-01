@@ -9,13 +9,13 @@ import {
   finishJob,
   latestJobs,
   MAX_ATTEMPTS,
-  MAX_DRAFT_CHARS,
+  MAX_LIVE_CHARS,
   queuePositions,
   releaseJob,
   renewLease,
-  reportDraft,
+  reportLive,
   requeueExpiredLeases,
-  runningNotesDraft,
+  runningNotesLive,
 } from "./queue";
 import { jobs, videos } from "./schema";
 
@@ -105,28 +105,36 @@ test("a job queued in the same millisecond as the previous one is still the late
   }
 });
 
-describe("notes drafts", () => {
-  /** A notes job claimed by w1 at 10 s, with a draft written. */
+describe("notes draft and thinking", () => {
+  const LIVE = { draft: "## 一句话总结", thinking: "先通读转录" };
+
+  /** A notes job claimed by w1 at 10 s, with a draft and thinking written. */
   function writing() {
     const id = addJob("u1", 1_000, "notes");
     const videoId = findJob(db, id)?.videoId ?? "";
     claimNextJob(db, "w1", LEASE, 10_000);
-    expect(reportDraft(db, id, "w1", "## 一句话总结")).toBe(true);
+    expect(reportLive(db, id, "w1", LIVE)).toBe(true);
     return { id, videoId };
   }
 
-  test("only the worker holding the lease writes the draft, and only its owner reads it", () => {
+  test("only the worker holding the lease writes them, and only their owner reads them", () => {
     const { id, videoId } = writing();
-    expect(runningNotesDraft(db, "u1", videoId)).toBe("## 一句话总结");
-    expect(runningNotesDraft(db, "u2", videoId)).toBeNull();
-    expect(reportDraft(db, id, "w2", "别的 worker")).toBe(false);
-    expect(runningNotesDraft(db, "u1", videoId)).toBe("## 一句话总结");
+    expect(runningNotesLive(db, "u1", videoId)).toEqual(LIVE);
+    expect(runningNotesLive(db, "u2", videoId)).toEqual({ draft: null, thinking: null });
+    expect(reportLive(db, id, "w2", { draft: "别的 worker", thinking: "别的" })).toBe(false);
+    expect(runningNotesLive(db, "u1", videoId)).toEqual(LIVE);
+    // Empty text is nothing: a rewrite that has not written yet shows only its thinking.
+    reportLive(db, id, "w1", { draft: "", thinking: "重新想" });
+    expect(runningNotesLive(db, "u1", videoId)).toEqual({ draft: null, thinking: "重新想" });
   });
 
-  test("a draft longer than the contract allows is cut at the limit", () => {
+  test("past the contract's limit a draft keeps its start and thinking its latest part", () => {
     const { id, videoId } = writing();
-    reportDraft(db, id, "w1", `${"字".repeat(MAX_DRAFT_CHARS - 1)}😀`);
-    expect(runningNotesDraft(db, "u1", videoId)).toBe("字".repeat(MAX_DRAFT_CHARS - 1));
+    const long = "字".repeat(MAX_LIVE_CHARS - 1);
+    reportLive(db, id, "w1", { draft: `${long}😀`, thinking: `😀${long}` });
+    expect(runningNotesLive(db, "u1", videoId)).toEqual({ draft: long, thinking: long });
+    reportLive(db, id, "w1", { draft: "", thinking: `旧的${"新".repeat(MAX_LIVE_CHARS)}` });
+    expect(runningNotesLive(db, "u1", videoId).thinking).toBe("新".repeat(MAX_LIVE_CHARS));
   });
 
   const endings: [string, (id: string) => unknown][] = [
@@ -139,19 +147,19 @@ describe("notes drafts", () => {
     ["taken back", () => requeueExpiredLeases(db, 10_000 + LEASE + 1)],
   ];
   for (const [how, end] of endings) {
-    test(`the draft is gone once the job is ${how}`, () => {
+    test(`both are gone once the job is ${how}`, () => {
       const { id } = writing();
       end(id);
-      expect(findJob(db, id)?.draft).toBeNull();
-      expect(reportDraft(db, id, "w1", "太晚了")).toBe(false);
-      expect(findJob(db, id)?.draft).toBeNull();
+      expect(findJob(db, id)).toMatchObject({ draft: null, thinking: null });
+      expect(reportLive(db, id, "w1", LIVE)).toBe(false);
+      expect(findJob(db, id)).toMatchObject({ draft: null, thinking: null });
     });
   }
 
-  test("the draft is gone once a third lost lease fails the job", () => {
+  test("both are gone once a third lost lease fails the job", () => {
     const { id } = writing();
     db.update(jobs).set({ attempt: MAX_ATTEMPTS }).where(eq(jobs.id, id)).run();
     expect(requeueExpiredLeases(db, 10_000 + LEASE + 1)).toEqual({ requeued: 0, failed: 1 });
-    expect(findJob(db, id)?.draft).toBeNull();
+    expect(findJob(db, id)).toMatchObject({ draft: null, thinking: null });
   });
 });

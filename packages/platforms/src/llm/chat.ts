@@ -71,21 +71,30 @@ function firstChoice(payload: unknown): Record<string, unknown> | null {
   return isRecord(first) ? first : null;
 }
 
+/** What the model has streamed so far in one request: its reasoning, and the answer. */
+export type SoFar = { thinking: string; answer: string };
+
+/** Reasoning a provider streams beside the answer: `reasoning_content` (百炼, 硅基流动, DeepSeek). */
+function reasoningOf(part: Record<string, unknown>): string {
+  return typeof part.reasoning_content === "string" ? part.reasoning_content : "";
+}
+
 /**
- * Reads an OpenAI-style event stream, passing the answer so far to `onText` after every network
- * chunk that added to it. Only `content` is the answer: `reasoning_content` (what thinking models
- * stream before answering) is dropped, though its bytes still count as signs of life for the idle
- * timeout. When the stream ends early (no `[DONE]`, or an error event) whatever arrived is still
- * returned: the notes quality gate decides whether it is whole.
+ * Reads an OpenAI-style event stream, passing `content` and `reasoning_content` so far to
+ * `onUpdate` after every network chunk that added to either; reasoning bytes count as signs of life
+ * for the idle timeout like any others. Returns the content. When the stream ends early (no
+ * `[DONE]`, or an error event) whatever arrived is still returned: the notes quality gate decides
+ * whether it is whole.
  */
 async function readStream(
   exchange: Exchange,
   maxBytes: number,
   secret: string,
-  onText: (soFar: string) => void,
+  onUpdate: (content: string, reasoning: string) => void,
 ): Promise<string> {
   const decoder = new TextDecoder();
   let content = "";
+  let reasoning = "";
   let streamError: string | null | undefined;
   /** Handles one line; false once the stream has said it is done. */
   const handle = (line: string): boolean => {
@@ -107,6 +116,7 @@ async function readStream(
     const delta = choice && isRecord(choice.delta) ? choice.delta : {};
     const message = choice && isRecord(choice.message) ? choice.message : {};
     content += text(delta.content) || text(message.content);
+    reasoning += reasoningOf(delta) || reasoningOf(message);
     return true;
   };
   let pending = "";
@@ -118,9 +128,9 @@ async function readStream(
     pending += decoder.decode(chunk, { stream: true });
     const lines = pending.split("\n");
     pending = lines.pop() ?? "";
-    const before = content;
+    const before = content.length + reasoning.length;
     open = lines.every((line) => handle(line.trim()));
-    if (content !== before) onText(content);
+    if (content.length + reasoning.length !== before) onUpdate(content, reasoning);
     if (!open) break;
   }
   if (open) handle(pending.trim());
@@ -135,35 +145,38 @@ function withoutThinking(content: string): string {
   return content.replace(/^\s*<think>[\s\S]*?<\/think>\s*/, "");
 }
 
-/** The answer in a stream so far: empty while an inline `<think>` block is still open. */
-function answerSoFar(raw: string): string {
-  if (/^\s*<think>/.test(raw) && !raw.includes("</think>")) return "";
-  return withoutThinking(raw).trim();
+const OPEN_THINK = "<think>";
+const CLOSE_THINK = "</think>";
+
+/** `text` without a trailing start of `tag`: the tag is still arriving. */
+function withoutTagStart(text: string, tag: string): string {
+  for (let n = Math.min(tag.length - 1, text.length); n > 0; n--) {
+    if (text.endsWith(tag.slice(0, n))) return text.slice(0, -n);
+  }
+  return text;
 }
 
 /**
- * Providers whose newer models think before answering unless told not to. Their OpenAI-compatible
- * APIs take a top-level `enable_thinking`; a typed OpenAI-compatible API gets nothing extra, since
- * a strict one answers an unknown field with 400.
+ * A stream so far, split into thinking and answer. Thinking is the `reasoning_content`, plus an
+ * inline `<think>` block at the start of the content — all of it while the block is still open,
+ * and nothing of the answer until it closes (nor while the tag itself is still arriving).
  */
-const THINKING_SWITCH = new Set<Credentials["provider"]>(["dashscope", "siliconflow"]);
-
-/**
- * A 400 that is about `enable_thinking` itself: thinking-only models (qwq, deepseek-r1, *-thinking)
- * refuse to have it turned off, and some models refuse a parameter they do not know.
- */
-function refusesThinkingSwitch(error: unknown): boolean {
-  if (!(error instanceof HttpFailure)) return false;
-  const { problem } = error;
-  if (problem.kind !== "status" || problem.status !== 400) return false;
-  const said = `${problem.code ?? ""} ${error.providerMessage ?? ""}`;
-  return (
-    /thinking/i.test(said) ||
-    /(unsupported|not supported|unknown|unrecognized|unexpected|not permitted|not allowed|extra).{0,40}(param|argument|field)|(param|argument|field).{0,40}(unsupported|not supported|unknown|unrecognized|unexpected|not permitted|not allowed)/i.test(
-      said,
-    ) ||
-    /不支持.{0,20}参数|参数.{0,20}不支持|未知参数|不认识的参数/.test(said)
-  );
+export function splitThinking(content: string, reasoning: string): SoFar {
+  const lead = content.trimStart();
+  let inline = "";
+  let answer = content;
+  if (lead.startsWith(OPEN_THINK)) {
+    const end = lead.indexOf(CLOSE_THINK);
+    inline =
+      end < 0
+        ? withoutTagStart(lead.slice(OPEN_THINK.length), CLOSE_THINK)
+        : lead.slice(OPEN_THINK.length, end);
+    answer = end < 0 ? "" : lead.slice(end + CLOSE_THINK.length);
+  } else if (OPEN_THINK.startsWith(lead)) {
+    answer = "";
+  }
+  const thinking = [reasoning.trim(), inline.trim()].filter((part) => part !== "").join("\n\n");
+  return { thinking, answer: answer.trim() };
 }
 
 /** What one notes request reports while it runs. */
@@ -171,10 +184,10 @@ export type NotesHooks = {
   /** A rate limit or server error: the moment to stop running chunks side by side. */
   onCongestion?: () => void;
   /**
-   * The answer written so far, thinking left out, each time more of it arrives. A request that is
-   * retried starts over from its first characters.
+   * The thinking and the answer so far, both in full, each time either grows. A request that is
+   * retried starts over: its first report carries only what the new attempt has said.
    */
-  onText?: (soFar: string) => void;
+  onSoFar?: (soFar: SoFar) => void;
 };
 
 export type NotesChat = (
@@ -184,24 +197,16 @@ export type NotesChat = (
 ) => Promise<string>;
 
 /**
- * Chat completions for the notes, streamed, at temperature 0. 百炼 and 硅基流动 are asked not to
- * think first (`enable_thinking: false`): their newer models otherwise think for minutes before
- * writing a word. A provider that refuses the switch (a 400 about it) gets the same request once
- * more without it, and the rest of this chat's requests leave it out.
+ * Chat completions for the notes, streamed, at temperature 0. Reasoning models think as long as
+ * they like — slower, but better notes, and people watch the thinking stream in; it is reported
+ * beside the answer and never returned as part of it.
  */
 export function notesChat(ctx: ChatContext, base: string, credentials: Credentials): NotesChat {
-  let switchThinkingOff = THINKING_SWITCH.has(credentials.provider);
-  const once = (
-    messages: ChatMessage[],
-    signal: AbortSignal,
-    hooks: NotesHooks,
-    thinkingOff: boolean,
-  ): Promise<string> => {
+  return (messages, signal, hooks = {}) => {
     const body = JSON.stringify({
       model: credentials.model,
       temperature: 0,
       stream: true,
-      ...(thinkingOff ? { enable_thinking: false } : {}),
       messages,
     });
     const request = {
@@ -212,12 +217,12 @@ export function notesChat(ctx: ChatContext, base: string, credentials: Credentia
       signal,
       secret: credentials.apiKey,
     };
-    let shown = "";
-    const onText = (raw: string) => {
-      const answer = answerSoFar(raw);
-      if (answer === "" || answer === shown) return;
-      shown = answer;
-      hooks.onText?.(answer);
+    let shown: SoFar = { thinking: "", answer: "" };
+    const onUpdate = (content: string, reasoning: string) => {
+      const soFar = splitThinking(content, reasoning);
+      if (soFar.thinking === shown.thinking && soFar.answer === shown.answer) return;
+      shown = soFar;
+      hooks.onSoFar?.(soFar);
     };
     return withRetry(
       {
@@ -230,37 +235,27 @@ export function notesChat(ctx: ChatContext, base: string, credentials: Credentia
         },
       },
       async () => {
-        shown = "";
+        shown = { thinking: "", answer: "" };
         const exchange = await openProvider(request);
         try {
           const type = exchange.header("content-type") ?? "";
           if (type.includes("text/event-stream")) {
             return withoutThinking(
-              await readStream(exchange, NOTES_POLICY.maxBytes, credentials.apiKey, onText),
+              await readStream(exchange, NOTES_POLICY.maxBytes, credentials.apiKey, onUpdate),
             );
           }
           // Some relays ignore `stream` and answer with one JSON body.
           const choice = firstChoice(parseJson(await exchange.bytes(NOTES_POLICY.maxBytes)));
-          const content = text(isRecord(choice?.message) ? choice.message.content : null).trim();
+          const message = isRecord(choice?.message) ? choice.message : {};
+          const content = text(message.content).trim();
           if (content === "") throw invalidResponse();
-          onText(content);
+          onUpdate(content, reasoningOf(message));
           return withoutThinking(content);
         } finally {
           exchange.close();
         }
       },
     );
-  };
-  return async (messages, signal, hooks = {}) => {
-    if (switchThinkingOff) {
-      try {
-        return await once(messages, signal, hooks, true);
-      } catch (error) {
-        if (!refusesThinkingSwitch(error)) throw error;
-        switchThinkingOff = false;
-      }
-    }
-    return once(messages, signal, hooks, false);
   };
 }
 

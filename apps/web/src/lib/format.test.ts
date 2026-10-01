@@ -4,6 +4,8 @@ import {
   notesWritingLabel,
   shortTitle,
   splitHashtags,
+  thinkingTitle,
+  tidyDraftTail,
   titleSize,
   truncate,
 } from "./format";
@@ -72,15 +74,39 @@ test("long titles step down in size; Latin letters count about half", () => {
   expect(titleSize("长".repeat(30))).toBe("m");
 });
 
-test("the notes progress line follows the writer's progress bands and the draft", () => {
-  expect(notesWritingLabel(0, null)).toBe("模型正在阅读和思考…");
+test("the notes progress line follows the writer's progress bands, the thinking and the draft", () => {
+  expect(notesWritingLabel(0, null, null)).toBe("模型正在阅读和思考…");
   // Long transcripts: chunks are read up to 60 % before anything is written.
-  expect(notesWritingLabel(30, null)).toBe("正在读转录 30%");
-  expect(notesWritingLabel(60, null)).toBe("模型正在阅读和思考…");
-  // Timestamps, Markdown and punctuation do not count; an English word counts one.
-  expect(notesWritingLabel(8, "## 一句话总结\n- **远程团队**：uses docs [01:02]")).toBe(
+  expect(notesWritingLabel(30, null, null)).toBe("正在读转录 30%");
+  expect(notesWritingLabel(60, null, null)).toBe("模型正在阅读和思考…");
+  expect(notesWritingLabel(2, null, "先通读转录")).toBe("正在深度思考 · 已想约 5 字");
+  expect(notesWritingLabel(60, null, "想".repeat(345))).toBe("正在深度思考 · 已想约 350 字");
+  // Once notes are being written, the draft is what counts.
+  expect(notesWritingLabel(8, "## 一句话总结\n- **远程团队**：uses docs [01:02]", "想过了")).toBe(
     "正在写笔记 · 已写约 11 字",
   );
-  expect(notesWritingLabel(70, "字".repeat(1234))).toBe("正在写笔记 · 已写约 1230 字");
-  expect(notesWritingLabel(90, "字".repeat(1234))).toBe("正在整理");
+  expect(notesWritingLabel(70, "字".repeat(1234), null)).toBe("正在写笔记 · 已写约 1230 字");
+  expect(notesWritingLabel(90, "字".repeat(1234), "想过了")).toBe("正在整理");
+});
+
+test("the thinking panel says how much was thought, during and after", () => {
+  expect(thinkingTitle("Let me read the transcript first。先读", false)).toBe("思考过程");
+  expect(thinkingTitle("想".repeat(1234), true)).toBe("已深度思考（约 1230 字）");
+});
+
+test("a draft cut off mid-stream renders without half-written marks", () => {
+  const done = "## 概览\n- **特征向量**：方向不变 [00:14]";
+  expect(tidyDraftTail(done)).toBe(done);
+  for (const half of ["[", "[0", "[00:", "[00:1"]) {
+    expect(tidyDraftTail(`- 方向不变 ${half}`)).toBe("- 方向不变 ");
+  }
+  expect(tidyDraftTail("## 概览\n- **特征向")).toBe("## 概览\n- 特征向");
+  expect(tidyDraftTail("- **特征向量*")).toBe("- 特征向量");
+  expect(tidyDraftTail("- **特征向量**：解特征方程 `det(A")).toBe(
+    "- **特征向量**：解特征方程 det(A",
+  );
+  // Only the last line: a link-like bracket that is not a time, and earlier lines, stay as they are.
+  expect(tidyDraftTail("- 见 [官方文档")).toBe("- 见 [官方文档");
+  expect(tidyDraftTail("- 乘号写作 **\n- 二")).toBe("- 乘号写作 **\n- 二");
+  expect(tidyDraftTail("```ts")).toBe("```ts");
 });

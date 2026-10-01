@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Credentials } from "@verbatim/core";
-import { notesChat } from "./chat";
+import { notesChat, type SoFar } from "./chat";
 
 const encoder = new TextEncoder();
 
@@ -22,12 +22,6 @@ function sse(deltas: Record<string, string>[]): Response {
 const answer = (text: string) =>
   sse((text.match(/[\s\S]{1,4}/g) ?? []).map((content) => ({ content })));
 
-const refusal = (status: number, message: string, code = "InvalidParameter") =>
-  new Response(JSON.stringify({ error: { message, code } }), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-
 /** Records each request body and answers with the next scripted response. */
 function scripted(...responses: (() => Response)[]) {
   const bodies: Record<string, unknown>[] = [];
@@ -46,108 +40,72 @@ const credentials = (provider: Credentials["provider"]): Credentials => ({
   apiKey: "sk-test",
 });
 
-const ask = (fetch: typeof globalThis.fetch, provider: Credentials["provider"]) =>
+const ask = (fetch: typeof globalThis.fetch, provider: Credentials["provider"] = "dashscope") =>
   notesChat({ fetch, userAgent: "test" }, "https://llm.example.com/v1", credentials(provider));
 
 const messages = [{ role: "user" as const, content: "写笔记" }];
 const signal = () => new AbortController().signal;
 
-describe("notesChat: thinking", () => {
-  test("百炼 and 硅基流动 are asked not to think; a typed OpenAI-compatible API is not", async () => {
-    for (const provider of ["dashscope", "siliconflow", "openai_compatible"] as const) {
-      const { fetch, bodies } = scripted(() => answer("笔记"));
-      expect(await ask(fetch, provider)(messages, signal())).toBe("笔记");
-      expect({ provider, switch: bodies[0]?.enable_thinking }).toEqual({
-        provider,
-        switch: provider === "openai_compatible" ? undefined : false,
-      });
-    }
+/** Runs one request and keeps every report it made. */
+async function reports(response: () => Response, provider?: Credentials["provider"]) {
+  const seen: SoFar[] = [];
+  const result = await ask(scripted(response).fetch, provider)(messages, signal(), {
+    onSoFar: (soFar) => seen.push(soFar),
   });
+  return { result, seen };
+}
 
-  test("a 400 about the switch is sent once more without it, and later requests leave it out", async () => {
-    const { fetch, bodies } = scripted(
-      () => refusal(400, "The value of the enable_thinking parameter is restricted to True."),
-      () => answer("笔记"),
-      () => answer("第二份"),
-    );
-    const chat = ask(fetch, "dashscope");
-    expect(await chat(messages, signal())).toBe("笔记");
-    expect(await chat(messages, signal())).toBe("第二份");
-    expect(bodies.map((body) => "enable_thinking" in body)).toEqual([true, false, false]);
-  });
-
-  test("an unknown-parameter 400 counts as refusing the switch", async () => {
-    const { fetch, bodies } = scripted(
-      () => refusal(400, "Unsupported parameter for this model", "invalid_request_error"),
-      () => answer("笔记"),
-    );
-    expect(await ask(fetch, "siliconflow")(messages, signal())).toBe("笔记");
-    expect(bodies).toHaveLength(2);
-  });
-
-  test("the switch is dropped only once: a second refusal fails", async () => {
-    const { fetch, bodies } = scripted(() => refusal(400, "enable_thinking is not supported"));
-    await expect(ask(fetch, "dashscope")(messages, signal())).rejects.toMatchObject({
-      problem: { kind: "status", status: 400 },
+test("no thinking switch or anything else is added to the request, for any provider", async () => {
+  for (const provider of ["dashscope", "siliconflow", "openai_compatible"] as const) {
+    const { fetch, bodies } = scripted(() => answer("笔记"));
+    expect(await ask(fetch, provider)(messages, signal())).toBe("笔记");
+    expect({ provider, keys: Object.keys(bodies[0] ?? {}).sort() }).toEqual({
+      provider,
+      keys: ["messages", "model", "stream", "temperature"],
     });
-    expect(bodies).toHaveLength(2);
-  });
-
-  test("any other 400 fails at once", async () => {
-    for (const [message, code] of [
-      ["Model does not exist", "model_not_found"],
-      ["Range of input length should be [1, 129024]", "InvalidParameter"],
-    ] as const) {
-      const { fetch, bodies } = scripted(
-        () => refusal(400, message, code),
-        () => answer("笔记"),
-      );
-      await expect(ask(fetch, "dashscope")(messages, signal())).rejects.toMatchObject({
-        problem: { kind: "status", status: 400, code },
-      });
-      expect({ message, requests: bodies.length }).toEqual({ message, requests: 1 });
-    }
-  });
+  }
 });
 
-describe("notesChat: the answer as it arrives", () => {
-  test("onText gets the whole answer so far, growing, ending with the answer", async () => {
-    const { fetch } = scripted(() => answer("## 一句话总结\n远程团队靠书面决策协作。"));
-    const seen: string[] = [];
-    const result = await ask(fetch, "dashscope")(messages, signal(), {
-      onText: (soFar) => seen.push(soFar),
-    });
-    expect(seen.length).toBeGreaterThan(3);
-    expect(seen.every((soFar, i) => i === 0 || soFar.startsWith(seen[i - 1] ?? "\0"))).toBe(true);
-    expect(seen.at(-1)).toBe(result);
-  });
+test("each report carries the whole answer so far, growing, ending with the answer", async () => {
+  const { result, seen } = await reports(() => answer("## 一句话总结\n远程团队靠书面决策协作。"));
+  expect(seen.length).toBeGreaterThan(3);
+  const answers = seen.map((soFar) => soFar.answer);
+  expect(answers.every((so, i) => i === 0 || so.startsWith(answers[i - 1] ?? "\0"))).toBe(true);
+  expect(answers.at(-1)).toBe(result);
+  expect(seen.every((soFar) => soFar.thinking === "")).toBe(true);
+});
 
-  test("reasoning_content is neither the answer nor shown", async () => {
-    const { fetch } = scripted(() =>
-      sse([
-        { reasoning_content: "先想一想：" },
-        { reasoning_content: "用户要笔记。" },
-        { content: "## 笔记" },
-        { reasoning_content: "再想想" },
-        { content: "\n- 要点" },
-      ]),
-    );
-    const seen: string[] = [];
-    const result = await ask(fetch, "dashscope")(messages, signal(), {
-      onText: (soFar) => seen.push(soFar),
-    });
-    expect(result).toBe("## 笔记\n- 要点");
-    expect(seen).toEqual(["## 笔记", "## 笔记\n- 要点"]);
-  });
+test("reasoning_content is the thinking, never the answer", async () => {
+  const { result, seen } = await reports(() =>
+    sse([
+      { reasoning_content: "先想一想：" },
+      { reasoning_content: "用户要笔记。" },
+      { content: "## 笔记" },
+      { reasoning_content: "再想想" },
+      { content: "\n- 要点" },
+    ]),
+  );
+  expect(result).toBe("## 笔记\n- 要点");
+  expect(seen).toEqual([
+    { thinking: "先想一想：", answer: "" },
+    { thinking: "先想一想：用户要笔记。", answer: "" },
+    { thinking: "先想一想：用户要笔记。", answer: "## 笔记" },
+    { thinking: "先想一想：用户要笔记。再想想", answer: "## 笔记" },
+    { thinking: "先想一想：用户要笔记。再想想", answer: "## 笔记\n- 要点" },
+  ]);
+});
 
-  test("an inline <think> block is not shown, not even while it is still open", async () => {
-    const { fetch } = scripted(() => answer("<think>先列提纲再写</think>\n## 笔记\n- 要点"));
-    const seen: string[] = [];
-    const result = await ask(fetch, "openai_compatible")(messages, signal(), {
-      onText: (soFar) => seen.push(soFar),
-    });
-    expect(result).toBe("## 笔记\n- 要点");
-    expect(seen.length).toBeGreaterThan(1);
-    expect(seen.some((soFar) => /think|提纲/.test(soFar))).toBe(false);
-  });
+test("an inline <think> block is thinking, open or closed, and never the answer", async () => {
+  const notes = "## 笔记\n- 要点";
+  const { result, seen } = await reports(
+    () => answer(`<think>先列提纲再写</think>\n${notes}`),
+    "openai_compatible",
+  );
+  expect(result).toBe(notes);
+  // Thinking shows while the block is still open, half-arrived tags and all left out.
+  const open = seen.filter((soFar) => soFar.answer === "");
+  expect(open.length).toBeGreaterThan(1);
+  expect(open.every((soFar) => "先列提纲再写".startsWith(soFar.thinking))).toBe(true);
+  expect(seen.at(-1)).toEqual({ thinking: "先列提纲再写", answer: notes });
+  expect(seen.every((soFar) => notes.startsWith(soFar.answer))).toBe(true);
 });

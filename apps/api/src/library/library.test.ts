@@ -9,7 +9,7 @@ import {
   finishJob,
   providerSettings,
   recordTranscript,
-  reportDraft,
+  reportLive,
   user,
   videos,
   writeGeneratedNotes,
@@ -193,31 +193,38 @@ test("edited notes survive a new transcript as stale; regenerate replaces them",
   expect(claimNextJob(server.db, "w", 60_000)).toBeNull();
 });
 
-test("the notes draft shows only while that person's notes are being generated", async () => {
+test("draft and thinking show only while that person's notes are being generated", async () => {
   giveLlm("alice");
   const { video } = await library.importFromExtension("alice", subtitles(BILI));
+  const none = { notesDraft: null, notesThinking: null };
   expect(await library.getVideo("alice", video.id)).toMatchObject({
     notes: { state: "queued" },
-    notesDraft: null,
+    ...none,
   });
   const job = claimNextJob(server.db, "w", 60_000);
   expect(job?.kind).toBe("notes");
   const jobId = job?.id ?? "";
-  expect((await library.getVideo("alice", video.id)).notesDraft).toBeNull();
-  reportDraft(server.db, jobId, "w", "## 一句话总结\n写到一半");
+  expect(await library.getVideo("alice", video.id)).toMatchObject(none);
+  reportLive(server.db, jobId, "w", { draft: "", thinking: "先通读转录" });
   expect(await library.getVideo("alice", video.id)).toMatchObject({
     notes: { state: "generating" },
-    notesDraft: "## 一句话总结\n写到一半",
+    notesDraft: null,
+    notesThinking: "先通读转录",
+  });
+  reportLive(server.db, jobId, "w", { draft: "## 概览\n写到一半", thinking: "先通读转录" });
+  expect(await library.getVideo("alice", video.id)).toMatchObject({
+    notesDraft: "## 概览\n写到一半",
+    notesThinking: "先通读转录",
   });
   const foreign = await errorOf(() => library.getVideo("bob", video.id));
   expect(foreign).toEqual(await errorOf(() => library.getVideo("bob", "no-such-video")));
   expect(foreign.code).toBe("not_found");
 
-  // A newer request waiting behind it: the video shows that one, with no draft.
+  // A newer request waiting behind it: the video shows that one, with neither.
   enqueueJob(server.db, { videoId: video.id, userId: "alice", kind: "notes" });
   expect(await library.getVideo("alice", video.id)).toMatchObject({
     notes: { state: "queued" },
-    notesDraft: null,
+    ...none,
   });
 });
 
