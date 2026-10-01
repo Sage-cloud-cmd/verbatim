@@ -161,7 +161,15 @@ const OVERVIEW_OPENERS = /^(本视频|这段|视频中|在这期|本期|这期|�
  * bare 主持人 or 嘉宾: 「**主持人认为妈妈是对的**」 says whose view it is, which notes should.
  */
 const RETELLING_OPENERS =
-  /^((?:他|她|主持人|嘉宾|说话人|受访者|讲者|作者|博主|UP主|up主)(?:提到|说|表示|指出|谈到|坦言|问|回答|补充|介绍)|提到|表示|首先|然后)/;
+  /^((?:他|她|主持人|嘉宾|说话人|受访者|讲述者|讲者|作者|博主|UP主|up主)(?:提到|说|表示|指出|谈到|坦言|问|回答|补充|介绍)|提到|表示|首先|然后)/;
+/**
+ * 「对话里提到」「视频中说」, anywhere in a passage: telling what the recording does instead of what
+ * was said. The second real run put 「对话里确认」 and 「对话里提到」 right after its bold labels.
+ */
+const RECORDING_TELLS =
+  /(?:对话|视频|节目|访谈|采访|讲座|课程|录音)(?:里|中)?(?:提到|确认|说|讲到|谈到|表示|指出|强调)/;
+/** The text after a bold label: 「**小时候不理解**：对话里确认……」 → 「对话里确认……」. */
+const afterLabel = (text: string) => text.replace(/^\s*\*\*[^*]+\*\*\s*[：:]?\s*/, "");
 /** Topic tags at the end of a title (`#成长 #教育`, `#话题#`), which say nothing of the content. */
 const TRAILING_TAGS = /(?:\s*#[^#\s]+#?)+\s*$/u;
 
@@ -293,11 +301,16 @@ export function notesShapeProblems(markdown: string, plan: NotesPlan, title: str
   }
 
   const read = passages(lines).map(({ text }) => text);
-  const retelling = read
-    .map((text) => RETELLING_OPENERS.exec(text.replace(ANY_STAMP, "").replace(/^[*_\s]+/, ""))?.[1])
-    .filter((word) => word !== undefined);
+  const retelling = read.flatMap((text) => {
+    const plain = text.replace(ANY_STAMP, "");
+    const word =
+      RETELLING_OPENERS.exec(plain.replace(/^[*_\s]+/, ""))?.[1] ??
+      RETELLING_OPENERS.exec(afterLabel(plain))?.[1] ??
+      RECORDING_TELLS.exec(plain)?.[0];
+    return word === undefined ? [] : [word];
+  });
   if (retelling.length > 1) {
-    problems.push(`有 ${retelling.length} 条以「${retelling[0]}」这类转述词开头`);
+    problems.push(`有 ${retelling.length} 处转述（如「${retelling[0]}」），应直接写内容`);
   }
 
   // The same event told twice — once as a key point, again in the story — was what made the
