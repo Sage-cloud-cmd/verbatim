@@ -15,15 +15,13 @@
   flex-direction: column;
   gap: 14px;
 }
-@media (prefers-color-scheme: dark) {
-  .admin {
-    --hue-0: #636366;
-    --hue-1: #4a7382;
-    --hue-2: #82664a;
-    --hue-3: #665a82;
-    --hue-4: #5a8266;
-    --hue-5: #825a66;
-  }
+:where([data-theme="dark"]) .admin {
+  --hue-0: #636366;
+  --hue-1: #4a7382;
+  --hue-2: #82664a;
+  --hue-3: #665a82;
+  --hue-4: #5a8266;
+  --hue-5: #825a66;
 }
 
 .admin-head {

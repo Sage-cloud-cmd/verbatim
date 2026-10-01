@@ -13,10 +13,8 @@
   row-gap: 28px;
   padding: 48px clamp(40px, 8vw, 120px);
 }
-@media (prefers-color-scheme: dark) {
-  .login {
-    --ring: rgba(235, 235, 245, 0.1);
-  }
+:where([data-theme="dark"]) .login {
+  --ring: rgba(235, 235, 245, 0.1);
 }
 
 /* ------------------------------------------------------------------ hero */
@@ -335,13 +333,11 @@
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  .demo {
-    box-shadow: none;
-  }
-  .login-card {
-    box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.06);
-  }
+:where([data-theme="dark"]) .demo {
+  box-shadow: none;
+}
+:where([data-theme="dark"]) .login-card {
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.06);
 }
 
 .login-pane {

@@ -4,10 +4,12 @@ import { type FormEvent, useEffect, useId, useState } from "react";
 import { authClient, describeAuthError } from "../../api/auth";
 import { meQuery } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
+import { Segmented } from "../../components/Segmented";
 import { Field, Sheet, Switch } from "../../components/Sheet";
 import { initialOf } from "../../components/TopBar";
 import { toast } from "../../components/toast";
 import { type ExtensionPresence, pingExtension } from "../../lib/extension";
+import { readTheme, setTheme, type ThemeChoice } from "../../lib/theme";
 
 type ExtensionState = ExtensionPresence | null | "checking";
 
@@ -186,6 +188,37 @@ function PasswordForm({ email, onDone }: { email: string; onDone: (revoked: bool
   );
 }
 
+const themes = [
+  { value: "system", label: "跟随系统" },
+  { value: "light", label: "浅色" },
+  { value: "dark", label: "深色" },
+] as const satisfies readonly { value: ThemeChoice; label: string }[];
+
+function ThemeRow() {
+  const [theme, pick] = useState(readTheme);
+  return (
+    <div className="group-row static theme-row">
+      <span className="group-icon">
+        <Icon name="contrast" />
+      </span>
+      <span className="group-text">
+        <b>外观</b>
+      </span>
+      <Segmented
+        options={themes}
+        value={theme}
+        onChange={(next) => {
+          pick(next);
+          setTheme(next);
+        }}
+        label="外观"
+        variant="field"
+        className="theme-seg"
+      />
+    </div>
+  );
+}
+
 export function AccountSection() {
   const me = useQuery(meQuery).data;
   const [editing, setEditing] = useState(false);
@@ -220,6 +253,10 @@ export function AccountSection() {
           <Icon name="chevron_right" className="group-chevron" />
         </button>
       </div>
+      <div className="group">
+        <ThemeRow />
+      </div>
+      <p className="settings-foot">外观只记在这个浏览器里，换设备或浏览器要再选一次。</p>
 
       <Sheet open={editing} title="修改密码" subtitle={me?.email} onClose={() => setEditing(false)}>
         <PasswordForm
