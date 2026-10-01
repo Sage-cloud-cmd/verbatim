@@ -1,5 +1,5 @@
 import type { JobErrorCode } from "@verbatim/contract";
-import { and, asc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { user } from "./auth-schema";
 import { newId } from "./ids";
 import type { Conn, Db } from "./open";
@@ -75,6 +75,7 @@ export function claimNextJob(db: Db, workerId: string, leaseMs: number, now = Da
           startedAt: new Date(now),
           errorCode: null,
           errorDetail: null,
+          draft: null,
         })
         .where(and(eq(jobs.id, next.id), eq(jobs.state, "queued")))
         .returning()
@@ -125,6 +126,47 @@ export function reportProgress(
   );
 }
 
+/** The longest draft kept, as `VideoDetail.notesDraft` allows; a runaway answer stops there. */
+export const MAX_DRAFT_CHARS = 40_000;
+
+/**
+ * Stores what a running notes job has written so far; an empty draft stores nothing. Like
+ * progress, only the worker holding the lease can write it.
+ */
+export function reportDraft(conn: Conn, jobId: string, workerId: string, draft: string): boolean {
+  let kept = draft.length > MAX_DRAFT_CHARS ? draft.slice(0, MAX_DRAFT_CHARS) : draft;
+  // Never end on the first half of a surrogate pair.
+  const last = kept.charCodeAt(kept.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) kept = kept.slice(0, -1);
+  return (
+    conn
+      .update(jobs)
+      .set({ draft: kept === "" ? null : kept })
+      .where(held(jobId, workerId))
+      .returning({ id: jobs.id })
+      .all().length === 1
+  );
+}
+
+/** The draft of the video's notes job while one is running for this person; null otherwise. */
+export function runningNotesDraft(conn: Conn, userId: string, videoId: string): string | null {
+  const row = conn
+    .select({ draft: jobs.draft })
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.videoId, videoId),
+        eq(jobs.userId, userId),
+        eq(jobs.kind, "notes"),
+        eq(jobs.state, "running"),
+      ),
+    )
+    .orderBy(desc(jobs.createdAt), desc(jobs.id))
+    .limit(1)
+    .get();
+  return row?.draft ?? null;
+}
+
 export type JobOutcome =
   | { state: "succeeded" }
   | { state: "failed"; code: JobErrorCode; detail: string | null };
@@ -147,6 +189,7 @@ export function finishJob(
       .set({
         state: outcome.state,
         ...failure,
+        draft: null,
         leaseOwner: null,
         leaseExpiresAt: null,
         finishedAt: new Date(now),
@@ -166,6 +209,7 @@ export function releaseJob(conn: Conn, jobId: string, workerId: string): boolean
         state: "queued",
         stage: null,
         progress: 0,
+        draft: null,
         attempt: sql`max(${jobs.attempt} - 1, 0)`,
         leaseOwner: null,
         leaseExpiresAt: null,
@@ -190,6 +234,7 @@ export function requeueExpiredLeases(db: Db, now = Date.now()) {
           state: "failed",
           errorCode: "internal",
           errorDetail: `处理中断了 ${MAX_ATTEMPTS} 次，已停止重试`,
+          draft: null,
           leaseOwner: null,
           leaseExpiresAt: null,
           finishedAt: new Date(now),
@@ -199,7 +244,14 @@ export function requeueExpiredLeases(db: Db, now = Date.now()) {
         .all();
       const requeued = tx
         .update(jobs)
-        .set({ state: "queued", stage: null, progress: 0, leaseOwner: null, leaseExpiresAt: null })
+        .set({
+          state: "queued",
+          stage: null,
+          progress: 0,
+          draft: null,
+          leaseOwner: null,
+          leaseExpiresAt: null,
+        })
         .where(expired)
         .returning({ id: jobs.id })
         .all();

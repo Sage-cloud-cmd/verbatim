@@ -222,3 +222,41 @@ test("notes a person edits while generation runs are kept; a re-transcript only 
   expect(findNotes(db, "v")?.transcriptRevision).toBe(1);
   expect(findTranscript(db, "v")?.revision).toBe(2);
 });
+
+test("the notes draft is saved while the model writes and gone when the job ends", async () => {
+  configure("llm", "good");
+  addVideo();
+  const segments = [{ startMs: 0, endMs: 1_000, text: "一" }];
+  recordTranscript(
+    db,
+    { id: "v", userId: "u" },
+    { origin: "asr", engine: null, language: null, segments },
+  );
+  const draftNow = () => latestJobs(db, ["v"], "notes").get("v")?.draft ?? null;
+  const platforms = fakePlatforms();
+  const seen: (string | null)[] = [];
+  await runAll({
+    ...platforms,
+    async writeNotes(input, credentials, signal, onProgress, onDraft) {
+      onDraft?.("## 一句话");
+      seen.push(draftNow());
+      return platforms.writeNotes(input, credentials, signal, onProgress);
+    },
+  });
+  expect(seen).toEqual(["## 一句话"]);
+  expect(latestJobs(db, ["v"], "notes").get("v")?.state).toBe("succeeded");
+  expect(draftNow()).toBeNull();
+
+  // A failed job keeps no draft either.
+  enqueueJob(db, { videoId: "v", userId: "u", kind: "notes" });
+  await runAll({
+    ...platforms,
+    async writeNotes(_input, _credentials, _signal, _onProgress, onDraft) {
+      onDraft?.("## 写到一半");
+      seen.push(draftNow());
+      throw new JobFailure("llm_failed", "断了");
+    },
+  });
+  expect(seen).toEqual(["## 一句话", "## 写到一半"]);
+  expect(latestJobs(db, ["v"], "notes").get("v")).toMatchObject({ state: "failed", draft: null });
+});

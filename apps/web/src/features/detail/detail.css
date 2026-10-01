@@ -696,6 +696,11 @@
   .notes-head {
     margin-top: 0;
   }
+  /* The 笔记 label is wide-only, so with no notes to describe (none yet, or a draft being
+     written) the head would only be an empty gap above the progress card. */
+  .notes-head:not(:has(.notes-meta, .notes-tools)) {
+    display: none;
+  }
   .notes-tools {
     gap: 0;
     margin-right: -8px;

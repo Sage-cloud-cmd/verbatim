@@ -64,6 +64,12 @@ export const VideoDetail = VideoSummary.extend({
     .nullable(),
   /** Whether `GET /api/videos/:id/media` can serve audio for the player. Media expires; text never does. */
   media: z.object({ available: z.boolean(), expiresAt: IsoDateTime.nullable() }),
+  /**
+   * While `notes.state` is `generating`: the Markdown written so far, for watching it appear.
+   * Null before the model starts writing (reading a long transcript, thinking) and in every other
+   * state. Not shown to MCP clients.
+   */
+  notesDraft: z.string().max(40_000).nullable(),
 });
 export type VideoDetail = z.infer<typeof VideoDetail>;
 

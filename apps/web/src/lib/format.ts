@@ -154,6 +154,36 @@ export function notesLabel(n: NotesState): string {
   }
 }
 
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+const WORD = /[\p{L}\p{M}\p{N}]+/gu;
+const STAMP = /\[\d{1,2}:\d{2}(?::\d{2})?\]/g;
+
+/**
+ * About how much a notes draft says, in 字: a Chinese (or kana, hangul) character or a word in
+ * any other script counts one; timestamps, Markdown marks, punctuation and spaces count nothing.
+ */
+export function draftLength(draft: string): number {
+  const text = draft.replace(STAMP, " ");
+  const cjk = text.match(CJK)?.length ?? 0;
+  const words = text.replace(CJK, " ").match(WORD)?.length ?? 0;
+  return cjk + words;
+}
+
+/**
+ * What a notes job is doing, from its progress and its draft. The bands are the ones the notes
+ * writer reports in: long transcripts are read in chunks up to 60 % before anything is written,
+ * the write-up stays under 90 %, and from 90 % the notes are being tidied (shortened).
+ */
+export function notesWritingLabel(progress: number, draft: string | null): string {
+  if (progress >= 90) return "正在整理";
+  if (draft) {
+    const length = draftLength(draft);
+    return `正在写笔记 · 已写约 ${length < 100 ? length : Math.round(length / 10) * 10} 字`;
+  }
+  if (progress > 0 && progress < 60) return `正在读转录 ${progress}%`;
+  return "模型正在阅读和思考…";
+}
+
 export function transcriptIcon(t: TranscriptState): IconName {
   switch (t.state) {
     case "queued":

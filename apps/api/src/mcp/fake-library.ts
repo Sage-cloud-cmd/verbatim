@@ -36,6 +36,7 @@ export function fakeVideo(
       language: "zh",
       transcriptInfo: null,
       media: { available: false, expiresAt: null },
+      notesDraft: null,
       ...overrides,
     },
   };

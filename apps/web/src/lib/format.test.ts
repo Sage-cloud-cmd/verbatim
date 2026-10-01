@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { exportFilename, shortTitle, splitHashtags, titleSize, truncate } from "./format";
+import {
+  exportFilename,
+  notesWritingLabel,
+  shortTitle,
+  splitHashtags,
+  titleSize,
+  truncate,
+} from "./format";
 
 const BILIBILI =
   "北大学霸：小时候不理解妈妈，给我安排各种学习，长大了才发现，妈妈让我学的东西最终都反哺到我成长当中#家庭教育 #育儿经验分享 #智慧父母 #家长必看 #教育规划";
@@ -63,4 +70,17 @@ test("long titles step down in size; Latin letters count about half", () => {
   expect(titleSize(splitHashtags(BILIBILI).text)).toBe("s");
   expect(titleSize("x".repeat(150))).toBe("xs");
   expect(titleSize("长".repeat(30))).toBe("m");
+});
+
+test("the notes progress line follows the writer's progress bands and the draft", () => {
+  expect(notesWritingLabel(0, null)).toBe("模型正在阅读和思考…");
+  // Long transcripts: chunks are read up to 60 % before anything is written.
+  expect(notesWritingLabel(30, null)).toBe("正在读转录 30%");
+  expect(notesWritingLabel(60, null)).toBe("模型正在阅读和思考…");
+  // Timestamps, Markdown and punctuation do not count; an English word counts one.
+  expect(notesWritingLabel(8, "## 一句话总结\n- **远程团队**：uses docs [01:02]")).toBe(
+    "正在写笔记 · 已写约 11 字",
+  );
+  expect(notesWritingLabel(70, "字".repeat(1234))).toBe("正在写笔记 · 已写约 1230 字");
+  expect(notesWritingLabel(90, "字".repeat(1234))).toBe("正在整理");
 });
