@@ -11,6 +11,7 @@ import {
   notesTimestamps,
   renderTranscript,
   textUnits,
+  withShortTimes,
   writeNotes,
 } from "./notes";
 
@@ -668,6 +669,14 @@ describe("length and transcript rendering", () => {
     expect(renderTranscript(clean)).toBe("[00:00:05] first\n[01:02:05] later text");
   });
 
+  test("a zero hour is dropped from clickable times; other hours and running text stay", () => {
+    expect(withShortTimes("## 甲 [00:00:06 ~ 00:01:30]")).toBe("## 甲 [00:06 ~ 01:30]");
+    expect(withShortTimes("## 乙 [0:02:50-0:03:35]")).toBe("## 乙 [02:50-03:35]");
+    expect(withShortTimes("## 丙 [1:02:03 ~ 1:10:00]")).toBe("## 丙 [1:02:03 ~ 1:10:00]");
+    expect(withShortTimes("见 [00:01:30] 和 [12:00]")).toBe("见 [01:30] 和 [12:00]");
+    expect(withShortTimes("10:30 开会，00:00:10 结束")).toBe("10:30 开会，00:00:10 结束");
+  });
+
   test("timestamps are read in every form the notes use", () => {
     expect(notesTimestamps("a [01:05] b 1:02:03 c [12:00:00]")).toEqual([65, 3723, 43_200]);
   });
@@ -809,6 +818,18 @@ describe("writeNotes", () => {
     expect(order.every((at, i) => at >= 0 && at > (order[i - 1] ?? -1))).toBe(true);
     expect(user).toEndWith(
       "全文约 700~1200 字（时间和 Markdown 符号不算）。宁可少写几节，也不要凑数。",
+    );
+  });
+
+  test("notes written with the transcript's [HH:MM:SS] are saved with the hour dropped", async () => {
+    const withHours = SAMPLE_INTERVIEW.replace(
+      /\[(\d{2}:\d{2}) ~ (\d{2}:\d{2})\]/g,
+      "[00:$1 ~ 00:$2]",
+    );
+    expect(withHours).not.toBe(SAMPLE_INTERVIEW);
+    const { fetch } = chat(withHours);
+    expect((await run(fetch, { segments: interview(), title: TITLE })).markdown).toBe(
+      SAMPLE_INTERVIEW,
     );
   });
 
@@ -972,8 +993,9 @@ describe("writeNotes", () => {
         ? { thinking: "这一段讲了什么", notes: outline(prompt) }
         : { thinking: "把各段提纲串起来", notes: writeUp },
     );
+    // Saved with the zero hour dropped: [00:30:00] → [30:00].
     expect(await run(fetch, { segments, ...seen })).toEqual({
-      markdown: writeUp,
+      markdown: withShortTimes(writeUp),
       model: "deepseek-chat",
     });
     const outlines = prompts.filter((prompt) => prompt.startsWith("视频标题")).length;

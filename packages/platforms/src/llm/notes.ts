@@ -10,6 +10,7 @@ import {
   notesQualityProblem,
   notesShapeProblems,
   notesTimestamps,
+  withShortTimes,
 } from "./notes-gate";
 import { type NotesPlan, notesPlan, textUnits } from "./notes-plan";
 
@@ -18,6 +19,7 @@ export {
   notesQualityProblem,
   notesShapeProblems,
   notesTimestamps,
+  withShortTimes,
 } from "./notes-gate";
 export { type NotesPlan, notesPlan, textUnits } from "./notes-plan";
 
@@ -56,6 +58,8 @@ const CHUNK_MAX_SEGMENTS = 160;
 // 打回的检查：开了深度思考，多一轮修改就要多等两三分钟。
 // 「只讲一件事就不拆，不管一句还是两句」和示例里拆与不拆混用，来自第六次实测：规则写「超过一句话就拆」、
 // 示例几乎条条都拆时，模型把每条都拆成两三个子条目，连「成绩有过波动」都拆，子条目还都以「她」开头，读着碎。
+// 第七次实测改成「两件以上的事才拆」后又一条都不拆了（「问了弱科、几何还是代数、大班还是小班」也写成一句），
+// 模型判断不了「算几件事」，所以改成看得见的标准：有并列的几项，或要写三句以上。
 const NOTES_SYSTEM = [
   "你是视频笔记编辑。读者在网页右栏读笔记：先看标题和标题下的概览，知道视频讲了什么、结论或结果是什么；" +
     "再按小节往下读，像读一份写得好的学习笔记，没看过视频也能读懂来龙去脉；" +
@@ -72,9 +76,10 @@ const NOTES_SYSTEM = [
   "- 小节按视频里的先后顺序排，标题直接说出这一节的内容（如「四五年级：第一次主动要求补课」），" +
     "不用「背景介绍」「第一部分」这种空标题。一节只讲一个话题，最多 5 条，超过就按话题拆成两节；" +
     "相邻两节讲的是同一件事，才合成一节。",
-  "- 节内按内容选写法：一条要点只讲一件事时，不管一句还是两句，都写成「**加粗短语**：解释」，不要拆；" +
-    "讲了两件以上的事（几个不同的事实、步骤或看法）时，才在加粗短语后面只留冒号，下面分一层子条目，" +
-    "每个子条目一句话，不要每条都用同一个主语开头。像示例那样拆与不拆混着用。" +
+  "- 节内按内容选写法：一条要点一两句话就能说完时，写成「**加粗短语**：解释」，不要拆；" +
+    "要点里有并列的几项（问了几个问题、列了几个原因或步骤、两个人的不同看法），或者要写三句以上时，" +
+    "加粗短语后面只留冒号，下面分一层子条目，每个子条目一句话，不要每条都用同一个主语开头。" +
+    "像示例那样拆与不拆混着用。" +
     "只讲一件事的小节写成一段话，不超过 3 句；操作步骤写成编号列表；" +
     "三个以上对象在同样两个以上维度上比较时才用表格，最多 4 列。",
   "- 忠于转录：数字、人名、产品名、命令、术语照抄；转录没讲的不写，不用常识补全，" +
@@ -449,7 +454,7 @@ export async function writeNotes(
       }
     }
     onProgress(100);
-    return { markdown, model: credentials.model };
+    return { markdown: withShortTimes(markdown), model: credentials.model };
   } catch (error) {
     throw providerFailure("llm", providerLabel(credentials), error);
   }
