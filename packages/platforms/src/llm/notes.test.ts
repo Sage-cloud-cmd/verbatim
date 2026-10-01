@@ -118,6 +118,39 @@ const OLD_FORMAT = [
   "  - 妈妈从「规划权抓在自己手里」，变成「她提需求、妈妈对接资源」 [05:06]",
 ].join("\n");
 
+/**
+ * The first real notes for that interview (qwen3.8-flash, 10-01): seven sections, each one long
+ * paragraph retelling the speaker in order, and an overview going through every stage.
+ */
+const REAL_RETELLING = `## 概览
+讲者回忆小学时妈妈安排奥数、英语、语文和画画、音乐等兴趣班，自己起初听话去上，三年级因羡慕同学放学和周末出去玩而懈怠，成绩下降；妈妈赌气撤班后，她在四五年级看到同学为考当地最好高中附属民办初中纷纷报班，第一次产生升学焦虑并主动要求补课。妈妈先详细询问弱项和班型再定辅导班，她顺利考上那所初中。长大以后，她发现早期英语和琵琶、中阮基础反哺了现在弹吉他和玩音乐，也理解妈妈从替她规划转向平等沟通。
+
+## 小学一二三年级：妈妈报班，自己听话去上 [00:06]
+成绩有过波动，最早出现在小学。一二三年级时，妈妈比较“鸡娃”，喜欢给她报各种兴趣班，除了奥数、英语、语文这类常规学科类，也重视画画、音乐等文化类兴趣班。她一开始很听话，兴趣班什么都会去，因为人在比较小的时候还没有太多自己的中心思想，更多是爸妈安排什么就做什么。
+
+## 三年级下半学期：羡慕同学放松，兴趣班开始学水 [00:34]
+到三年级下半学期，她感觉和妈妈的关系相对紧张。兴趣班太多，身边同学经常出去玩，放学以后邀请她去什么地方，妈妈都说“还有兴趣班呢，没办法去”。她通过观察同学的生活状态，开始想要一个放松的生活：放学以后轻松，周末也出去玩。最开始的表现在兴趣班不那么用功，学得比较水，经常被老师骂，平常小学成绩也相对下降。
+
+## 妈妈赌气撤班，换来一段自由时间 [01:10]
+妈妈没有严苛要求“必须继续努力学习、不要懈怠”，而是带着一点赌气说：报班浪费精力、时间，天天接送还要花钱，干脆不报了，都撤了，让她自己潇洒去。之后她确实相对自由了一段时间，大概到四五年级。
+
+## 四五年级：第一次升学焦虑，主动要求报班 [01:35]
+自由期间，她发现身边很多同学开始报班，原因是当地最好高中的附属民办初中需要从小学升入参加考试。她自认数学不咋地、没什么天赋，观察到与同学成绩拉开差距，也离好学校机会越来越远，第一次萌生升学焦虑和对学业的思考。她觉得有两方面：一方面看到同龄人的变化，另一方面看到新机会和更好学校，但自己似乎没有能力去追逐。于是她主动跟妈妈提出想报对应班，因为想考这所初中。
+
+## 报班前：妈妈先问清弱项和班型 [02:24]
+妈妈没有直接听完就找老师，而是详细询问：弱势科目有哪些，数学是几何差还是代数差，想上大班还是小班等。在多多征询意见后，最终敲定辅导班。后面她比较顺利考上了那所初中。
+
+## 长大回想：英语和琵琶中阮反哺现在的音乐 [02:59]
+现在回想，数学、语文、英语这些可能只是在应试教育期间有用，但英语帮助很大。音乐和画画方面，她以前学弦拨乐器，琵琶和中阮，当时觉得民族乐器没什么意思；现在发现弹吉他上手很快，玩音乐也很开心。很久以前的一些事情反过来反哺了自己，让她挺感动。
+
+## 妈妈的变化：从牢牢掌控规划到平等沟通 [04:48]
+讲者认为妈妈一开始跟很多家长一样，希望孩子成绩好，加上自己学历尚可，所以关注提前规划。等她四五年级重新主动提出想报奥数班时，妈妈状态和之前不一样：以前把规划权利牢牢抓在自己手里，四五六年级关系变得平等，以前有被掌控的感觉，现在是她提出需求，妈妈倾听、建议，多多沟通后给出完善方案；她给需求，妈妈作为成年人帮忙对接资源。
+
+## 结论
+- 自主性的出现，是把外部安排变成内在需求的转折点：讲者先因同龄人和升学机会主动提出补课，才换来妈妈从掌控到协商的沟通方式。
+- 早期学习的作用可能延迟显现：应试技能在升学时兑现，艺术基础在多年后的兴趣迁移中兑现。
+- 环境比较既可能削弱学习动力，也可能重新点燃目标：三年级羡慕同学放松导致懈怠，四五年级看到同学报班和升学机会后又主动补课。`;
+
 const LEAD = "远程团队靠书面决策协作，会议只用来解决分歧；四十人跨三个时区，每周只开一次全员会。";
 /** Sections of a talk on remote work, each on something else: a title and its body. */
 const TOPICS: [string, string][] = [
@@ -156,8 +189,8 @@ describe("notesPlan", () => {
   test("sections by duration, each boundary in the shorter tier", () => {
     const sections = (ms: number) => plan(ms, 2000).sections;
     expect(sections(3 * MIN)).toEqual({ min: 2, max: 4 });
-    expect(sections(3 * MIN + 1)).toEqual({ min: 3, max: 6 });
-    expect(sections(10 * MIN)).toEqual({ min: 3, max: 6 });
+    expect(sections(3 * MIN + 1)).toEqual({ min: 3, max: 5 });
+    expect(sections(10 * MIN)).toEqual({ min: 3, max: 5 });
     expect(sections(10 * MIN + 1)).toEqual({ min: 4, max: 8 });
     expect(sections(30 * MIN)).toEqual({ min: 4, max: 8 });
     expect(sections(30 * MIN + 1)).toEqual({ min: 6, max: 12 });
@@ -201,8 +234,19 @@ describe("the notes the user approved", () => {
   });
 });
 
+describe("the first real notes", () => {
+  test("pass the gate but are sent back: too many sections, a long overview, long paragraphs", () => {
+    expect(notesQualityProblem(REAL_RETELLING, interview())).toBeNull();
+    expect(notesShapeProblems(REAL_RETELLING, notesPlan(interview()), TITLE)).toEqual([
+      "分了 7 节，目标 3~5 节",
+      "概览写了约 180 字，应为 2~3 句、不超过 120 字",
+      "有 3 段话超过 120 字（如「到三年级下半学期，她感觉…」），一节里有几件事就拆成条目",
+    ]);
+  });
+});
+
 describe("notesQualityProblem", () => {
-  const segments = transcript(50, 600); // a line every 12 s for 10 minutes: 3~6 sections
+  const segments = transcript(50, 600); // a line every 12 s for 10 minutes: 3~5 sections
   const good = notes(["02:00", "04:00", "08:00"]);
 
   test("too short: under 60 characters", () => {
@@ -303,7 +347,7 @@ describe("notesShapeProblems", () => {
   const PLAN: NotesPlan = {
     durationMs: 335_000,
     units: 1991,
-    sections: { min: 3, max: 6 },
+    sections: { min: 3, max: 5 },
     length: { min: 700, max: 1200 },
   };
   /** SAMPLE_INTERVIEW with some text swapped out; a missing text is a mistake in the test. */
@@ -326,10 +370,10 @@ describe("notesShapeProblems", () => {
     expect(shape(SAMPLE_INTERVIEW, { ...PLAN, length: { min: 400, max: loose } })).toEqual([]);
   });
 
-  test("more than 1.5× the plan's most sections, 概览 and 结论 not counted", () => {
-    expect(shape(SAMPLE_INTERVIEW, { ...PLAN, sections: { min: 1, max: 3 } })).toEqual([]);
-    expect(shape(SAMPLE_INTERVIEW, { ...PLAN, sections: { min: 1, max: 2 } })).toEqual([
-      "分了 5 节，目标 1~2 节",
+  test("more than one section past the plan's most, 概览 and 结论 not counted", () => {
+    expect(shape(SAMPLE_INTERVIEW, { ...PLAN, sections: { min: 1, max: 4 } })).toEqual([]);
+    expect(shape(SAMPLE_INTERVIEW, { ...PLAN, sections: { min: 1, max: 3 } })).toEqual([
+      "分了 5 节，目标 1~3 节",
     ]);
   });
 
@@ -366,15 +410,26 @@ describe("notesShapeProblems", () => {
   });
 
   test("an overview that is long, announces the video or carries a time", () => {
-    expect(shape(swap([lead, "字".repeat(200)]))).toEqual([]);
-    expect(shape(swap([lead, "字".repeat(201)]))).toEqual([
-      "概览写了约 201 字，应为 2~4 句、不超过 150 字",
+    expect(shape(swap([lead, "字".repeat(150)]))).toEqual([]);
+    expect(shape(swap([lead, "字".repeat(151)]))).toEqual([
+      "概览写了约 151 字，应为 2~3 句、不超过 120 字",
     ]);
     expect(shape(swap([lead, "这个视频讲一位北大学生怎么和妈妈一起把补课的事想明白。"]))).toEqual([
       "概览以「这个视频」开头，应直接说内容",
     ]);
     expect(shape(swap([lead, `${lead} [00:09]`]))).toEqual(["概览带了时间"]);
     expect(shape(swap(["## 概览", "## 概览 [00:00]"]))).toEqual(["概览带了时间"]);
+  });
+
+  test("a paragraph over 120 outside the 概览 is to be split into points; a list item is not one", () => {
+    const paragraph =
+      "妈妈除了报奥数、英语、语文，也重视画画、音乐这类兴趣班。她当时全都照去，因为年纪小还没有自己的主见，爸妈安排什么就做什么。";
+    expect(shape(swap([paragraph, "字".repeat(120)]))).toEqual([]);
+    expect(shape(swap([paragraph, "字".repeat(121)]))).toEqual([
+      "有 1 段话超过 120 字（如「字字字字字字字字字字字字…」），一节里有几件事就拆成条目",
+    ]);
+    expect(shape(swap([paragraph, `- ${"字".repeat(121)}`]))).toEqual([]);
+    expect(shape(swap([lead, "字".repeat(130)]))).toEqual([]);
   });
 
   test("an overview that restates the title, topic tags aside", () => {
@@ -455,9 +510,9 @@ describe("length and transcript rendering", () => {
 });
 
 describe("writeNotes", () => {
-  // transcript(50, 600): 1250 units over 10 minutes, so 3~6 sections and 600~1000 characters.
+  // transcript(50, 600): 1250 units over 10 minutes, so 3~5 sections and 600~1000 characters.
   const good = notes(["02:00", "04:00", "08:00"]);
-  /** Passes the quality gate, but 10 sections where 9 is already half again as many as 6. */
+  /** Passes the quality gate, but 10 sections where the plan has at most 5. */
   const crowded = notes([
     "01:00",
     "02:00",
@@ -568,7 +623,7 @@ describe("writeNotes", () => {
       "<transcript>\n[00:00:00] 这一句讲的是补习和升学",
       "</transcript>",
       "## 概览",
-      "（共 3~6 节，",
+      "（共 3~5 节，",
     ].map((part) => user.indexOf(part));
     expect(order.every((at, i) => at >= 0 && at > (order[i - 1] ?? -1))).toBe(true);
     expect(user).toEndWith(
@@ -614,8 +669,8 @@ describe("writeNotes", () => {
     expect(systems[1]).toBe(systems[0] ?? "");
     const revise = prompts[1] ?? "";
     expect(revise).toContain(`<notes>\n${crowded}\n</notes>`);
-    expect(revise).toContain("- 分了 10 节，目标 3~6 节");
-    expect(revise).toContain("（共 3~6 节，");
+    expect(revise).toContain("- 分了 10 节，目标 3~5 节");
+    expect(revise).toContain("（共 3~5 节，");
     expect(revise).toEndWith(
       "全文约 600~1000 字（时间和 Markdown 符号不算）。宁可少写几节，也不要凑数。",
     );
