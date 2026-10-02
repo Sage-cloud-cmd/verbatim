@@ -10,6 +10,7 @@ import {
 import { recognizePage, type VideoPage } from "../capture/pages";
 import { cleanTitle, positiveMs } from "../capture/segments";
 import { sanitizeTracks } from "../capture/youtube";
+import { httpsAddress } from "../content/cover";
 import type { Result } from "../lib/api";
 import type { CaptureResponse, ContentRequest, YoutubePlayer } from "../lib/messages";
 import { bilibiliPageStep, readYoutubePlayer } from "./page-scripts";
@@ -82,6 +83,7 @@ async function captureBilibili(
         baseTitle,
       );
       const durationMs = positiveMs(pages[page.p - 1]?.duration ?? view.duration, 1000);
+      const cover = httpsAddress(view.pic, page.pageUrl);
       return {
         kind: "subtitles",
         pageUrl: page.pageUrl,
@@ -89,6 +91,7 @@ async function captureBilibili(
         ...(durationMs === undefined ? {} : { durationMs }),
         language: subtitleLanguage(track),
         segments,
+        ...(cover === undefined ? {} : { coverUrl: cover }),
       };
     }
   } catch {

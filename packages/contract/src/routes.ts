@@ -152,6 +152,14 @@ export const routes = {
     params: IdParams,
     response: "stream",
   }),
+  /** The cover as JPEG; `not_found` while there is none. Cached for good: its URL changes with it. */
+  getCover: route({
+    method: "GET",
+    path: "/api/videos/:id/cover",
+    access: "session",
+    params: IdParams,
+    response: "stream",
+  }),
   /** `not_found` while the video has no notes yet. */
   getNotes: route({
     method: "GET",

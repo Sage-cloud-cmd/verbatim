@@ -71,6 +71,21 @@
   --seg-thumb: #ffffff;
   --seg-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
 
+  /* Video covers: the block shown when there is no picture, and the lift under a picture. */
+  --cover-empty: #e5e5ea;
+  --cover-empty-fg: rgba(60, 60, 67, 0.35);
+  --cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.06);
+  /* What sits on a cover is the same in both themes: it is read against a picture. */
+  --on-cover-glass: rgba(0, 0, 0, 0.34);
+  --on-cover-blur: blur(12px);
+  --on-cover-scrim: rgba(0, 0, 0, 0.42);
+  --on-cover-failed: rgba(0, 0, 0, 0.5);
+  --on-cover-danger: rgba(255, 59, 48, 0.85);
+  --on-cover: #ffffff;
+  --on-cover-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --on-cover-ring-track: rgba(255, 255, 255, 0.25);
+  --on-cover-ring-hole: rgba(0, 0, 0, 0.55);
+
   /* Motion: feedback only */
   --spring-press: cubic-bezier(0.3, 1.6, 0.5, 1);
   --spring-pop: cubic-bezier(0.3, 1.4, 0.5, 1);
@@ -114,6 +129,9 @@
   --player-bg: #2c2c2e;
   --editor-bg: #141416;
   --scrim: rgba(0, 0, 0, 0.5);
+  --cover-empty: #2c2c2e;
+  --cover-empty-fg: rgba(235, 235, 245, 0.35);
+  --cover-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.06);
 
   --accent: #4fc3c9;
   --on-accent: #002326;

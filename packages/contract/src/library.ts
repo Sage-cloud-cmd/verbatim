@@ -36,6 +36,14 @@ export const NotesState = z.discriminatedUnion("state", [
 ]);
 export type NotesState = z.infer<typeof NotesState>;
 
+/**
+ * Where a video's cover is served: `/api/videos/<id>/cover?v=<when it was saved>`, same-origin.
+ * Covers are copied to the server when a video is fetched or imported (the platform's cover, a
+ * frame of the video, or an audio file's embedded artwork), so the page never loads another
+ * site's image and an expiring signed link stays usable.
+ */
+export const CoverPath = z.string().regex(/^\/api\/videos\/[^/?#]+\/cover\?v=\d+$/);
+
 export const VideoSummary = z.object({
   id: Id,
   title: z.string(),
@@ -45,6 +53,8 @@ export const VideoSummary = z.object({
   createdAt: IsoDateTime,
   transcript: TranscriptState,
   notes: NotesState,
+  /** The video's cover, served by Verbatim itself (`getCover`); null while there is none. */
+  coverUrl: CoverPath.nullable(),
 });
 export type VideoSummary = z.infer<typeof VideoSummary>;
 
@@ -226,6 +236,8 @@ export const SearchHit = z.object({
   platform: Platform,
   /** Lets clients build `timestampLink(platform, sourceUrl, startMs)` without another request. */
   sourceUrl: z.url().nullable(),
+  /** As on `VideoSummary`. */
+  coverUrl: CoverPath.nullable(),
   match: z.enum(["title", "transcript"]),
   /** Where the match starts in the video; null for title matches. */
   startMs: Milliseconds.nullable(),

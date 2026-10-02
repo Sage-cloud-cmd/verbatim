@@ -1,5 +1,5 @@
 import type { Notes, VideoDetail, VideoSummary } from "@verbatim/contract";
-import { notesState, transcriptState, type VideoStatusInput } from "@verbatim/core";
+import { coverPath, notesState, transcriptState, type VideoStatusInput } from "@verbatim/core";
 import {
   type Conn,
   findMediaFile,
@@ -21,6 +21,7 @@ function toSummary(video: VideoRow, status: VideoStatusInput): VideoSummary {
     createdAt: video.createdAt.toISOString(),
     transcript: transcriptState(status),
     notes: notesState(status),
+    coverUrl: coverPath(video.id, video.coverAt),
   };
 }
 

@@ -13,6 +13,8 @@ export type DataPaths = {
   sources: string;
   /** Audio kept for the player: `<videoId>/<name>`, expires after the retention period. */
   media: string;
+  /** Each video's cover, `<videoId>.jpg`, kept as long as the video. */
+  covers: string;
   /** Scratch space for one job: `<jobId>/`. */
   work: string;
   /** Scratch space for downloads during an extension import. */
@@ -25,9 +27,15 @@ export function dataPaths(root: string): DataPaths {
     uploads: join(root, "uploads"),
     sources: join(root, "sources"),
     media: join(root, "media"),
+    covers: join(root, "covers"),
     work: join(root, "work"),
     incoming: join(root, "incoming"),
   };
   for (const dir of Object.values(paths)) mkdirSync(dir, { recursive: true });
   return paths;
+}
+
+/** Where a video's cover is kept: `covers/<videoId>.jpg`. */
+export function coverFile(paths: DataPaths, videoId: string): string {
+  return join(paths.covers, `${videoId}.jpg`);
 }

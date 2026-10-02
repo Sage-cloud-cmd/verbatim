@@ -10,6 +10,7 @@ const video = {
   sourceUrl: "https://www.bilibili.com/video/BV1GJ411x7h7",
   durationMs: 1000,
   createdAt: "2026-09-01T08:00:00.000Z",
+  coverUrl: null,
   transcript: { state: "ready" },
   notes: { state: "unconfigured" },
 };

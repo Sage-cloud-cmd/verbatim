@@ -2,7 +2,29 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchBilibili, GuestCookie } from "./bilibili";
+import { bilibiliCover, fetchBilibili, GuestCookie } from "./bilibili";
+
+test("a cover is kept only as https on Bilibili's image host", () => {
+  const cover = "https://i0.hdslb.com/bfs/archive/a.jpg";
+  for (const pic of [
+    "http://i0.hdslb.com/bfs/archive/a.jpg",
+    "//i0.hdslb.com/bfs/archive/a.jpg",
+    cover,
+  ]) {
+    expect(bilibiliCover(pic)).toBe(cover);
+  }
+  for (const pic of [
+    "https://evil.example.com/a.jpg",
+    "https://hdslb.com.evil.example.com/a.jpg",
+    "https://user:pw@i0.hdslb.com/a.jpg",
+    "https://i0.hdslb.com:8443/a.jpg",
+    "javascript:alert(1)",
+    "",
+    42,
+  ]) {
+    expect(bilibiliCover(pic)).toBeNull();
+  }
+});
 
 const which = (name: string) =>
   Bun.which(name) ?? Bun.which(name, { PATH: "/opt/homebrew/bin:/usr/local/bin" });
@@ -36,6 +58,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchBilibili", () => {
           data: {
             aid: 170001,
             title: "合集标题",
+            pic: "http://i0.hdslb.com/bfs/archive/cover.jpg",
             duration: 4,
             pages: [
               { cid: 11, part: "第一集", duration: 2 },
@@ -92,6 +115,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchBilibili", () => {
     expect(media.title).toBe("合集标题 · 第二集");
     expect(Math.abs(media.durationMs - 2_000)).toBeLessThan(150);
     expect(media.subtitles).toBeNull();
+    expect(media.coverUrl).toBe("https://i0.hdslb.com/bfs/archive/cover.jpg");
     expect(requested).toContain("https://junk.example.com/a.m4s");
     expect(requested).not.toContain("https://hifi.example.com/a.m4s");
     expect((await readdir(work)).filter((name) => name !== ".keep")).toEqual(["audio.mp3"]);

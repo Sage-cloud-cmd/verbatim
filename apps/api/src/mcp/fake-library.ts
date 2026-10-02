@@ -28,6 +28,7 @@ export function fakeVideo(
       platform: "bilibili",
       sourceUrl: `https://www.bilibili.com/video/BV1${id.padEnd(9, "x")}`,
       durationMs: 600_000,
+      coverUrl: null,
       createdAt: "2026-09-01T08:00:00.000Z",
       transcript: { state: "ready" },
       notes: notes
@@ -133,6 +134,7 @@ export function fakeLibrary(videos: FakeVideo[]): Library {
             title: v.detail.title,
             platform: v.detail.platform,
             sourceUrl: v.detail.sourceUrl,
+            coverUrl: v.detail.coverUrl,
           })),
         );
       return { hits: hits.slice(0, limit) };

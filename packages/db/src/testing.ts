@@ -1,16 +1,31 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SegmentInput } from "@verbatim/contract";
-import { JobFailure, type Platforms, type RecognizedSource } from "@verbatim/core";
+import {
+  JobFailure,
+  type Platforms,
+  type RecognizedSource,
+  youtubeThumbnail,
+} from "@verbatim/core";
 
 /*
  * A deterministic stand-in for packages/platforms, for tests and for running the API and worker
  * locally without provider keys (`VERBATIM_FAKE_PLATFORMS=1`). Never touches the network.
  *   - Keys containing "bad" are rejected (auth failure); models are fixed lists.
  *   - Source URLs containing "fail" fail to download; media URLs containing "expired" are expired.
+ *   - Bilibili videos have a cover at `https://i0.hdslb.com/fake/<sourceKey>.jpg`; YouTube ones at
+ *     YouTube's thumbnail; cover URLs containing "fail" cannot be fetched.
  */
 
 const MEDIA_EXT = /\.(mp3|m4a|wav|aac|ogg|flac|mp4|mov|webm|mkv)$/i;
+
+/** A 1×1 JPEG: what the fake's covers are. */
+export const FAKE_JPEG = Uint8Array.from(
+  atob(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAIAQEAAD8A0s8g/9k=",
+  ),
+  (c) => c.charCodeAt(0),
+);
 
 export function fakeRecognize(input: string): RecognizedSource | null {
   const match = /https?:\/\/[^\s，。！？、]+/.exec(input);
@@ -104,7 +119,25 @@ export function fakePlatforms(overrides: Partial<Platforms> = {}): Platforms {
         durationMs: 21_000,
         audioPath,
         subtitles: null,
+        coverUrl:
+          input.kind === "source" && input.source.platform === "bilibili"
+            ? `https://i0.hdslb.com/fake/${input.source.sourceKey}.jpg`
+            : null,
+        coverPath: null,
       };
+    },
+    async fetchCover(url, destDir) {
+      if (url.includes("fail")) throw new JobFailure("download_failed", "fake cover failure");
+      mkdirSync(destDir, { recursive: true });
+      const path = join(destDir, "cover.jpg");
+      writeFileSync(path, FAKE_JPEG);
+      return path;
+    },
+    async findCover(video) {
+      if (video.platform === "youtube") return youtubeThumbnail(video.sourceUrl);
+      if (video.platform !== "bilibili" || video.sourceUrl === null) return null;
+      const source = fakeRecognize(video.sourceUrl);
+      return source ? `https://i0.hdslb.com/fake/${source.sourceKey}.jpg` : null;
     },
     async transcribe(_audio, credentials, _signal, onProgress) {
       assertKey(credentials.apiKey, "asr_auth_failed");

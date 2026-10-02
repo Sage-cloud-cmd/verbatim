@@ -3,7 +3,6 @@ import { createFileRoute } from "@tanstack/react-router";
 import type { LibraryCategory, LibrarySort } from "@verbatim/contract";
 import { useRef, useState } from "react";
 import { limitsQuery, videosQuery } from "../../api/queries";
-import { Icon } from "../../components/Icon";
 import { CategoryBar, useLibraryCounts } from "../../features/library/Categories";
 import { Composer } from "../../features/library/Composer";
 import { SearchBox, SearchResults, useLibrarySearch } from "../../features/library/Search";
@@ -80,9 +79,11 @@ function LibraryPage() {
 
       {empty && !searching ? (
         <div className="library-empty">
-          <span className="library-empty-icon">
-            <Icon name="video_library" />
-          </span>
+          <div className="library-empty-covers" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
           <p className="library-empty-title">还没有视频。</p>
           <p className="library-empty-body">
             粘贴一个 B 站或公开音视频链接，或者上传本地文件开始。

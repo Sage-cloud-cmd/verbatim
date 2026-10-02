@@ -12,6 +12,7 @@ import type { SegmentInput, TranscriptOrigin } from "@verbatim/contract";
 import {
   audioMime,
   type Credentials,
+  type FetchedMedia,
   JobFailure,
   type MediaInput,
   normalizeSegments,
@@ -27,6 +28,7 @@ import {
   videoById,
 } from "@verbatim/db";
 import { type JobContext, LeaseLost } from "../context";
+import { saveCover } from "../covers";
 
 /** Where the worker reads a video's audio from: the platform itself, or the kept original file. */
 export function mediaInput(video: VideoRow, paths: DataPaths): MediaInput {
@@ -106,6 +108,30 @@ function keepAudio(ctx: JobContext, videoId: string, audioPath: string) {
 }
 
 /**
+ * The video's cover, as soon as its media is in: the platform's or the page's cover when there is
+ * one (it is the picture people know the video by), else what the media itself carries (a frame,
+ * embedded artwork). Never fails the transcription; only the job's own abort passes through.
+ */
+async function keepCover(ctx: JobContext, video: VideoRow, fetched: FetchedMedia): Promise<void> {
+  const source = fetched.coverUrl ?? video.coverSource;
+  try {
+    if (source) {
+      try {
+        const file = await ctx.platforms.fetchCover(source, join(ctx.workDir, "cover"), ctx.signal);
+        saveCover(ctx.db, ctx.paths, video.id, file, source, ctx.now());
+        return;
+      } catch (error) {
+        if (ctx.signal.aborted || !fetched.coverPath) throw error;
+      }
+    }
+    if (fetched.coverPath)
+      saveCover(ctx.db, ctx.paths, video.id, fetched.coverPath, null, ctx.now());
+  } catch (error) {
+    if (ctx.signal.aborted) throw error;
+  }
+}
+
+/**
  * fetch → platform subtitles or ASR → store transcript (revision + 1) → queue notes if the owner
  * has an LLM → keep the audio for the player until it expires.
  */
@@ -132,6 +158,7 @@ export async function runTranscribe(ctx: JobContext): Promise<void> {
     ...(fetched.title && !video.titleEdited ? { title: fetched.title.slice(0, 200) } : {}),
     updatedAt: new Date(ctx.now()),
   });
+  await keepCover(ctx, video, fetched);
 
   let result: Speech & { origin: TranscriptOrigin };
   if (fetched.subtitles && fetched.subtitles.length > 0) {

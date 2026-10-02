@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { DomainError } from "@verbatim/core";
-import { type DataPaths, type Db, findMediaFile, findVideo } from "@verbatim/db";
+import { coverFile, type DataPaths, type Db, findMediaFile, findVideo } from "@verbatim/db";
 
 /** Parses a single `bytes=a-b` range; null for no header, "invalid" when it cannot be served. */
 export function parseRange(header: string | null, size: number) {
@@ -60,6 +60,31 @@ export async function serveMedia(
       ...headers,
       "Content-Length": String(range.end - range.start + 1),
       "Content-Range": `bytes ${range.start}-${range.end}/${size}`,
+    },
+  });
+}
+
+/**
+ * A video's cover. Its URL carries when it was saved, so a new cover is a new URL and this one
+ * can be cached for good — privately, since it belongs to one person's library.
+ */
+export async function serveCover(
+  db: Db,
+  paths: DataPaths,
+  userId: string,
+  id: string,
+): Promise<Response> {
+  const video = findVideo(db, userId, id);
+  if (!video) throw new DomainError("not_found", "视频不存在");
+  const file = Bun.file(coverFile(paths, video.id));
+  if (!(await file.exists())) {
+    throw new DomainError("not_found", "这个视频还没有封面");
+  }
+  return new Response(file, {
+    headers: {
+      "Content-Type": "image/jpeg",
+      "Content-Length": String(file.size),
+      "Cache-Control": "private, max-age=31536000, immutable",
     },
   });
 }

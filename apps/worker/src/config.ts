@@ -15,6 +15,8 @@ export type WorkerSettings = {
   pollEveryMs: number;
   heartbeatEveryMs: number;
   cleanupEveryMs: number;
+  /** How often videos without a cover are looked at (a few at a time). */
+  coverEveryMs: number;
 };
 
 export type WorkerConfig = RuntimeConfig & { settings: WorkerSettings };
@@ -34,6 +36,7 @@ export function workerConfig(env: Record<string, string | undefined> = process.e
       pollEveryMs: 2_000,
       heartbeatEveryMs: 15_000,
       cleanupEveryMs: 3_600_000,
+      coverEveryMs: 60_000,
     },
   };
 }

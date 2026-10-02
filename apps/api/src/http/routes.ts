@@ -4,7 +4,7 @@ import type { DataPaths } from "@verbatim/db";
 import { type Db, findUserRow, latestHeartbeat } from "@verbatim/db";
 import { type Admin, roleOf } from "../admin";
 import { exportVideo } from "../library/export";
-import { serveMedia } from "../media";
+import { serveCover, serveMedia } from "../media";
 import type { Providers } from "../providers";
 import type { Tokens } from "../tokens";
 import type { Uploads } from "../uploads";
@@ -72,6 +72,9 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
   );
   mount(routes.getMedia, async ({ caller, params, request }) =>
     serveMedia(db, deps.paths, uid(caller), params.id, request.headers.get("range")),
+  );
+  mount(routes.getCover, async ({ caller, params }) =>
+    serveCover(db, deps.paths, uid(caller), params.id),
   );
   mount(routes.getNotes, async ({ caller, params }) => library.notes(uid(caller), params.id));
   mount(routes.updateNotes, async ({ caller, params, body }) =>

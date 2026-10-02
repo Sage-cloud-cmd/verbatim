@@ -57,6 +57,7 @@ export async function bilibiliPageStep(
         aid: data.aid,
         title: data.title,
         duration: data.duration,
+        pic: typeof data.pic === "string" ? data.pic.slice(0, 4_000) : undefined,
         pages: pages.map((p: { cid?: unknown; duration?: unknown; part?: unknown }) => ({
           cid: p?.cid,
           duration: p?.duration,

@@ -15,6 +15,8 @@ export type DownloadOptions = {
   maxBytes: number;
   /** Lower-case media type without parameters; an absent Content-Type is always accepted. */
   acceptContentType: (type: string) => boolean;
+  /** What a refused type should have been, in failure details. Default "音视频内容". */
+  expected?: string;
   /** Turns a non-2xx status into the job's failure. */
   onStatus: (status: number) => JobFailure;
   /** Where the finished file goes; bytes land in `<dest>.part` first. */
@@ -56,7 +58,8 @@ export async function download(options: DownloadOptions): Promise<{ bytes: numbe
         if (status < 200 || status >= 300) throw options.onStatus(status);
         const type = (exchange.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
         if (type && !options.acceptContentType(type)) {
-          throw new JobFailure("download_failed", `${options.label}返回的不是音视频内容`);
+          const expected = options.expected ?? "音视频内容";
+          throw new JobFailure("download_failed", `${options.label}返回的不是${expected}`);
         }
         const declared = Number(exchange.header("content-length") ?? Number.NaN);
         if (Number.isFinite(declared) && declared > options.maxBytes) throw tooLarge(options.label);

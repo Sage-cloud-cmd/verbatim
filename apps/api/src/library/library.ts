@@ -12,6 +12,7 @@ import type {
 import {
   compareOrder,
   countCategories,
+  coverPath,
   DomainError,
   inCategory,
   JobFailure,
@@ -23,10 +24,12 @@ import {
   type RecognizedSource,
   snippet,
   titleFromFilename,
+  youtubeThumbnail,
 } from "@verbatim/core";
 import {
   type Conn,
   countActiveTranscriptions,
+  coverFile,
   type DataPaths,
   type Db,
   deleteUpload,
@@ -73,6 +76,7 @@ const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 export function removeVideoFiles(paths: DataPaths, videoId: string): void {
   rmSync(join(paths.sources, videoId), { recursive: true, force: true });
   rmSync(join(paths.media, videoId), { recursive: true, force: true });
+  rmSync(coverFile(paths, videoId), { force: true });
 }
 
 /** The original file kept for a file-based video until it is transcribed, if still there. */
@@ -163,7 +167,7 @@ export function createLibrary(deps: LibraryDeps): Library {
   function newVideo(
     userId: string,
     fields: Pick<VideoRow, "platform" | "sourceUrl" | "sourceKey" | "title"> &
-      Partial<Pick<VideoRow, "durationMs" | "language">>,
+      Partial<Pick<VideoRow, "durationMs" | "language" | "coverSource">>,
     id = newId(),
   ): typeof videos.$inferInsert {
     const at = new Date(now());
@@ -286,10 +290,14 @@ export function createLibrary(deps: LibraryDeps): Library {
                     sourceKey: source.sourceKey,
                     title: request.title,
                     durationMs: request.durationMs ?? null,
+                    coverSource: request.coverUrl ?? null,
                   },
                   id,
                 ),
               );
+            if (existing && request.coverUrl && existing.coverAt === null) {
+              updateVideo(tx, id, { coverSource: request.coverUrl });
+            }
             enqueueJob(tx, { videoId: id, userId, kind: "transcribe" }, now());
             return row;
           },
@@ -318,6 +326,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       language: request.language,
       segments,
     };
+    const cover = request.coverUrl ?? youtubeThumbnail(source.canonicalUrl);
     return locks.run(`${userId}:${source.sourceKey}`, async () => {
       const existing = findVideoBySource(db, userId, source.sourceKey);
       if (existing && !failed(existing)) return { video: summary(db, existing), reused: true };
@@ -334,8 +343,12 @@ export function createLibrary(deps: LibraryDeps): Library {
                 title: request.title,
                 language: request.language,
                 durationMs: request.durationMs ?? segments.at(-1)?.endMs ?? null,
+                coverSource: cover,
               }),
             );
+          if (existing && cover && existing.coverAt === null) {
+            updateVideo(tx, row.id, { coverSource: cover });
+          }
           recordTranscript(tx, row, transcript, now());
           return row;
         },
@@ -483,6 +496,7 @@ export function createLibrary(deps: LibraryDeps): Library {
     async search(userId, query) {
       const titles: SearchHit[] = searchTitles(db, userId, query.q, query.limit).map((t) => ({
         ...t,
+        coverUrl: coverPath(t.videoId, t.coverAt === null ? null : new Date(t.coverAt)),
         match: "title",
         startMs: null,
         snippet: t.title,
@@ -492,6 +506,7 @@ export function createLibrary(deps: LibraryDeps): Library {
         title: s.title,
         platform: s.platform,
         sourceUrl: s.sourceUrl,
+        coverUrl: coverPath(s.videoId, s.coverAt === null ? null : new Date(s.coverAt)),
         match: "transcript",
         startMs: s.startMs,
         snippet: snippet(s.text, query.q),

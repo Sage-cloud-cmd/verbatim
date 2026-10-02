@@ -1,5 +1,5 @@
 import type { VideoStatusInput } from "@verbatim/core";
-import { and, desc, eq, inArray, lt, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { Conn } from "./open";
 import { hasLlm } from "./providers";
 import { type JobRow, latestJobs, queuePositions } from "./queue";
@@ -29,6 +29,25 @@ export function videoById(conn: Conn, id: string): VideoRow | undefined {
   return conn.select().from(videos).where(eq(videos.id, id)).get();
 }
 
+/**
+ * Videos, everyone's, still without a cover that one could be fetched for: a known cover source,
+ * or a platform that keeps covers (Bilibili, YouTube). Newest first.
+ */
+export function videosMissingCover(conn: Conn, limit: number): VideoRow[] {
+  return conn
+    .select()
+    .from(videos)
+    .where(
+      and(
+        isNull(videos.coverAt),
+        or(isNotNull(videos.coverSource), inArray(videos.platform, ["bilibili", "youtube"])),
+      ),
+    )
+    .orderBy(desc(videos.createdAt))
+    .limit(limit)
+    .all();
+}
+
 export function insertVideo(conn: Conn, row: typeof videos.$inferInsert): VideoRow {
   return conn.insert(videos).values(row).returning().get();
 }
@@ -36,7 +55,12 @@ export function insertVideo(conn: Conn, row: typeof videos.$inferInsert): VideoR
 export function updateVideo(
   conn: Conn,
   id: string,
-  set: Partial<Pick<VideoRow, "title" | "titleEdited" | "language" | "durationMs" | "updatedAt">>,
+  set: Partial<
+    Pick<
+      VideoRow,
+      "title" | "titleEdited" | "language" | "durationMs" | "coverSource" | "coverAt" | "updatedAt"
+    >
+  >,
 ): void {
   conn.update(videos).set(set).where(eq(videos.id, id)).run();
 }

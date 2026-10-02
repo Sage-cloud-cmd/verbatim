@@ -30,9 +30,10 @@ const VIEW_ERRORS: Record<number, string> = {
   62012: "视频仅 UP 主自己可见",
 };
 
-export type BilibiliContext = {
-  fetch: Fetch;
-  userAgent: string;
+/** Enough to call Bilibili's API (`findCover` needs no more). */
+export type BilibiliHttp = { fetch: Fetch; userAgent: string };
+
+export type BilibiliContext = BilibiliHttp & {
   tools: MediaTools;
   maxDurationMs: number;
   maxDownloadBytes: number;
@@ -45,7 +46,7 @@ export type BilibiliContext = {
 export class GuestCookie {
   private value: string | null = null;
 
-  async get(ctx: BilibiliContext, signal: AbortSignal): Promise<string> {
+  async get(ctx: BilibiliHttp, signal: AbortSignal): Promise<string> {
     if (this.value !== null) return this.value;
     try {
       const payload = await request(ctx, "/x/frontend/finger/spi", "", signal);
@@ -62,14 +63,14 @@ export class GuestCookie {
   }
 }
 
-function headers(ctx: BilibiliContext, cookie: string): Record<string, string> {
+function headers(ctx: BilibiliHttp, cookie: string): Record<string, string> {
   const result: Record<string, string> = { "User-Agent": ctx.userAgent, Referer: REFERER };
   if (cookie !== "") result.Cookie = cookie;
   return result;
 }
 
 async function request(
-  ctx: BilibiliContext,
+  ctx: BilibiliHttp,
   path: string,
   cookie: string,
   signal: AbortSignal,
@@ -103,16 +104,42 @@ function apiCode(payload: Record<string, unknown>): number {
   return typeof payload.code === "number" ? payload.code : Number.NaN;
 }
 
-type Part = { aid: number; cid: number; title: string; durationMs: number };
+type Part = {
+  aid: number;
+  cid: number;
+  title: string;
+  durationMs: number;
+  coverUrl: string | null;
+};
 
-/** Reads the video and the requested part. Multi-part titles become "标题 · 分 P 名". */
-async function view(
-  ctx: BilibiliContext,
+/**
+ * The video's cover from `view`'s `pic`: Bilibili writes it as `http://`, `//` or `https://` on
+ * its image host. Kept only as https on `*.hdslb.com`, without credentials or port; else none.
+ */
+export function bilibiliCover(pic: unknown): string | null {
+  if (typeof pic !== "string") return null;
+  const raw = pic.trim().replace(/^(?:https?:)?\/\//i, "https://");
+  try {
+    const url = new URL(raw);
+    const ok =
+      url.protocol === "https:" &&
+      url.hostname.endsWith(".hdslb.com") &&
+      url.username === "" &&
+      url.password === "" &&
+      url.port === "";
+    return ok ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The video's info from `view`; `source_unavailable` when Bilibili says it is gone or hidden. */
+async function videoInfo(
+  ctx: BilibiliHttp,
   id: string,
-  page: number,
   cookie: string,
   signal: AbortSignal,
-): Promise<Part> {
+): Promise<Record<string, unknown> & { aid: number }> {
   const query = id.startsWith("BV") ? `bvid=${id}` : `aid=${id.slice(2)}`;
   const payload = await request(ctx, `/x/web-interface/view?${query}`, cookie, signal);
   const code = apiCode(payload);
@@ -123,6 +150,18 @@ async function view(
   if (data === null || typeof data.aid !== "number") {
     throw new JobFailure("download_failed", "B 站视频信息无法识别");
   }
+  return { ...data, aid: data.aid };
+}
+
+/** Reads the video and the requested part. Multi-part titles become "标题 · 分 P 名". */
+async function view(
+  ctx: BilibiliHttp,
+  id: string,
+  page: number,
+  cookie: string,
+  signal: AbortSignal,
+): Promise<Part> {
+  const data = await videoInfo(ctx, id, cookie, signal);
   const pages = Array.isArray(data.pages) ? data.pages.filter(isRecord) : [];
   const title =
     typeof data.title === "string" && data.title.trim() !== "" ? data.title.trim() : "B 站视频";
@@ -138,6 +177,7 @@ async function view(
     cid: part.cid,
     title: clipTitle(pages.length > 1 && partName !== "" ? `${title} · ${partName}` : title),
     durationMs: Number.isFinite(seconds) ? Math.round(seconds * 1000) : 0,
+    coverUrl: bilibiliCover(data.pic),
   };
 }
 
@@ -167,11 +207,38 @@ async function audioUrls(
   );
 }
 
-function parseCanonical(source: RecognizedSource): { id: string; page: number } {
-  const url = new URL(source.canonicalUrl);
-  const id = /^\/video\/(BV[0-9A-Za-z]{10}|av[0-9]+)$/.exec(url.pathname)?.[1];
-  if (!id) throw new JobFailure("source_unsupported", "无法识别的 B 站视频地址");
+function parseCanonical(canonicalUrl: string): { id: string; page: number } {
+  let url: URL | null = null;
+  try {
+    url = new URL(canonicalUrl);
+  } catch {}
+  const id = url && /^\/video\/(BV[0-9A-Za-z]{10}|av[0-9]+)$/.exec(url.pathname)?.[1];
+  if (!url || !id) throw new JobFailure("source_unsupported", "无法识别的 B 站视频地址");
   return { id, page: Math.max(1, Number(url.searchParams.get("p") ?? "1") || 1) };
+}
+
+/**
+ * The cover (`pic`, the same for every part) of the video a stored canonical link names. Null
+ * when the link is not one or Bilibili says the video is gone; other failures throw, so the caller
+ * can try again later.
+ */
+export async function findBilibiliCover(
+  ctx: BilibiliHttp,
+  cookies: GuestCookie,
+  canonicalUrl: string,
+  signal: AbortSignal,
+): Promise<string | null> {
+  try {
+    const { id } = parseCanonical(canonicalUrl);
+    const cookie = await cookies.get(ctx, signal);
+    return bilibiliCover((await videoInfo(ctx, id, cookie, signal)).pic);
+  } catch (error) {
+    const gone =
+      error instanceof JobFailure &&
+      (error.code === "source_unavailable" || error.code === "source_unsupported");
+    if (gone) return null;
+    throw error;
+  }
 }
 
 /**
@@ -186,7 +253,7 @@ export async function fetchBilibili(
   signal: AbortSignal,
   onProgress: Progress,
 ): Promise<FetchedMedia> {
-  const { id, page } = parseCanonical(source);
+  const { id, page } = parseCanonical(source.canonicalUrl);
   const cookie = await cookies.get(ctx, signal);
   const part = await view(ctx, id, page, cookie, signal);
   if (part.durationMs > ctx.maxDurationMs) throw tooLong(ctx.maxDurationMs);
@@ -230,7 +297,14 @@ export async function fetchBilibili(
     try {
       const audio = await prepareAudio(ctx.tools, dest, workDir, ctx.maxDurationMs, signal);
       onProgress(100);
-      return { title: part.title, ...audio, subtitles: null };
+      // DASH audio carries no picture: the cover is the platform's.
+      return {
+        title: part.title,
+        ...audio,
+        subtitles: null,
+        coverUrl: part.coverUrl,
+        coverPath: null,
+      };
     } finally {
       await rm(dest, { force: true });
     }

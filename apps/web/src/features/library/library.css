@@ -1,10 +1,10 @@
-/* Library (designs/02-视频库): 1040 wide; composer card, then the category bar and the list in
-   time groups, or search results. */
+/* Library (designs/02-视频库, v2): 1240 wide; the title row with search, the composer pill, then
+   the category bar and the cover grid in time groups, or search results. */
 
 .library {
-  width: min(1040px, 100% - 48px);
+  width: min(1240px, 100% - 48px);
   margin: 0 auto;
-  padding: 24px 0 60px;
+  padding: 40px 0 72px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -12,6 +12,7 @@
 
 .library-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
@@ -19,56 +20,56 @@
 .library-title {
   display: flex;
   align-items: baseline;
-  gap: 14px;
+  gap: 12px;
 }
 .library-head h1 {
-  font-size: 34px;
-  line-height: 1.2;
+  font-size: 44px;
+  line-height: 1.1;
   font-weight: 800;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.035em;
 }
-.library-head span {
+.library-title span {
   font-size: 14px;
   color: var(--mute);
 }
 
-/* ------------------------------------------------------------------ composer */
+/* ------------------------------------------------------------------ composer: one pill, upload beside it */
 
 .composer {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 18px;
-  border-radius: 20px;
-  background: var(--card);
-  transition: box-shadow 0.3s;
-}
-.composer[data-dragging="true"] {
-  box-shadow: 0 0 0 2px var(--accent);
+  gap: 8px;
 }
 .composer-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  display: flex;
+  align-items: center;
   gap: 8px;
 }
 .composer-field {
-  height: 52px;
+  flex: 1;
+  min-width: 0;
+  height: 60px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 16px;
-  border-radius: 16px;
-  background: var(--field);
+  padding: 0 6px 0 18px;
+  border-radius: 30px;
+  background: var(--card);
   color: var(--mute);
   font-size: 21px;
-  transition: box-shadow 0.2s;
+  transition: box-shadow 0.25s;
 }
-.composer-field:focus-within,
-.composer-field[data-filled="true"] {
+.composer-field:focus-within {
   box-shadow: var(--soft-ring);
+}
+.composer-field[data-filled="true"] {
+  box-shadow: var(--focus-ring);
 }
 .composer-field[data-invalid="true"] {
   box-shadow: 0 0 0 2px var(--error);
+}
+.composer-field[data-dragging="true"] {
+  box-shadow: 0 0 0 2px var(--accent);
 }
 .composer-field input {
   flex: 1;
@@ -82,42 +83,51 @@
 .composer-field input:focus-visible {
   outline: none;
 }
-.composer-go,
-.composer-upload {
-  height: 52px;
-  border-radius: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+/* Inside the pill: neutral while there is nothing to send, the accent once there is. */
+.composer-go {
+  flex: none;
+  height: 48px;
+  padding: 0 22px;
+  border-radius: 24px;
+  background: var(--chip);
+  color: var(--mute);
   font-size: 15px;
+  font-weight: 600;
   white-space: nowrap;
   transition:
     transform 0.45s var(--spring-press),
-    opacity 0.2s,
-    box-shadow 0.25s;
+    background-color 0.25s,
+    color 0.25s,
+    opacity 0.2s;
 }
-.composer-go:active:not(:disabled),
-.composer-upload:active:not(:disabled) {
-  transform: scale(0.93);
-}
-.composer-go {
-  padding: 0 26px;
+.composer-go[data-ready="true"] {
   background: var(--accent);
   color: var(--on-accent);
-  font-weight: 600;
 }
-.composer-go:disabled {
-  opacity: 0.45;
+.composer-go[data-ready="true"]:disabled {
+  opacity: 0.6;
+}
+.composer-go:active:not(:disabled) {
+  transform: scale(0.93);
 }
 .composer-upload {
-  gap: 6px;
-  padding: 0 18px 0 14px;
-  background: var(--chip);
+  flex: none;
+  width: 60px;
+  height: 60px;
+  border-radius: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card);
   color: var(--ink);
-  font-weight: 500;
+  font-size: 22px;
+  transition:
+    transform 0.45s var(--spring-press),
+    box-shadow 0.25s,
+    opacity 0.2s;
 }
-.composer-upload .icon {
-  font-size: 20px;
+.composer-upload:active:not(:disabled) {
+  transform: scale(0.9);
 }
 .composer-upload:disabled {
   opacity: 0.6;
@@ -125,54 +135,79 @@
 .composer-upload[data-invalid="true"] {
   box-shadow: 0 0 0 2px var(--error);
 }
+.composer-upload[data-dragging="true"] {
+  box-shadow: 0 0 0 2px var(--accent);
+}
 .composer-hint {
-  margin: 0 4px;
+  margin: 0 20px;
   font-size: 12.5px;
   line-height: 1.6;
   color: var(--mute);
 }
 .composer .note {
-  border-radius: 12px;
+  margin-top: 2px;
   padding: 11px 14px;
 }
 
+/* A file on its way up: ring, name and progress, 取消. */
 .upload {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: var(--accent-soft);
-}
-.upload-line {
+  margin-top: 2px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  padding: 12px 8px 12px 16px;
+  border-radius: 18px;
+  background: var(--card);
 }
-.upload-line > .icon {
-  font-size: 20px;
+.upload-ring {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: conic-gradient(var(--accent) var(--share, 0deg), var(--track) 0);
+}
+.upload-ring > span {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card);
   color: var(--accent);
+  font-size: 16px;
 }
-.upload-name {
+.upload-info {
   flex: 1;
   min-width: 0;
-  font-size: 14px;
-  font-weight: 500;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.upload-name,
+.upload-status {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.upload-name {
+  font-size: 14px;
+  font-weight: 500;
+}
 .upload-status {
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--mute);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 .upload-cancel {
-  height: 32px;
-  padding: 0 13px;
-  border-radius: 16px;
-  background: var(--card);
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  background: var(--chip);
   color: var(--ink);
   font-size: 13px;
   transition: transform 0.45s var(--spring-press);
@@ -180,15 +215,11 @@
 .upload-cancel:active {
   transform: scale(0.92);
 }
-.upload .bar {
-  height: 5px;
-  border-radius: 3px;
-}
 
 /* ------------------------------------------------------------------ search (title row; phones: under the composer) */
 
 .search {
-  width: 362px;
+  width: 280px;
   height: 40px;
   display: flex;
   align-items: center;
@@ -200,9 +231,11 @@
   font-size: 19px;
   transition: box-shadow 0.2s;
 }
-.search:focus-within,
-.search[data-active="true"] {
+.search:focus-within {
   box-shadow: var(--soft-ring);
+}
+.search[data-active="true"] {
+  box-shadow: var(--focus-ring);
 }
 .search input {
   flex: 1;
@@ -233,7 +266,7 @@
   font-size: 16px;
 }
 
-/* ------------------------------------------------------------------ list card */
+/* ------------------------------------------------------------------ list card (loading, errors, search) */
 
 .list {
   border-radius: 20px;
@@ -376,7 +409,7 @@
   padding: 0 10px 0 12px;
 }
 
-/* Time groups; a group whose every video was just deleted folds away like its rows. */
+/* Time groups; a group whose every video was just deleted folds away. */
 .shelf-groups {
   display: flex;
   flex-direction: column;
@@ -419,6 +452,13 @@
   font-size: 13px;
   color: var(--mute);
 }
+.row-clip {
+  min-height: 0;
+  overflow: hidden;
+  /* Room inside the fold's clip for a cover's hover lift and its shadow. */
+  padding: 12px 12px 28px;
+  margin: -12px -12px -28px;
+}
 .shelf-empty {
   padding: 40px 0;
   text-align: center;
@@ -435,62 +475,203 @@
   padding: 0 22px;
 }
 
-/* A deleted row folds away and fades; undo unfolds it again. */
-.row-fold {
+/* ------------------------------------------------------------------ cover grid */
+
+.card-grid {
   display: grid;
-  grid-template-rows: 1fr;
-  transition:
-    grid-template-rows 0.45s cubic-bezier(0.3, 1, 0.5, 1),
-    opacity 0.25s;
-}
-.row-fold[data-gone="true"] {
-  grid-template-rows: 0fr;
-  opacity: 0;
-}
-.row-clip {
-  min-height: 0;
-  overflow: hidden;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 36px 24px;
 }
 
-/* Wide: title, meta, tags and progress on the left; actions and delete in the middle-right. */
-.row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas:
-    "title acts del"
-    "hashtags acts del"
-    "meta acts del"
-    "tags acts del"
-    "bar acts del";
+/* No frame: the cover, then two or three lines of text. A deleted card fades out, then leaves. */
+.card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition:
+    opacity 0.25s,
+    transform 0.45s var(--spring-read),
+    display 0.45s allow-discrete;
+}
+.card[data-gone="true"] {
+  display: none;
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+.card-cover {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--cover-empty);
+  box-shadow: var(--cover-shadow);
+  transition:
+    transform 0.5s var(--spring-pop),
+    box-shadow 0.4s;
+}
+@media (hover: hover) {
+  .card-cover:hover {
+    transform: translateY(-3px) scale(1.015);
+  }
+}
+.card-cover-link {
+  position: absolute;
+  inset: 0;
+  color: var(--on-cover);
+}
+
+/* The picture, or the neutral block with a sound-wave mark (no picture, or it failed to load). */
+.cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.cover-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
   align-items: center;
-  column-gap: 6px;
-  padding: 18px 20px 18px 24px;
-  border-top: 0.5px solid var(--hairline);
+  justify-content: center;
+  background: var(--cover-empty);
+  color: var(--cover-empty-fg);
+  font-size: 42px;
 }
-.row[data-first="true"] {
-  border-top: 0;
+
+.cover-chip {
+  position: absolute;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  background: var(--on-cover-glass);
+  -webkit-backdrop-filter: var(--on-cover-blur);
+  backdrop-filter: var(--on-cover-blur);
+  color: var(--on-cover);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
 }
-/* Two lines at most at every width; the whole title is in `title` and on the detail page. */
-.row-title {
-  grid-area: title;
+.cover-platform {
+  left: 8px;
+  top: 8px;
+}
+.cover-duration {
+  right: 8px;
+  bottom: 8px;
+  padding: 0 7px;
+  font-family: var(--mono);
+}
+
+/* Queued, fetching or transcribing: the cover dims behind a ring and a line of progress. */
+.cover-busy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--on-cover-scrim);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.cover-ring {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: conic-gradient(var(--on-cover) var(--share, 0deg), var(--on-cover-ring-track) 0);
+}
+.cover-ring[data-spin="true"] {
+  animation: spin 1s linear infinite;
+}
+.cover-ring > span {
+  width: calc(100% - 6px);
+  height: calc(100% - 6px);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--on-cover-ring-hole);
+  font-size: 18px;
+}
+.cover-busy-text {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-shadow: var(--on-cover-text-shadow);
+}
+.cover-failed {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--on-cover-failed);
+  font-size: 30px;
+}
+
+.card-del {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--on-cover-glass);
+  -webkit-backdrop-filter: var(--on-cover-blur);
+  backdrop-filter: var(--on-cover-blur);
+  color: var(--on-cover);
   font-size: 17px;
-  line-height: 1.4;
+  transition:
+    transform 0.45s var(--spring-press),
+    background-color 0.2s;
+}
+/* A finger-sized target around the small button. */
+.card-del::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+.card-del:hover {
+  background: var(--on-cover-danger);
+}
+.card-del:active {
+  transform: scale(0.86);
+}
+
+.card-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 2px;
+}
+/* Two lines at most; the whole title is in `title` and on the detail page. */
+.card-title {
+  font-size: 15.5px;
+  line-height: 1.45;
   font-weight: 600;
   color: var(--ink);
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-}
-.row-title:hover {
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
+  text-wrap: pretty;
 }
 /* The title's hashtags: at most three, the one being listed in the accent; a click lists it. */
-.row-hashtags {
-  grid-area: hashtags;
-  margin-top: 4px;
+.card-tags {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -499,75 +680,74 @@
   line-height: 1.6;
   color: var(--mute);
 }
-.row-hashtag {
+.card-tag {
   color: var(--mute);
   font-size: inherit;
   line-height: inherit;
   transition: color 0.2s;
 }
-.row-hashtag:hover {
+.card-tag:hover {
   color: var(--accent);
 }
-.row-hashtag[aria-pressed="true"] {
+.card-tag[aria-pressed="true"] {
   color: var(--accent);
   font-weight: 600;
 }
-.row-hashtags + .row-meta {
-  margin-top: 4px;
-}
-.row-meta {
-  grid-area: meta;
-  margin-top: 7px;
-  display: flex;
-  align-items: center;
-  gap: 6px 14px;
+.card-when {
   font-size: 13px;
   color: var(--mute);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.row-tags {
-  grid-area: tags;
-  margin-top: 9px;
+/* Words in the state's colour, never a filled badge; then what can be done, as teal links. */
+.card-status {
+  margin-top: 2px;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 2px 8px;
+  font-size: 13px;
+  line-height: 1.5;
 }
-.row-link {
-  padding: 0 4px;
-  font-size: 12.5px;
+.card-state {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  color: var(--mute);
+}
+.card-state > .icon {
+  font-size: 15px;
+  margin-top: 0.15em;
+}
+.card-state[data-tone="busy"] {
+  color: var(--accent);
+}
+.card-state[data-tone="warn"] {
+  color: var(--warn);
+}
+.card-state[data-tone="error"] {
+  color: var(--error);
+}
+.card-act {
+  padding: 0;
+  color: var(--accent);
+  font-size: inherit;
+  line-height: inherit;
   font-weight: 600;
 }
-.row-bar {
-  grid-area: bar;
-  width: 340px;
-  max-width: 100%;
-  margin-top: 11px;
-}
-.row-acts {
-  grid-area: acts;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: 18px;
-}
-.row-acts:empty {
-  margin-left: 12px;
-}
-.row-del {
-  grid-area: del;
-  width: 38px;
-  height: 38px;
+.card-act:disabled {
+  opacity: 0.5;
 }
 
 /* ------------------------------------------------------------------ search hits */
 
 .hit {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 16px 24px;
-  border-top: 0.5px solid var(--hairline);
+  gap: 14px;
+  padding: 14px 18px;
+  border-top: 0.5px solid var(--sep);
   color: var(--ink);
   transition: background-color 0.2s;
 }
@@ -577,8 +757,29 @@
 .hit:hover {
   background: rgba(127, 127, 127, 0.06);
 }
+.hit-cover {
+  position: relative;
+  flex: none;
+  width: 128px;
+  aspect-ratio: 16 / 9;
+  align-self: flex-start;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--cover-empty);
+}
+.hit-cover .cover-empty {
+  font-size: 24px;
+}
+.hit-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
 .hit-title {
-  font-size: 16px;
+  font-size: 15.5px;
+  line-height: 1.4;
   font-weight: 600;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -603,38 +804,47 @@
   color: var(--ink-2);
 }
 .hit-snippet {
-  font-size: 14.5px;
-  line-height: 1.75;
+  font-size: 14px;
+  line-height: 1.7;
   color: var(--ink-2);
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
 }
+.hits .list-line {
+  padding: 24px 20px;
+}
 
-/* ------------------------------------------------------------------ empty */
+/* ------------------------------------------------------------------ empty: three fading blank covers */
 
+/* 70 below the composer: the page's own gap plus this. */
 .library-empty {
-  margin-top: 40px;
+  margin-top: 52px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
   text-align: center;
 }
-.library-empty-icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--chip);
-  color: var(--mute);
-  font-size: 32px;
+.library-empty-covers {
+  display: grid;
+  grid-template-columns: repeat(3, 150px);
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.library-empty-covers > span {
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  background: var(--card);
+}
+.library-empty-covers > span:nth-child(2) {
+  opacity: 0.7;
+}
+.library-empty-covers > span:nth-child(3) {
+  opacity: 0.45;
 }
 .library-empty-title {
-  margin-top: 8px;
   font-size: 20px;
   font-weight: 700;
 }
@@ -644,74 +854,32 @@
   color: var(--mute);
 }
 
-/* ------------------------------------------------------------------ phones */
+/* ------------------------------------------------------------------ narrower screens */
+
+@media (max-width: 1023px) {
+  .card-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 
 @media (max-width: 719px) {
   .library {
     width: auto;
-    padding: 10px 14px 40px;
-    gap: 14px;
-  }
-  .library-head {
-    gap: 10px;
-    padding: 0 4px;
+    padding: 12px 14px 48px;
   }
   .library-head h1 {
-    font-size: 30px;
-  }
-  .library-head span {
-    font-size: 13px;
+    font-size: 32px;
   }
 
-  .composer {
-    padding: 12px;
-    gap: 10px;
-  }
-  .composer-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
   .composer-field {
-    grid-column: 1 / -1;
-    height: 50px;
-    gap: 8px;
-    padding: 0 14px;
-    border-radius: 15px;
-    font-size: 20px;
+    height: 52px;
   }
-  .composer-go,
-  .composer-upload {
-    height: 48px;
-    border-radius: 15px;
-  }
-  .composer-go:active:not(:disabled),
-  .composer-upload:active:not(:disabled) {
-    transform: scale(0.95);
+  .composer-go {
+    height: 40px;
   }
   .composer-upload {
-    gap: 5px;
-    padding: 0 16px 0 12px;
-  }
-  .composer-hint {
-    font-size: 12px;
-  }
-  .composer .note {
-    padding: 10px 12px;
-    font-size: 13px;
-  }
-  .upload {
-    gap: 8px;
-    padding: 12px;
-  }
-  .upload-line {
-    gap: 8px;
-  }
-  .upload-cancel {
-    height: 36px;
-    padding: 0 14px;
-    border-radius: 18px;
-  }
-  .upload-status {
-    font-size: 12px;
+    width: 52px;
+    height: 52px;
   }
 
   .search {
@@ -729,89 +897,9 @@
     font-size: 17px;
   }
 
-  .row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "title del"
-      "meta meta"
-      "tags tags"
-      "bar bar"
-      "acts acts";
-    align-items: start;
-    column-gap: 4px;
-    padding: 14px 8px 14px 16px;
-  }
-  /* The delete button reaches past a one-line title, so the hashtags tuck in beside it. */
-  .row:has(> .row-hashtags) {
-    grid-template-areas:
-      "title del"
-      "hashtags del"
-      "meta meta"
-      "tags tags"
-      "bar bar"
-      "acts acts";
-  }
-  .row-title {
-    font-size: 16px;
-    line-height: 1.45;
-  }
-  .row-del {
-    width: 44px;
-    height: 44px;
-    margin-top: -8px;
-  }
-  .row-meta {
-    flex-wrap: wrap;
-    gap: 2px 12px;
-    font-size: 12.5px;
-    white-space: normal;
-  }
-  .row-meta,
-  .row-tags {
-    margin-top: 7px;
-  }
-  .row-hashtags {
-    padding-right: 8px;
-    font-size: 12px;
-  }
-  .row-hashtags + .row-meta {
-    margin-top: 3px;
-  }
-  .row-tags {
-    padding-right: 8px;
-  }
-  .row-bar {
-    width: auto;
-    margin: 7px 8px 0 0;
-  }
-  .row-acts {
-    margin: 9px 0 0;
-  }
-  .row-acts:empty {
-    display: none;
-  }
-
-  .hit {
-    gap: 5px;
-    padding: 14px 16px;
-  }
-  .hit-title {
-    font-size: 15.5px;
-    line-height: 1.45;
-  }
-  .hit-meta {
-    font-size: 12px;
-  }
-  .hit-snippet {
-    font-size: 14px;
-  }
-  .list-line {
-    padding: 22px 18px;
-  }
-
   /* 22 below the search box. */
   .shelf {
-    margin-top: 8px;
+    margin-top: 4px;
   }
   .shelf > * + * {
     margin-top: 14px;
@@ -834,27 +922,56 @@
   .shelf > .list-more {
     margin-top: 30px;
   }
+
+  .card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 22px 12px;
+  }
+  .card {
+    gap: 8px;
+  }
+  .card-cover {
+    border-radius: 12px;
+  }
+  .cover-empty {
+    font-size: 30px;
+  }
+  .cover-ring {
+    width: 36px;
+    height: 36px;
+  }
+  .cover-busy-text {
+    font-size: 11.5px;
+  }
+  .card-title {
+    font-size: 14px;
+  }
+  .card-tags,
+  .card-when,
+  .card-status {
+    font-size: 12px;
+  }
+
+  .hit-cover {
+    width: 84px;
+  }
+  .hit-cover .cover-empty {
+    font-size: 20px;
+  }
+  .list-line {
+    padding: 22px 18px;
+  }
   .list-quiet,
   .list-line.loading {
     font-size: 14px;
   }
 
+  /* 52 below the composer. */
   .library-empty {
-    margin-top: 30px;
-    gap: 8px;
-    padding: 0 20px;
+    margin-top: 34px;
+    padding: 0 6px;
   }
-  .library-empty-icon {
-    width: 56px;
-    height: 56px;
-    border-radius: 28px;
-    font-size: 28px;
-  }
-  .library-empty-title {
-    margin-top: 6px;
-    font-size: 18px;
-  }
-  .library-empty-body {
-    font-size: 14px;
+  .library-empty-covers {
+    grid-template-columns: repeat(3, 90px);
   }
 }
