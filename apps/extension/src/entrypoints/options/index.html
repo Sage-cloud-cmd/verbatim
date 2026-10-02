@@ -7,25 +7,41 @@
     <meta name="manifest.open_in_tab" content="true" />
     <link rel="stylesheet" href="../../ui/base.css" />
     <style>
-      body { max-width: 520px; margin: 0 auto; padding: 24px 16px; }
+      body { max-width: 560px; margin: 0 auto; padding: 32px 16px 48px; }
+      h1 { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
+      h2 { margin: 0 0 4px; font-size: 15px; font-weight: 700; }
+      #connection { margin: 10px 0 0; font-size: 14px; font-weight: 600; }
+      #connection[data-tone="ok"] { color: var(--accent); }
+      #connection[data-tone="error"] { color: var(--error); }
+      #connection[data-tone="plain"] { color: var(--mute); }
     </style>
   </head>
   <body>
     <h1>Verbatim 扩展设置</h1>
-    <p class="muted">通常不用手填：在 Verbatim 设置页点「连接扩展」就会自动连上。连不上时再在这里手动填写。</p>
-    <form id="form">
-      <label for="server">服务器地址</label>
-      <input id="server" name="server" autocomplete="off" spellcheck="false" placeholder="https://verbatim.example.com" />
-      <p class="muted">https 地址都可以；http 只支持本机 localhost。</p>
-      <label for="token">扩展令牌</label>
-      <input id="token" name="token" type="password" autocomplete="off" spellcheck="false" placeholder="留空表示不修改已保存的令牌" />
-      <div class="row">
-        <button class="primary" type="submit">保存</button>
-        <button type="button" id="verify">测试连接</button>
-        <button type="button" id="disconnect">断开连接</button>
-      </div>
-    </form>
-    <p id="status" aria-live="polite"></p>
+    <p id="connection" data-tone="plain" aria-live="polite">正在检查连接…</p>
+
+    <section class="card">
+      <label class="check"><input type="checkbox" id="launcher" checked /> 在视频页面显示悬浮按钮</label>
+      <p class="muted">悬浮按钮停在页面右侧，显示这个视频的状态，点一下打开 Verbatim 面板。关掉后，点浏览器工具栏上的 Verbatim 图标（或按 Alt+Shift+V）也能打开。</p>
+    </section>
+
+    <section class="card">
+      <h2>连接</h2>
+      <p class="muted">通常不用手填：在 Verbatim 设置页点「连接扩展」就会自动连上。连不上时再在这里手动填写。</p>
+      <form id="form">
+        <label for="server">服务器地址</label>
+        <input id="server" name="server" autocomplete="off" spellcheck="false" placeholder="https://verbatim.example.com" />
+        <p class="muted">https 地址都可以；http 只支持本机 localhost。</p>
+        <label for="token">扩展令牌</label>
+        <input id="token" name="token" type="password" autocomplete="off" spellcheck="false" placeholder="留空表示不修改已保存的令牌" />
+        <div class="row">
+          <button class="primary" type="submit">保存</button>
+          <button type="button" id="verify">测试连接</button>
+          <button type="button" id="disconnect" class="quiet">断开连接</button>
+        </div>
+      </form>
+      <p id="status" aria-live="polite"></p>
+    </section>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

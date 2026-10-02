@@ -1,18 +1,27 @@
-import { ImportRequest, type VideoSummary } from "@verbatim/contract";
+import { ImportRequest } from "@verbatim/contract";
 import { type Browser, browser } from "wxt/browser";
 import { defineBackground } from "wxt/utils/define-background";
+import { syncActionPopup, syncAllActionPopups, toggleFromToolbar } from "../background/action";
 import { bridgePair, bridgeStatus, syncBridgeScript } from "../background/bridge";
 import { captureTab } from "../background/capture";
-import { resetPanels, sendToTab } from "../background/tabs";
+import { readPrefs, writePrefs } from "../background/prefs";
+import { broadcast, sendToTab } from "../background/tabs";
 import { recognizePage } from "../capture/pages";
 import { createApi, type Result } from "../lib/api";
-import type { BackgroundRequest, BackgroundResponse, TabState } from "../lib/messages";
+import type {
+  BackgroundRequest,
+  BackgroundResponse,
+  Imported,
+  PageTarget,
+  TabState,
+  VideoAction,
+} from "../lib/messages";
 import { readSettings } from "../lib/settings";
 
 const api = createApi({ fetch: (url, init) => fetch(url, init), readSettings });
 
 /** Imports in flight, by page: a second click joins the first instead of submitting twice. */
-const inflight = new Map<string, Promise<Result<{ video: VideoSummary; reused: boolean }>>>();
+const inflight = new Map<string, Promise<Imported>>();
 let keepAlive: ReturnType<typeof setInterval> | undefined;
 
 /**
@@ -40,13 +49,14 @@ async function tabState(tabId: number): Promise<TabState> {
     importing: page !== null && inflight.has(page.pageUrl),
     video: null,
     problem: null,
+    problemCode: null,
   };
   if (!page || !state.paired) return state;
   const found = await api.lookup(page.pageUrl);
-  return found.ok ? { ...state, video: found.value.video } : { ...state, problem: found.message };
+  return found.ok
+    ? { ...state, video: found.value.video }
+    : { ...state, problem: found.message, problemCode: found.code ?? null };
 }
-
-type Imported = Result<{ video: VideoSummary; reused: boolean }>;
 
 async function importTab(tabId: number): Promise<Imported> {
   const tab = await browser.tabs.get(tabId).catch(() => null);
@@ -73,18 +83,44 @@ async function importTab(tabId: number): Promise<Imported> {
   }
 }
 
-async function openPanel(tabId: number, videoId: string): Promise<Result<null>> {
+/** The popup's fallback on a video page: open the panel there and let the popup close. */
+async function openPanel(tabId: number): Promise<Result<null>> {
   const tab = await browser.tabs.get(tabId).catch(() => null);
-  const page = recognizePage(tab?.url);
-  if (!page) return { ok: false, message: "这个页面不是支持的视频页面。" };
+  if (!recognizePage(tab?.url)) return { ok: false, message: "这个页面不是支持的视频页面。" };
+  const answer = await sendToTab<Result<null>>(tabId, { type: "open_panel" });
+  // The page answers again: the toolbar button goes back to toggling its panel.
+  if (answer?.ok && tab) await syncActionPopup(tab).catch(() => undefined);
+  return answer ?? { ok: false, message: "没法在这个页面上打开 Verbatim：请刷新页面后再试。" };
+}
+
+function videoAction(videoId: string, action: VideoAction) {
+  return action === "retry" ? api.retryVideo(videoId) : api.regenerateNotes(videoId);
+}
+
+/** Opens a Verbatim page (or the options page) in a new tab, next to the tab that asked. */
+async function openPage(
+  target: PageTarget,
+  videoId: string | undefined,
+  sender: Browser.runtime.MessageSender,
+): Promise<Result<null>> {
+  if (target === "options") {
+    await browser.runtime.openOptionsPage();
+    return { ok: true, value: null };
+  }
   const { serverOrigin } = await readSettings();
-  const answer = await sendToTab<Result<null>>(tabId, {
-    type: "show_panel",
-    videoId,
-    pageUrl: page.pageUrl,
-    detailUrl: `${serverOrigin}/videos/${encodeURIComponent(videoId)}`,
+  const path =
+    target === "detail"
+      ? videoId
+        ? `/videos/${encodeURIComponent(videoId)}`
+        : null
+      : { settings: "/settings", connect: "/connect/extension", library: "/" }[target];
+  if (path === null) return { ok: false, message: "不知道要打开哪个视频。" };
+  const opener = sender.tab;
+  await browser.tabs.create({
+    url: `${serverOrigin}${path}`,
+    ...(opener?.id !== undefined ? { openerTabId: opener.id, index: opener.index + 1 } : {}),
   });
-  return answer ?? { ok: false, message: "没法在这个页面上打开面板：请刷新页面后再试。" };
+  return { ok: true, value: null };
 }
 
 /** Everything a transcript has, page by page; capped like an import. */
@@ -115,13 +151,14 @@ async function handle(
 ): Promise<BackgroundResponse[BackgroundRequest["type"]] | undefined> {
   const page = fromExtensionPage(sender);
   const topFrame = sender.tab !== undefined && sender.frameId === 0;
+  /** The platform content script in a tab's top frame; it only ever acts on its own tab. */
+  const tabId = topFrame && !page ? sender.tab?.id : undefined;
+  const content = tabId !== undefined;
   switch (message.type) {
     case "tab_state":
       return page ? tabState(message.tabId) : undefined;
-    case "import_tab":
-      return page ? importTab(message.tabId) : undefined;
     case "open_panel":
-      return page ? openPanel(message.tabId, message.videoId) : undefined;
+      return page ? openPanel(message.tabId) : undefined;
     case "verify_connection": {
       if (!page) return undefined;
       const probe = await api.lookup("https://www.bilibili.com/video/BV1xx411c7mD");
@@ -131,11 +168,24 @@ async function handle(
       return topFrame ? bridgeStatus(sender.url) : { paired: false };
     case "bridge_pair":
       return topFrame ? bridgePair(sender.url, message.token) : { ok: false };
+    case "page_state":
+      return tabId !== undefined ? tabState(tabId) : undefined;
+    case "page_import":
+      return tabId !== undefined ? importTab(tabId) : undefined;
+    case "video_action":
+      return content || page ? videoAction(message.videoId, message.action) : undefined;
+    case "open_page":
+      return content || page ? openPage(message.target, message.videoId, sender) : undefined;
+    case "prefs_get":
+      return content || page ? readPrefs() : undefined;
+    case "prefs_set":
+      return content || page ? writePrefs(message.prefs) : undefined;
     case "panel_video":
-      return api.getVideo(message.videoId);
+      return content ? api.getVideo(message.videoId) : undefined;
     case "panel_transcript":
-      return fullTranscript(message.videoId);
+      return content ? fullTranscript(message.videoId) : undefined;
     case "panel_notes": {
+      if (!content) return undefined;
       const notes = await api.getNotes(message.videoId);
       if (notes.ok) return notes;
       // No notes yet is an ordinary state for the panel, not an error.
@@ -150,14 +200,39 @@ export default defineBackground(() => {
     .setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" })
     .catch(() => undefined);
 
-  browser.runtime.onInstalled.addListener(() => void syncBridgeScript().catch(() => undefined));
-  browser.runtime.onStartup.addListener(() => void syncBridgeScript().catch(() => undefined));
+  const syncAll = () => {
+    void syncBridgeScript().catch(() => undefined);
+    void syncAllActionPopups().catch(() => undefined);
+  };
+  browser.runtime.onInstalled.addListener(syncAll);
+  browser.runtime.onStartup.addListener(syncAll);
   browser.permissions.onAdded.addListener(() => void syncBridgeScript().catch(() => undefined));
   browser.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local" || !(changes.serverOrigin || changes.token)) return;
-    void syncBridgeScript().catch(() => undefined);
-    void resetPanels().catch(() => undefined);
+    if (area !== "local") return;
+    if (changes.serverOrigin || changes.token) {
+      void syncBridgeScript().catch(() => undefined);
+      // Panels showing the previous account's videos close and look the page up again.
+      void broadcast({ type: "reset" }).catch(() => undefined);
+    }
+    if (changes.launcher) {
+      void readPrefs()
+        .then((prefs) => broadcast({ type: "prefs_changed", prefs }))
+        .catch(() => undefined);
+    }
   });
+
+  browser.tabs.onUpdated.addListener((_tabId, change, tab) => {
+    if (change.url !== undefined || change.status !== undefined) {
+      void syncActionPopup(tab).catch(() => undefined);
+    }
+  });
+  browser.tabs.onActivated.addListener(({ tabId }) => {
+    void browser.tabs
+      .get(tabId)
+      .then(syncActionPopup)
+      .catch(() => undefined);
+  });
+  browser.action.onClicked.addListener((tab) => void toggleFromToolbar(tab).catch(() => undefined));
 
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (sender.id !== browser.runtime.id) return false;

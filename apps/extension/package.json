@@ -1,6 +1,6 @@
 {
   "name": "@verbatim/extension",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "@verbatim/contract": "workspace:*",
-    "@verbatim/core": "workspace:*"
+    "@verbatim/core": "workspace:*",
+    "marked": "^18.0.14"
   },
   "devDependencies": {
     "wxt": "^0.21.4"

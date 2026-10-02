@@ -25,16 +25,17 @@ export async function sendToTab<T>(tabId: number, message: ContentRequest): Prom
   }
 }
 
-/** After an account or server switch, panels showing the previous account's videos close. */
-export async function resetPanels(): Promise<void> {
+/**
+ * Tells every video-site tab that already runs the content script. Tabs without one are left
+ * alone: they read the current state when the script first starts.
+ */
+export async function broadcast(message: ContentRequest): Promise<void> {
   const tabs = await browser.tabs.query({ url: ALL_PLATFORM_MATCHES });
   await Promise.all(
     tabs.map((tab) =>
       tab.id === undefined
         ? undefined
-        : browser.tabs
-            .sendMessage(tab.id, { type: "reset" } satisfies ContentRequest)
-            .catch(() => undefined),
+        : browser.tabs.sendMessage(tab.id, message).catch(() => undefined),
     ),
   );
 }

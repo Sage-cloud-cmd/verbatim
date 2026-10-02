@@ -44,7 +44,8 @@ import {
  * Who may call a route.
  * `session`: signed-in person (cookie). `admin`: session with role admin.
  * `extension`: `Authorization: Bearer <extension token>`.
- * `session_or_extension`: either; used by the reads the extension's in-page panel needs.
+ * `session_or_extension`: either; used by what the extension's in-page panel needs: reading a
+ *   video, its transcript and notes, and transcribing again or regenerating notes after a failure.
  * Sign-in, sign-out and password change are Better Auth's own endpoints under `/api/auth/*`
  * and are not listed here.
  */
@@ -124,7 +125,7 @@ export const routes = {
   retryVideo: route({
     method: "POST",
     path: "/api/videos/:id/retry",
-    access: "session",
+    access: "session_or_extension",
     params: IdParams,
     response: VideoSummary,
   }),
@@ -180,7 +181,7 @@ export const routes = {
   regenerateNotes: route({
     method: "POST",
     path: "/api/videos/:id/notes/regenerate",
-    access: "session",
+    access: "session_or_extension",
     params: IdParams,
     response: VideoSummary,
   }),

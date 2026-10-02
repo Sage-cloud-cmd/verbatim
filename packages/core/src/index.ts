@@ -2,6 +2,7 @@ export * from "./domain/admin";
 export * from "./domain/catalog";
 export * from "./domain/covers";
 export * from "./domain/exports";
+export * from "./domain/job-errors";
 export * from "./domain/media";
 export * from "./domain/providers";
 export * from "./domain/search";

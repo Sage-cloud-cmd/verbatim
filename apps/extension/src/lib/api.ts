@@ -8,6 +8,7 @@ import {
   routes,
   TranscriptPage,
   VideoDetail,
+  VideoSummary,
 } from "@verbatim/contract";
 import type { Settings } from "./settings";
 
@@ -42,8 +43,10 @@ function failure(
 ): { ok: false; message: string; code?: ApiErrorCode } {
   const parsed = ApiError.safeParse(body);
   if (parsed.success) {
-    const { code } = parsed.data.error;
-    return { ok: false, message: errorText[code], code };
+    const { code, message } = parsed.data.error;
+    // A refused action comes with the server's own reason ("转录还没有完成", "请先在设置里配置 LLM").
+    const reason = code === "conflict" && message.trim() ? message.trim().slice(0, 200) : null;
+    return { ok: false, message: reason ?? errorText[code], code };
   }
   if (status === 401) return { ok: false, message: errorText.unauthorized, code: "unauthorized" };
   return { ok: false, message: `Verbatim 返回了错误（HTTP ${status}）。` };
@@ -113,6 +116,11 @@ export function createApi(deps: ApiDeps) {
       return call("GET", `${path(routes.getTranscript.path, { id })}?${query}`, TranscriptPage);
     },
     getNotes: (id: string) => call("GET", path(routes.getNotes.path, { id }), Notes),
+    /** Transcribe again: after a failure, or over a finished transcript. */
+    retryVideo: (id: string) => call("POST", path(routes.retryVideo.path, { id }), VideoSummary),
+    /** Write the notes (again): when there are none, they failed, or the transcript changed. */
+    regenerateNotes: (id: string) =>
+      call("POST", path(routes.regenerateNotes.path, { id }), VideoSummary),
   };
 }
 
