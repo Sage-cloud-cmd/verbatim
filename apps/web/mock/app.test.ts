@@ -54,6 +54,48 @@ test("every seeded video reads back through the contract", async () => {
   expect((await call("GET", "/api/admin/users")).status).toBe(200);
 });
 
+test("every category pages through each of its videos once, in every order", async () => {
+  const { call } = await signedIn();
+  const counts = (await (await call("GET", "/api/library/categories")).json()) as {
+    total: number;
+    active: number;
+    failed: number;
+    untagged: number;
+    tags: { tag: string; count: number }[];
+  };
+  const expected = new Map<string, number>([
+    ["", counts.total],
+    ["active", counts.active],
+    ["failed", counts.failed],
+    ["untagged", counts.untagged],
+    ...counts.tags.map((t): [string, number] => [t.tag, t.count]),
+  ]);
+  expect(counts.tags.length).toBeGreaterThan(3);
+  for (const sort of ["newest", "oldest", "longest"]) {
+    for (const [category, count] of expected) {
+      const ids: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const query = new URLSearchParams({ limit: "10", sort });
+        if (category) query.set("category", category);
+        if (cursor) query.set("cursor", cursor);
+        const res = await call("GET", `/api/videos?${query}`);
+        expect({ category, sort, status: res.status }).toEqual({ category, sort, status: 200 });
+        const page = (await res.json()) as {
+          items: { id: string }[];
+          nextCursor: string | null;
+          total: number;
+        };
+        expect(page.total).toBe(count);
+        ids.push(...page.items.map((v) => v.id));
+        cursor = page.nextCursor;
+      } while (cursor);
+      expect({ category, sort, seen: new Set(ids).size }).toEqual({ category, sort, seen: count });
+      expect(ids.length).toBe(count);
+    }
+  }
+});
+
 test("the simulated worker moves a new video through every state within the contract", async () => {
   const { app, call } = await signedIn();
   const created = await call("POST", "/api/videos", {

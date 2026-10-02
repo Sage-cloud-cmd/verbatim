@@ -41,12 +41,15 @@ export function MenuItem({
   icon,
   danger = false,
   disabled = false,
+  checked,
   onSelect,
   children,
 }: {
   icon?: IconName;
   danger?: boolean;
   disabled?: boolean;
+  /** One choice of several (a sort order): the current one gets a check after its name. */
+  checked?: boolean;
   onSelect: () => void;
   children: ReactNode;
 }) {
@@ -55,6 +58,7 @@ export function MenuItem({
       type="button"
       className={danger ? "menu-item danger" : "menu-item"}
       disabled={disabled}
+      aria-pressed={checked}
       onClick={(event) => {
         event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
         onSelect();
@@ -62,6 +66,7 @@ export function MenuItem({
     >
       {icon ? <Icon name={icon} /> : null}
       <span className="menu-item-label">{children}</span>
+      {checked ? <Icon name="check" className="menu-check" /> : null}
     </button>
   );
 }

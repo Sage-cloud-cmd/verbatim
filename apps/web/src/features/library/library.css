@@ -1,4 +1,5 @@
-/* Library (designs/02-视频库): 1040 wide; composer card, then the list or search results. */
+/* Library (designs/02-视频库): 1040 wide; composer card, then the category bar and the list in
+   time groups, or search results. */
 
 .library {
   width: min(1040px, 100% - 48px);
@@ -10,6 +11,12 @@
 }
 
 .library-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.library-title {
   display: flex;
   align-items: baseline;
   gap: 14px;
@@ -178,15 +185,8 @@
   border-radius: 3px;
 }
 
-/* ------------------------------------------------------------------ list header, search */
+/* ------------------------------------------------------------------ search (title row; phones: under the composer) */
 
-.library-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-top: 10px;
-}
 .search {
   width: 362px;
   height: 40px;
@@ -265,10 +265,174 @@
 .list-alert > span {
   flex: 1;
 }
-.list-more {
+.list > .list-alert:last-child {
+  border-bottom: 0;
+}
+
+/* ------------------------------------------------------------------ shelf: category bar, groups, more */
+
+/* 40 below the composer: the page's own gap plus this. */
+.shelf {
+  display: flex;
+  flex-direction: column;
+  margin-top: 22px;
+}
+.shelf > * + * {
+  margin-top: 24px;
+}
+.shelf > .shelf-label + * {
+  margin-top: 10px;
+}
+.shelf-label {
+  margin: 0 4px;
+}
+
+.cats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  /* Brought into view under the floating top bar when a card's hashtag is picked. */
+  scroll-margin-top: calc(var(--content-top) + 12px);
+}
+/* Scrolls sideways without a scrollbar; the extra padding keeps focus rings unclipped. */
+.cats-scroll {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 4px;
+  margin: -2px 0 -2px -4px;
+}
+.cat {
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--card);
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    transform 0.45s var(--spring-press),
+    background-color 0.25s,
+    color 0.25s;
+}
+.cat:active {
+  transform: scale(0.93);
+}
+.cat[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+}
+.cat > .icon {
+  font-size: 16px;
+}
+.cat-n {
+  font-size: 12.5px;
+  font-weight: 500;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.sort-btn {
+  flex: none;
+  height: 36px;
+  padding: 0 10px 0 12px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--card);
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    transform 0.45s var(--spring-press),
+    background-color 0.2s;
+}
+.sort-btn:active {
+  transform: scale(0.93);
+}
+.sort-btn:has(+ .menu:popover-open) {
+  background: rgba(127, 127, 127, 0.18);
+}
+.sort-btn > .icon {
+  font-size: 18px;
+}
+.menu-sort {
+  width: 170px;
+  border-radius: 18px;
+  background: var(--sheet);
+}
+.menu-sort .menu-item {
+  height: 40px;
+  padding: 0 10px 0 12px;
+}
+
+/* Time groups; a group whose every video was just deleted folds away like its rows. */
+.shelf-groups {
+  display: flex;
+  flex-direction: column;
+  transition: opacity 0.2s;
+}
+/* Another category or order loading: the current list stays, dimmed after a beat. */
+.shelf-groups[aria-busy="true"] {
+  opacity: 0.55;
+  transition-delay: 0.12s;
+}
+.shelf-group {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 0.45s cubic-bezier(0.3, 1, 0.5, 1),
+    opacity 0.25s,
+    margin-top 0.45s cubic-bezier(0.3, 1, 0.5, 1);
+}
+.shelf-group[data-gone="true"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.shelf-group[data-gone="false"] ~ .shelf-group[data-gone="false"] {
+  margin-top: 48px;
+}
+.shelf-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 2px;
+  margin-bottom: 16px;
+}
+.shelf-group-head h2 {
+  font-size: 22px;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.shelf-group-head span {
+  font-size: 13px;
+  color: var(--mute);
+}
+.shelf-empty {
+  padding: 40px 0;
+  text-align: center;
+  font-size: 15px;
+  color: var(--mute);
+}
+
+.shelf > .list-more {
   display: flex;
   justify-content: center;
-  margin-top: 6px;
+  margin-top: 48px;
+}
+.list-more .btn {
+  padding: 0 22px;
 }
 
 /* A deleted row folds away and fades; undo unfolds it again. */
@@ -294,6 +458,7 @@
   grid-template-columns: minmax(0, 1fr) auto auto;
   grid-template-areas:
     "title acts del"
+    "hashtags acts del"
     "meta acts del"
     "tags acts del"
     "bar acts del";
@@ -321,6 +486,34 @@
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
+}
+/* The title's hashtags: at most three, the one being listed in the accent; a click lists it. */
+.row-hashtags {
+  grid-area: hashtags;
+  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--mute);
+}
+.row-hashtag {
+  color: var(--mute);
+  font-size: inherit;
+  line-height: inherit;
+  transition: color 0.2s;
+}
+.row-hashtag:hover {
+  color: var(--accent);
+}
+.row-hashtag[aria-pressed="true"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.row-hashtags + .row-meta {
+  margin-top: 4px;
 }
 .row-meta {
   grid-area: meta;
@@ -521,12 +714,6 @@
     font-size: 12px;
   }
 
-  .library-bar {
-    margin-top: 0;
-  }
-  .library-bar .eyebrow {
-    display: none;
-  }
   .search {
     width: 100%;
     height: 44px;
@@ -554,6 +741,16 @@
     column-gap: 4px;
     padding: 14px 8px 14px 16px;
   }
+  /* The delete button reaches past a one-line title, so the hashtags tuck in beside it. */
+  .row:has(> .row-hashtags) {
+    grid-template-areas:
+      "title del"
+      "hashtags del"
+      "meta meta"
+      "tags tags"
+      "bar bar"
+      "acts acts";
+  }
   .row-title {
     font-size: 16px;
     line-height: 1.45;
@@ -572,6 +769,13 @@
   .row-meta,
   .row-tags {
     margin-top: 7px;
+  }
+  .row-hashtags {
+    padding-right: 8px;
+    font-size: 12px;
+  }
+  .row-hashtags + .row-meta {
+    margin-top: 3px;
   }
   .row-tags {
     padding-right: 8px;
@@ -603,6 +807,32 @@
   }
   .list-line {
     padding: 22px 18px;
+  }
+
+  /* 22 below the search box. */
+  .shelf {
+    margin-top: 8px;
+  }
+  .shelf > * + * {
+    margin-top: 14px;
+  }
+  .sort-btn-label {
+    display: none;
+  }
+  .menu-sort .menu-item {
+    height: 44px;
+  }
+  .shelf-group[data-gone="false"] ~ .shelf-group[data-gone="false"] {
+    margin-top: 30px;
+  }
+  .shelf-group-head {
+    margin-bottom: 12px;
+  }
+  .shelf-group-head h2 {
+    font-size: 18px;
+  }
+  .shelf > .list-more {
+    margin-top: 30px;
   }
   .list-quiet,
   .list-line.loading {

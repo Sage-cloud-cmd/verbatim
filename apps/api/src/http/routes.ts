@@ -53,6 +53,7 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
   });
 
   mount(routes.listVideos, async ({ caller, query }) => library.listVideos(uid(caller), query));
+  mount(routes.libraryCategories, async ({ caller }) => library.libraryCategories(uid(caller)));
   mount(routes.createVideo, async ({ caller, body }) => library.submit(uid(caller), body));
   mount(routes.getVideo, async ({ caller, params }) => library.getVideo(uid(caller), params.id));
   mount(routes.patchVideo, async ({ caller, params, body }) =>

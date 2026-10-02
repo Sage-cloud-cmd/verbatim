@@ -1,10 +1,10 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { VideoSummary } from "@verbatim/contract";
+import type { LibraryCategory, LibrarySort, VideoSummary } from "@verbatim/contract";
 import { api } from "../../api/client";
 import { describeError, isApiError, isSettingsProblem } from "../../api/errors";
-import { applySummary, videosQuery } from "../../api/queries";
-import { ErrorNote, ProgressBar, Tag, TitleTags } from "../../components/common";
+import { applySummary, keys, videosQuery } from "../../api/queries";
+import { ErrorNote, ProgressBar, Tag } from "../../components/common";
 import { Icon } from "../../components/Icon";
 import { toast } from "../../components/toast";
 import {
@@ -21,6 +21,7 @@ import {
   transcriptTone,
 } from "../../lib/format";
 import { scheduleDelete, usePendingDeletes } from "./deleteQueue";
+import { groupByAdded, shownTags } from "./shelf";
 
 export function useRetry(maxActive: number | undefined) {
   const queryClient = useQueryClient();
@@ -37,7 +38,7 @@ export function useRetry(maxActive: number | undefined) {
           limit_reached: `同时最多 ${maxActive ?? 3} 个视频在转录，等其中一个完成后再重试`,
         }),
       );
-      void queryClient.invalidateQueries({ queryKey: videosQuery.queryKey });
+      void queryClient.invalidateQueries({ queryKey: keys.videos });
     },
   });
 }
@@ -55,7 +56,7 @@ function useGenerateNotes() {
           limit_reached: "操作太频繁，请稍后再试",
         }),
       );
-      void queryClient.invalidateQueries({ queryKey: videosQuery.queryKey });
+      void queryClient.invalidateQueries({ queryKey: keys.videos });
     },
   });
 }
@@ -64,6 +65,8 @@ function VideoRow({
   video,
   gone,
   first,
+  category,
+  onPickTag,
   onRetry,
   retrying,
   onGenerate,
@@ -73,6 +76,9 @@ function VideoRow({
   /** Deleted, waiting out the undo window: folded away but still in the list. */
   gone: boolean;
   first: boolean;
+  /** The category being listed: its hashtag is highlighted under the title. */
+  category: LibraryCategory | undefined;
+  onPickTag: (tag: string) => void;
   onRetry: (id: string) => void;
   retrying: boolean;
   onGenerate: (id: string) => void;
@@ -80,6 +86,7 @@ function VideoRow({
 }) {
   const queryClient = useQueryClient();
   const title = splitHashtags(video.title);
+  const hashtags = shownTags(title.tags, category);
   const t = video.transcript;
   const n = video.notes;
   const progress =
@@ -96,8 +103,28 @@ function VideoRow({
             title={video.title}
           >
             {title.text || "（无标题）"}
-            <TitleTags tags={title.tags} />
           </Link>
+          {hashtags.shown.length > 0 ? (
+            <div className="row-hashtags">
+              {hashtags.shown.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  className="row-hashtag"
+                  aria-pressed={tag === category}
+                  title={`只看 ${tag}`}
+                  onClick={() => onPickTag(tag)}
+                >
+                  {tag}
+                </button>
+              ))}
+              {hashtags.rest.length > 0 ? (
+                <span className="row-hashtag-more" title={hashtags.rest.join(" ")}>
+                  +{hashtags.rest.length}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           <div className="row-meta">
             <span>{platformLabel[video.platform]}</span>
             {video.durationMs !== null ? (
@@ -173,8 +200,22 @@ function VideoRow({
   );
 }
 
-export function VideoList({ maxActive }: { maxActive: number | undefined }) {
-  const list = useInfiniteQuery(videosQuery);
+/**
+ * One category of the library in one order: time groups (今天 / 本周 / 更早, or 按时长), each a
+ * list card, then 加载更多 while the server has more.
+ */
+export function VideoList({
+  maxActive,
+  category,
+  sort,
+  onPickTag,
+}: {
+  maxActive: number | undefined;
+  category: LibraryCategory | undefined;
+  sort: LibrarySort;
+  onPickTag: (tag: string) => void;
+}) {
+  const list = useInfiniteQuery(videosQuery(category, sort));
   const pendingDeletes = usePendingDeletes();
   const retry = useRetry(maxActive);
   const generate = useGenerateNotes();
@@ -196,14 +237,20 @@ export function VideoList({ maxActive }: { maxActive: number | undefined }) {
     );
   }
 
-  const videos = list.data.pages.flatMap((p) => p.items);
-  const firstShown = videos.find((v) => !pendingDeletes.has(v.id))?.id;
+  const pages = list.data.pages;
+  const videos = pages.flatMap((p) => p.items);
+  const live = (v: VideoSummary) => !pendingDeletes.has(v.id);
+  const shown = videos.filter(live).length;
+  // The server still counts a deleted video until this list is fetched again without it.
+  const total = Math.max(shown, (pages.at(-1)?.total ?? 0) - (videos.length - shown));
+  // While another order loads, the old list stays up in its own grouping.
+  const groups = groupByAdded(videos, pages[0]?.sort ?? sort, new Date());
   const offline = isApiError(list.error, "network");
 
   return (
     <>
-      <section className="list" aria-label="全部视频">
-        {list.isRefetchError ? (
+      {list.isRefetchError ? (
+        <div className="list">
           <div className="list-alert" role="status">
             <Icon name="cloud_off" />
             <span>
@@ -221,20 +268,51 @@ export function VideoList({ maxActive }: { maxActive: number | undefined }) {
               </button>
             )}
           </div>
-        ) : null}
-        {videos.map((v) => (
-          <VideoRow
-            key={v.id}
-            video={v}
-            gone={pendingDeletes.has(v.id)}
-            first={v.id === firstShown}
-            onRetry={(id) => retry.mutate(id)}
-            retrying={retry.isPending && retry.variables === v.id}
-            onGenerate={(id) => generate.mutate(id)}
-            generating={generate.isPending && generate.variables === v.id}
-          />
-        ))}
-      </section>
+        </div>
+      ) : null}
+      {shown === 0 && !list.hasNextPage ? (
+        <p className="shelf-empty">这个分类下还没有视频。</p>
+      ) : (
+        <div className="shelf-groups" aria-busy={list.isPlaceholderData}>
+          {groups.map((group) => {
+            const count = group.items.filter(live).length;
+            const first = group.items.find(live)?.id;
+            return (
+              <section
+                // Per list: only a delete inside this list should animate a group away.
+                key={`${category ?? ""}/${sort}/${group.key}`}
+                className="shelf-group"
+                data-gone={count === 0}
+                inert={count === 0}
+                aria-label={group.label}
+              >
+                <div className="row-clip">
+                  <div className="shelf-group-head">
+                    <h2>{group.label}</h2>
+                    <span className="tabular">{count} 个</span>
+                  </div>
+                  <div className="list">
+                    {group.items.map((v) => (
+                      <VideoRow
+                        key={v.id}
+                        video={v}
+                        gone={!live(v)}
+                        first={v.id === first}
+                        category={category}
+                        onPickTag={onPickTag}
+                        onRetry={(id) => retry.mutate(id)}
+                        retrying={retry.isPending && retry.variables === v.id}
+                        onGenerate={(id) => generate.mutate(id)}
+                        generating={generate.isPending && generate.variables === v.id}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
       {list.hasNextPage ? (
         <div className="list-more">
           <button
@@ -243,7 +321,7 @@ export function VideoList({ maxActive }: { maxActive: number | undefined }) {
             onClick={() => void list.fetchNextPage()}
             disabled={list.isFetchingNextPage}
           >
-            {list.isFetchingNextPage ? "加载中…" : "加载更多"}
+            {list.isFetchingNextPage ? "加载中…" : `已显示 ${shown} / ${total} · 加载更多`}
           </button>
         </div>
       ) : null}

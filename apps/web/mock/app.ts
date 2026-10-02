@@ -6,6 +6,7 @@ import {
   type ApiErrorCode,
   apiErrorStatus,
   type ExportFormat,
+  type LibrarySort,
   type Limits,
   type NotesState,
   type Platform,
@@ -21,7 +22,14 @@ import {
   type VideoDetail,
   type VideoSummary,
 } from "@verbatim/contract";
-import { formatTimestamp } from "@verbatim/core";
+import {
+  compareOrder,
+  countCategories,
+  formatTimestamp,
+  inCategory,
+  type OrderKey,
+  orderKey,
+} from "@verbatim/core";
 import type { z } from "zod";
 import {
   chatModels,
@@ -93,6 +101,22 @@ const READ_TICKS = 1;
 const THINK_TICKS = 4;
 const WRITE_TICKS = 8;
 const MAX_TOKENS_PER_KIND = 5;
+
+/** A list cursor: the order and the last item's place in it (the server's are opaque too). */
+function writeCursor(key: OrderKey, sort: LibrarySort): string {
+  return btoa(JSON.stringify({ s: sort, p: key.primary, c: key.created, i: key.id }));
+}
+
+function readCursor(cursor: string, sort: LibrarySort): OrderKey | null {
+  try {
+    const { s, p, c, i } = JSON.parse(atob(cursor)) as Record<string, unknown>;
+    if (s !== sort || typeof p !== "number" || typeof c !== "number" || typeof i !== "string")
+      return null;
+    return { primary: p, created: c, id: i };
+  } catch {
+    return null;
+  }
+}
 
 export function createMockApp(options: MockOptions = {}) {
   const latencyMs = options.latencyMs ?? 0;
@@ -552,15 +576,28 @@ export function createMockApp(options: MockOptions = {}) {
     limits: () => limits,
     me: ({ me }) => ({ id: me.id, email: me.email, name: me.name, role: me.role }),
 
+    // Like the server: filter and order in memory, continue after the cursor's place.
     listVideos: ({ me, query }) => {
-      const mine = videos
+      const { sort } = query;
+      const after = query.cursor === undefined ? null : readCursor(query.cursor, sort);
+      if (query.cursor !== undefined && !after) fail("validation_failed", "cursor 无效");
+      const listed = videos
         .filter((v) => v.ownerId === me.id)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      const start = query.cursor ? Number(query.cursor) : 0;
-      const items = mine.slice(start, start + query.limit);
-      const next = start + query.limit < mine.length ? String(start + query.limit) : null;
-      return { items: items.map(summary), nextCursor: next };
+        .map(summary)
+        .filter((v) => inCategory(v, query.category))
+        .map((video) => ({ video, key: orderKey(video, sort) }))
+        .sort((a, b) => compareOrder(a.key, b.key, sort));
+      const rest = after ? listed.filter(({ key }) => compareOrder(key, after, sort) > 0) : listed;
+      const page = rest.slice(0, query.limit);
+      const last = page.at(-1);
+      return {
+        items: page.map(({ video }) => video),
+        nextCursor: rest.length > query.limit && last ? writeCursor(last.key, sort) : null,
+        total: listed.length,
+      };
     },
+    libraryCategories: ({ me }) =>
+      countCategories(videos.filter((v) => v.ownerId === me.id).map(summary)),
     createVideo: ({ me, body }) => {
       if (body.kind === "url") return createFromSource(me, body.url);
       const upload = uploads.get(body.uploadId);

@@ -1,47 +1,82 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import type { LibraryCategory, LibrarySort } from "@verbatim/contract";
+import { useRef, useState } from "react";
 import { limitsQuery, videosQuery } from "../../api/queries";
 import { Icon } from "../../components/Icon";
+import { CategoryBar, useLibraryCounts } from "../../features/library/Categories";
 import { Composer } from "../../features/library/Composer";
-import { usePendingDeletes } from "../../features/library/deleteQueue";
 import { SearchBox, SearchResults, useLibrarySearch } from "../../features/library/Search";
+import { parseLibrarySearch } from "../../features/library/shelf";
 import { VideoList } from "../../features/library/VideoList";
+import { useMediaQuery, useReducedMotion } from "../../lib/useMediaQuery";
 import "../../features/library/library.css";
 
 export const Route = createFileRoute("/_app/")({
+  // The category and order live in the URL, so a reload or going back keeps them.
+  validateSearch: parseLibrarySearch,
   component: LibraryPage,
 });
 
 function LibraryPage() {
+  const { category, sort = "newest" } = Route.useSearch();
+  const navigate = Route.useNavigate();
   const limits = useQuery(limitsQuery).data;
-  const list = useInfiniteQuery(videosQuery);
-  const pendingDeletes = usePendingDeletes();
+  const counts = useLibraryCounts();
+  const list = useInfiniteQuery(videosQuery(category, sort));
   const [term, setTerm] = useState("");
   const search = useLibrarySearch(term);
+  const phone = useMediaQuery("(max-width: 719px)");
+  const reduced = useReducedMotion();
+  const bar = useRef<HTMLDivElement>(null);
 
-  const videos = list.data?.pages.flatMap((p) => p.items) ?? [];
-  const activeJobs = videos.filter((v) =>
-    ["queued", "fetching", "transcribing"].includes(v.transcript.state),
-  ).length;
-  const shown = videos.filter((v) => !pendingDeletes.has(v.id)).length;
-  const empty = list.isSuccess && shown === 0;
+  // Only what this list has loaded; the server has the last word on the limit.
+  const activeJobs = (list.data?.pages ?? [])
+    .flatMap((p) => p.items)
+    .filter((v) => ["queued", "fetching", "transcribing"].includes(v.transcript.state)).length;
+  const empty = counts?.total === 0;
   const searching = term.trim() !== "";
   const hits = search.typing ? undefined : search.search.data?.hits.length;
+
+  // Filters replace the history entry: going back leaves the library instead of undoing a chip.
+  function pick(next: LibraryCategory | undefined) {
+    void navigate({
+      to: "/",
+      search: (prev) => ({ ...prev, category: next }),
+      replace: true,
+      resetScroll: false,
+    });
+  }
+  function order(next: LibrarySort) {
+    void navigate({
+      to: "/",
+      search: (prev) => ({ ...prev, sort: next === "newest" ? undefined : next }),
+      replace: true,
+      resetScroll: false,
+    });
+  }
+  // A hashtag picked on a card far down the page: bring the bar with its chip back into view.
+  function pickTag(tag: string) {
+    pick(tag as LibraryCategory);
+    bar.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+  }
+
+  const searchBox = empty && !searching ? null : <SearchBox value={term} onChange={setTerm} />;
 
   return (
     <main className="library">
       <header className="library-head">
-        <h1>视频库</h1>
-        {list.isSuccess && shown > 0 ? (
-          <span className="tabular">
-            {shown}
-            {list.hasNextPage ? "+" : ""} 个视频
-          </span>
-        ) : null}
+        <div className="library-title">
+          <h1>视频库</h1>
+          {counts && counts.total > 0 ? (
+            <span className="tabular">{counts.total} 个视频</span>
+          ) : null}
+        </div>
+        {phone ? null : searchBox}
       </header>
 
       <Composer limits={limits} activeJobs={activeJobs} />
+      {phone ? searchBox : null}
 
       {empty && !searching ? (
         <div className="library-empty">
@@ -53,20 +88,32 @@ function LibraryPage() {
             粘贴一个 B 站或公开音视频链接，或者上传本地文件开始。
           </p>
         </div>
+      ) : searching ? (
+        <div className="shelf">
+          <h2 className="eyebrow shelf-label">
+            搜索结果{hits === undefined ? "" : ` · ${hits} 条`}
+          </h2>
+          <SearchResults search={search} />
+        </div>
       ) : (
-        <>
-          <div className="library-bar">
-            <h2 className="eyebrow">
-              {searching ? `搜索结果${hits === undefined ? "" : ` · ${hits} 条`}` : "全部视频"}
-            </h2>
-            <SearchBox value={term} onChange={setTerm} />
-          </div>
-          {searching ? (
-            <SearchResults search={search} />
-          ) : (
-            <VideoList maxActive={limits?.maxActiveJobsPerUser} />
-          )}
-        </>
+        <div className="shelf">
+          {counts ? (
+            <CategoryBar
+              ref={bar}
+              counts={counts}
+              selected={category}
+              sort={sort}
+              onPick={pick}
+              onSort={order}
+            />
+          ) : null}
+          <VideoList
+            maxActive={limits?.maxActiveJobsPerUser}
+            category={category}
+            sort={sort}
+            onPickTag={pickTag}
+          />
+        </div>
       )}
     </main>
   );

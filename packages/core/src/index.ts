@@ -1,4 +1,5 @@
 export * from "./domain/admin";
+export * from "./domain/catalog";
 export * from "./domain/exports";
 export * from "./domain/media";
 export * from "./domain/providers";
@@ -6,5 +7,6 @@ export * from "./domain/search";
 export * from "./domain/status";
 export * from "./domain/subtitles";
 export * from "./domain/timeline";
+export * from "./domain/titles";
 export * from "./ports/library";
 export * from "./ports/platforms";

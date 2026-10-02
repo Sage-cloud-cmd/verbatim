@@ -539,6 +539,9 @@ mark {
   --menu-icon: currentColor;
   color: var(--danger);
 }
+.menu-item .menu-check {
+  color: var(--accent);
+}
 @media (max-width: 719px) {
   .menu {
     width: 230px;

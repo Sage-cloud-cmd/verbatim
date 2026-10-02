@@ -26,6 +26,7 @@ import {
   CreateVideoRequest,
   CreateVideoResponse,
   ExportQuery,
+  LibraryCategories,
   ListVideosQuery,
   Notes,
   PatchVideoRequest,
@@ -79,6 +80,12 @@ export const routes = {
     access: "session",
     query: ListVideosQuery,
     response: VideoPage,
+  }),
+  libraryCategories: route({
+    method: "GET",
+    path: "/api/library/categories",
+    access: "session",
+    response: LibraryCategories,
   }),
   createVideo: route({
     method: "POST",

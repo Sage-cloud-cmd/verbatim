@@ -335,6 +335,95 @@ test("retry re-queues a failed or finished upload only while its original file i
   expect((await library.retry("alice", id)).transcript).toEqual({ state: "queued", position: 1 });
 });
 
+test("categories and orders are worked out over the whole library, and pages follow them", async () => {
+  const add = (id: string, title: string, day: number, durationMs: number | null) => {
+    const at = new Date(Date.UTC(2026, 9, day));
+    server.db
+      .insert(videos)
+      .values({
+        id,
+        userId: "alice",
+        platform: "upload",
+        title,
+        durationMs,
+        createdAt: at,
+        updatedAt: at,
+      })
+      .run();
+  };
+  const ready = (id: string) =>
+    recordTranscript(
+      server.db,
+      { id, userId: "alice" },
+      {
+        origin: "asr",
+        engine: null,
+        language: null,
+        segments: [{ startMs: 0, endMs: 1, text: "字" }],
+      },
+    );
+  add("v1", "贝叶斯 #数学", 1, 100_000);
+  add("v2", "力学 #数学 #物理", 2, 300_000);
+  add("v3", "组会录音", 3, null);
+  add("v4", "读书会", 4, 200_000);
+  ready("v1");
+  ready("v4");
+  enqueueJob(server.db, { videoId: "v3", userId: "alice", kind: "transcribe" });
+  const failing = claimNextJob(server.db, "w", 60_000);
+  finishJob(server.db, failing?.id ?? "", "w", {
+    state: "failed",
+    code: "asr_failed",
+    detail: null,
+  });
+  enqueueJob(server.db, { videoId: "v2", userId: "alice", kind: "transcribe" });
+
+  const list = async (query: Partial<Parameters<Library["listVideos"]>[1]> = {}) => {
+    const page = await library.listVideos("alice", { limit: 30, ...query });
+    return { ids: page.items.map((v) => v.id), total: page.total };
+  };
+  expect(await list()).toEqual({ ids: ["v4", "v3", "v2", "v1"], total: 4 });
+  expect(await list({ category: "#数学" })).toEqual({ ids: ["v2", "v1"], total: 2 });
+  expect(await list({ category: "active" })).toEqual({ ids: ["v2"], total: 1 });
+  expect(await list({ category: "failed" })).toEqual({ ids: ["v3"], total: 1 });
+  expect(await list({ category: "untagged", sort: "oldest" })).toEqual({
+    ids: ["v3", "v4"],
+    total: 2,
+  });
+  expect(await list({ sort: "longest" })).toEqual({ ids: ["v2", "v4", "v1", "v3"], total: 4 });
+  expect(await library.libraryCategories("alice")).toEqual({
+    total: 4,
+    active: 1,
+    failed: 1,
+    untagged: 2,
+    tags: [
+      { tag: "#数学", count: 2 },
+      { tag: "#物理", count: 1 },
+    ],
+  });
+  expect(await library.libraryCategories("bob")).toEqual({
+    total: 0,
+    active: 0,
+    failed: 0,
+    untagged: 0,
+    tags: [],
+  });
+
+  // One at a time, in the order asked for; a cursor only continues its own order.
+  const seen: string[] = [];
+  let cursor: string | undefined;
+  let last = "";
+  do {
+    const page = await library.listVideos("alice", { cursor, limit: 1, sort: "longest" });
+    seen.push(...page.items.map((v) => v.id));
+    expect(page.total).toBe(4);
+    last = cursor ?? last;
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  expect(seen).toEqual(["v2", "v4", "v1", "v3"]);
+  const wrong = await errorOf(() => library.listVideos("alice", { cursor: last, limit: 1 }));
+  expect(wrong.code).toBe("validation_failed");
+});
+
 test("paging through videos and transcripts visits every item exactly once", async () => {
   const ids: string[] = [];
   for (let i = 0; i < 5; i++) {

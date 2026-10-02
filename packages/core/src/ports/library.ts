@@ -3,6 +3,9 @@ import type {
   CreateVideoRequest,
   CreateVideoResponse,
   ImportRequest,
+  LibraryCategories,
+  LibraryCategory,
+  LibrarySort,
   Notes,
   SearchQuery,
   SearchResult,
@@ -35,10 +38,18 @@ export class DomainError extends Error {
  * Called by HTTP routes (apps/api) and MCP tools (apps/api/src/mcp).
  */
 export interface Library {
+  /** One page of a category in an order; `sort` defaults to newest first. */
   listVideos(
     userId: UserId,
-    query: { cursor?: string | undefined; limit: number },
+    query: {
+      cursor?: string | undefined;
+      limit: number;
+      category?: LibraryCategory | undefined;
+      sort?: LibrarySort | undefined;
+    },
   ): Promise<VideoPage>;
+  /** How many videos each category holds, over the whole library. */
+  libraryCategories(userId: UserId): Promise<LibraryCategories>;
   getVideo(userId: UserId, id: string): Promise<VideoDetail>;
   submit(userId: UserId, request: CreateVideoRequest): Promise<CreateVideoResponse>;
   importFromExtension(userId: UserId, request: ImportRequest): Promise<CreateVideoResponse>;

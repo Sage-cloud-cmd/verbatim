@@ -58,6 +58,7 @@ const NAMES = [
   "speed",
   "subtitles",
   "subtitles:fill",
+  "swap_vert",
   "undo",
   "upload",
   "video_library",
