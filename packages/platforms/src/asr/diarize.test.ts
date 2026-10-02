@@ -195,9 +195,9 @@ describe("diarizeDashscope", () => {
     [
       "a failed job",
       { statuses: ["RUNNING", "FAILED"] },
-      "diarization job FAILED (InvalidFile.DecodeFailed)",
+      "wait: diarization job FAILED (InvalidFile.DecodeFailed)",
     ],
-    ["an unknown status", { statuses: ["EXPLODED"] }, "diarization job EXPLODED"],
+    ["an unknown status", { statuses: ["EXPLODED"] }, "wait: diarization job EXPLODED"],
     [
       "a failed subtask",
       {
@@ -209,7 +209,7 @@ describe("diarizeDashscope", () => {
             },
           }),
       },
-      "diarization job FAILED (Audio.Silent)",
+      "wait: diarization job FAILED (Audio.Silent)",
     ],
     [
       "a rejected key",
@@ -217,10 +217,20 @@ describe("diarizeDashscope", () => {
         submit: () =>
           Response.json({ code: "InvalidApiKey", message: `bad key ${KEY}` }, { status: 401 }),
       },
-      "HTTP 401 (InvalidApiKey)",
+      "submit: HTTP 401 (InvalidApiKey)",
     ],
-    ["a server error", { submit: () => new Response("busy", { status: 503 }) }, "HTTP 503"],
-    ["a result that is not JSON", { result: () => new Response("<html>") }, "invalid"],
+    ["a server error", { submit: () => new Response("busy", { status: 503 }) }, "submit: HTTP 503"],
+    ["a result that is not JSON", { result: () => new Response("<html>") }, "result: invalid"],
+    [
+      "a result link OSS refuses",
+      {
+        result: () =>
+          new Response(`<Error><Code>InvalidArgument</Code><Message>${KEY}</Message></Error>`, {
+            status: 400,
+          }),
+      },
+      "result: HTTP 400 (InvalidArgument)",
+    ],
   ] as [string, Script, string][])(
     "%s: a safe reason, no key, no link, no provider text",
     async (_, script, reason) => {

@@ -53,13 +53,13 @@ export function aliyunUrl(value: unknown, { query = false } = {}): string {
  * Uploads audio to 百炼's temporary OSS space and returns its `oss://` address, usable only with
  * `model` (the policy binds the file to the model it was asked for). The key goes only to the
  * policy request; the OSS upload is authorised by the policy's signature. The object gets a random
- * name: no filename, title or user id leaves the server. A `Blob` (a file on disk) is streamed.
+ * name: no filename, title or user id leaves the server.
  */
 export async function upload(
   ctx: DashscopeContext,
   credentials: Credentials,
   model: string,
-  audio: Uint8Array | Blob,
+  audio: Uint8Array,
   format: "mp3" | "wav",
   policy: CallPolicy,
   signal: AbortSignal,
@@ -103,7 +103,7 @@ export async function upload(
   form.append("success_action_status", "200");
   // OSS requires the file to be the last field.
   const type = format === "mp3" ? "audio/mpeg" : "audio/wav";
-  form.append("file", audio instanceof Blob ? audio : new Blob([audio], { type }), name);
+  form.append("file", new Blob([audio], { type }), name);
   await callProvider({
     fetch: ctx.fetch,
     url: host,

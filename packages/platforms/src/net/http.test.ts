@@ -112,6 +112,22 @@ describe("callProvider", () => {
     expect(Bun.inspect(error)).not.toContain("Incorrect");
   });
 
+  test("an XML error body (OSS) gives its code, never its message", async () => {
+    const xml = (code: string) => () =>
+      new Response(
+        `<?xml version="1.0"?><Error><Code>${code}</Code><Message>m ${KEY}</Message></Error>`,
+        {
+          status: 400,
+          headers: { "content-type": "application/xml" },
+        },
+      );
+    const error = await failure(call(scripted(xml("InvalidArgument")).fetch));
+    expect(error.problem).toEqual({ kind: "status", status: 400, code: "InvalidArgument" });
+    expect(error.providerMessage).toBeNull();
+    const leaked = await failure(call(scripted(xml(KEY)).fetch));
+    expect(leaked.problem).toEqual({ kind: "status", status: 400, code: null });
+  });
+
   test("the caller's abort wins over retries", async () => {
     const controller = new AbortController();
     const fetch = (async () => {

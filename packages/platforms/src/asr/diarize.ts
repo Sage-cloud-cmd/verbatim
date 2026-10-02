@@ -83,6 +83,30 @@ export class DiarizeJobFailure extends Error {
   }
 }
 
+/** The four steps of a diarization, as the server log names them. */
+type DiarizeStep = "upload" | "submit" | "wait" | "result";
+
+/** Which step a diarization failed at, around what went wrong there. */
+export class DiarizeStepFailure extends Error {
+  constructor(
+    readonly step: DiarizeStep,
+    readonly reason: unknown,
+  ) {
+    super(`diarization failed at ${step}`);
+    this.name = "DiarizeStepFailure";
+  }
+}
+
+/** Runs one step; a failure is tagged with the step unless the job was aborted. */
+async function step<T>(name: DiarizeStep, signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new DiarizeStepFailure(name, error);
+  }
+}
+
 function output(payload: unknown): Record<string, unknown> {
   if (!isRecord(payload) || !isRecord(payload.output)) throw invalidResponse();
   return payload.output;
@@ -204,33 +228,46 @@ export async function diarizeDashscope(
   audioPath: string,
   signal: AbortSignal,
 ): Promise<Turn[]> {
-  const audio = Bun.file(audioPath, { type: "audio/mpeg" });
-  const resource = await upload(
-    ctx,
-    credentials,
-    DASHSCOPE_DIARIZE_MODEL,
-    audio,
-    "mp3",
-    paced(ctx, UPLOAD_POLICY),
-    signal,
-  );
-  const taskId = await submit(ctx, credentials, resource, signal);
-  const url = await waitForResult(ctx, credentials, taskId, signal);
-  const payload = parseJson(
-    await callProvider({
-      fetch: ctx.fetch,
-      url,
-      init: { headers: { "User-Agent": ctx.userAgent } },
-      policy: paced(ctx, RESULT_POLICY),
+  // Read whole, like the chunks: a streamed form body is one more thing OSS could stall on, and
+  // two hours of 16 kHz mono MP3 is a few tens of MB.
+  const audio = new Uint8Array(await Bun.file(audioPath).arrayBuffer());
+  const resource = await step("upload", signal, () =>
+    upload(
+      ctx,
+      credentials,
+      DASHSCOPE_DIARIZE_MODEL,
+      audio,
+      "mp3",
+      paced(ctx, UPLOAD_POLICY),
       signal,
-      secret: credentials.apiKey,
-    }),
+    ),
   );
-  return turnsFromResult(payload);
+  const taskId = await step("submit", signal, () => submit(ctx, credentials, resource, signal));
+  const url = await step("wait", signal, () => waitForResult(ctx, credentials, taskId, signal));
+  return step("result", signal, async () =>
+    turnsFromResult(
+      parseJson(
+        await callProvider({
+          fetch: ctx.fetch,
+          url,
+          init: { headers: { "User-Agent": ctx.userAgent } },
+          policy: paced(ctx, RESULT_POLICY),
+          signal,
+          secret: credentials.apiKey,
+        }),
+      ),
+    ),
+  );
 }
 
-/** One line for the server log about why speakers were skipped: kinds and codes, never text. */
+/**
+ * One line for the server log about why speakers were skipped: the step, then kinds and codes,
+ * never text.
+ */
 export function diarizeFailureReason(error: unknown): string {
+  if (error instanceof DiarizeStepFailure) {
+    return `${error.step}: ${diarizeFailureReason(error.reason)}`;
+  }
   if (error instanceof DiarizeJobFailure) return error.message;
   if (error instanceof HttpFailure) {
     const problem = error.problem;
