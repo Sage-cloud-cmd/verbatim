@@ -25,7 +25,7 @@
    - 以后发布：在 Mac 上跑 `bash deploy/ship.sh`。
    - HTTPS 已开（Let's Encrypt，certbot 自动续期；HTTP 自动跳 HTTPS）。DNS 在 atrustdns，新记录刚加时 Let's Encrypt 可能报 SERVFAIL，先用 `certbot --dry-run` 试到通过再签正式证书。
    - 用户待办：用 `sudo cat /etc/verbatim/admin-initial.txt` 取初始密码登录，改密码后删掉该文件。
-   - 待办：异地备份（数据库和 `secret.key` 都要）。
+   - 异地备份：代码已就绪（见第 10 条），等用户在阿里云建存储桶和子账号后运行 `bash deploy/backup-setup.sh`。
 3. **扩展真机**：在用户的 Chrome 里加载 `apps/extension/.output/chrome-mv3`，对 B 站、抖音、小鹅通、YouTube 真页面各走一次。
 4. **DeepTutor**：开 `AUTH_ENABLED`，给朋友建号；每人在「学习空间 → MCP 服务」里配自己的 Verbatim MCP 令牌；实测对话调用。
 5. **切换**：旧 VT 下线、数据存档；朋友改用新地址。
@@ -63,7 +63,16 @@
    - 契约：`retryVideo`、`regenerateNotes` 改为 `session_or_extension`（扩展令牌只能操作自己的视频，其他写操作仍只认登录）。
    - 入口：视频页点工具栏图标直接开关面板（按标签页切换弹窗）；快捷键 Alt+Shift+V；视频页右侧的悬浮按钮显示状态（「转文字」「转录 45%」「笔记」「失败」），选项页可关。弹窗只在非视频页出现。权限没有增加。
    - 扩展重新加载后，旧页面上的脚本让位给新注入的脚本（不再用全局标记挡住新脚本）。
-   - 未验证（真 Chrome）：以上全部，等用户发布并在扩展管理页重新加载后实测。
+   - 用户已重新加载 0.2.0，表示不用再实测；真 Chrome 里的行为仍未逐项验证。
+10. **数据保留与安全网**（2026-10-02，用户问封面和保留期，要求大胆改）：
+   - 音频默认永久保留（`VERBATIM_MEDIA_RETENTION_DAYS` 不设即永久；设了按「转录时间 + 当前天数」算，改设置对已有音频立即生效）。转录失败的原始文件永久模式下留 30 天。网页不再写死「7 天」，`Limits.mediaRetentionDays` 告诉页面。
+   - 重新转录：上传、抖音、小鹅通改用服务器保留的音频；做不到时 `VideoDetail.transcribeAgain` 为 false，网页和扩展不给按钮，说明原因（core 的 `noAudioReason`）。按旧 7 天规则已删的音频回不来。
+   - 笔记历史版本：表 `notes_versions`（迁移 0006），人工修改、重新生成、重新转录后的自动重写都会先存旧版，每视频 30 个，随视频删除；详情页「历史版本」可预览、恢复（恢复即一次 `updateNotes`，会标成已编辑）。
+   - 封面纳入每小时清理（视频不在了就删）。
+   - 异地备份：`deploy/backup.ts` 每天把数据库快照、`secret.key`、封面打包，age 加密（只有用户离线保管的私钥能解）后传到 S3 兼容存储（阿里云 OSS 新加坡，`https://s3.oss-ap-southeast-1.aliyuncs.com`，虚拟主机式），结果写 `backups/status.json`；上传密钥在 `/etc/verbatim/backup.env`（0600 root，只有备份单元加载）。音频不传。工具：`deploy/backup-key.ts`（生成密钥）、`deploy/backup-setup.sh`（写服务器设置并跑一次）、`deploy/backup-open.ts`（恢复演练），步骤在 `deploy/RESTORE.md`。管理页「存储与备份」显示占用、保留期、本机和异地备份状态（36 小时没成功标为延迟）。
+   - 未验证：真实 OSS（地址、签名、子账号策略、分片上传）、设置脚本对真服务器、整机恢复。服务器的 `install /dev/stdin` 已实测可用。
+   - 有意不做回收站：要改所有查询（搜索、MCP），漏一处被删内容就会回到 DeepTutor；有 6 秒撤销和异地备份兜底。
+   - 扩展 0.2.1：只多了「不能重新转录时不给按钮」。
 
 `handoff/lane-*.md` 的交还部分记录了各线的决定、配置和未验证项，是第 2 阶段的参考。第 2 阶段结束时，把仍然有用的运行说明并进对应的 `AGENTS.md`，然后删除这些文件。
 
@@ -76,6 +85,6 @@
   - 抖音、小鹅通由扩展递来音频地址。
   - YouTube 由扩展递来字幕。
   - 也可以本地上传。
-- **保留期**：文字永久保留；音频保留 7 天，到期只删音频。
+- **保留期**：文字和音频都永久保留（音频可用环境变量限制天数）；笔记保留最近 30 个旧版本。
 - **默认上限**（都可以用环境变量调）：单个视频 3 小时，上传 4 GiB，每人同时 3 个转录任务，worker 并发 2，单个任务最长 90 分钟。
 - **迁移**：旧 VT 不迁移数据。

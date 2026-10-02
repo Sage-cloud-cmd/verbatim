@@ -8,7 +8,8 @@ export type WorkerSettings = {
   /** Wall-clock limit per job; the job is aborted and fails with `timed_out`. */
   jobTimeoutMs: number;
   maxDurationMs: number;
-  mediaRetentionMs: number;
+  /** How long audio is kept after transcription; null keeps it for good. */
+  mediaRetentionMs: number | null;
   /** A lease not renewed within this long is taken back by the queue. */
   leaseMs: number;
   renewEveryMs: number;

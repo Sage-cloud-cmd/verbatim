@@ -155,7 +155,7 @@
 | `VERBATIM_MAX_UPLOAD_MB` | `4096` | |
 | `VERBATIM_MAX_DURATION_MINUTES` | `180` | |
 | `VERBATIM_MAX_ACTIVE_JOBS` | `3` | 每人同时的转录任务数 |
-| `VERBATIM_MEDIA_RETENTION_DAYS` | `7` | |
+| `VERBATIM_MEDIA_RETENTION_DAYS` | 空（永久保留） | 转录后音频保留的天数；改了对已保留的音频也生效。转录失败的原始文件保留这个天数，不设时 30 天 |
 | `WORKER_CONCURRENCY` | `2` | 1 到 4 |
 | `VERBATIM_JOB_TIMEOUT_MINUTES` | `90` | |
 | `NODE_ENV=production` | | 生产环境设置，关闭响应的契约校验 |

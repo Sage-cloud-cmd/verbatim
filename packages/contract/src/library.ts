@@ -72,8 +72,16 @@ export const VideoDetail = VideoSummary.extend({
       revision: z.number().int().positive(),
     })
     .nullable(),
-  /** Whether `GET /api/videos/:id/media` can serve audio for the player. Media expires; text never does. */
+  /**
+   * Whether `GET /api/videos/:id/media` can serve audio for the player. `expiresAt` is null while
+   * the server keeps audio for good (`Limits.mediaRetentionDays`); text never expires.
+   */
   media: z.object({ available: z.boolean(), expiresAt: IsoDateTime.nullable() }),
+  /**
+   * Whether `retryVideo` can get the audio again: the server fetches Bilibili and public links
+   * itself; uploads and extension imports need the original or the audio Verbatim kept.
+   */
+  transcribeAgain: z.boolean(),
   /**
    * While `notes.state` is `generating`: the Markdown written so far, for watching it appear.
    * Null before the model starts writing (reading a long transcript, thinking) and in every other
@@ -214,6 +222,33 @@ export const Notes = z.object({
   updatedAt: IsoDateTime,
 });
 export type Notes = z.infer<typeof Notes>;
+
+/**
+ * An earlier version of a video's notes, kept when something replaced it: an edit, a
+ * regeneration, or notes rewritten after a new transcript. The newest 30 per video are kept; they
+ * go with the video. Restoring one is an ordinary `updateNotes` with its text.
+ */
+export const NotesVersion = z.object({
+  revision: z.number().int().positive(),
+  /** A person had changed this version after the AI wrote it. */
+  edited: z.boolean(),
+  /** The LLM that wrote it (the AI version an edit started from). */
+  model: z.string().nullable(),
+  /** When this version was written. */
+  writtenAt: IsoDateTime,
+  /** When it was replaced. */
+  replacedAt: IsoDateTime,
+  /** Its length in characters. */
+  length: z.number().int().nonnegative(),
+});
+export type NotesVersion = z.infer<typeof NotesVersion>;
+
+/** Newest first. */
+export const NotesVersionList = z.object({ versions: z.array(NotesVersion) });
+export type NotesVersionList = z.infer<typeof NotesVersionList>;
+
+export const NotesVersionDetail = NotesVersion.extend({ markdown: z.string() });
+export type NotesVersionDetail = z.infer<typeof NotesVersionDetail>;
 
 /** Optimistic edit: fails with `conflict` when `baseRevision` is no longer current. */
 export const UpdateNotesRequest = z.object({

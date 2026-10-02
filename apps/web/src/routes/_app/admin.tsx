@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Icon } from "../../components/Icon";
+import { SystemAdmin } from "../../features/admin/System";
 import { UsersAdmin } from "../../features/admin/Users";
 import "../../features/admin/admin.css";
 
@@ -26,6 +27,7 @@ function AdminPage() {
   return (
     <main className="admin">
       <UsersAdmin />
+      <SystemAdmin />
     </main>
   );
 }

@@ -66,6 +66,14 @@ export function failureText(what: "转录" | "笔记生成", error: JobError): s
   return `${what}失败：${describeJobError(error.code)}`;
 }
 
+/**
+ * Why a failed video has no 「重新转录」 in the panel: the server has no audio for it any more
+ * (`VideoDetail.transcribeAgain` is false). Only the website can delete the video so that it can
+ * be handed over again.
+ */
+export const NO_AUDIO_HINT =
+  "服务器上已经没有这个视频的音频了，这里没法重新转录。到 Verbatim 网站删除这个视频后，可以在这里重新交给 Verbatim。";
+
 /** What importing reads from each platform, shown before the person hands a page over. */
 export function importHint(platform: VideoPage["platform"]): string {
   switch (platform) {

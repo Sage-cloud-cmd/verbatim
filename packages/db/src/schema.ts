@@ -14,7 +14,8 @@ import { user } from "./auth-schema";
  *   jobs        work the worker does for a video (the queue lives here and only here)
  *   transcripts / segments   the text, with timestamps, one row per segment
  *   notes       the AI notes, editable by the owner
- *   media_files audio kept for the player; expires, the text never does
+ *   notes_versions           earlier notes, kept when an edit or a new AI version replaced them
+ *   media_files audio kept for the player and for transcribing again; the text is never deleted
  *   uploads     local files in flight between `POST /api/uploads` and `POST /api/videos`
  *   provider_settings        each person's own ASR / LLM keys, encrypted
  *   worker_heartbeats        liveness for `/api/health`
@@ -150,6 +151,28 @@ export const notes = sqliteTable("notes", {
   updatedAt: ms("updated_at").notNull(),
 });
 
+/**
+ * A version of a video's notes as it was before something replaced it, copied in the same
+ * transaction as the replacement (not when the text stayed the same). The newest 30 per video.
+ */
+export const notesVersions = sqliteTable(
+  "notes_versions",
+  {
+    id: integer("id").primaryKey(),
+    videoId: text("video_id")
+      .notNull()
+      .references(() => videos.id, { onDelete: "cascade" }),
+    /** The notes revision this was; unique per video, since each one is replaced only once. */
+    revision: integer("revision").notNull(),
+    markdown: text("markdown").notNull(),
+    edited: integer("edited", { mode: "boolean" }).notNull(),
+    model: text("model"),
+    writtenAt: ms("written_at").notNull(),
+    replacedAt: ms("replaced_at").notNull(),
+  },
+  (t) => [uniqueIndex("notes_versions_video_revision").on(t.videoId, t.revision)],
+);
+
 export const mediaFiles = sqliteTable("media_files", {
   videoId: text("video_id")
     .primaryKey()
@@ -158,7 +181,12 @@ export const mediaFiles = sqliteTable("media_files", {
   path: text("path").notNull(),
   mime: text("mime").notNull(),
   bytes: integer("bytes").notNull(),
+  /**
+   * Written under the retention of the day, but no longer read: expiry follows the retention in
+   * force now (`mediaExpiry`), so changing it applies to audio already kept.
+   */
   expiresAt: ms("expires_at").notNull(),
+  /** When the audio was kept (the transcription finished); expiry counts from here. */
   createdAt: ms("created_at").notNull(),
 });
 

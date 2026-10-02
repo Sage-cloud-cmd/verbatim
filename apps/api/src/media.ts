@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { DomainError } from "@verbatim/core";
-import { coverFile, type DataPaths, type Db, findMediaFile, findVideo } from "@verbatim/db";
+import { coverFile, type DataPaths, type Db, findVideo, keptMediaFile } from "@verbatim/db";
 
 /** Parses a single `bytes=a-b` range; null for no header, "invalid" when it cannot be served. */
 export function parseRange(header: string | null, size: number) {
@@ -29,13 +29,14 @@ export async function serveMedia(
   userId: string,
   id: string,
   rangeHeader: string | null,
+  retentionMs: number | null,
   now = Date.now(),
 ): Promise<Response> {
   const video = findVideo(db, userId, id);
   if (!video) throw new DomainError("not_found", "视频不存在");
-  const media = findMediaFile(db, video.id);
+  const media = keptMediaFile(db, video.id, retentionMs, now);
   const file = media ? Bun.file(join(paths.media, media.path)) : null;
-  if (!media || !file || media.expiresAt.getTime() <= now || !(await file.exists())) {
+  if (!media || !file || !(await file.exists())) {
     throw new DomainError("not_found", "音频已过期或不存在");
   }
   const size = file.size;

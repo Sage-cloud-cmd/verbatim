@@ -52,6 +52,16 @@ export type MockNotes = {
   updatedAt: string;
 };
 
+/** An earlier version of the notes, as the server keeps them (newest first, at most 30). */
+export type MockNotesVersion = {
+  revision: number;
+  edited: boolean;
+  model: string | null;
+  writtenAt: string;
+  replacedAt: string;
+  markdown: string;
+};
+
 export type MockVideo = {
   id: string;
   ownerId: string;
@@ -71,8 +81,14 @@ export type MockVideo = {
   segments: Segment[];
   transcriptRevision: number;
   notes: MockNotes | null;
+  notesVersions: MockNotesVersion[];
   notesJob: NotesJob | null;
   mediaExpiresAt: string | null;
+  /**
+   * The server still has the original file: uploads and extension imports until they are
+   * transcribed, and a while after a failure. With kept audio, what transcribing again needs.
+   */
+  original: boolean;
   /**
    * The cover the server keeps for it (Bilibili and YouTube have one, everything else none);
    * `missing` claims one but has no picture behind it, so the page has to fall back.
@@ -393,6 +409,8 @@ type SeedVideo = {
   notes?: "ai" | "edited_stale" | null;
   notesJob?: NotesJob | null;
   media?: boolean;
+  /** Whether the original is still on the server; by default, until it is transcribed. */
+  original?: boolean;
   /** What is said, when it is not the default lecture for the platform and language. */
   script?: readonly Line[];
   /** Markdown appended to the generated notes (long-text stress cases). */
@@ -408,6 +426,7 @@ function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
     : [];
   const id = randomId("v");
   let notes: MockNotes | null = null;
+  let notesVersions: MockNotesVersion[] = [];
   if (ready && seed.notes) {
     const base = makeNotesMarkdown(seed.title, segments);
     const markdown = seed.notesExtra ? `${base}\n\n${seed.notesExtra}` : base;
@@ -430,6 +449,27 @@ function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
             stale: true,
             updatedAt: isoAgo(seed.ageMs - 2 * HOUR, now),
           };
+    // What the edited notes replaced: a first edit, and the AI version before it.
+    if (seed.notes === "edited_stale") {
+      notesVersions = [
+        {
+          revision: 2,
+          edited: true,
+          model,
+          writtenAt: isoAgo(seed.ageMs - HOUR, now),
+          replacedAt: isoAgo(seed.ageMs - 2 * HOUR, now),
+          markdown: `${markdown}\n\n我自己的补充：`,
+        },
+        {
+          revision: 1,
+          edited: false,
+          model,
+          writtenAt: isoAgo(seed.ageMs - 10 * 60_000, now),
+          replacedAt: isoAgo(seed.ageMs - HOUR, now),
+          markdown,
+        },
+      ];
+    }
   }
   return {
     id,
@@ -447,8 +487,10 @@ function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
     segments,
     transcriptRevision: ready ? (seed.notes === "edited_stale" ? 2 : 1) : 0,
     notes,
+    notesVersions,
     notesJob: seed.notesJob ?? null,
     mediaExpiresAt: seed.media ? isoAgo(-5 * DAY, now) : null,
+    original: seed.original ?? (!ready && seed.platform !== "youtube"),
     script: seed.script,
     cover: seed.cover ?? null,
   };
@@ -600,6 +642,17 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       ageMs: 2 * 60_000,
       language: "zh",
       transcript: { phase: "queued", queuedAt: now - 2 * 60_000 },
+    },
+    {
+      title: "抖音：考研英语长难句拆解 #英语",
+      platform: "douyin",
+      sourceUrl: "https://www.douyin.com/video/7300000000000000009",
+      durationMs: 5 * 60_000,
+      ageMs: 40 * DAY,
+      language: "zh",
+      transcript: { phase: "failed", error: "asr_quota_exceeded", detail: null },
+      // Failed long ago: the original is gone and there is no kept audio.
+      original: false,
     },
     {
       title: "组会录音 0927",

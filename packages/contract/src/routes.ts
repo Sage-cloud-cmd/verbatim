@@ -15,6 +15,7 @@ import {
   ProviderSlot,
   ProviderTestResult,
   SetPasswordRequest,
+  SystemStatus,
   TokenList,
   UpdateUserRequest,
 } from "./account";
@@ -29,6 +30,8 @@ import {
   LibraryCategories,
   ListVideosQuery,
   Notes,
+  NotesVersionDetail,
+  NotesVersionList,
   PatchVideoRequest,
   SearchQuery,
   SearchResult,
@@ -68,6 +71,7 @@ export type RouteDef = {
 
 const route = <const R extends RouteDef>(r: R) => r;
 const IdParams = z.object({ id: Id });
+const NotesVersionParams = IdParams.extend({ revision: z.coerce.number().int().positive() });
 const SlotParams = z.object({ slot: ProviderSlot });
 
 export const routes = {
@@ -176,6 +180,22 @@ export const routes = {
     params: IdParams,
     body: UpdateNotesRequest,
     response: Notes,
+  }),
+  /** Earlier versions of the notes, newest first; empty when nothing has replaced them yet. */
+  listNotesVersions: route({
+    method: "GET",
+    path: "/api/videos/:id/notes/versions",
+    access: "session",
+    params: IdParams,
+    response: NotesVersionList,
+  }),
+  /** One earlier version with its text; `not_found` when it is not (or no longer) kept. */
+  getNotesVersion: route({
+    method: "GET",
+    path: "/api/videos/:id/notes/versions/:revision",
+    access: "session",
+    params: NotesVersionParams,
+    response: NotesVersionDetail,
   }),
   /** Queue a fresh AI version. `conflict` while the transcript is not ready or no LLM is configured. */
   regenerateNotes: route({
@@ -316,6 +336,12 @@ export const routes = {
     access: "admin",
     params: IdParams,
     response: "empty",
+  }),
+  systemStatus: route({
+    method: "GET",
+    path: "/api/admin/system",
+    access: "admin",
+    response: SystemStatus,
   }),
 } as const satisfies Record<string, RouteDef>;
 

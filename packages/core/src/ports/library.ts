@@ -7,6 +7,8 @@ import type {
   LibraryCategory,
   LibrarySort,
   Notes,
+  NotesVersionDetail,
+  NotesVersionList,
   SearchQuery,
   SearchResult,
   TokenKind,
@@ -60,6 +62,9 @@ export interface Library {
   transcript(userId: UserId, id: string, query: TranscriptQuery): Promise<TranscriptPage>;
   notes(userId: UserId, id: string): Promise<Notes>;
   editNotes(userId: UserId, id: string, request: UpdateNotesRequest): Promise<Notes>;
+  /** Earlier versions of the notes, newest first. */
+  notesVersions(userId: UserId, id: string): Promise<NotesVersionList>;
+  notesVersion(userId: UserId, id: string, revision: number): Promise<NotesVersionDetail>;
   regenerateNotes(userId: UserId, id: string): Promise<VideoSummary>;
   search(userId: UserId, query: SearchQuery): Promise<SearchResult>;
 }

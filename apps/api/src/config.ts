@@ -1,5 +1,5 @@
 import type { Limits } from "@verbatim/contract";
-import { intFromEnv, type RuntimeConfig, runtimeConfig } from "@verbatim/db";
+import { DAY_MS, intFromEnv, type RuntimeConfig, runtimeConfig } from "@verbatim/db";
 
 export type ApiConfig = RuntimeConfig & {
   /** Interface to listen on; only the reverse proxy should reach the API. */
@@ -34,6 +34,8 @@ export function apiConfig(env: Env = process.env): ApiConfig {
       maxUploadBytes: intFromEnv(env, "VERBATIM_MAX_UPLOAD_MB", 4096) * 1024 * 1024,
       maxDurationMs: runtime.maxDurationMs,
       maxActiveJobsPerUser: intFromEnv(env, "VERBATIM_MAX_ACTIVE_JOBS", 3, 1, 100),
+      mediaRetentionDays:
+        runtime.mediaRetentionMs === null ? null : runtime.mediaRetentionMs / DAY_MS,
     },
     checkResponses: env.NODE_ENV !== "production",
   };

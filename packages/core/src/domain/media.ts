@@ -1,3 +1,4 @@
+import type { Platform } from "@verbatim/contract";
 import { DomainError } from "../ports/library";
 
 /** Accepted upload extensions and the MIME types each may declare (same table as the old service). */
@@ -63,4 +64,15 @@ const AUDIO_MIME: Record<string, string> = {
 /** MIME type for serving kept audio to the player. */
 export function audioMime(path: string): string {
   return AUDIO_MIME[extensionOf(path)] ?? "application/octet-stream";
+}
+
+/**
+ * Why a video cannot be transcribed again (`VideoDetail.transcribeAgain` is false): the server
+ * has neither the original nor the kept audio, and only Bilibili and public links can be fetched
+ * again. The API refuses with these words; the website shows them in place of the button.
+ */
+export function noAudioReason(platform: Platform): string {
+  if (platform === "youtube") return "YouTube 视频是用字幕导入的，没有音频可以重新转录";
+  if (platform === "upload") return "音频已经不在服务器上了，请重新上传这个文件";
+  return "音频已经不在服务器上了：删除这个视频后，回到视频页面用浏览器扩展重新导入";
 }

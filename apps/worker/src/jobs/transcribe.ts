@@ -15,14 +15,18 @@ import {
   type FetchedMedia,
   JobFailure,
   type MediaInput,
+  noAudioReason,
   normalizeSegments,
 } from "@verbatim/core";
 import {
+  DAY_MS,
   type DataPaths,
+  type Db,
   finishJob,
   loadCredentials,
   recordTranscript,
   saveMediaFile,
+  storedAudio,
   updateVideo,
   type VideoRow,
   videoById,
@@ -30,8 +34,17 @@ import {
 import { type JobContext, LeaseLost } from "../context";
 import { saveCover } from "../covers";
 
-/** Where the worker reads a video's audio from: the platform itself, or the kept original file. */
-export function mediaInput(video: VideoRow, paths: DataPaths): MediaInput {
+/**
+ * Where the worker reads a video's audio from: the platform itself (Bilibili, public links), else
+ * the original file, else the audio kept after an earlier transcription.
+ */
+export function mediaInput(
+  db: Db,
+  video: VideoRow,
+  paths: DataPaths,
+  retentionMs: number | null,
+  now: number,
+): MediaInput {
   if (
     (video.platform === "bilibili" || video.platform === "web") &&
     video.sourceUrl &&
@@ -46,16 +59,13 @@ export function mediaInput(video: VideoRow, paths: DataPaths): MediaInput {
       },
     };
   }
-  const dir = join(paths.sources, video.id);
-  const name = existsSync(dir) ? readdirSync(dir)[0] : undefined;
-  if (!name) {
-    throw new JobFailure(
-      "source_unavailable",
-      "原始音频已经不在了，请重新上传或用浏览器扩展重新导入",
-    );
-  }
-  return { kind: "file", path: join(dir, name), filename: name };
+  const audio = storedAudio(db, paths, video.id, retentionMs, now);
+  if (!audio) throw new JobFailure("source_unavailable", noAudioReason(video.platform));
+  return { kind: "file", ...audio };
 }
+
+/** What the unused `media_files.expires_at` gets while audio is kept for good: 100 years. */
+const KEPT_FOR_GOOD_MS = 36_500 * DAY_MS;
 
 /** Adapters must not echo keys, but if one does, the key never reaches the database. */
 export function redactKey(error: unknown, credentials: Credentials): unknown {
@@ -94,17 +104,24 @@ async function recognizeSpeech(
   throw lastError;
 }
 
+/**
+ * Moves the job's audio into `media/<videoId>/`. Transcribing again from the kept audio replaces
+ * it with the new copy only now, after everything that reads the input is done; when the audio is
+ * the kept file itself, it stays where it is.
+ */
 function keepAudio(ctx: JobContext, videoId: string, audioPath: string) {
   const dir = join(ctx.paths.media, videoId);
   mkdirSync(dir, { recursive: true });
   const name = `audio${extname(audioPath).toLowerCase() || ".bin"}`;
   const target = join(dir, name);
-  try {
-    renameSync(audioPath, target);
-  } catch {
-    copyFileSync(audioPath, target);
+  if (audioPath !== target) {
+    try {
+      renameSync(audioPath, target);
+    } catch {
+      copyFileSync(audioPath, target);
+    }
   }
-  return { path: join(videoId, name), bytes: statSync(target).size, mime: audioMime(name) };
+  return { name, path: join(videoId, name), bytes: statSync(target).size, mime: audioMime(name) };
 }
 
 /**
@@ -139,7 +156,7 @@ export async function runTranscribe(ctx: JobContext): Promise<void> {
   const { db, job, settings } = ctx;
   const video = videoById(db, job.videoId);
   if (!video) throw new JobFailure("canceled", "视频已被删除");
-  const input = mediaInput(video, ctx.paths);
+  const input = mediaInput(db, video, ctx.paths, settings.mediaRetentionMs, ctx.now());
 
   ctx.progress("fetching", 0);
   const fetched = await ctx.platforms.fetchMedia(input, ctx.workDir, ctx.signal, (p) =>
@@ -201,12 +218,18 @@ export async function runTranscribe(ctx: JobContext): Promise<void> {
         path: kept.path,
         mime: kept.mime,
         bytes: kept.bytes,
-        expiresAt: new Date(at + settings.mediaRetentionMs),
+        // Not read any more (see `mediaExpiry`); far in the future while audio is kept for good.
+        expiresAt: new Date(at + (settings.mediaRetentionMs ?? KEPT_FOR_GOOD_MS)),
         createdAt: new Date(at),
       });
     },
     { behavior: "immediate" },
   );
-  // Transcribed: the original upload or download is no longer needed; the kept audio is.
+  // Transcribed: the original upload or download is no longer needed, nor an earlier copy of the
+  // audio under another name; the kept audio is.
   rmSync(join(ctx.paths.sources, video.id), { recursive: true, force: true });
+  const dir = join(ctx.paths.media, video.id);
+  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+    if (name !== kept.name) rmSync(join(dir, name), { force: true });
+  }
 }

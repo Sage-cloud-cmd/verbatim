@@ -1,11 +1,11 @@
-import type { Notes, VideoDetail, VideoSummary } from "@verbatim/contract";
+import type { Notes, NotesVersion, VideoDetail, VideoSummary } from "@verbatim/contract";
 import { coverPath, notesState, transcriptState, type VideoStatusInput } from "@verbatim/core";
 import {
   type Conn,
-  findMediaFile,
   findTranscript,
   loadStatusInputs,
   type NotesRow,
+  type NotesVersionEntry,
   runningNotesLive,
   type TranscriptRow,
   type VideoRow,
@@ -44,16 +44,13 @@ export function summary(conn: Conn, video: VideoRow): VideoSummary {
   return only;
 }
 
+/** A video's full record; what is on disk (`media`, `transcribeAgain`) the caller has looked up. */
 export function detail(
   conn: Conn,
   video: VideoRow,
-  mediaAvailable: (path: string) => boolean,
-  now: number,
+  files: Pick<VideoDetail, "media" | "transcribeAgain">,
 ): VideoDetail {
   const transcript = findTranscript(conn, video.id);
-  const media = findMediaFile(conn, video.id);
-  const available =
-    media !== undefined && media.expiresAt.getTime() > now && mediaAvailable(media.path);
   const brief = summary(conn, video);
   const live =
     brief.notes.state === "generating"
@@ -70,10 +67,7 @@ export function detail(
           revision: transcript.revision,
         }
       : null,
-    media: {
-      available,
-      expiresAt: available && media ? media.expiresAt.toISOString() : null,
-    },
+    ...files,
     notesDraft: live.draft,
     notesThinking: live.thinking,
   };
@@ -87,5 +81,16 @@ export function toNotes(row: NotesRow, transcript: TranscriptRow | undefined): N
     model: row.model,
     stale: transcript !== undefined && row.transcriptRevision !== transcript.revision,
     updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function toNotesVersion(entry: NotesVersionEntry): NotesVersion {
+  return {
+    revision: entry.revision,
+    edited: entry.edited,
+    model: entry.model,
+    writtenAt: entry.writtenAt.toISOString(),
+    replacedAt: entry.replacedAt.toISOString(),
+    length: entry.length,
   };
 }

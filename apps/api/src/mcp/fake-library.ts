@@ -37,6 +37,7 @@ export function fakeVideo(
       language: "zh",
       transcriptInfo: null,
       media: { available: false, expiresAt: null },
+      transcribeAgain: true,
       notesDraft: null,
       notesThinking: null,
       ...overrides,
@@ -116,6 +117,8 @@ export function fakeLibrary(videos: FakeVideo[]): Library {
       return notes;
     },
     editNotes: unsupported,
+    notesVersions: unsupported,
+    notesVersion: unsupported,
     regenerateNotes: unsupported,
     async search(userId, { q, limit }) {
       const hits = videos
