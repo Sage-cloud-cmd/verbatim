@@ -40,6 +40,14 @@ export type FetchedMedia = {
   audioPath: string;
   /** Platform subtitles, when the source already carries a usable transcript; ASR is then skipped. */
   subtitles: SegmentInput[] | null;
+  /** Where the platform keeps the video's cover (Bilibili's `pic`), to `fetchCover`; else null. */
+  coverUrl: string | null;
+  /**
+   * A cover taken from the media itself, inside `workDir`: a frame of a video, or an audio file's
+   * embedded artwork, already a JPEG. Null for audio without artwork (and for Bilibili's
+   * audio-only stream, which has `coverUrl` instead).
+   */
+  coverPath: string | null;
 };
 
 export type Progress = (percent: number) => void;
@@ -89,6 +97,21 @@ export interface Platforms {
     signal: AbortSignal,
     onProgress: Progress,
   ): Promise<FetchedMedia>;
+  /**
+   * Downloads a cover image from a public address (the same checks as any server-side download:
+   * public hosts only, every redirect checked, a few MB at most, an image type) and re-encodes it
+   * as a JPEG at most 640 wide in `destDir`, so whatever arrives is never served as is. Returns its
+   * path; throws a `JobFailure` when it cannot.
+   */
+  fetchCover(url: string, destDir: string, signal: AbortSignal): Promise<string>;
+  /**
+   * Where a platform keeps a video's cover, for videos that never had one fetched: Bilibili's
+   * video info (`pic`), YouTube's thumbnail for the id in the link. Null for anything else.
+   */
+  findCover(
+    video: { platform: Platform; sourceUrl: string | null },
+    signal: AbortSignal,
+  ): Promise<string | null>;
   transcribe(
     audio: { path: string; durationMs: number },
     credentials: Credentials,

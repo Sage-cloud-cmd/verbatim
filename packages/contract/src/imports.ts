@@ -12,6 +12,13 @@ import { SegmentInput, VideoSummary } from "./library";
  * `subtitles` (youtube, bilibili): captions the extension read with the viewer's own session.
  * `link` (bilibili without subtitles): nothing captured; the server fetches the page's audio itself.
  */
+/**
+ * The page's own cover image (`og:image`, or the video's poster) as the extension finds it. The
+ * server downloads it once, through the same public-address checks as any download, and keeps a
+ * re-encoded copy; the link itself is never shown.
+ */
+export const PageCover = z.url().max(4_000);
+
 export const ImportRequest = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("link"), pageUrl: z.url() }),
   z.object({
@@ -20,6 +27,7 @@ export const ImportRequest = z.discriminatedUnion("kind", [
     title: Title,
     durationMs: Milliseconds.optional(),
     mediaUrl: z.url().max(12_000),
+    coverUrl: PageCover.optional(),
   }),
   z.object({
     kind: z.literal("subtitles"),
@@ -28,6 +36,7 @@ export const ImportRequest = z.discriminatedUnion("kind", [
     durationMs: Milliseconds.optional(),
     language: z.string().min(2).max(20).nullable(),
     segments: z.array(SegmentInput).min(1).max(20_000),
+    coverUrl: PageCover.optional(),
   }),
 ]);
 export type ImportRequest = z.infer<typeof ImportRequest>;

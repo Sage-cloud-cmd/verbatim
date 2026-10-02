@@ -42,6 +42,13 @@ export const videos = sqliteTable(
     titleEdited: integer("title_edited", { mode: "boolean" }).notNull().default(false),
     language: text("language"),
     durationMs: integer("duration_ms"),
+    /**
+     * Where the cover comes from (the platform's image, or the page cover the extension sent), to
+     * fetch it again if it is missing; null when the cover is taken from the media itself or unknown.
+     */
+    coverSource: text("cover_source"),
+    /** When the cover file (`covers/<id>.jpg`) was saved; null while there is none. */
+    coverAt: ms("cover_at"),
     createdAt: ms("created_at").notNull(),
     updatedAt: ms("updated_at").notNull(),
   },

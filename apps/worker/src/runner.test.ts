@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProviderSlot } from "@verbatim/contract";
 import { JobFailure, type Platforms } from "@verbatim/core";
 import {
   claimNextJob,
+  coverFile,
   type DataPaths,
   type Db,
   dataPaths,
@@ -23,12 +24,13 @@ import {
   recordTranscript,
   requeueExpiredLeases,
   SecretBox,
+  updateVideo,
   user,
   videoById,
   videos,
   writeGeneratedNotes,
 } from "@verbatim/db";
-import { fakePlatforms } from "@verbatim/db/testing";
+import { FAKE_JPEG, fakePlatforms } from "@verbatim/db/testing";
 import type { WorkerSettings } from "./config";
 import { createWorker } from "./runner";
 
@@ -48,6 +50,7 @@ const settings: WorkerSettings = {
   pollEveryMs: 1_000,
   heartbeatEveryMs: 1_000,
   cleanupEveryMs: 3_600_000,
+  coverEveryMs: 60_000,
 };
 
 beforeEach(() => {
@@ -150,6 +153,83 @@ test("without any ASR slot the job fails as asr_not_configured; a leaked key is 
   );
   expect(findJob(db, second)).toMatchObject({ state: "failed", errorCode: "asr_auth_failed" });
   expect(findJob(db, second)?.errorDetail).not.toContain("LEAKY");
+});
+
+test("a fetched video keeps a cover: the platform's, else one from the media, never failing", async () => {
+  configure("asr_primary", "good");
+  const platforms = fakePlatforms();
+  const cover = (id: string) => videoById(db, id);
+
+  // Bilibili: the platform's cover, copied into the server's own storage.
+  queueVideo("bili");
+  await runAll(platforms);
+  expect(cover("bili")?.coverSource).toBe("https://i0.hdslb.com/fake/bilibili:bili.jpg");
+  expect(cover("bili")?.coverAt).toBeInstanceOf(Date);
+  expect(existsSync(coverFile(paths, "bili"))).toBe(true);
+
+  // The platform's cover cannot be fetched: a frame from the media instead.
+  queueVideo("frame");
+  await runAll({
+    ...platforms,
+    fetchMedia: async (input, workDir, signal, onProgress) => {
+      const fetched = await platforms.fetchMedia(input, workDir, signal, onProgress);
+      const coverPath = join(workDir, "cover.jpg");
+      writeFileSync(coverPath, FAKE_JPEG);
+      return { ...fetched, coverUrl: "https://i0.hdslb.com/fail.jpg", coverPath };
+    },
+  });
+  expect(cover("frame")?.coverAt).toBeInstanceOf(Date);
+  expect(cover("frame")?.coverSource).toBeNull();
+  expect(existsSync(coverFile(paths, "frame"))).toBe(true);
+
+  // No cover to be had: the transcript is done all the same.
+  const jobId = queueVideo("none");
+  await runAll({
+    ...platforms,
+    fetchMedia: async (...args) => ({
+      ...(await platforms.fetchMedia(...args)),
+      coverUrl: "https://i0.hdslb.com/fail.jpg",
+    }),
+  });
+  expect(findJob(db, jobId)?.state).toBe("succeeded");
+  expect(cover("none")?.coverAt).toBeNull();
+});
+
+test("videos without a cover get one in the background; one that fails waits before a retry", async () => {
+  const at = new Date();
+  const add = (id: string, platform: "youtube" | "upload", sourceUrl: string | null) =>
+    db
+      .insert(videos)
+      .values({ id, userId: "u", platform, sourceUrl, title: id, createdAt: at, updatedAt: at })
+      .run();
+  add("yt", "youtube", "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  add("up", "upload", null);
+  addVideo("gone", "https://www.bilibili.com/video/BV1ab411c7de");
+  updateVideo(db, "gone", { coverSource: "https://i0.hdslb.com/fail.jpg" });
+  const platforms = fakePlatforms();
+  const fetched: string[] = [];
+  const worker = createWorker({
+    db,
+    platforms: {
+      ...platforms,
+      fetchCover: (url, destDir, signal) => {
+        fetched.push(url);
+        return platforms.fetchCover(url, destDir, signal);
+      },
+    },
+    paths,
+    box,
+    settings,
+    log: () => {},
+  });
+  await worker.fillCovers();
+  expect(videoById(db, "yt")?.coverSource).toBe("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
+  expect(existsSync(coverFile(paths, "yt"))).toBe(true);
+  expect(videoById(db, "up")?.coverAt).toBeNull();
+  expect(videoById(db, "gone")?.coverAt).toBeNull();
+  await worker.fillCovers();
+  expect(fetched.filter((url) => url.includes("fail"))).toHaveLength(1);
+  expect(readdirSync(paths.work)).toEqual([]);
 });
 
 test("a job past its wall-clock limit is aborted and fails as timed_out", async () => {

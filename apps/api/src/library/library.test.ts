@@ -250,6 +250,7 @@ test("search uses the index for 3+ characters, LIKE below, and treats the query 
       title: "一个视频",
       platform: "bilibili",
       sourceUrl: BILI,
+      coverUrl: null,
       match: "transcript",
       startMs: 0,
       snippet: "今天讲机器学习的基本概念",
@@ -260,6 +261,31 @@ test("search uses the index for 3+ characters, LIKE below, and treats the query 
   expect((await search("视频")).hits.map((h) => h.match)).toEqual(["title"]);
   expect((await search('"OR 机器')).hits).toEqual([]);
   expect((await search("%")).hits).toEqual([]);
+});
+
+test("imports remember where their cover is: the page's, else YouTube's thumbnail", async () => {
+  const cover = "https://p3-pc-sign.douyinpic.com/cover.jpeg?x-expires=1&x-signature=abc";
+  const media = await library.importFromExtension("alice", {
+    kind: "media",
+    pageUrl: "https://www.douyin.com/video/7300000000000000002",
+    title: "抖音视频",
+    mediaUrl: "https://v26.douyinvod.com/audio/abc",
+    coverUrl: cover,
+  });
+  const youtube = await library.importFromExtension(
+    "alice",
+    subtitles("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+  );
+  const coverSource = (id: string) =>
+    server.db
+      .select()
+      .from(videos)
+      .all()
+      .find((v) => v.id === id)?.coverSource;
+  expect(coverSource(media.video.id)).toBe(cover);
+  expect(coverSource(youtube.video.id)).toBe("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
+  // Not saved yet: no cover to show until the worker has copied it.
+  expect(media.video.coverUrl).toBeNull();
 });
 
 test("an extension media import downloads once and never stores the signed URL", async () => {

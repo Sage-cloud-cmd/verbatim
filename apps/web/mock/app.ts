@@ -33,6 +33,7 @@ import {
 import type { z } from "zod";
 import {
   chatModels,
+  coverSvg,
   isoAgo,
   LONG_PROVIDER_MESSAGE,
   linesFor,
@@ -195,8 +196,12 @@ export function createMockApp(options: MockOptions = {}) {
       createdAt: v.createdAt,
       transcript: transcriptState(v),
       notes: notesState(v),
+      coverUrl: coverUrl(v),
     };
   }
+
+  /** Like the server: its own address for the kept copy, changing when the picture does. */
+  const coverUrl = (v: MockVideo) => (v.cover ? `/api/videos/${v.id}/cover?v=1` : null);
 
   const mediaAvailable = (v: MockVideo) =>
     v.mediaExpiresAt !== null && new Date(v.mediaExpiresAt).getTime() > Date.now();
@@ -406,6 +411,8 @@ export function createMockApp(options: MockOptions = {}) {
       notes: null,
       notesJob: null,
       mediaExpiresAt: null,
+      // The server keeps Bilibili's cover when it reads the video; a stand-in picture here.
+      cover: source.platform === "bilibili" ? { label: "B 站视频", shade: videos.length } : null,
     };
     videos.unshift(v);
     return { video: summary(v), reused: false };
@@ -627,6 +634,7 @@ export function createMockApp(options: MockOptions = {}) {
         notes: null,
         notesJob: null,
         mediaExpiresAt: null,
+        cover: null,
       };
       videos.unshift(v);
       return { video: summary(v), reused: false };
@@ -685,6 +693,14 @@ export function createMockApp(options: MockOptions = {}) {
       if (!v.media.available) fail("not_found", "音频已过期");
       return mediaResponse(req, ownVideo(me, params.id));
     },
+    // The server sends its JPEG copy; the mock draws an SVG stand-in. `missing` has none.
+    getCover: ({ me, params }) => {
+      const v = ownVideo(me, params.id);
+      if (!v.cover || v.cover === "missing") return fail("not_found", "没有封面");
+      return new Response(coverSvg(v.cover), {
+        headers: { "Content-Type": "image/svg+xml", "Cache-Control": "private, max-age=86400" },
+      });
+    },
     getNotes: ({ me, params }) => {
       const v = ownVideo(me, params.id);
       return v.notes ?? fail("not_found", "还没有笔记");
@@ -721,6 +737,7 @@ export function createMockApp(options: MockOptions = {}) {
             title: v.title,
             platform: v.platform,
             sourceUrl: v.sourceUrl,
+            coverUrl: coverUrl(v),
             match: "title",
             startMs: null,
             snippet: v.title,
@@ -735,6 +752,7 @@ export function createMockApp(options: MockOptions = {}) {
             title: v.title,
             platform: v.platform,
             sourceUrl: v.sourceUrl,
+            coverUrl: coverUrl(v),
             match: "transcript",
             startMs: s.startMs,
             snippet,
@@ -799,6 +817,7 @@ export function createMockApp(options: MockOptions = {}) {
         notes: null,
         notesJob: null,
         mediaExpiresAt: null,
+        cover: null,
       };
       videos.unshift(v);
       return { video: summary(v), reused: false };

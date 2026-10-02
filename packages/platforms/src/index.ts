@@ -4,11 +4,13 @@ import { JobFailure } from "@verbatim/core";
 import { transcribe } from "./asr/transcribe";
 import { type PlatformsConfig, resolveConfig } from "./config";
 import { writeNotes } from "./llm/notes";
+import { coverFromMedia } from "./media/cover";
 import { prepareAudio } from "./media/prepare";
 import { steadyProgress } from "./progress";
 import { listModels, testProvider } from "./providers/settings";
 import { createRecognizer } from "./recognize";
 import { fetchBilibili, GuestCookie } from "./sources/bilibili";
+import { fetchCover, findCover } from "./sources/covers";
 import { downloadEphemeral } from "./sources/ephemeral";
 import { fetchPublicMedia } from "./sources/public-media";
 
@@ -18,8 +20,9 @@ export { checkBaseUrl } from "./net/url-safety";
 
 /**
  * The real `Platforms`: bilibili and public media fetched by the server, douyin/xiaoe audio
- * handed over by the extension, 百炼 and OpenAI-compatible speech recognition, and notes from an
- * OpenAI-compatible LLM. Stateless apart from bilibili's guest cookie.
+ * handed over by the extension, covers re-encoded from the media or the platform's image, 百炼 and
+ * OpenAI-compatible speech recognition, and notes from an OpenAI-compatible LLM. Stateless apart
+ * from bilibili's guest cookie.
  */
 export function createPlatforms(options: PlatformsConfig = {}): Platforms {
   const config = resolveConfig(options);
@@ -51,8 +54,15 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
       await mkdir(workDir, { recursive: true });
       if (input.kind === "file") {
         const audio = await prepareAudio(tools, input.path, workDir, config.maxDurationMs, signal);
+        const coverPath = await coverFromMedia(
+          tools,
+          input.path,
+          workDir,
+          audio.durationMs,
+          signal,
+        );
         onProgress(100);
-        return { title: null, ...audio, subtitles: null };
+        return { title: null, ...audio, subtitles: null, coverUrl: null, coverPath };
       }
       const { source } = input;
       if (source.platform === "bilibili") {
@@ -63,6 +73,12 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
       }
       throw new JobFailure("source_unsupported", "该平台的内容需要通过浏览器扩展导入");
     },
+
+    // Image CDNs (Douyin's too) get the browser-like agent, like the extension-captured audio.
+    fetchCover: (url, destDir, signal) =>
+      fetchCover({ ...providerHttp, tools }, url, destDir, signal),
+
+    findCover: (video, signal) => findCover(platformHttp, cookies, video, signal),
 
     transcribe: (audio, credentials, signal, onProgress) =>
       transcribe(

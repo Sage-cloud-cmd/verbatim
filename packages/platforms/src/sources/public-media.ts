@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { FetchedMedia, Progress, RecognizedSource } from "@verbatim/core";
 import { JobFailure } from "@verbatim/core";
+import { coverFromMedia } from "../media/cover";
 import { prepareAudio } from "../media/prepare";
 import type { MediaTools } from "../media/tools";
 import { download } from "../net/download";
@@ -85,8 +86,9 @@ export async function fetchPublicMedia(
       onProgress: (fraction) => onProgress(Math.floor(fraction * 80)),
     });
     const audio = await prepareAudio(ctx.tools, dest, workDir, ctx.maxDurationMs, signal);
+    const coverPath = await coverFromMedia(ctx.tools, dest, workDir, audio.durationMs, signal);
     onProgress(100);
-    return { title: titleFrom(checked.url), ...audio, subtitles: null };
+    return { title: titleFrom(checked.url), ...audio, subtitles: null, coverUrl: null, coverPath };
   } finally {
     await rm(dest, { force: true });
   }

@@ -1,7 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
-import { ApiError, CreateTokenResponse, CreateUploadResponse, routes } from "@verbatim/contract";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  ApiError,
+  CreateTokenResponse,
+  CreateUploadResponse,
+  routes,
+  VideoPage,
+} from "@verbatim/contract";
 import { JobFailure } from "@verbatim/core";
-import { fakePlatforms } from "@verbatim/db/testing";
+import { coverFile, videos } from "@verbatim/db";
+import { FAKE_JPEG, fakePlatforms } from "@verbatim/db/testing";
 import { parseRange } from "./media";
 import { testServer } from "./testing";
 
@@ -247,4 +255,53 @@ test("byte ranges for the player", () => {
   expect(parseRange("bytes=1000-", 1_000)).toBe("invalid");
   expect(parseRange("bytes=5-1", 1_000)).toBe("invalid");
   expect(parseRange(null, 1_000)).toBeNull();
+});
+
+test("a cover is served only to its owner, cached for good, listed as its path, gone with the video", async () => {
+  server = testServer();
+  const owner = await server.signedIn();
+  const other = await server.signedIn();
+  const at = new Date(1_790_000_000_000);
+  for (const [id, coverAt] of [
+    ["with", at],
+    ["without", null],
+  ] as const) {
+    server.db
+      .insert(videos)
+      .values({
+        id,
+        userId: owner.id,
+        platform: "upload",
+        title: id,
+        coverAt,
+        createdAt: at,
+        updatedAt: at,
+      })
+      .run();
+  }
+  mkdirSync(server.paths.covers, { recursive: true });
+  writeFileSync(coverFile(server.paths, "with"), FAKE_JPEG);
+
+  const mine = await server.request("/api/videos/with/cover?v=1790000000000", {
+    cookie: owner.cookie,
+  });
+  expect(mine.status).toBe(200);
+  expect(mine.headers.get("content-type")).toBe("image/jpeg");
+  expect(mine.headers.get("cache-control")).toContain("immutable");
+  expect(new Uint8Array(await mine.arrayBuffer())).toEqual(FAKE_JPEG);
+  const theirs = await server.request("/api/videos/with/cover", { cookie: other.cookie });
+  expect(theirs.status).toBe(404);
+  const none = await server.request("/api/videos/without/cover", { cookie: owner.cookie });
+  expect(none.status).toBe(404);
+
+  const listed = VideoPage.parse(
+    await (await server.request("/api/videos", { cookie: owner.cookie })).json(),
+  );
+  expect(Object.fromEntries(listed.items.map((v) => [v.id, v.coverUrl]))).toEqual({
+    with: "/api/videos/with/cover?v=1790000000000",
+    without: null,
+  });
+
+  await server.request("/api/videos/with", { method: "DELETE", cookie: owner.cookie });
+  expect(existsSync(coverFile(server.paths, "with"))).toBe(false);
 });

@@ -36,6 +36,13 @@
       "when": 1790868653987,
       "tag": "0004_segment_speaker",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1790911778062,
+      "tag": "0005_video_cover",
+      "breakpoints": true
     }
   ]
 }

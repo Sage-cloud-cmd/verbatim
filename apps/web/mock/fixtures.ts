@@ -73,7 +73,14 @@ export type MockVideo = {
   notes: MockNotes | null;
   notesJob: NotesJob | null;
   mediaExpiresAt: string | null;
+  /**
+   * The cover the server keeps for it (Bilibili and YouTube have one, everything else none);
+   * `missing` claims one but has no picture behind it, so the page has to fall back.
+   */
+  cover: MockCover | "missing" | null;
 };
+
+export type MockCover = { label: string; shade: number };
 
 export type MockProvider = {
   slot: ProviderSlot;
@@ -353,6 +360,26 @@ export function makeNotesMarkdown(_title: string, segments: readonly Segment[]):
   ].join("\n");
 }
 
+// ---------------------------------------------------------------- covers
+
+const COVER_COLORS = ["#6b5a4e", "#3f5068", "#5b4a66", "#4b6158", "#6a4d55", "#55565f", "#4d5f6e"];
+
+/** A stand-in for a platform's cover picture: a 16:9 SVG with a word on it. */
+export function coverSvg({ label, shade }: MockCover): string {
+  const color = COVER_COLORS[shade % COVER_COLORS.length];
+  const text = label.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+  return [
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 480 270'>",
+    `<rect width='480' height='270' fill='${color}'/>`,
+    "<circle cx='392' cy='54' r='132' fill='#fff' fill-opacity='.09'/>",
+    "<rect x='34' y='206' width='120' height='8' rx='4' fill='#fff' fill-opacity='.35'/>",
+    `<text x='32' y='182' font-family='-apple-system,PingFang SC,sans-serif' font-size='46' font-weight='700' fill='#fff'>${text}</text>`,
+    "</svg>",
+  ].join("");
+}
+
+const cover = (label: string, shade: number): MockCover => ({ label, shade });
+
 type SeedVideo = {
   title: string;
   platform: Platform;
@@ -371,6 +398,7 @@ type SeedVideo = {
   /** Markdown appended to the generated notes (long-text stress cases). */
   notesExtra?: string;
   notesModel?: string;
+  cover?: MockCover | "missing";
 };
 
 function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
@@ -422,6 +450,7 @@ function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
     notesJob: seed.notesJob ?? null,
     mediaExpiresAt: seed.media ? isoAgo(-5 * DAY, now) : null,
     script: seed.script,
+    cover: seed.cover ?? null,
   };
 }
 
@@ -474,6 +503,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       notesExtra: LONG_NOTES_EXTRA,
       notesModel: LONG_MODEL,
       media: true,
+      cover: cover("北大学霸", 0),
     },
     {
       title:
@@ -488,6 +518,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       transcript: { phase: "ready" },
       notes: "ai",
       notesModel: LONG_MODEL,
+      cover: cover("Research", 1),
     },
     {
       title:
@@ -522,6 +553,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       transcript: { phase: "ready" },
       notes: "ai",
       media: true,
+      cover: cover("线性代数", 2),
     },
     {
       title: "How transformers read text #机器学习",
@@ -533,6 +565,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       origin: "platform_subtitles",
       transcript: { phase: "ready" },
       notes: "edited_stale",
+      cover: cover("Transformers", 3),
     },
     {
       title: "三分钟讲清楚复利 #理财",
@@ -578,6 +611,16 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       transcript: { phase: "failed", error: "asr_auth_failed", detail: "401 from provider" },
     },
     {
+      title: "【雅思】听力精讲第 2 课：地图题 #英语",
+      platform: "bilibili",
+      sourceUrl: "https://www.bilibili.com/video/BV1ielts0002",
+      durationMs: 21 * 60_000,
+      ageMs: 28 * HOUR,
+      language: null,
+      transcript: { phase: "failed", error: "asr_failed", detail: null },
+      cover: cover("IELTS", 3),
+    },
+    {
       title: "公开课：失效的链接",
       platform: "web",
       sourceUrl: "https://media.example.com/lectures/missing.mp4",
@@ -618,6 +661,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       language: "zh",
       transcript: { phase: "ready" },
       notesJob: { phase: "generating", progress: 20 },
+      cover: "missing",
     },
   ];
   // Earlier this week and weeks ago, with shared hashtags and very different lengths.
@@ -631,6 +675,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       language: "zh",
       transcript: { phase: "ready" },
       notes: "ai",
+      cover: cover("番茄工作法", 4),
     },
     {
       title: "【高等数学】泰勒展开的来龙去脉 #考研数学 #高等数学",
@@ -641,6 +686,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       language: "zh",
       transcript: { phase: "ready" },
       notes: "ai",
+      cover: cover("泰勒展开", 5),
     },
     {
       title: "Machine Learning 公开课 · 第 1 讲 #机器学习",
@@ -652,6 +698,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       origin: "platform_subtitles",
       transcript: { phase: "ready" },
       notes: "ai",
+      cover: cover("ML · 01", 6),
     },
     {
       title:
@@ -663,6 +710,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       language: "zh",
       transcript: { phase: "ready" },
       notes: "ai",
+      cover: cover("亲子沟通", 0),
     },
   );
   // Older finished videos so the list has a second page.
@@ -687,6 +735,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       ageMs: 4 * HOUR,
       language: "zh",
       transcript: { phase: "ready" },
+      cover: cover("Member", 1),
     },
   ];
   return [

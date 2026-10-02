@@ -15,10 +15,12 @@ import {
   reportProgress,
   requeueExpiredLeases,
   type SecretBox,
+  videosMissingCover,
 } from "@verbatim/db";
 import { cleanUp } from "./cleanup";
 import type { WorkerSettings } from "./config";
 import { type JobContext, LeaseLost } from "./context";
+import { saveCover } from "./covers";
 import { runNotes } from "./jobs/notes";
 import { runTranscribe } from "./jobs/transcribe";
 
@@ -33,6 +35,10 @@ export type WorkerDeps = {
 };
 
 type Running = { controller: AbortController; done: Promise<void>; shutdown: boolean };
+
+/** Videos looked at per cover round, and how long one that got no cover waits for another try. */
+const COVERS_PER_ROUND = 20;
+const COVER_RETRY_MS = 6 * 3_600_000;
 
 /**
  * The queue consumer: claims up to `concurrency` jobs, renews their leases while they run,
@@ -171,6 +177,44 @@ export function createWorker(deps: WorkerDeps) {
     recordHeartbeat(db, settings.workerId, now());
   }
 
+  const coversController = new AbortController();
+  /** Videos that got no cover, and when they may be tried again (this process only). */
+  const coverRetryAt = new Map<string, number>();
+  let filling: Promise<void> | null = null;
+
+  /**
+   * Gives covers to videos that have none yet — transcribed before covers existed, imported with
+   * subtitles (no fetch), or whose cover failed the first time: the known source, else wherever
+   * the platform keeps it. A round at a time; one that gets nothing waits `COVER_RETRY_MS`.
+   */
+  function fillCovers(): Promise<void> {
+    filling ??= (async () => {
+      const signal = coversController.signal;
+      for (const video of videosMissingCover(db, COVERS_PER_ROUND)) {
+        if (stopping) return;
+        if ((coverRetryAt.get(video.id) ?? 0) > now()) continue;
+        coverRetryAt.set(video.id, now() + COVER_RETRY_MS);
+        const dir = join(deps.paths.work, `cover-${video.id}`);
+        try {
+          const source = video.coverSource ?? (await deps.platforms.findCover(video, signal));
+          if (!source) continue;
+          const file = await deps.platforms.fetchCover(source, dir, signal);
+          saveCover(db, deps.paths, video.id, file, source, now());
+          coverRetryAt.delete(video.id);
+        } catch (error) {
+          if (signal.aborted) return;
+          const code = error instanceof JobFailure ? error.code : "internal";
+          log(`cover for ${video.id} not fetched: ${code}`);
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    })().finally(() => {
+      filling = null;
+    });
+    return filling;
+  }
+
   function housekeep(): void {
     try {
       cleanUp(db, deps.paths, { mediaRetentionMs: settings.mediaRetentionMs, now: now() });
@@ -183,6 +227,7 @@ export function createWorker(deps: WorkerDeps) {
     tick,
     beat,
     housekeep,
+    fillCovers,
 
     start(): void {
       beat();
@@ -191,6 +236,8 @@ export function createWorker(deps: WorkerDeps) {
       timers.push(setInterval(() => safely("poll", tick), settings.pollEveryMs));
       timers.push(setInterval(() => safely("heartbeat", beat), settings.heartbeatEveryMs));
       timers.push(setInterval(housekeep, settings.cleanupEveryMs));
+      void fillCovers();
+      timers.push(setInterval(() => void fillCovers(), settings.coverEveryMs));
     },
 
     /** Waits for every running job to finish (tests use this after `tick`). */
@@ -202,6 +249,8 @@ export function createWorker(deps: WorkerDeps) {
     async stop(): Promise<void> {
       stopping = true;
       for (const timer of timers) clearInterval(timer);
+      coversController.abort(new Error("worker stopping"));
+      await filling;
       for (const entry of running.values()) {
         entry.shutdown = true;
         entry.controller.abort(new Error("worker stopping"));

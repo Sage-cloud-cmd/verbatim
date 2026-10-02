@@ -8,6 +8,7 @@ import { keys } from "../../api/queries";
 import { ErrorNote, TitleTags } from "../../components/common";
 import { Icon } from "../../components/Icon";
 import { platformLabel, splitHashtags } from "../../lib/format";
+import { CoverImage } from "./Cover";
 
 function useDebounced<T>(value: T, ms: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -102,7 +103,7 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (v: st
 export function SearchResults({ search: { q, typing, search } }: { search: LibrarySearch }) {
   const hits = typing ? undefined : search.data?.hits;
   return (
-    <section className="list" aria-label="搜索结果" aria-busy={typing || search.isFetching}>
+    <section className="list hits" aria-label="搜索结果" aria-busy={typing || search.isFetching}>
       {search.isError && !typing ? (
         <div className="list-line">
           <ErrorNote message={describeError(search.error)} onRetry={() => void search.refetch()} />
@@ -120,18 +121,23 @@ export function SearchResults({ search: { q, typing, search } }: { search: Libra
             search={hit.startMs === null ? {} : { t: hit.startMs }}
             className="hit"
           >
-            <HitTitle title={hit.title} term={q} />
-            <span className="hit-meta">
-              <span>{platformLabel[hit.platform]}</span>
-              <span className="hit-at">
-                {hit.startMs !== null ? formatTimestamp(hit.startMs) : "标题"}
-              </span>
+            <span className="hit-cover">
+              <CoverImage url={hit.coverUrl} />
             </span>
-            {hit.match === "transcript" ? (
-              <span className="hit-snippet">
-                <Highlight text={hit.snippet} term={q} />
+            <span className="hit-body">
+              <HitTitle title={hit.title} term={q} />
+              <span className="hit-meta">
+                <span>{platformLabel[hit.platform]}</span>
+                <span className="hit-at">
+                  {hit.startMs !== null ? formatTimestamp(hit.startMs) : "标题"}
+                </span>
               </span>
-            ) : null}
+              {hit.match === "transcript" ? (
+                <span className="hit-snippet">
+                  <Highlight text={hit.snippet} term={q} />
+                </span>
+              ) : null}
+            </span>
           </Link>
         ))
       )}

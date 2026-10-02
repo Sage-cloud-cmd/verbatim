@@ -1,4 +1,4 @@
-import { rename, rm } from "node:fs/promises";
+import { rename, rm, stat } from "node:fs/promises";
 import { JobFailure } from "@verbatim/core";
 import { abortFailure, throwIfAborted } from "../failures";
 import { concatBytes } from "../net/http";
@@ -124,6 +124,55 @@ export async function normalizeAudio(
       throw new JobFailure("source_unsupported", "没有找到可用的音轨，或音频无法解码");
     }
     throw error;
+  }
+}
+
+/** Image demuxers a downloaded cover may be opened with: never a playlist or a container. */
+const IMAGE_FORMATS = "jpeg_pipe,png_pipe,webp_pipe,gif,gif_pipe,bmp_pipe";
+
+/** Larger pictures (8K is 33 MP) are refused before decoding: a small file can claim gigabytes. */
+const MAX_PIXELS = "50000000";
+
+/**
+ * One picture from the first video stream as a JPEG at most 640 wide, keeping the aspect ratio.
+ * `atMs` seeks before opening the input: fast, but a still picture (an MP3's artwork) then yields
+ * nothing; without it the first frame is taken. `imageOnly` opens the input only as an image file.
+ * Written beside `output` and renamed when complete. False when there was no picture to take or
+ * ffmpeg could not decode one.
+ */
+export async function grabFrame(
+  tools: MediaTools,
+  input: string,
+  output: string,
+  { atMs = null, imageOnly = false }: { atMs?: number | null; imageOnly?: boolean },
+  signal: AbortSignal,
+): Promise<boolean> {
+  const partial = `${output}.part`;
+  try {
+    await run(
+      [
+        tools.ffmpeg,
+        ...["-nostdin", "-hide_banner", "-v", "error", "-y", "-max_pixels", MAX_PIXELS],
+        ...(imageOnly ? ["-protocol_whitelist", "file", "-format_whitelist", IMAGE_FORMATS] : []),
+        ...(atMs === null ? [] : ["-ss", seconds(atMs)]),
+        ...["-i", input, "-map", "0:v:0", "-frames:v", "1", "-vf", "scale='min(640,iw)':-2"],
+        ...["-q:v", "4", "-c:v", "mjpeg", "-f", "mjpeg", partial],
+      ],
+      { timeoutMs: 20_000, signal, maxStdout: 64 * 1024 },
+    );
+    // A seek past the only picture exits cleanly having written nothing.
+    const bytes = await stat(partial).then(
+      (s) => s.size,
+      () => 0,
+    );
+    if (bytes === 0) return false;
+    await rename(partial, output);
+    return true;
+  } catch (error) {
+    if (error instanceof ToolError) return false;
+    throw error;
+  } finally {
+    await rm(partial, { force: true });
   }
 }
 

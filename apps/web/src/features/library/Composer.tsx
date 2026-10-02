@@ -1,15 +1,15 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { CreateVideoResponse, Limits } from "@verbatim/contract";
-import { type DragEvent, type FormEvent, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { keys } from "../../api/queries";
-import { ProgressBar } from "../../components/common";
 import { Icon } from "../../components/Icon";
 import { showToast } from "../../components/toast";
 import { formatBytes, truncate } from "../../lib/format";
 import { extractUrl } from "../../lib/shareText";
+import { useMediaQuery } from "../../lib/useMediaQuery";
 import { useUpload } from "./useUpload";
 
 export function Composer({
@@ -74,32 +74,60 @@ export function Composer({
     const file = files?.[0];
     if (file) void upload.start(file);
   }
+  const pick = useRef(pickFile);
+  pick.current = pickFile;
 
-  function onDrop(event: DragEvent) {
-    event.preventDefault();
-    setDragging(false);
-    pickFile(event.dataTransfer.files);
-  }
+  // A file can be dropped anywhere on the page, which also keeps the browser from opening it.
+  useEffect(() => {
+    let depth = 0;
+    const carriesFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
+    const enter = (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      depth += 1;
+      setDragging(true);
+    };
+    const leave = (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDragging(false);
+    };
+    const over = (e: DragEvent) => {
+      if (carriesFiles(e)) e.preventDefault();
+    };
+    const drop = (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDragging(false);
+      pick.current(e.dataTransfer?.files ?? null);
+    };
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
 
+  const phone = useMediaQuery("(max-width: 719px)");
   const busyUploading = upload.state !== null;
   const maxUpload = limits ? formatBytes(limits.maxUploadBytes) : null;
   const u = upload.state;
+  const ready = text.trim() !== "";
 
   return (
-    <section
-      className="composer"
-      data-dragging={dragging}
-      aria-label="添加视频"
-      onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
-        e.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={onDrop}
-    >
+    <section className="composer" aria-label="添加视频">
       <form className="composer-row" onSubmit={onSubmit}>
-        <div className="composer-field" data-filled={text !== ""} data-invalid={error !== null}>
+        <div
+          className="composer-field"
+          data-filled={text !== ""}
+          data-invalid={error !== null}
+          data-dragging={dragging}
+        >
           <Icon name="link" />
           <label className="sr-only" htmlFor="composer-input">
             视频链接或分享文字
@@ -109,7 +137,9 @@ export function Composer({
             type="text"
             inputMode="url"
             autoComplete="off"
-            placeholder="粘贴视频链接或分享文字（B 站、公开音视频链接）"
+            placeholder={
+              phone ? "粘贴视频链接或分享文字" : "粘贴视频链接或分享文字（B 站、公开音视频链接）"
+            }
             value={text}
             onChange={(e) => {
               setText(e.target.value);
@@ -117,20 +147,26 @@ export function Composer({
             }}
             disabled={submit.isPending}
           />
+          <button
+            type="submit"
+            className="composer-go"
+            data-ready={ready}
+            disabled={submit.isPending || !ready}
+          >
+            {submit.isPending ? "提交中…" : "转录"}
+          </button>
         </div>
-        <button type="submit" className="composer-go" disabled={submit.isPending || !text.trim()}>
-          {submit.isPending ? "提交中…" : "转录"}
-        </button>
         <button
           type="button"
           className="composer-upload"
           data-invalid={upload.error !== null}
+          data-dragging={dragging}
           onClick={() => fileInput.current?.click()}
           disabled={busyUploading}
-          title="也可以把文件拖到这里"
+          aria-label="上传文件"
+          title="上传文件（也可以拖进页面）"
         >
           <Icon name="upload" />
-          上传文件
         </button>
         <input
           ref={fileInput}
@@ -144,14 +180,12 @@ export function Composer({
         />
       </form>
       <p className="composer-hint">
-        <span className="only-wide">
-          抖音、小鹅通、YouTube 请用浏览器扩展在视频页面导入。
-          {maxUpload ? `本地文件最大 ${maxUpload}，也可以直接拖进这里。` : null}
-        </span>
-        <span className="only-narrow">
-          抖音、小鹅通、YouTube 请用浏览器扩展导入。
-          {maxUpload ? `本地文件最大 ${maxUpload}。` : null}
-        </span>
+        抖音、小鹅通、YouTube 请用浏览器扩展导入。
+        {maxUpload
+          ? phone
+            ? `本地文件最大 ${maxUpload}。`
+            : `本地文件最大 ${maxUpload}，也可以直接拖进页面。`
+          : null}
       </p>
 
       {(error ?? upload.error) ? (
@@ -161,33 +195,7 @@ export function Composer({
         </p>
       ) : null}
 
-      {u ? (
-        <div className="upload">
-          <div className="upload-line">
-            <Icon name="audio_file" className="only-wide" />
-            <span className="upload-name" title={u.name}>
-              {u.name}
-            </span>
-            <span className="upload-status only-wide">{uploadStatus(u)}</span>
-            {u.phase !== "creating" ? (
-              <button type="button" className="upload-cancel" onClick={upload.cancel}>
-                取消
-              </button>
-            ) : null}
-          </div>
-          <ProgressBar
-            label="上传进度"
-            value={
-              u.phase === "uploading"
-                ? (u.loaded / Math.max(1, u.total)) * 100
-                : u.phase === "creating"
-                  ? 100
-                  : 0
-            }
-          />
-          <span className="upload-status only-narrow">{uploadStatus(u)}</span>
-        </div>
-      ) : null}
+      {u ? <UploadCard state={u} onCancel={upload.cancel} /> : null}
 
       {upload.stalled ? (
         <div className="note note-warn" role="alert">
@@ -212,8 +220,48 @@ export function Composer({
   );
 }
 
-function uploadStatus(u: NonNullable<ReturnType<typeof useUpload>["state"]>): string {
+type Upload = NonNullable<ReturnType<typeof useUpload>["state"]>;
+
+/** The file on its way up: a ring that fills, the name and how much is across, and 取消. */
+function UploadCard({ state: u, onCancel }: { state: Upload; onCancel: () => void }) {
+  const percent =
+    u.phase === "uploading"
+      ? Math.floor((u.loaded / Math.max(1, u.total)) * 100)
+      : u.phase === "creating"
+        ? 100
+        : 0;
+  return (
+    <div className="upload">
+      <span
+        className="upload-ring"
+        role="progressbar"
+        aria-label="上传进度"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        style={{ "--share": `${percent * 3.6}deg` } as CSSProperties}
+      >
+        <span>
+          <Icon name="upload" />
+        </span>
+      </span>
+      <span className="upload-info">
+        <span className="upload-name" title={u.name}>
+          {u.name}
+        </span>
+        <span className="upload-status">{uploadStatus(u, percent)}</span>
+      </span>
+      {u.phase !== "creating" ? (
+        <button type="button" className="upload-cancel" onClick={onCancel}>
+          取消
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function uploadStatus(u: Upload, percent: number): string {
   if (u.phase === "preparing") return "准备上传…";
   if (u.phase === "creating") return "正在创建任务…";
-  return `${formatBytes(u.loaded)} / ${formatBytes(u.total)}`;
+  return `${formatBytes(u.loaded)} / ${formatBytes(u.total)} · ${percent}%`;
 }

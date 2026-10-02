@@ -1,11 +1,12 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { LibraryCategory, LibrarySort, VideoSummary } from "@verbatim/contract";
+import type { CSSProperties } from "react";
 import { api } from "../../api/client";
 import { describeError, isApiError, isSettingsProblem } from "../../api/errors";
 import { applySummary, keys, videosQuery } from "../../api/queries";
-import { ErrorNote, ProgressBar, Tag } from "../../components/common";
-import { Icon } from "../../components/Icon";
+import { ErrorNote } from "../../components/common";
+import { Icon, type IconName } from "../../components/Icon";
 import { toast } from "../../components/toast";
 import {
   formatDuration,
@@ -16,10 +17,10 @@ import {
   platformLabel,
   shortTitle,
   splitHashtags,
-  transcriptIcon,
+  type Tone,
   transcriptLabel,
-  transcriptTone,
 } from "../../lib/format";
+import { CoverImage } from "./Cover";
 import { scheduleDelete, usePendingDeletes } from "./deleteQueue";
 import { groupByAdded, shownTags } from "./shelf";
 
@@ -61,10 +62,93 @@ function useGenerateNotes() {
   });
 }
 
-function VideoRow({
+type CardAction = "settings" | "retry" | "configure" | "generate" | "retryNotes";
+
+/**
+ * The line under a card's added time: where the notes stand (or why the transcript failed), as an
+ * icon and words in the state's colour, then what can be done about it as text links.
+ */
+function cardStatus(video: VideoSummary): {
+  icon: IconName;
+  text: string;
+  tone: Tone;
+  actions: CardAction[];
+} {
+  const t = video.transcript;
+  const n = video.notes;
+  if (t.state === "failed") {
+    return {
+      icon: "error",
+      text: transcriptLabel(t),
+      tone: "error",
+      actions: isSettingsProblem(t.error.code) ? ["settings", "retry"] : ["retry"],
+    };
+  }
+  switch (n.state) {
+    case "waiting":
+      return { icon: "hourglass_empty", text: "转录完成后生成笔记", tone: "neutral", actions: [] };
+    case "none":
+      return { icon: "edit_note", text: "还没有笔记", tone: "neutral", actions: ["generate"] };
+    case "unconfigured":
+      return { icon: "key", text: "未配置 LLM", tone: "neutral", actions: ["configure"] };
+    case "ready":
+      return {
+        icon: notesIcon(n),
+        text: n.stale ? "笔记可能过时" : notesLabel(n),
+        tone: n.stale ? "warn" : "neutral",
+        actions: [],
+      };
+    case "failed":
+      return {
+        icon: "error",
+        text: notesLabel(n),
+        tone: "error",
+        actions: isSettingsProblem(n.error.code) ? ["settings", "retryNotes"] : ["retryNotes"],
+      };
+    default:
+      return { icon: notesIcon(n), text: notesLabel(n), tone: notesTone(n), actions: [] };
+  }
+}
+
+/** What covers the picture while the transcript is on its way, or when it failed. */
+function CoverState({ video }: { video: VideoSummary }) {
+  const t = video.transcript;
+  if (t.state === "failed") {
+    return (
+      <span className="cover-failed">
+        <Icon name="error" />
+      </span>
+    );
+  }
+  if (t.state !== "queued" && t.state !== "fetching" && t.state !== "transcribing") return null;
+  const share = t.state === "transcribing" ? t.progress : t.state === "fetching" ? 25 : 0;
+  return (
+    <span className="cover-busy">
+      <span
+        className="cover-ring"
+        data-spin={t.state === "fetching"}
+        style={{ "--share": `${share * 3.6}deg` } as CSSProperties}
+      >
+        <span>
+          <Icon
+            name={
+              t.state === "queued"
+                ? "schedule"
+                : t.state === "fetching"
+                  ? "downloading"
+                  : "graphic_eq"
+            }
+          />
+        </span>
+      </span>
+      <span className="cover-busy-text">{transcriptLabel(t)}</span>
+    </span>
+  );
+}
+
+function VideoCard({
   video,
   gone,
-  first,
   category,
   onPickTag,
   onRetry,
@@ -73,9 +157,8 @@ function VideoRow({
   generating,
 }: {
   video: VideoSummary;
-  /** Deleted, waiting out the undo window: folded away but still in the list. */
+  /** Deleted, waiting out the undo window: faded out but still in the list. */
   gone: boolean;
-  first: boolean;
   /** The category being listed: its hashtag is highlighted under the title. */
   category: LibraryCategory | undefined;
   onPickTag: (tag: string) => void;
@@ -87,116 +170,79 @@ function VideoRow({
   const queryClient = useQueryClient();
   const title = splitHashtags(video.title);
   const hashtags = shownTags(title.tags, category);
-  const t = video.transcript;
-  const n = video.notes;
-  const progress =
-    t.state === "transcribing" ? t.progress : n.state === "generating" ? n.progress : null;
+  const status = cardStatus(video);
+  const to = { to: "/videos/$id", params: { id: video.id } } as const;
 
   return (
-    <div className="row-fold" data-gone={gone} inert={gone}>
-      <div className="row-clip">
-        <div className="row" data-first={first}>
-          <Link
-            to="/videos/$id"
-            params={{ id: video.id }}
-            className="row-title"
-            title={video.title}
-          >
-            {title.text || "（无标题）"}
-          </Link>
-          {hashtags.shown.length > 0 ? (
-            <div className="row-hashtags">
-              {hashtags.shown.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  className="row-hashtag"
-                  aria-pressed={tag === category}
-                  title={`只看 ${tag}`}
-                  onClick={() => onPickTag(tag)}
-                >
-                  {tag}
-                </button>
-              ))}
-              {hashtags.rest.length > 0 ? (
-                <span className="row-hashtag-more" title={hashtags.rest.join(" ")}>
-                  +{hashtags.rest.length}
-                </span>
-              ) : null}
-            </div>
+    <article className="card" data-gone={gone} inert={gone}>
+      <div className="card-cover">
+        <Link {...to} className="card-cover-link" tabIndex={-1}>
+          <CoverImage url={video.coverUrl} />
+          <span className="cover-chip cover-platform">{platformLabel[video.platform]}</span>
+          {video.durationMs !== null ? (
+            <span className="cover-chip cover-duration">{formatDuration(video.durationMs)}</span>
           ) : null}
-          <div className="row-meta">
-            <span>{platformLabel[video.platform]}</span>
-            {video.durationMs !== null ? (
-              <span className="tabular">{formatDuration(video.durationMs)}</span>
-            ) : null}
-            <span>{formatRelative(video.createdAt)}</span>
-          </div>
-          <div className="row-tags">
-            <Tag tone={transcriptTone(t)} icon={transcriptIcon(t)}>
-              {transcriptLabel(t)}
-            </Tag>
-            {t.state !== "failed" ? (
-              <Tag tone={notesTone(n)} icon={notesIcon(n)}>
-                {notesLabel(n)}
-              </Tag>
-            ) : null}
-            {t.state === "ready" && n.state === "unconfigured" ? (
-              <Link to="/settings" hash="providers" className="row-link">
-                去配置
-              </Link>
-            ) : null}
-          </div>
-          {progress !== null ? (
-            <ProgressBar
-              className="row-bar"
-              value={progress}
-              label={t.state === "transcribing" ? "转录进度" : "笔记进度"}
-            />
-          ) : null}
-          <div className="row-acts">
-            {t.state === "failed" ? (
-              <>
-                {isSettingsProblem(t.error.code) ? (
-                  <Link to="/settings" hash="providers" className="btn btn-gray btn-sm">
-                    去设置
-                  </Link>
-                ) : null}
-                <button
-                  type="button"
-                  className="btn btn-tinted btn-sm"
-                  disabled={retrying}
-                  onClick={() => onRetry(video.id)}
-                >
-                  <Icon name="refresh" />
-                  {retrying ? "重试中…" : "重试"}
-                </button>
-              </>
-            ) : null}
-            {t.state === "ready" && n.state === "none" ? (
+          <CoverState video={video} />
+        </Link>
+        <button
+          type="button"
+          className="card-del"
+          aria-label={`删除「${shortTitle(video.title)}」`}
+          title="删除"
+          onClick={() => scheduleDelete(queryClient, video.id, video.title)}
+        >
+          <Icon name="delete" />
+        </button>
+      </div>
+      <div className="card-text">
+        <Link {...to} className="card-title" title={video.title}>
+          {title.text || "（无标题）"}
+        </Link>
+        {hashtags.shown.length > 0 ? (
+          <div className="card-tags">
+            {hashtags.shown.map((tag) => (
               <button
+                key={tag}
                 type="button"
-                className="btn btn-tinted btn-sm"
-                disabled={generating}
-                onClick={() => onGenerate(video.id)}
+                className="card-tag"
+                aria-pressed={tag === category}
+                title={`只看 ${tag}`}
+                onClick={() => onPickTag(tag)}
               >
-                <Icon name="auto_awesome" />
-                生成笔记
+                {tag}
               </button>
+            ))}
+            {hashtags.rest.length > 0 ? (
+              <span title={hashtags.rest.join(" ")}>+{hashtags.rest.length}</span>
             ) : null}
           </div>
-          <button
-            type="button"
-            className="icon-btn danger-hover row-del"
-            aria-label={`删除「${shortTitle(video.title)}」`}
-            title="删除"
-            onClick={() => scheduleDelete(queryClient, video.id, video.title)}
-          >
-            <Icon name="delete" />
-          </button>
+        ) : null}
+        <span className="card-when">{formatRelative(video.createdAt)}</span>
+        <div className="card-status">
+          <span className="card-state" data-tone={status.tone}>
+            <Icon name={status.icon} />
+            {status.text}
+          </span>
+          {status.actions.map((action) =>
+            action === "settings" || action === "configure" ? (
+              <Link key={action} to="/settings" hash="providers" className="card-act">
+                {action === "settings" ? "去设置" : "去配置"}
+              </Link>
+            ) : (
+              <button
+                key={action}
+                type="button"
+                className="card-act"
+                disabled={action === "retry" ? retrying : generating}
+                onClick={() => (action === "retry" ? onRetry : onGenerate)(video.id)}
+              >
+                {action === "generate" ? "生成笔记" : "重试"}
+              </button>
+            ),
+          )}
         </div>
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -276,7 +322,6 @@ export function VideoList({
         <div className="shelf-groups" aria-busy={list.isPlaceholderData}>
           {groups.map((group) => {
             const count = group.items.filter(live).length;
-            const first = group.items.find(live)?.id;
             return (
               <section
                 // Per list: only a delete inside this list should animate a group away.
@@ -291,13 +336,12 @@ export function VideoList({
                     <h2>{group.label}</h2>
                     <span className="tabular">{count} 个</span>
                   </div>
-                  <div className="list">
+                  <div className="card-grid">
                     {group.items.map((v) => (
-                      <VideoRow
+                      <VideoCard
                         key={v.id}
                         video={v}
                         gone={!live(v)}
-                        first={v.id === first}
                         category={category}
                         onPickTag={onPickTag}
                         onRetry={(id) => retry.mutate(id)}

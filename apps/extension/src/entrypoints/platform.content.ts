@@ -2,6 +2,7 @@ import { browser } from "wxt/browser";
 import { defineContentScript } from "wxt/utils/define-content-script";
 import { recognizePage } from "../capture/pages";
 import { ALL_PLATFORM_MATCHES } from "../config";
+import { pageCover } from "../content/cover";
 import { createMediaRelay } from "../content/media-relay";
 import { createPanel } from "../content/panel";
 import { captureYoutube } from "../content/youtube";
@@ -45,6 +46,7 @@ export default defineContentScript({
             message: "没有从页面读到音频地址：请刷新这个页面，等视频开始播放后再点一次。",
           };
         }
+        const cover = pageCover();
         return {
           ok: true,
           value: {
@@ -53,6 +55,7 @@ export default defineContentScript({
             title: found.title,
             ...(found.durationMs === undefined ? {} : { durationMs: found.durationMs }),
             mediaUrl: found.mediaUrl,
+            ...(cover === undefined ? {} : { coverUrl: cover }),
           },
         };
       }

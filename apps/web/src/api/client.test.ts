@@ -27,6 +27,7 @@ const video = {
   createdAt: "2026-09-01T00:00:00.000Z",
   transcript: { state: "queued", position: 1 },
   notes: { state: "waiting" },
+  coverUrl: null,
 };
 
 test("path params are encoded and undefined query values are dropped", () => {
