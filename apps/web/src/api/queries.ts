@@ -3,10 +3,17 @@
 import {
   type InfiniteData,
   infiniteQueryOptions,
+  keepPreviousData,
   type QueryClient,
   queryOptions,
 } from "@tanstack/react-query";
-import type { VideoDetail, VideoPage, VideoSummary } from "@verbatim/contract";
+import type {
+  LibraryCategory,
+  LibrarySort,
+  VideoDetail,
+  VideoPage,
+  VideoSummary,
+} from "@verbatim/contract";
 import { isInProgress } from "../lib/format";
 import { api } from "./client";
 import { isApiError } from "./errors";
@@ -14,12 +21,17 @@ import { isApiError } from "./errors";
 export const POLL_MS = 3_000;
 /** While notes are being written the page shows the draft, so it follows more closely. */
 export const DRAFT_POLL_MS = 1_000;
-export const PAGE_SIZE = 20;
+export const PAGE_SIZE = 24;
 
 export const keys = {
   me: ["me"] as const,
   limits: ["limits"] as const,
+  /** Every list of videos and the category counts: what a change to any video invalidates. */
   videos: ["videos"] as const,
+  videoLists: ["videos", "list"] as const,
+  videoList: (category: LibraryCategory | undefined, sort: LibrarySort) =>
+    ["videos", "list", { category: category ?? null, sort }] as const,
+  categories: ["videos", "categories"] as const,
   video: (id: string) => ["video", id] as const,
   transcript: (id: string, revision: number) => ["transcript", id, revision] as const,
   notes: (id: string) => ["notes", id] as const,
@@ -41,15 +53,34 @@ export const limitsQuery = queryOptions({
   staleTime: 30 * 60_000,
 });
 
-export const videosQuery = infiniteQueryOptions({
-  queryKey: keys.videos,
-  queryFn: ({ pageParam, signal }) =>
-    api("listVideos", { query: { cursor: pageParam, limit: PAGE_SIZE } }, { signal }),
-  initialPageParam: undefined as string | undefined,
-  getNextPageParam: (last) => last.nextCursor ?? undefined,
-  // Poll while anything in the list is queued or running; stop once all have settled.
-  refetchInterval: (query) =>
-    query.state.data?.pages.some((p) => p.items.some(isInProgress)) ? POLL_MS : false,
+/** A page of a list, marked with the order it is in (shown while the next order loads). */
+export type ListPage = VideoPage & { sort: LibrarySort };
+
+export const videosQuery = (category: LibraryCategory | undefined, sort: LibrarySort) =>
+  infiniteQueryOptions({
+    queryKey: keys.videoList(category, sort),
+    queryFn: async ({ pageParam, signal }): Promise<ListPage> => ({
+      ...(await api(
+        "listVideos",
+        { query: { cursor: pageParam, limit: PAGE_SIZE, category, sort } },
+        { signal },
+      )),
+      sort,
+    }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    // Picking another category or order keeps the current list up, dimmed, until the new one is in.
+    placeholderData: keepPreviousData,
+    // Poll while anything in the list is queued or running; stop once all have settled.
+    refetchInterval: (query) =>
+      query.state.data?.pages.some((p) => p.items.some(isInProgress)) ? POLL_MS : false,
+  });
+
+/** How many videos each category holds; polled while anything in the library is running. */
+export const categoriesQuery = queryOptions({
+  queryKey: keys.categories,
+  queryFn: ({ signal }) => api("libraryCategories", {}, { signal }),
+  refetchInterval: (query) => ((query.state.data?.active ?? 0) > 0 ? POLL_MS : false),
 });
 
 export const videoQuery = (id: string) =>
@@ -118,12 +149,12 @@ export const usersQuery = queryOptions({
   queryFn: ({ signal }) => api("listUsers", {}, { signal }),
 });
 
-/** After a mutation returns a fresh summary, fold it into the cached detail and list. */
+/** After a mutation returns a fresh summary, fold it into the cached detail and lists. */
 export function applySummary(client: QueryClient, summary: VideoSummary) {
   client.setQueryData<VideoDetail>(keys.video(summary.id), (old) =>
     old ? { ...old, ...summary } : old,
   );
-  client.setQueryData<InfiniteData<VideoPage>>(keys.videos, (old) =>
+  client.setQueriesData<InfiniteData<ListPage>>({ queryKey: keys.videoLists }, (old) =>
     old
       ? {
           ...old,

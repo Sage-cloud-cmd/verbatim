@@ -10,13 +10,21 @@ import { shortTitle } from "../../lib/format";
 
 const UNDO_MS = 6_000;
 
-type Pending = { timer: number; toastId: number };
+/** `deletedAt`: when the server confirmed the delete; null while it can still be undone. */
+type Pending = { timer: number; toastId: number; deletedAt: number | null };
 const pending = new Map<string, Pending>();
-let snapshot: ReadonlySet<string> = new Set();
+let snapshot: PendingDeletes = new Map();
 const listeners = new Set<() => void>();
 
+/**
+ * Videos deleted on the page whose lists have not caught up yet, with the time the server
+ * confirmed each delete (null while it can still be undone). Data fetched after that time no
+ * longer has the video, so counts from it need no correction.
+ */
+export type PendingDeletes = ReadonlyMap<string, number | null>;
+
 function emit() {
-  snapshot = new Set(pending.keys());
+  snapshot = new Map([...pending].map(([id, entry]) => [id, entry.deletedAt]));
   for (const listener of listeners) listener();
 }
 
@@ -26,6 +34,8 @@ async function commit(client: QueryClient, id: string, keepalive = false) {
   window.clearTimeout(entry.timer);
   try {
     await api("deleteVideo", { params: { id } }, { keepalive });
+    entry.deletedAt = Date.now();
+    emit();
     client.removeQueries({ queryKey: keys.video(id) });
     client.removeQueries({ queryKey: keys.notes(id) });
     await client.invalidateQueries({ queryKey: keys.videos });
@@ -45,7 +55,7 @@ export function scheduleDelete(client: QueryClient, id: string, title: string) {
     action: { label: "撤销", onClick: () => undoDelete(id) },
   });
   const timer = window.setTimeout(() => void commit(client, id), UNDO_MS);
-  pending.set(id, { timer, toastId });
+  pending.set(id, { timer, toastId, deletedAt: null });
   emit();
 }
 
@@ -72,6 +82,6 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-export function usePendingDeletes(): ReadonlySet<string> {
+export function usePendingDeletes(): PendingDeletes {
   return useSyncExternalStore(subscribe, () => snapshot);
 }

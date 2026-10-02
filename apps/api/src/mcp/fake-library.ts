@@ -1,5 +1,5 @@
 import type { Notes, Segment, VideoDetail } from "@verbatim/contract";
-import { DomainError, type Library, type TokenAuth } from "@verbatim/core";
+import { countCategories, DomainError, type Library, type TokenAuth } from "@verbatim/core";
 
 // Test double for the MCP tests (and a local Inspector run): an in-memory library per person,
 // scoped the way the contract requires. Not used by the server itself.
@@ -72,7 +72,10 @@ export function fakeLibrary(videos: FakeVideo[]): Library {
       const start = cursor ? Number(cursor) : 0;
       const items = mine.slice(start, start + limit);
       const next = start + limit < mine.length ? String(start + limit) : null;
-      return { items, nextCursor: next };
+      return { items, nextCursor: next, total: mine.length };
+    },
+    async libraryCategories(userId) {
+      return countCategories(videos.filter((v) => v.owner === userId).map((v) => v.detail));
     },
     async getVideo(userId, id) {
       return own(userId, id).detail;

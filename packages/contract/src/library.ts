@@ -79,13 +79,48 @@ export const VideoDetail = VideoSummary.extend({
 });
 export type VideoDetail = z.infer<typeof VideoDetail>;
 
-export const VideoPage = page(VideoSummary);
+/** `total`: how many videos the category holds, across all pages. */
+export const VideoPage = page(VideoSummary).extend({ total: z.number().int().nonnegative() });
 export type VideoPage = z.infer<typeof VideoPage>;
+
+/** Newest first, oldest first, or longest first (unknown lengths last). */
+export const LibrarySort = z.enum(["newest", "oldest", "longest"]);
+export type LibrarySort = z.infer<typeof LibrarySort>;
+
+/**
+ * One hashtag a title ends with (`#家庭教育`), as `splitHashtags` in core finds it: the `#` and
+ * no spaces or further `#`.
+ */
+export const Hashtag = z.string().regex(/^#[^\s#]{1,100}$/);
+
+/**
+ * Which videos to list: `active` — transcript or notes queued or running; `failed` — transcript
+ * or notes failed; `untagged` — no hashtag at the end of the title; or one hashtag. All when absent.
+ */
+export const LibraryCategory = z.union([z.enum(["active", "failed", "untagged"]), Hashtag]);
+export type LibraryCategory = z.infer<typeof LibraryCategory>;
 
 export const ListVideosQuery = z.object({
   cursor: Cursor.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(30),
+  category: LibraryCategory.optional(),
+  /** A cursor only continues the order it was made in. */
+  sort: LibrarySort.default("newest"),
 });
+export type ListVideosQuery = z.infer<typeof ListVideosQuery>;
+
+/**
+ * How many videos each category holds, for the category bar: counts over the whole library,
+ * whatever is being listed. Hashtags most videos first, then in title order.
+ */
+export const LibraryCategories = z.object({
+  total: z.number().int().nonnegative(),
+  active: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  untagged: z.number().int().nonnegative(),
+  tags: z.array(z.object({ tag: Hashtag, count: z.number().int().positive() })),
+});
+export type LibraryCategories = z.infer<typeof LibraryCategories>;
 
 // ---------------------------------------------------------------- submit
 

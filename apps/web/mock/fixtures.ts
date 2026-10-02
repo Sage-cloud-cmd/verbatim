@@ -503,7 +503,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
     },
     {
       title:
-        "期末复习：数据结构与算法全集（第 7 讲 图论与最短路径，含 Dijkstra、Bellman-Ford、Floyd）",
+        "期末复习：数据结构与算法全集（第 7 讲 图论与最短路径，含 Dijkstra、Bellman-Ford、Floyd） #计算机 #考研",
       platform: "web",
       sourceUrl:
         "https://media.example-university.edu.cn/lectures/2026-fall/data-structures-and-algorithms/week-07/graph-theory-shortest-paths-dijkstra-bellman-ford-floyd-warshall/recording-full-length-1080p.mp4?signature=0123456789abcdef0123456789abcdef&expires=1727654400",
@@ -513,7 +513,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       transcript: { phase: "failed", error: "asr_failed", detail: LONG_JOB_ERROR },
     },
     {
-      title: "【线性代数】特征值与特征向量的几何意义",
+      title: "【线性代数】特征值与特征向量的几何意义 #考研数学 #线性代数",
       platform: "bilibili",
       sourceUrl: "https://www.bilibili.com/video/BV1ys411472E",
       durationMs: 14 * 60_000 + 32_000,
@@ -524,7 +524,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       media: true,
     },
     {
-      title: "How transformers read text",
+      title: "How transformers read text #机器学习",
       platform: "youtube",
       sourceUrl: "https://www.youtube.com/watch?v=wjZofJX0v4M",
       durationMs: 9 * 60_000 + 5_000,
@@ -535,7 +535,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       notes: "edited_stale",
     },
     {
-      title: "三分钟讲清楚复利",
+      title: "三分钟讲清楚复利 #理财",
       platform: "douyin",
       sourceUrl: "https://www.douyin.com/video/7300000000000000000",
       durationMs: 3 * 60_000 + 12_000,
@@ -551,7 +551,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       media: true,
     },
     {
-      title: "播客：第 42 期 学习方法",
+      title: "播客：第 42 期 学习方法 #学习方法",
       platform: "web",
       sourceUrl: "https://media.example.com/podcast/episode-42.mp3",
       durationMs: 11 * 60_000,
@@ -560,7 +560,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       transcript: { phase: "transcribing", progress: 35 },
     },
     {
-      title: "小鹅通：认知心理学第 3 讲",
+      title: "小鹅通：认知心理学第 3 讲 #心理学",
       platform: "xiaoe",
       sourceUrl: "https://appabc123.h5.xiaoeknow.com/v1/course/video/v_abc123",
       durationMs: 8 * 60_000,
@@ -587,7 +587,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       transcript: { phase: "failed", error: "download_failed", detail: null },
     },
     {
-      title: "讲座录音：如何做文献综述",
+      title: "讲座录音：如何做文献综述 #学习方法 #科研",
       platform: "upload",
       sourceUrl: null,
       durationMs: 7 * 60_000 + 40_000,
@@ -598,7 +598,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       media: true,
     },
     {
-      title: "访谈：一位博士的学习方法",
+      title: "访谈：一位博士的学习方法 #学习方法 #家庭教育",
       platform: "web",
       sourceUrl: "https://media.example.com/podcast/interview-phd.mp3",
       durationMs: 76_000,
@@ -610,7 +610,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       media: true,
     },
     {
-      title: "【概率论】贝叶斯定理直觉",
+      title: "【概率论】贝叶斯定理直觉 #考研数学 #概率论",
       platform: "bilibili",
       sourceUrl: "https://www.bilibili.com/video/BV1R4411o7BS",
       durationMs: 10 * 60_000,
@@ -620,13 +620,58 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       notesJob: { phase: "generating", progress: 20 },
     },
   ];
+  // Earlier this week and weeks ago, with shared hashtags and very different lengths.
+  admin.push(
+    {
+      title: "番茄工作法实测一个月，效率真的变高了吗 #学习方法",
+      platform: "bilibili",
+      sourceUrl: "https://www.bilibili.com/video/BV1pomodoro1",
+      durationMs: 9 * 60_000 + 58_000,
+      ageMs: 2 * DAY + 5 * HOUR,
+      language: "zh",
+      transcript: { phase: "ready" },
+      notes: "ai",
+    },
+    {
+      title: "【高等数学】泰勒展开的来龙去脉 #考研数学 #高等数学",
+      platform: "bilibili",
+      sourceUrl: "https://www.bilibili.com/video/BV1taylor001",
+      durationMs: 25 * 60_000 + 10_000,
+      ageMs: 9 * DAY,
+      language: "zh",
+      transcript: { phase: "ready" },
+      notes: "ai",
+    },
+    {
+      title: "Machine Learning 公开课 · 第 1 讲 #机器学习",
+      platform: "youtube",
+      sourceUrl: "https://www.youtube.com/watch?v=jGwO_UgTS7I",
+      durationMs: 65 * 60_000 + 12_000,
+      ageMs: 15 * DAY,
+      language: "en",
+      origin: "platform_subtitles",
+      transcript: { phase: "ready" },
+      notes: "ai",
+    },
+    {
+      title:
+        "如何和青春期的孩子好好沟通 #家庭教育 #亲子沟通 #一个特别特别长的话题标签用来看分类栏怎么放",
+      platform: "bilibili",
+      sourceUrl: "https://www.bilibili.com/video/BV1teenager1",
+      durationMs: 12 * 60_000 + 48_000,
+      ageMs: 21 * DAY,
+      language: "zh",
+      transcript: { phase: "ready" },
+      notes: "ai",
+    },
+  );
   // Older finished videos so the list has a second page.
   for (let i = 1; i <= 16; i += 1) {
     admin.push({
-      title: `旧视频 #${i}：读书会分享`,
+      title: `旧视频 #${i}：读书会分享${i % 3 === 0 ? " #读书会" : ""}${i % 4 === 0 ? " #心理学" : ""}`,
       platform: i % 2 === 0 ? "upload" : "web",
       sourceUrl: i % 2 === 0 ? null : `https://media.example.com/archive/${i}.m4a`,
-      durationMs: (4 + (i % 5)) * 60_000,
+      durationMs: (4 + (i % 5)) * 60_000 + i * 7_000,
       ageMs: (4 + i) * DAY,
       language: "zh",
       transcript: { phase: "ready" },

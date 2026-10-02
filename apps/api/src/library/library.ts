@@ -3,16 +3,22 @@ import { basename, join } from "node:path";
 import type {
   CreateVideoResponse,
   ImportRequest,
+  LibrarySort,
   Limits,
   SearchHit,
   TranscriptPage,
   VideoSummary,
 } from "@verbatim/contract";
 import {
+  compareOrder,
+  countCategories,
   DomainError,
+  inCategory,
   JobFailure,
   type Library,
   normalizeSegments,
+  type OrderKey,
+  orderKey,
   type Platforms,
   type RecognizedSource,
   snippet,
@@ -23,11 +29,9 @@ import {
   countActiveTranscriptions,
   type DataPaths,
   type Db,
-  decodeVideoCursor,
   deleteUpload,
   deleteVideo,
   editNotes,
-  encodeVideoCursor,
   enqueueJob,
   findNotes,
   findTranscript,
@@ -96,6 +100,14 @@ export function createLibrary(deps: LibraryDeps): Library {
   const { db, platforms, paths, limits } = deps;
   const now = deps.now ?? Date.now;
   const locks = new KeyedLock();
+
+  /**
+   * Every video a person has, with its status. Categories and orders are worked out from these in
+   * memory: a person's library is hundreds of videos, and status comes from the job queue anyway.
+   */
+  function everything(userId: string): VideoSummary[] {
+    return summaries(db, userId, listVideoRows(db, userId, null, Number.MAX_SAFE_INTEGER));
+  }
 
   function owned(userId: string, id: string): VideoRow {
     const video = findVideo(db, userId, id);
@@ -335,15 +347,27 @@ export function createLibrary(deps: LibraryDeps): Library {
 
   return {
     async listVideos(userId, query) {
-      const cursor = query.cursor ? decodeVideoCursor(query.cursor) : null;
-      if (query.cursor && !cursor) throw new DomainError("validation_failed", "cursor 无效");
-      const rows = listVideoRows(db, userId, cursor, query.limit + 1);
-      const page = rows.slice(0, query.limit);
+      const sort = query.sort ?? "newest";
+      const after = query.cursor === undefined ? null : decodeOrderCursor(query.cursor, sort);
+      if (query.cursor !== undefined && !after) {
+        throw new DomainError("validation_failed", "cursor 无效");
+      }
+      const listed = everything(userId)
+        .filter((video) => inCategory(video, query.category))
+        .map((video) => ({ video, key: orderKey(video, sort) }))
+        .sort((a, b) => compareOrder(a.key, b.key, sort));
+      const rest = after ? listed.filter(({ key }) => compareOrder(key, after, sort) > 0) : listed;
+      const page = rest.slice(0, query.limit);
       const last = page.at(-1);
       return {
-        items: summaries(db, userId, page),
-        nextCursor: rows.length > query.limit && last ? encodeVideoCursor(last) : null,
+        items: page.map(({ video }) => video),
+        nextCursor: rest.length > query.limit && last ? encodeOrderCursor(last.key, sort) : null,
+        total: listed.length,
       };
+    },
+
+    async libraryCategories(userId) {
+      return countCategories(everything(userId));
     },
 
     async getVideo(userId, id) {
@@ -475,4 +499,28 @@ export function createLibrary(deps: LibraryDeps): Library {
       return { hits: [...titles, ...lines].slice(0, query.limit) };
     },
   };
+}
+
+/**
+ * A list cursor: the order it was made in and the last item's place in it, so the next page
+ * starts right after it even if videos were added or removed meanwhile.
+ */
+function encodeOrderCursor(key: OrderKey, sort: LibrarySort): string {
+  return Buffer.from(
+    JSON.stringify({ s: sort, p: key.primary, c: key.created, i: key.id }),
+  ).toString("base64url");
+}
+
+/** The place a cursor points after, or null when it is malformed or from another order. */
+function decodeOrderCursor(cursor: string, sort: LibrarySort): OrderKey | null {
+  try {
+    const raw: unknown = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    if (typeof raw !== "object" || raw === null) return null;
+    const { s, p, c, i } = raw as Record<string, unknown>;
+    if (s !== sort || typeof i !== "string" || i === "" || i.length > 64) return null;
+    if (!Number.isSafeInteger(p) || !Number.isSafeInteger(c)) return null;
+    return { primary: p as number, created: c as number, id: i };
+  } catch {
+    return null;
+  }
 }
