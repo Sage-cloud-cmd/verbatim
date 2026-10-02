@@ -1,5 +1,7 @@
 [Unit]
-Description=Verbatim database backup
+Description=Verbatim backup (database copy on this server, encrypted copy off-site)
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot
@@ -7,10 +9,26 @@ User=verbatim
 Group=verbatim
 WorkingDirectory=/opt/verbatim/current
 EnvironmentFile=/etc/verbatim/verbatim.env
+# Off-site settings and the upload key: only this unit loads them, never the API or the worker.
+# Optional ("-"): without it the run keeps the local copy only. Written by deploy/backup-setup.sh.
+EnvironmentFile=-/etc/verbatim/backup.env
 Environment=HOME=/var/lib/verbatim BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
 ExecStart=/usr/local/bin/bun deploy/backup.ts
+# Snapshot, pack, encrypt and upload; the upload itself gives up after 20 minutes.
+TimeoutStartSec=45min
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/verbatim
+# The unencrypted archive is built in this unit's own /tmp, removed by systemd even after a kill.
 PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true

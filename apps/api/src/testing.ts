@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Limits, Role } from "@verbatim/contract";
 import type { Platforms } from "@verbatim/core";
+import { retentionMs } from "@verbatim/db";
 import { fakePlatforms } from "@verbatim/db/testing";
 import { createAccount } from "./admin";
 import type { ApiConfig } from "./config";
@@ -13,22 +14,24 @@ export const ORIGIN = "http://localhost:5320";
 /** A full API over an in-memory database and a temp data directory. Call `cleanup()` after. */
 export function testServer(options: { platforms?: Platforms; limits?: Partial<Limits> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "verbatim-api-"));
+  const limits: Limits = {
+    maxUploadBytes: 1024 * 1024,
+    maxDurationMs: 3 * 3_600_000,
+    maxActiveJobsPerUser: 3,
+    mediaRetentionDays: null,
+    ...options.limits,
+  };
   const config: ApiConfig = {
     dataDir: dir,
     dbPath: ":memory:",
     secretFile: join(dir, "secret.key"),
     maxDurationMs: 3 * 3_600_000,
-    mediaRetentionMs: 7 * 86_400_000,
+    mediaRetentionMs: retentionMs(limits.mediaRetentionDays),
     host: "127.0.0.1",
     port: 0,
     publicOrigin: ORIGIN,
     trustedOrigins: [],
-    limits: {
-      maxUploadBytes: 1024 * 1024,
-      maxDurationMs: 3 * 3_600_000,
-      maxActiveJobsPerUser: 3,
-      ...options.limits,
-    },
+    limits,
     checkResponses: true,
   };
   const server = createServer(config, options.platforms ?? fakePlatforms());

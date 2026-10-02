@@ -35,6 +35,9 @@ export const keys = {
   video: (id: string) => ["video", id] as const,
   transcript: (id: string, revision: number) => ["transcript", id, revision] as const,
   notes: (id: string) => ["notes", id] as const,
+  /** Under the notes' key, so whatever refreshes the notes refreshes their history too. */
+  notesVersions: (id: string) => ["notes", id, "versions"] as const,
+  notesVersion: (id: string, revision: number) => ["notes", id, "versions", revision] as const,
   search: (q: string) => ["search", q] as const,
   providers: ["providers"] as const,
   tokens: ["tokens"] as const,
@@ -132,6 +135,21 @@ export const notesQuery = (id: string) =>
         throw error;
       }
     },
+  });
+
+/** Earlier versions of the notes, newest first. */
+export const notesVersionsQuery = (id: string) =>
+  queryOptions({
+    queryKey: keys.notesVersions(id),
+    queryFn: ({ signal }) => api("listNotesVersions", { params: { id } }, { signal }),
+  });
+
+/** One earlier version with its text; a kept version never changes. */
+export const notesVersionQuery = (id: string, revision: number) =>
+  queryOptions({
+    queryKey: keys.notesVersion(id, revision),
+    queryFn: ({ signal }) => api("getNotesVersion", { params: { id, revision } }, { signal }),
+    staleTime: Number.POSITIVE_INFINITY,
   });
 
 export const providersQuery = queryOptions({

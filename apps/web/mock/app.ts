@@ -9,6 +9,7 @@ import {
   type LibrarySort,
   type Limits,
   type NotesState,
+  type OffsiteBackup,
   type Platform,
   type ProviderDraft,
   type ProviderSlot,
@@ -27,6 +28,7 @@ import {
   countCategories,
   formatTimestamp,
   inCategory,
+  noAudioReason,
   type OrderKey,
   orderKey,
 } from "@verbatim/core";
@@ -38,6 +40,7 @@ import {
   LONG_PROVIDER_MESSAGE,
   linesFor,
   MOCK_THINKING,
+  type MockNotesVersion,
   type MockProvider,
   type MockToken,
   type MockUser,
@@ -51,6 +54,7 @@ import {
   seedVideos,
   speechModels,
 } from "./fixtures";
+import { mockSystemStatus } from "./system";
 
 class Failure extends Error {
   constructor(
@@ -88,7 +92,13 @@ type Result<N extends RouteName> = Routes[N]["response"] extends z.ZodType
 type Handler<N extends RouteName> = (ctx: Ctx<N>) => Result<N> | Promise<Result<N>>;
 type Handlers = { [N in RouteName]: Handler<N> };
 
-export type MockOptions = { latencyMs?: number; maxUploadBytes?: number; log?: boolean };
+export type MockOptions = {
+  latencyMs?: number;
+  maxUploadBytes?: number;
+  log?: boolean;
+  /** The off-site backup state the admin page shows. */
+  offsite?: OffsiteBackup["health"];
+};
 
 const SESSION_COOKIE = "verbatim_mock_session";
 const WORKER_SLOTS = 2;
@@ -102,6 +112,7 @@ const READ_TICKS = 1;
 const THINK_TICKS = 4;
 const WRITE_TICKS = 8;
 const MAX_TOKENS_PER_KIND = 5;
+const NOTES_VERSIONS_KEPT = 30;
 
 /** A list cursor: the order and the last item's place in it (the server's are opaque too). */
 function writeCursor(key: OrderKey, sort: LibrarySort): string {
@@ -125,6 +136,8 @@ export function createMockApp(options: MockOptions = {}) {
     maxUploadBytes: options.maxUploadBytes ?? 4 * 1024 ** 3,
     maxDurationMs: 3 * 3_600_000,
     maxActiveJobsPerUser: 3,
+    // Like the server's default: audio is kept for good.
+    mediaRetentionDays: null,
   };
 
   const users = seedUsers();
@@ -206,6 +219,30 @@ export function createMockApp(options: MockOptions = {}) {
   const mediaAvailable = (v: MockVideo) =>
     v.mediaExpiresAt !== null && new Date(v.mediaExpiresAt).getTime() > Date.now();
 
+  /** Like the server: the server fetches Bilibili and links; the rest need the original or audio. */
+  const transcribeAgain = (v: MockVideo) =>
+    SERVER_FETCHED.has(v.platform) || v.original || mediaAvailable(v);
+
+  /** Like the server: the notes about to be replaced go into their history, unless unchanged. */
+  function keepNotesVersion(v: MockVideo, next: string) {
+    const current = v.notes;
+    if (!current || current.markdown === next) return;
+    v.notesVersions.unshift({
+      revision: current.revision,
+      edited: current.edited,
+      model: current.model,
+      writtenAt: current.updatedAt,
+      replacedAt: new Date().toISOString(),
+      markdown: current.markdown,
+    });
+    v.notesVersions.length = Math.min(v.notesVersions.length, NOTES_VERSIONS_KEPT);
+  }
+
+  const versionInfo = ({ markdown, ...rest }: MockNotesVersion) => ({
+    ...rest,
+    length: [...markdown].length,
+  });
+
   function detail(v: MockVideo): VideoDetail {
     // The previous transcript is still described while it is transcribed again.
     const hasTranscript = v.transcript.phase === "ready" || v.segments.length > 0;
@@ -221,7 +258,11 @@ export function createMockApp(options: MockOptions = {}) {
             revision: Math.max(1, v.transcriptRevision),
           }
         : null,
-      media: { available: media, expiresAt: media ? v.mediaExpiresAt : null },
+      media: {
+        available: media,
+        expiresAt: media && limits.mediaRetentionDays !== null ? v.mediaExpiresAt : null,
+      },
+      transcribeAgain: transcribeAgain(v),
       notesDraft: v.notesJob?.phase === "generating" ? (v.notesJob.draft ?? null) : null,
       notesThinking: v.notesJob?.phase === "generating" ? (v.notesJob.thinking ?? null) : null,
     };
@@ -304,8 +345,10 @@ export function createMockApp(options: MockOptions = {}) {
           v.notesJob = { ...job, ticks, progress: 95 };
         } else {
           const model = slotsOf(v.ownerId).find((p) => p.slot === "llm")?.model ?? null;
+          const markdown = makeNotesMarkdown(v.title, v.segments);
+          keepNotesVersion(v, markdown);
           v.notes = {
-            markdown: makeNotesMarkdown(v.title, v.segments),
+            markdown,
             revision: (v.notes?.revision ?? 0) + 1,
             edited: false,
             model,
@@ -341,7 +384,10 @@ export function createMockApp(options: MockOptions = {}) {
     v.segments = makeSegments(duration, v.script ?? linesFor(v.platform, v.language));
     v.transcript = { phase: "ready" };
     v.transcriptRevision += 1;
-    if (v.platform !== "youtube") v.mediaExpiresAt = isoAgo(-7 * 24 * 3_600_000);
+    // Transcribed: the original goes, the audio is kept (for good unless a retention is set).
+    v.original = false;
+    if (v.platform !== "youtube")
+      v.mediaExpiresAt = isoAgo(-(limits.mediaRetentionDays ?? 36_500) * 24 * 3_600_000);
     if (v.notes?.edited) {
       v.notes.stale = true;
     } else if (hasLlm(v.ownerId)) {
@@ -409,8 +455,10 @@ export function createMockApp(options: MockOptions = {}) {
       segments: [],
       transcriptRevision: 0,
       notes: null,
+      notesVersions: [],
       notesJob: null,
       mediaExpiresAt: null,
+      original: false,
       // The server keeps Bilibili's cover when it reads the video; a stand-in picture here.
       cover: source.platform === "bilibili" ? { label: "B 站视频", shade: videos.length } : null,
     };
@@ -632,8 +680,10 @@ export function createMockApp(options: MockOptions = {}) {
         segments: [],
         transcriptRevision: 0,
         notes: null,
+        notesVersions: [],
         notesJob: null,
         mediaExpiresAt: null,
+        original: true,
         cover: null,
       };
       videos.unshift(v);
@@ -655,11 +705,9 @@ export function createMockApp(options: MockOptions = {}) {
       if (v.transcript.phase !== "failed" && v.transcript.phase !== "ready") {
         fail("conflict", "转录还在进行，完成后才能重新转录");
       }
-      // Like the server: Bilibili and web links are fetched again; what the extension imported
-      // (Douyin, Xiaoe, YouTube) only while its audio is still kept.
-      if (!SERVER_FETCHED.has(v.platform) && v.platform !== "upload" && !mediaAvailable(v)) {
-        fail("conflict", "原始音频已经不在了，请回到视频页面用浏览器扩展重新导入");
-      }
+      // Like the server: Bilibili and web links are fetched again; uploads and what the
+      // extension imported only while the original or the kept audio is there.
+      if (!transcribeAgain(v)) fail("conflict", noAudioReason(v.platform));
       requireCapacity(me.id);
       v.failWith = null;
       enqueueTranscript(v);
@@ -709,6 +757,7 @@ export function createMockApp(options: MockOptions = {}) {
       const v = ownVideo(me, params.id);
       if (!v.notes) return fail("not_found", "还没有笔记");
       if (v.notes.revision !== body.baseRevision) return fail("conflict", "笔记已有新版本");
+      keepNotesVersion(v, body.markdown);
       v.notes = {
         ...v.notes,
         markdown: body.markdown,
@@ -717,6 +766,16 @@ export function createMockApp(options: MockOptions = {}) {
         updatedAt: new Date().toISOString(),
       };
       return v.notes;
+    },
+    listNotesVersions: ({ me, params }) => ({
+      versions: ownVideo(me, params.id).notesVersions.map(versionInfo),
+    }),
+    getNotesVersion: ({ me, params }) => {
+      const version = ownVideo(me, params.id).notesVersions.find(
+        (x) => x.revision === params.revision,
+      );
+      if (!version) return fail("not_found", "这个版本已经不在了");
+      return { ...versionInfo(version), markdown: version.markdown };
     },
     regenerateNotes: ({ me, params }) => {
       const v = ownVideo(me, params.id);
@@ -815,8 +874,10 @@ export function createMockApp(options: MockOptions = {}) {
         segments: [],
         transcriptRevision: 0,
         notes: null,
+        notesVersions: [],
         notesJob: null,
         mediaExpiresAt: null,
+        original: body.kind === "media",
         cover: null,
       };
       videos.unshift(v);
@@ -933,6 +994,7 @@ export function createMockApp(options: MockOptions = {}) {
       tokens = tokens.filter((t) => t.ownerId !== user.id);
       return undefined;
     },
+    systemStatus: () => mockSystemStatus(options.offsite ?? "off", limits.mediaRetentionDays),
   };
 
   // ------------------------------------------------------------ Better Auth stand-in

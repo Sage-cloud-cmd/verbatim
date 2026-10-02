@@ -321,3 +321,70 @@
     font-size: 12.5px;
   }
 }
+
+/* ------------------------------------------------------------------ storage and backups */
+
+.system {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.system-head {
+  margin: 0 4px;
+}
+.system-note .note-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.system-note b {
+  font-weight: 600;
+}
+/* Commands wrap anywhere rather than pushing a phone screen sideways. */
+.system-note code {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.system-list {
+  border-radius: 18px;
+  background: var(--card);
+}
+.system-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 13px 16px 13px 20px;
+  border-top: 0.5px solid var(--sep);
+}
+.system-row:first-child {
+  border-top: 0;
+}
+.system-label {
+  font-size: 15px;
+  color: var(--ink);
+}
+.system-value {
+  min-width: 0;
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--mute);
+  text-align: right;
+}
+.system-value[data-tone="warn"] {
+  color: var(--warn);
+  font-weight: 600;
+}
+.system-empty {
+  padding: 14px 20px;
+  font-size: 14px;
+  color: var(--mute);
+}
+
+@media (max-width: 719px) {
+  .system-row {
+    padding: 13px 14px;
+  }
+}

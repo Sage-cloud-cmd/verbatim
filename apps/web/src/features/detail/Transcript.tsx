@@ -1,7 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { VideoDetail } from "@verbatim/contract";
-import { formatTimestamp, groupParagraphs, paragraphAt, speakerLabel } from "@verbatim/core";
+import {
+  formatTimestamp,
+  groupParagraphs,
+  noAudioReason,
+  paragraphAt,
+  speakerLabel,
+} from "@verbatim/core";
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { describeError, isSettingsProblem } from "../../api/errors";
 import { transcriptQuery } from "../../api/queries";
@@ -84,7 +90,7 @@ export function Transcript({
             {info.engine ? <span className="only-wide"> · {info.engine}</span> : null}
           </span>
         ) : null}
-        {t.state === "ready" ? (
+        {t.state === "ready" && video.transcribeAgain ? (
           <button
             type="button"
             className="tool-btn transcript-redo"
@@ -117,7 +123,10 @@ export function Transcript({
                   : "完成后会自动显示，不用刷新。"}
               </p>
             ) : null}
-            {t.state === "failed" ? (
+            {t.state === "failed" && !video.transcribeAgain ? (
+              <p>{noAudioReason(video.platform)}</p>
+            ) : null}
+            {t.state === "failed" && video.transcribeAgain ? (
               <div className="transcript-actions">
                 {isSettingsProblem(t.error.code) ? (
                   <Link to="/settings" hash="providers" className="btn btn-gray btn-sm">

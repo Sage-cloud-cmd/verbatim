@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type {
   CreateVideoResponse,
@@ -17,6 +17,7 @@ import {
   inCategory,
   JobFailure,
   type Library,
+  noAudioReason,
   normalizeSegments,
   type OrderKey,
   orderKey,
@@ -37,6 +38,7 @@ import {
   editNotes,
   enqueueJob,
   findNotes,
+  findNotesVersion,
   findTranscript,
   findUpload,
   findVideo,
@@ -44,19 +46,24 @@ import {
   hasLlm,
   insertVideo,
   isActive,
+  keptMediaFile,
   latestJobs,
+  listNotesVersions,
   listVideoRows,
+  mediaExpiry,
   newId,
   readSegments,
   recordTranscript,
+  retentionMs,
   searchSegments,
   searchTitles,
+  storedAudio,
   updateVideo,
   type VideoRow,
   type videos,
 } from "@verbatim/db";
 import { KeyedLock } from "./keyed-lock";
-import { detail, summaries, summary, toNotes } from "./summaries";
+import { detail, summaries, summary, toNotes, toNotesVersion } from "./summaries";
 
 export type LibraryDeps = {
   db: Db;
@@ -79,14 +86,6 @@ export function removeVideoFiles(paths: DataPaths, videoId: string): void {
   rmSync(coverFile(paths, videoId), { force: true });
 }
 
-/** The original file kept for a file-based video until it is transcribed, if still there. */
-export function sourceFile(paths: DataPaths, videoId: string): string | null {
-  const dir = join(paths.sources, videoId);
-  if (!existsSync(dir)) return null;
-  const name = readdirSync(dir)[0];
-  return name ? join(dir, name) : null;
-}
-
 function downloadError(error: unknown): DomainError {
   // Never pass the adapter's message on: it may contain the signed media URL.
   if (error instanceof JobFailure) {
@@ -104,6 +103,7 @@ export function createLibrary(deps: LibraryDeps): Library {
   const { db, platforms, paths, limits } = deps;
   const now = deps.now ?? Date.now;
   const locks = new KeyedLock();
+  const keepMs = retentionMs(limits.mediaRetentionDays);
 
   /**
    * Every video a person has, with its status. Categories and orders are worked out from these in
@@ -140,8 +140,11 @@ export function createLibrary(deps: LibraryDeps): Library {
     }
   }
 
+  /** Whether the audio can be had again: fetched by the server, or the original or kept audio. */
   function canRefetch(video: VideoRow): boolean {
-    return SERVER_FETCHED.has(video.platform) || sourceFile(paths, video.id) !== null;
+    return (
+      SERVER_FETCHED.has(video.platform) || storedAudio(db, paths, video.id, keepMs, now()) !== null
+    );
   }
 
   function queueTranscription(video: VideoRow): void {
@@ -384,7 +387,14 @@ export function createLibrary(deps: LibraryDeps): Library {
     },
 
     async getVideo(userId, id) {
-      return detail(db, owned(userId, id), (path) => existsSync(join(paths.media, path)), now());
+      const video = owned(userId, id);
+      const media = keptMediaFile(db, video.id, keepMs, now());
+      const available = media !== undefined && existsSync(join(paths.media, media.path));
+      const expiry = media && available ? mediaExpiry(media, keepMs) : null;
+      return detail(db, video, {
+        media: { available, expiresAt: expiry?.toISOString() ?? null },
+        transcribeAgain: canRefetch(video),
+      });
     },
 
     async submit(userId, request) {
@@ -432,9 +442,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       if (state !== "failed" && state !== "ready") {
         throw new DomainError("conflict", "转录还在进行，完成后才能重新转录");
       }
-      if (!canRefetch(video)) {
-        throw new DomainError("conflict", "原始音频已经不在了，请回到视频页面用浏览器扩展重新导入");
-      }
+      if (!canRefetch(video)) throw new DomainError("conflict", noAudioReason(video.platform));
       queueTranscription(video);
       return summary(db, video);
     },
@@ -474,6 +482,21 @@ export function createLibrary(deps: LibraryDeps): Library {
       const row = editNotes(db, video.id, request.markdown, request.baseRevision, now());
       if (!row) throw new DomainError("conflict", "笔记已经有了新版本，请重新载入后再改");
       return toNotes(row, findTranscript(db, video.id));
+    },
+
+    async notesVersions(userId, id) {
+      const video = owned(userId, id);
+      return { versions: listNotesVersions(db, video.id).map(toNotesVersion) };
+    },
+
+    async notesVersion(userId, id, revision) {
+      const video = owned(userId, id);
+      const row = findNotesVersion(db, video.id, revision);
+      if (!row) throw new DomainError("not_found", "这个版本已经不在了");
+      return {
+        ...toNotesVersion({ ...row, length: [...row.markdown].length }),
+        markdown: row.markdown,
+      };
     },
 
     async regenerateNotes(userId, id): Promise<VideoSummary> {

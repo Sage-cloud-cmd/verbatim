@@ -44,7 +44,11 @@ test("every seeded video reads back through the contract", async () => {
   } while (cursor);
   expect(ids.length).toBeGreaterThan(10);
   for (const id of ids) {
-    for (const path of [`/api/videos/${id}`, `/api/videos/${id}/transcript`]) {
+    for (const path of [
+      `/api/videos/${id}`,
+      `/api/videos/${id}/transcript`,
+      `/api/videos/${id}/notes/versions`,
+    ]) {
       expect({ path, status: (await call("GET", path)).status }).toEqual({ path, status: 200 });
     }
     const notes = await call("GET", `/api/videos/${id}/notes`);

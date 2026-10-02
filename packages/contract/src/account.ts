@@ -174,8 +174,55 @@ export const Limits = z.object({
   maxUploadBytes: z.number().int().positive(),
   maxDurationMs: Milliseconds,
   maxActiveJobsPerUser: z.number().int().positive(),
+  /**
+   * How many days a video's audio is kept after it was transcribed (for the player and for
+   * transcribing again); null keeps it for good. Server-wide (`VERBATIM_MEDIA_RETENTION_DAYS`).
+   */
+  mediaRetentionDays: z.number().int().positive().nullable(),
 });
 export type Limits = z.infer<typeof Limits>;
+
+/**
+ * The off-site copy of the database, the key file and the covers, made daily by
+ * `deploy/backup.ts`. `off`: not set up. `ok`: the last copy is under 36 hours old. `late`: no
+ * copy for 36 hours, though none failed (the timer is not running). `failing`: the latest attempt
+ * failed; `error` says why, without addresses or keys.
+ */
+export const OffsiteBackup = z.object({
+  health: z.enum(["off", "ok", "late", "failing"]),
+  lastSuccessAt: IsoDateTime.nullable(),
+  lastAttemptAt: IsoDateTime.nullable(),
+  /** Size of the last copy uploaded, encrypted. */
+  bytes: z.number().int().nonnegative().nullable(),
+  error: z.string().max(500).nullable(),
+});
+export type OffsiteBackup = z.infer<typeof OffsiteBackup>;
+
+/** What the admin page shows about the server itself: disk use, how long audio stays, backups. */
+export const SystemStatus = z.object({
+  storage: z.object({
+    audioBytes: z.number().int().nonnegative(),
+    audioFiles: z.number().int().nonnegative(),
+    coverBytes: z.number().int().nonnegative(),
+    databaseBytes: z.number().int().nonnegative(),
+    backupBytes: z.number().int().nonnegative(),
+    /** The data directory's file system; null where it cannot be read. */
+    diskFreeBytes: z.number().int().nonnegative().nullable(),
+    diskTotalBytes: z.number().int().nonnegative().nullable(),
+  }),
+  mediaRetentionDays: z.number().int().positive().nullable(),
+  backups: z.object({
+    /** Daily database copies on the server itself; null before the first. */
+    local: z
+      .object({
+        lastAt: IsoDateTime,
+        count: z.number().int().nonnegative(),
+      })
+      .nullable(),
+    offsite: OffsiteBackup,
+  }),
+});
+export type SystemStatus = z.infer<typeof SystemStatus>;
 
 export const Health = z.object({
   ok: z.boolean(),

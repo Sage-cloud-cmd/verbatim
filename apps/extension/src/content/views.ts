@@ -1,7 +1,7 @@
 import type { JobError, Notes, NotesState, TranscriptState } from "@verbatim/contract";
 import { formatTimestamp, isSettingsProblem, type Paragraph, speakerLabel } from "@verbatim/core";
 import type { VideoPage } from "../capture/pages";
-import { failureText, importHint, transcriptStatus } from "../lib/labels";
+import { failureText, importHint, NO_AUDIO_HINT, transcriptStatus } from "../lib/labels";
 import type { VideoAction } from "../lib/messages";
 import { button, h } from "./dom";
 import { renderMarkdown, type Seek, stampButton, tidyDraftTail } from "./markdown";
@@ -180,9 +180,9 @@ export function notesView(input: NotesInput, actions: ViewActions): Node[] {
     nodes.push(
       note(
         "warn",
-        "你改过这份笔记。重新生成会用 AI 的新版本覆盖你的修改。",
+        "你改过这份笔记。重新生成会用 AI 的新版本替换它；你改过的版本会存进历史版本，可以在网站上恢复。",
         null,
-        button("覆盖并重新生成", () => actions.confirmOverwrite(true), { class: "btn primary" }),
+        button("重新生成", () => actions.confirmOverwrite(true), { class: "btn primary" }),
         button("取消", () => actions.confirmOverwrite(false)),
       ),
     );
@@ -285,6 +285,8 @@ export type TranscriptInput = {
   state: TranscriptState;
   /** There is a transcript to read (perhaps the previous one, while transcribing again). */
   readable: boolean;
+  /** The server has audio to transcribe from again (`VideoDetail.transcribeAgain`). */
+  transcribeAgain: boolean;
   /** Paragraphs read so far; null until the transcript has been read. */
   paragraphs: readonly Paragraph[] | null;
   problem: string | null;
@@ -306,14 +308,11 @@ export function transcriptTop(input: TranscriptInput, actions: ViewActions): Nod
     );
   }
   if (state.state === "failed") {
-    nodes.push(
-      note(
-        "error",
-        failureText("转录", state.error),
-        state.error.detail,
-        ...failureActions(state.error, "重新转录", actions.retry, input.busy === "retry", actions),
-      ),
-    );
+    const retry = input.transcribeAgain
+      ? failureActions(state.error, "重新转录", actions.retry, input.busy === "retry", actions)
+      : [];
+    nodes.push(note("error", failureText("转录", state.error), state.error.detail, ...retry));
+    if (!input.transcribeAgain) nodes.push(h("p", { class: "sub", text: NO_AUDIO_HINT }));
   }
   if (input.error) nodes.push(h("p", { class: "error-text", text: input.error }));
   if (input.readable && input.paragraphs === null) {

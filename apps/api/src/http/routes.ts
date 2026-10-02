@@ -1,11 +1,12 @@
 import { type Limits, routes } from "@verbatim/contract";
 import { DomainError, type Library } from "@verbatim/core";
 import type { DataPaths } from "@verbatim/db";
-import { type Db, findUserRow, latestHeartbeat } from "@verbatim/db";
+import { type Db, findUserRow, latestHeartbeat, retentionMs } from "@verbatim/db";
 import { type Admin, roleOf } from "../admin";
 import { exportVideo } from "../library/export";
 import { serveCover, serveMedia } from "../media";
 import type { Providers } from "../providers";
+import { systemStatus } from "../system";
 import type { Tokens } from "../tokens";
 import type { Uploads } from "../uploads";
 import { VERSION } from "../version";
@@ -71,7 +72,14 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
     exportVideo(db, uid(caller), params.id, query.format),
   );
   mount(routes.getMedia, async ({ caller, params, request }) =>
-    serveMedia(db, deps.paths, uid(caller), params.id, request.headers.get("range")),
+    serveMedia(
+      db,
+      deps.paths,
+      uid(caller),
+      params.id,
+      request.headers.get("range"),
+      retentionMs(deps.limits.mediaRetentionDays),
+    ),
   );
   mount(routes.getCover, async ({ caller, params }) =>
     serveCover(db, deps.paths, uid(caller), params.id),
@@ -79,6 +87,12 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
   mount(routes.getNotes, async ({ caller, params }) => library.notes(uid(caller), params.id));
   mount(routes.updateNotes, async ({ caller, params, body }) =>
     library.editNotes(uid(caller), params.id, body),
+  );
+  mount(routes.listNotesVersions, async ({ caller, params }) =>
+    library.notesVersions(uid(caller), params.id),
+  );
+  mount(routes.getNotesVersion, async ({ caller, params }) =>
+    library.notesVersion(uid(caller), params.id, params.revision),
   );
   mount(routes.regenerateNotes, async ({ caller, params }) =>
     library.regenerateNotes(uid(caller), params.id),
@@ -132,4 +146,11 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
     admin.remove(uid(caller), params.id);
     return undefined;
   });
+  mount(routes.systemStatus, async () =>
+    systemStatus({
+      dataDir: deps.paths.root,
+      dbFile: db.$client.filename,
+      mediaRetentionDays: deps.limits.mediaRetentionDays,
+    }),
+  );
 }

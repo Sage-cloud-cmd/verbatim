@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -9,9 +9,15 @@ export type DataPaths = {
   root: string;
   /** Uploads in flight: `<uploadId>.part`, removed after 24 hours if never used. */
   uploads: string;
-  /** Original media for file-based videos until they are transcribed: `<videoId>/<name>`. */
+  /**
+   * Original media for file-based videos until they are transcribed: `<videoId>/<name>`. Kept a
+   * while after a failed transcription, for another try.
+   */
   sources: string;
-  /** Audio kept for the player: `<videoId>/<name>`, expires after the retention period. */
+  /**
+   * Audio kept after transcription, for the player and for transcribing again: `<videoId>/<name>`.
+   * Kept for good unless a retention is configured.
+   */
   media: string;
   /** Each video's cover, `<videoId>.jpg`, kept as long as the video. */
   covers: string;
@@ -38,4 +44,12 @@ export function dataPaths(root: string): DataPaths {
 /** Where a video's cover is kept: `covers/<videoId>.jpg`. */
 export function coverFile(paths: DataPaths, videoId: string): string {
   return join(paths.covers, `${videoId}.jpg`);
+}
+
+/** The original file of a file-based video (an upload or an extension import), while it is there. */
+export function sourceFile(paths: DataPaths, videoId: string): string | null {
+  const dir = join(paths.sources, videoId);
+  if (!existsSync(dir)) return null;
+  const name = readdirSync(dir)[0];
+  return name ? join(dir, name) : null;
 }

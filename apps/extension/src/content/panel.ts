@@ -84,6 +84,8 @@ function provisionalDetail(video: VideoSummary): VideoDetail {
     language: null,
     transcriptInfo: null,
     media: { available: false, expiresAt: null },
+    // Known on the next read; until then the panel offers no 「重新转录」 it might have to refuse.
+    transcribeAgain: false,
     notesDraft: null,
     notesThinking: null,
   };
@@ -601,12 +603,14 @@ export function createPageUi() {
         transcriptProblem,
         busy,
         retryError,
+        video.transcribeAgain,
       ]),
       () =>
         transcriptTop(
           {
             state: video.transcript,
             readable,
+            transcribeAgain: video.transcribeAgain,
             paragraphs,
             problem: transcriptProblem,
             busy,

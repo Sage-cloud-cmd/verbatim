@@ -8,10 +8,13 @@
   ],
   "scripts": {
     "check": "bun run typecheck && bun run lint && bun run boundaries && bun test --pass-with-no-tests",
-    "typecheck": "bun run --filter '*' typecheck",
+    "typecheck": "bun run --filter '*' typecheck && tsc -p deploy",
     "lint": "biome check .",
     "format": "biome check --write .",
     "boundaries": "bun scripts/check-boundaries.ts"
+  },
+  "dependencies": {
+    "age-encryption": "^0.3.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.14",

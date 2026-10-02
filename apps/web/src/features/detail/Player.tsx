@@ -1,7 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import type { VideoDetail } from "@verbatim/contract";
 import { formatTimestamp, timestampLink } from "@verbatim/core";
 import { useEffect, useRef, useState } from "react";
 import { routeUrl } from "../../api/client";
+import { limitsQuery } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { platformLabel } from "../../lib/format";
 import {
@@ -228,6 +230,8 @@ function OriginSurface({
 }
 
 function NoneSurface({ onControl, ready }: SurfaceProps & { ready: boolean }) {
+  // Set when the server keeps audio only so long; null keeps it for good.
+  const retentionDays = useQuery(limitsQuery).data?.mediaRetentionDays ?? null;
   useEffect(() => {
     onControl({ kind: "none", seek: () => "unsupported" });
     return () => onControl(null);
@@ -235,7 +239,13 @@ function NoneSurface({ onControl, ready }: SurfaceProps & { ready: boolean }) {
   return (
     <div className="player-card">
       <Icon name="headphones" />
-      <p>{ready ? "原始音频已过期（保留 7 天），文字会一直保留。" : "暂时没有可以播放的音频。"}</p>
+      <p>
+        {!ready
+          ? "暂时没有可以播放的音频。"
+          : retentionDays === null
+            ? "这个视频的音频已经不在服务器上了，文字会一直保留。"
+            : `音频只保留 ${retentionDays} 天，已经删除了；文字会一直保留。`}
+      </p>
     </div>
   );
 }

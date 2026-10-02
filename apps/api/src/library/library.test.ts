@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ImportRequest } from "@verbatim/contract";
+import type { ImportRequest, Platform } from "@verbatim/contract";
 import { DomainError, type Library } from "@verbatim/core";
 import {
   claimNextJob,
+  editNotes,
   enqueueJob,
   finishJob,
+  notesVersions,
   providerSettings,
   recordTranscript,
   reportLive,
+  saveMediaFile,
   user,
   videos,
   writeGeneratedNotes,
@@ -33,6 +36,7 @@ beforeEach(() => {
 afterEach(() => server.cleanup());
 
 const BILI = "https://www.bilibili.com/video/BV1ab411c7de";
+const DAY = 86_400_000;
 
 function subtitles(pageUrl: string, text = "今天讲机器学习的基本概念"): ImportRequest {
   return {
@@ -82,6 +86,7 @@ test("another person's video id behaves exactly like a missing one in every meth
     transcriptRevision: 1,
     requestedAt: 0,
   });
+  await library.editNotes("alice", video.id, { markdown: "## 我的概要", baseRevision: 1 });
   const calls: Record<string, (id: string) => Promise<unknown>> = {
     getVideo: (id) => library.getVideo("bob", id),
     rename: (id) => library.rename("bob", id, "mine now"),
@@ -90,6 +95,8 @@ test("another person's video id behaves exactly like a missing one in every meth
     transcript: (id) => library.transcript("bob", id, { limit: 10 }),
     notes: (id) => library.notes("bob", id),
     editNotes: (id) => library.editNotes("bob", id, { markdown: "x", baseRevision: 1 }),
+    notesVersions: (id) => library.notesVersions("bob", id),
+    notesVersion: (id) => library.notesVersion("bob", id, 1),
     regenerateNotes: (id) => library.regenerateNotes("bob", id),
   };
   for (const [name, call] of Object.entries(calls)) {
@@ -155,6 +162,53 @@ test("notes edits use optimistic locking", async () => {
   );
   expect(stale.code).toBe("conflict");
   expect((await library.notes("alice", video.id)).markdown).toBe("mine");
+});
+
+test("replaced notes are kept: edits and AI versions, not unchanged text, the newest 30, gone with the video", async () => {
+  const { video } = await library.importFromExtension("alice", subtitles(BILI));
+  const ai = (markdown: string, at: number) =>
+    writeGeneratedNotes(
+      server.db,
+      { videoId: video.id, markdown, model: "m", transcriptRevision: 1, requestedAt: at },
+      at,
+    );
+  const versions = async () =>
+    (await library.notesVersions("alice", video.id)).versions.map((v) => [v.revision, v.edited]);
+  ai("AI 第一版", 1_000);
+  expect(await versions()).toEqual([]);
+
+  await library.editNotes("alice", video.id, { markdown: "我改的", baseRevision: 1 });
+  await library.editNotes("alice", video.id, { markdown: "我改的", baseRevision: 2 });
+  expect(await versions()).toEqual([[1, false]]);
+  const first = { revision: 1, edited: false, model: "m", writtenAt: "1970-01-01T00:00:01.000Z" };
+  expect((await library.notesVersions("alice", video.id)).versions).toMatchObject([
+    { ...first, length: 6 },
+  ]);
+  expect(await library.notesVersion("alice", video.id, 1)).toMatchObject({
+    ...first,
+    length: 6,
+    markdown: "AI 第一版",
+  });
+
+  // A regeneration's result replaces the person's version, which is kept.
+  ai("AI 第二版", Date.now() + 1_000);
+  expect(await versions()).toEqual([
+    [3, true],
+    [1, false],
+  ]);
+  expect((await library.notesVersion("alice", video.id, 3)).markdown).toBe("我改的");
+  expect((await errorOf(() => library.notesVersion("alice", video.id, 2))).code).toBe("not_found");
+
+  for (let revision = 4; revision < 40; revision++) {
+    editNotes(server.db, video.id, `第 ${revision} 次修改`, revision);
+  }
+  const kept = (await library.notesVersions("alice", video.id)).versions;
+  expect(kept).toHaveLength(30);
+  expect([kept[0]?.revision, kept.at(-1)?.revision]).toEqual([39, 10]);
+  expect((await errorOf(() => library.notesVersion("alice", video.id, 9))).code).toBe("not_found");
+
+  await library.remove("alice", video.id);
+  expect(server.db.select().from(notesVersions).all()).toEqual([]);
 });
 
 test("edited notes survive a new transcript as stale; regenerate replaces them", async () => {
@@ -327,38 +381,104 @@ test("an extension media import downloads once and never stores the signed URL",
   expect(claimNextJob(server.db, "w", 60_000)).toBeNull();
 });
 
-test("retry re-queues a failed or finished upload only while its original file is still there", async () => {
+/** A video of `platform` whose transcription ran (and failed or succeeded); no files on disk. */
+function transcribed(id: string, platform: Platform, outcome: "failed" | "succeeded") {
   const at = new Date();
-  const id = "upload-video";
   server.db
     .insert(videos)
-    .values({ id, userId: "alice", platform: "upload", title: "t", createdAt: at, updatedAt: at })
+    .values({ id, userId: "alice", platform, title: id, createdAt: at, updatedAt: at })
     .run();
   enqueueJob(server.db, { videoId: id, userId: "alice", kind: "transcribe" });
   const job = claimNextJob(server.db, "w", 60_000);
-  finishJob(server.db, job?.id ?? "", "w", { state: "failed", code: "asr_failed", detail: null });
-  expect((await errorOf(() => library.retry("alice", id))).code).toBe("conflict");
-
-  mkdirSync(join(server.paths.sources, id), { recursive: true });
-  writeFileSync(join(server.paths.sources, id, "talk.mp3"), "bytes");
-  expect((await library.retry("alice", id)).transcript).toEqual({ state: "queued", position: 1 });
-  expect((await errorOf(() => library.retry("alice", id))).code).toBe("conflict");
-
-  // A finished transcript can be done again (to pick up speakers, say); not while one is running.
-  const again = claimNextJob(server.db, "w", 60_000);
-  expect((await errorOf(() => library.retry("alice", id))).code).toBe("conflict");
-  finishJob(server.db, again?.id ?? "", "w", { state: "succeeded" });
+  if (outcome === "failed") {
+    finishJob(server.db, job?.id ?? "", "w", { state: "failed", code: "asr_failed", detail: null });
+    return;
+  }
+  finishJob(server.db, job?.id ?? "", "w", { state: "succeeded" });
+  const segments = [{ startMs: 0, endMs: 1_000, text: "你好" }];
   recordTranscript(
     server.db,
     { id, userId: "alice" },
-    {
-      origin: "asr",
-      engine: null,
-      language: null,
-      segments: [{ startMs: 0, endMs: 1_000, text: "你好" }],
-    },
+    { origin: "asr", engine: null, language: null, segments },
   );
-  expect((await library.retry("alice", id)).transcript).toEqual({ state: "queued", position: 1 });
+}
+
+function keepAudio(id: string, savedAt = Date.now()) {
+  mkdirSync(join(server.paths.media, id), { recursive: true });
+  writeFileSync(join(server.paths.media, id, "audio.mp3"), "audio");
+  saveMediaFile(server.db, {
+    videoId: id,
+    path: `${id}/audio.mp3`,
+    mime: "audio/mpeg",
+    bytes: 5,
+    expiresAt: new Date(savedAt),
+    createdAt: new Date(savedAt),
+  });
+}
+
+test("transcribing again needs audio: fetched again, the original, or the kept audio; else it says what to do", async () => {
+  const again = async (id: string) => (await library.getVideo("alice", id)).transcribeAgain;
+  const refusal = async (id: string) => (await errorOf(() => library.retry("alice", id))).message;
+
+  // The server fetches Bilibili itself, even for a video imported with subtitles.
+  const bili = await library.importFromExtension("alice", subtitles(BILI));
+  expect(await again(bili.video.id)).toBe(true);
+  // YouTube is subtitles only.
+  const yt = await library.importFromExtension("alice", subtitles("https://youtu.be/dQw4w9WgXcQ"));
+  expect(await again(yt.video.id)).toBe(false);
+  expect(await refusal(yt.video.id)).toBe("YouTube 视频是用字幕导入的，没有音频可以重新转录");
+
+  // Neither the original nor kept audio: a failed upload, transcribed Douyin and Xiaoe videos.
+  transcribed("up", "upload", "failed");
+  transcribed("dy", "douyin", "succeeded");
+  transcribed("xe", "xiaoe", "succeeded");
+  for (const id of ["up", "dy", "xe"]) expect(await again(id)).toBe(false);
+  expect(await refusal("up")).toBe("音频已经不在服务器上了，请重新上传这个文件");
+  for (const id of ["dy", "xe"]) {
+    expect(await refusal(id)).toBe(
+      "音频已经不在服务器上了：删除这个视频后，回到视频页面用浏览器扩展重新导入",
+    );
+  }
+
+  // The upload's original back, the audio kept after Douyin's transcription.
+  mkdirSync(join(server.paths.sources, "up"), { recursive: true });
+  writeFileSync(join(server.paths.sources, "up", "talk.mp3"), "bytes");
+  keepAudio("dy");
+  for (const id of ["up", "dy"]) {
+    expect(await again(id)).toBe(true);
+    expect((await library.retry("alice", id)).transcript.state).toBe("queued");
+  }
+  expect((await errorOf(() => library.retry("alice", "up"))).code).toBe("conflict");
+  // A kept-audio row without its file is no audio.
+  rmSync(join(server.paths.media, "dy"), { recursive: true });
+  expect(await again("dy")).toBe(false);
+});
+
+test("audio is kept for good by default; a retention counts from when it was kept, under today's setting", async () => {
+  transcribed("v", "upload", "succeeded");
+  keepAudio("v", Date.now() - 400 * DAY);
+  expect(await library.getVideo("alice", "v")).toMatchObject({
+    media: { available: true, expiresAt: null },
+    transcribeAgain: true,
+  });
+
+  server.cleanup();
+  server = testServer({ limits: { mediaRetentionDays: 7 } });
+  library = server.library;
+  server.db.insert(user).values({ id: "alice", name: "a", email: "a@example.test" }).run();
+  transcribed("old", "upload", "succeeded");
+  keepAudio("old", Date.now() - 8 * DAY);
+  transcribed("new", "upload", "succeeded");
+  const savedAt = Date.now() - DAY;
+  keepAudio("new", savedAt);
+  expect(await library.getVideo("alice", "old")).toMatchObject({
+    media: { available: false, expiresAt: null },
+    transcribeAgain: false,
+  });
+  expect(await library.getVideo("alice", "new")).toMatchObject({
+    media: { available: true, expiresAt: new Date(savedAt + 7 * DAY).toISOString() },
+    transcribeAgain: true,
+  });
 });
 
 test("categories and orders are worked out over the whole library, and pages follow them", async () => {
