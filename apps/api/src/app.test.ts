@@ -4,8 +4,10 @@ import {
   ApiError,
   CreateTokenResponse,
   CreateUploadResponse,
+  CreateVideoResponse,
   routes,
   VideoPage,
+  VideoSummary,
 } from "@verbatim/contract";
 import { JobFailure } from "@verbatim/core";
 import { coverFile, videos } from "@verbatim/db";
@@ -106,6 +108,64 @@ test("tokens only work for their own kind, are capped per kind, and die when del
   expect(JSON.stringify(listed)).not.toContain(ext.token);
   await server.request(`/api/tokens/${ext.info.id}`, { method: "DELETE", cookie: person.cookie });
   expect((await server.request(lookup, { bearer: ext.token })).status).toBe(401);
+});
+
+test("an extension token may transcribe again and regenerate notes, only on its owner's videos", async () => {
+  server = testServer();
+  const alice = await server.signedIn();
+  const bob = await server.signedIn();
+  const extensionToken = async (cookie: string) => {
+    const response = await server?.request("/api/tokens", {
+      method: "POST",
+      cookie,
+      json: { name: "ext", kind: "extension" },
+    });
+    return CreateTokenResponse.parse(await response?.json()).token;
+  };
+  const aliceExt = await extensionToken(alice.cookie);
+  const bobExt = await extensionToken(bob.cookie);
+  const imported = await server.request("/api/imports", {
+    method: "POST",
+    bearer: aliceExt,
+    json: {
+      kind: "subtitles",
+      pageUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      title: "字幕视频",
+      language: "zh",
+      segments: [{ startMs: 0, endMs: 2_000, text: "大家好" }],
+    },
+  });
+  const { video } = CreateVideoResponse.parse(await imported.json());
+  // An LLM added after the import: the notes the panel offers to generate.
+  await server.request("/api/settings/providers/llm", {
+    method: "PUT",
+    cookie: alice.cookie,
+    json: {
+      provider: "openai_compatible",
+      baseUrl: "https://llm.example.test/v1",
+      model: "m",
+      apiKey: "sk-good-0123456789",
+    },
+  });
+
+  const regenerate = `/api/videos/${video.id}/notes/regenerate`;
+  const retry = `/api/videos/${video.id}/retry`;
+  const generated = await server.request(regenerate, { method: "POST", bearer: aliceExt });
+  expect(generated.status).toBe(200);
+  expect(VideoSummary.parse(await generated.json()).notes).toEqual({ state: "queued" });
+  // Reaches the library (which answers for itself), not the door.
+  expect((await server.request(retry, { method: "POST", bearer: aliceExt })).status).not.toBe(401);
+
+  for (const path of [regenerate, retry]) {
+    const response = await server.request(path, { method: "POST", bearer: bobExt });
+    expect({ path, status: response.status }).toEqual({ path, status: 404 });
+  }
+  // Every other write stays with the signed-in person.
+  const removed = await server.request(`/api/videos/${video.id}`, {
+    method: "DELETE",
+    bearer: aliceExt,
+  });
+  expect(removed.status).toBe(401);
 });
 
 test("a provider key never appears in any response, error or the database file", async () => {

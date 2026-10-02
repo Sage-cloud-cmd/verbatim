@@ -1,15 +1,18 @@
-import type { VideoSummary } from "@verbatim/contract";
 import { browser } from "wxt/browser";
 import { platformNames } from "../../capture/pages";
-import { notesStatus, transcriptStatus } from "../../lib/labels";
+import { statusLine } from "../../lib/labels";
 import type { TabState } from "../../lib/messages";
 import { ask } from "../../lib/runtime";
+
+// The toolbar popup, shown where the toolbar button cannot open the in-page panel: pages that are
+// not a single video, and a video page whose panel could not be reached.
 
 const app = document.getElementById("app") as HTMLElement;
 const serverLabel = document.getElementById("server") as HTMLElement;
 
 document.getElementById("settings")?.addEventListener("click", () => {
   void browser.runtime.openOptionsPage();
+  window.close();
 });
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -28,103 +31,64 @@ function openTab(url: string): void {
   window.close();
 }
 
-function showVideo(state: TabState, tabId: number, video: VideoSummary, note?: string): void {
-  const detail = el("button", "打开详情页", "primary");
-  detail.addEventListener("click", () =>
-    openTab(`${state.serverOrigin}/videos/${encodeURIComponent(video.id)}`),
-  );
-  const panel = el("button", "在页面旁打开面板");
-  const problem = el("p", "", "error");
-  panel.addEventListener("click", async () => {
-    panel.disabled = true;
-    const result = await ask({ type: "open_panel", tabId, videoId: video.id });
-    if (result.ok) window.close();
-    else {
-      problem.textContent = result.message;
-      panel.disabled = false;
-    }
+function notConnected(state: TabState): void {
+  const connect = el("button", "去连接", "primary");
+  connect.addEventListener("click", () => openTab(`${state.serverOrigin}/connect/extension`));
+  const manual = el("button", "手动填写", "quiet");
+  manual.addEventListener("click", () => {
+    void browser.runtime.openOptionsPage();
+    window.close();
   });
   const row = el("div", undefined, "row");
-  row.append(detail, panel);
-  const title = el("p", video.title, "title");
-  title.title = video.title;
+  row.append(connect, manual);
   app.replaceChildren(
-    ...(note ? [el("p", note, "muted")] : []),
-    title,
-    el("p", `${transcriptStatus(video.transcript)} · ${notesStatus(video.notes)}`, "muted"),
+    el("h1", "还没连接 Verbatim"),
+    el("p", "在 Verbatim 网站上点「连接扩展」，扩展会自动拿到令牌。", "muted"),
     row,
-    problem,
   );
 }
 
-async function render(tabId: number): Promise<void> {
-  const state = await ask({ type: "tab_state", tabId });
-  serverLabel.textContent = state.serverOrigin.replace(/^https?:\/\//, "");
-  serverLabel.title = state.serverOrigin;
+function notVideoPage(state: TabState): void {
+  const library = el("button", "打开视频库", "primary");
+  library.addEventListener("click", () => openTab(`${state.serverOrigin}/`));
+  const row = el("div", undefined, "row");
+  row.append(library);
+  app.replaceChildren(
+    el("h1", "打开一个视频页面，再点这里"),
+    el("p", "支持 B 站、YouTube、抖音和小鹅通的单个视频页面。", "muted"),
+    row,
+  );
+}
 
-  if (!state.paired) {
-    const connect = el("button", "打开 Verbatim 连接扩展", "primary");
-    connect.addEventListener("click", () => openTab(`${state.serverOrigin}/connect/extension`));
-    const manual = el("button", "手动填写");
-    manual.addEventListener("click", () => void browser.runtime.openOptionsPage());
-    const row = el("div", undefined, "row");
-    row.append(connect, manual);
-    app.replaceChildren(
-      el("h1", "还没连接 Verbatim"),
-      el("p", "在 Verbatim 设置页点「连接扩展」，扩展会自动拿到令牌。", "muted"),
-      row,
-    );
-    return;
-  }
-
-  if (!state.page) {
-    app.replaceChildren(
-      el("h1", "这个页面不能导入"),
-      el("p", "打开 B 站、YouTube、抖音或小鹅通的单个视频页面，再点这里。", "muted"),
-    );
-    return;
-  }
-
-  const name = platformNames[state.page.platform];
-  if (state.problem) {
-    app.replaceChildren(el("h1", `${name}视频`), el("p", state.problem, "error"));
-    return;
-  }
-  if (state.video) {
-    showVideo(state, tabId, state.video, "这个视频已经在 Verbatim 里。");
-    return;
-  }
-
-  const hint = {
-    youtube: "会读取这个视频的字幕交给 Verbatim。",
-    bilibili: "有字幕就直接用字幕，没有就由服务器转录音频。",
-    douyin: "会把页面加载的音频交给 Verbatim 转录。",
-    xiaoe: "会把页面加载的课程音频交给 Verbatim 转录。",
-  }[state.page.platform];
-  const submit = el("button", state.importing ? "正在交给 Verbatim…" : "交给 Verbatim", "primary");
-  submit.disabled = state.importing;
+/** A video page whose panel the toolbar button could not open by itself. */
+function videoPage(state: TabState, tabId: number): void {
+  if (!state.page) return;
+  const open = el("button", "在页面上打开 Verbatim", "primary");
   const problem = el("p", "", "error");
-  submit.addEventListener("click", async () => {
-    submit.disabled = true;
-    submit.textContent = "正在交给 Verbatim…";
+  open.addEventListener("click", async () => {
+    open.disabled = true;
     problem.textContent = "";
-    const result = await ask({ type: "import_tab", tabId });
+    const result = await ask({ type: "open_panel", tabId });
     if (result.ok) {
-      showVideo(
-        state,
-        tabId,
-        result.value.video,
-        result.value.reused ? "这个视频之前就导入过了。" : "已交给 Verbatim。",
-      );
-    } else {
-      problem.textContent = result.message;
-      submit.disabled = false;
-      submit.textContent = "再试一次";
+      window.close();
+      return;
     }
+    problem.textContent = result.message;
+    open.disabled = false;
   });
   const row = el("div", undefined, "row");
-  row.append(submit);
-  app.replaceChildren(el("h1", `${name}视频`), el("p", hint, "muted"), row, problem);
+  row.append(open);
+  const nodes: Node[] = [el("h1", `${platformNames[state.page.platform]}视频`)];
+  if (state.video) {
+    const title = el("p", state.video.title, "title");
+    title.title = state.video.title;
+    nodes.push(title, el("p", statusLine(state.video).text, "muted"));
+  } else if (state.problem) {
+    nodes.push(el("p", state.problem, "error"));
+  } else {
+    nodes.push(el("p", "还不在 Verbatim 里，可以在页面上交给 Verbatim。", "muted"));
+  }
+  app.replaceChildren(...nodes, row, problem);
 }
 
 async function start(): Promise<void> {
@@ -133,7 +97,12 @@ async function start(): Promise<void> {
     app.replaceChildren(el("p", "读不到当前标签页。", "error"));
     return;
   }
-  await render(tab.id);
+  const state = await ask({ type: "tab_state", tabId: tab.id });
+  serverLabel.textContent = state.serverOrigin.replace(/^https?:\/\//, "");
+  serverLabel.title = state.serverOrigin;
+  if (!state.paired) notConnected(state);
+  else if (!state.page) notVideoPage(state);
+  else videoPage(state, tab.id);
 }
 
 start().catch(() => {

@@ -3,15 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>交给 Verbatim</title>
+    <title>Verbatim</title>
     <link rel="stylesheet" href="../../ui/base.css" />
     <style>
-      body { width: 320px; padding: 14px; }
-      footer { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+      body { width: 320px; padding: 16px 16px 12px; background: var(--card); }
+      footer { margin-top: 16px; padding-top: 10px; border-top: 0.5px solid var(--sep); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
       #server { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-      .link { flex: none; border: 0; padding: 0; color: var(--muted); font-size: 12px; text-decoration: underline; }
       /* Three lines at most; the whole title is in the tooltip and on the detail page. */
-      .title { font-weight: 600; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+      .title { margin-top: 8px; font-weight: 600; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
     </style>
   </head>
   <body>

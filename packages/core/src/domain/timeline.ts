@@ -86,3 +86,20 @@ export function groupParagraphs(
   }
   return paragraphs;
 }
+
+/** Index of the paragraph playing at `ms`: the last one that starts at or before it; -1 before the first. */
+export function paragraphAt(paragraphs: readonly Pick<Paragraph, "startMs">[], ms: number): number {
+  let lo = 0;
+  let hi = paragraphs.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if ((paragraphs[mid]?.startMs ?? 0) <= ms) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found;
+}

@@ -1,6 +1,12 @@
-import type { NotesState, TranscriptState } from "@verbatim/contract";
+import type { JobError, NotesState, TranscriptState, VideoSummary } from "@verbatim/contract";
+import { describeJobError } from "@verbatim/core";
+import type { VideoPage } from "../capture/pages";
+import type { TabState } from "./messages";
 
-// Short Chinese status lines for the popup and the in-page panel.
+// Every status line the popup, the in-page panel and the launcher show, in one place. Job failures
+// use the website's own wording (`describeJobError`).
+
+export type Tone = "plain" | "busy" | "accent" | "error";
 
 export function transcriptStatus(state: TranscriptState): string {
   switch (state.state) {
@@ -13,7 +19,7 @@ export function transcriptStatus(state: TranscriptState): string {
     case "ready":
       return "转录完成";
     case "failed":
-      return "转录失败，可以在详情页重试";
+      return "转录失败";
   }
 }
 
@@ -24,22 +30,85 @@ export function notesStatus(state: NotesState): string {
     case "unconfigured":
       return "没有配置 LLM，不生成笔记";
     case "none":
-      return "还没有笔记，可以在详情页生成";
+      return "还没有笔记";
     case "queued":
       return "笔记排队中";
     case "generating":
       return `笔记生成中 ${state.progress}%`;
     case "ready":
-      return state.stale ? "笔记可能过时（转录更新过）" : "笔记已生成";
+      return state.stale ? "笔记可能过时了" : "笔记已生成";
     case "failed":
       return "笔记生成失败";
   }
 }
 
-/** Still moving: worth polling again. */
-export function inProgress(transcript: TranscriptState, notes: NotesState): boolean {
-  return (
-    ["queued", "fetching", "transcribing"].includes(transcript.state) ||
-    ["queued", "generating"].includes(notes.state)
-  );
+/** The panel's one-line status: the transcript until it is done, then the notes. */
+export function statusLine(video: Pick<VideoSummary, "transcript" | "notes">): {
+  text: string;
+  tone: Tone;
+} {
+  const t = video.transcript;
+  if (t.state !== "ready") {
+    return { text: transcriptStatus(t), tone: t.state === "failed" ? "error" : "busy" };
+  }
+  const n = video.notes;
+  const tone: Tone =
+    n.state === "failed"
+      ? "error"
+      : n.state === "queued" || n.state === "generating"
+        ? "busy"
+        : "plain";
+  return { text: notesStatus(n), tone };
+}
+
+/** `转录失败：语音识别的 Key 无效或已过期` */
+export function failureText(what: "转录" | "笔记生成", error: JobError): string {
+  return `${what}失败：${describeJobError(error.code)}`;
+}
+
+/** What importing reads from each platform, shown before the person hands a page over. */
+export function importHint(platform: VideoPage["platform"]): string {
+  switch (platform) {
+    case "youtube":
+      return "会读取这个视频的字幕交给 Verbatim。";
+    case "bilibili":
+      return "有字幕就直接用字幕，没有就由服务器转录音频。";
+    case "douyin":
+      return "会把页面加载的音频交给 Verbatim 转录。";
+    case "xiaoe":
+      return "会把页面加载的课程音频交给 Verbatim 转录。";
+  }
+}
+
+/** The few characters on the in-page launcher, from what the page's lookup said. */
+export function launcherLabel(state: TabState): { text: string; tone: Tone } {
+  if (!state.paired || state.problemCode === "unauthorized") return { text: "连接", tone: "plain" };
+  if (state.problem) return { text: "连不上", tone: "error" };
+  const video = state.video;
+  if (!video) return { text: state.importing ? "提交中" : "转文字", tone: "plain" };
+  const t = video.transcript;
+  switch (t.state) {
+    case "queued":
+      return { text: "排队", tone: "busy" };
+    case "fetching":
+      return { text: "获取音频", tone: "busy" };
+    case "transcribing":
+      return { text: `转录 ${t.progress}%`, tone: "busy" };
+    case "failed":
+      return { text: "失败", tone: "error" };
+    case "ready":
+      break;
+  }
+  switch (video.notes.state) {
+    case "queued":
+      return { text: "笔记排队", tone: "busy" };
+    case "generating":
+      return { text: "笔记生成中", tone: "busy" };
+    case "ready":
+      return { text: "笔记", tone: "accent" };
+    case "failed":
+      return { text: "失败", tone: "error" };
+    default:
+      return { text: "原文", tone: "plain" };
+  }
 }

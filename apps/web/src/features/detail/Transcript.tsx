@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { VideoDetail } from "@verbatim/contract";
-import { formatTimestamp, groupParagraphs, type Paragraph, speakerLabel } from "@verbatim/core";
+import { formatTimestamp, groupParagraphs, paragraphAt, speakerLabel } from "@verbatim/core";
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { describeError, isSettingsProblem } from "../../api/errors";
 import { transcriptQuery } from "../../api/queries";
@@ -10,23 +10,6 @@ import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { transcriptIcon, transcriptLabel, transcriptTone } from "../../lib/format";
 import { useReducedMotion } from "../../lib/useMediaQuery";
-
-/** Index of the paragraph playing at `ms`: the last one that starts at or before it. */
-function paragraphAt(paragraphs: readonly Paragraph[], ms: number): number {
-  let lo = 0;
-  let hi = paragraphs.length - 1;
-  let found = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if ((paragraphs[mid]?.startMs ?? 0) <= ms) {
-      found = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return found;
-}
 
 /** Ask the transcript to bring `ms` into view; a new `seq` asks again for the same spot. */
 export type ScrollRequest = { ms: number; seq: number; smooth: boolean };

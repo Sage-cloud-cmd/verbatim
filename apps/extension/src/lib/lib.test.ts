@@ -65,3 +65,19 @@ test("tokens only go to https servers, or plain http on this computer", () => {
   expect(normalizeServerOrigin("https://user:pass@verbatim.example.com")).toBeNull();
   expect(normalizeServerOrigin("javascript:alert(1)")).toBeNull();
 });
+
+test("a refused action shows the server's reason; other failures keep the extension's wording", async () => {
+  const settings: Settings = { serverOrigin: "https://a.example.com", token: "token-aaaaaaaa" };
+  const refusing = (code: string, message: string) =>
+    createApi({
+      readSettings: async () => settings,
+      fetch: async () => Response.json({ error: { code, message } }, { status: 409 }),
+    });
+  expect(await refusing("conflict", "请先在设置里配置 LLM").regenerateNotes("v1")).toEqual({
+    ok: false,
+    message: "请先在设置里配置 LLM",
+    code: "conflict",
+  });
+  const internal = await refusing("internal", "SQLITE_BUSY at /srv/app.db").retryVideo("v1");
+  expect(internal.ok || internal.message).toBe("Verbatim 服务器出错了，请稍后再试。");
+});

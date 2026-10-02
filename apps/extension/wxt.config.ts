@@ -12,6 +12,11 @@ export default defineConfig({
     permissions: ["storage", "scripting", "activeTab", "alarms"],
     host_permissions: [...ALL_PLATFORM_MATCHES, ...BUILT_IN_SERVER_PATTERNS],
     optional_host_permissions: ["https://*/*"],
-    action: { default_title: "交给 Verbatim" },
+    // On a video page the toolbar button (and its shortcut) opens the in-page panel; the popup is
+    // switched off per tab by the background.
+    action: { default_title: "Verbatim" },
+    commands: {
+      _execute_action: { suggested_key: { default: "Alt+Shift+V" } },
+    },
   },
 });

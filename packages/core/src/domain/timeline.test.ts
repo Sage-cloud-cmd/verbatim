@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { formatTimestamp, groupParagraphs, timestampLink } from "./timeline";
+import { formatTimestamp, groupParagraphs, paragraphAt, timestampLink } from "./timeline";
 
 test("timestamps switch to h:mm:ss at one hour", () => {
   expect(formatTimestamp(185_900)).toBe("03:05");
@@ -62,4 +62,12 @@ test("someone else speaking starts a new paragraph, which says who speaks", () =
   // Without speakers, nothing changes and no paragraph claims one.
   const plain = groupParagraphs([seg(0, 0, 2_000, "你好"), seg(1, 2_000, 4_000, "世界")]);
   expect(plain).toEqual([{ firstIndex: 0, startMs: 0, endMs: 4_000, text: "你好 世界" }]);
+});
+
+test("the paragraph playing is the last one started; none before the first", () => {
+  const paragraphs = [{ startMs: 1_000 }, { startMs: 5_000 }, { startMs: 9_000 }];
+  expect([0, 1_000, 4_999, 5_000, 8_000, 60_000].map((ms) => paragraphAt(paragraphs, ms))).toEqual([
+    -1, 0, 0, 1, 1, 2,
+  ]);
+  expect(paragraphAt([], 3_000)).toBe(-1);
 });
