@@ -276,13 +276,26 @@ export async function openProvider({
 
 type ErrorBody = { code: string | null; message: string | null };
 
+/** The `<Code>` of an XML error body, as OSS answers: `<Error><Code>InvalidArgument</Code>…`. */
+function xmlCode(bytes: Uint8Array, secret: string): string | null {
+  const match = /<Code>([^<]{1,64})<\/Code>/.exec(new TextDecoder().decode(bytes));
+  return safeCode(match?.[1], secret);
+}
+
 /**
- * From an error body: the provider's machine code (`{code}` or `{error:{code|type}}`) and its own
- * sentence (`{error:{message}}`, `{message}` or `{error:"…"}`), each when there is one.
+ * From an error body: the provider's machine code (`{code}` or `{error:{code|type}}`, or OSS's
+ * XML `<Code>`) and its own sentence (`{error:{message}}`, `{message}` or `{error:"…"}`), each
+ * when there is one.
  */
 async function errorBody(exchange: Exchange, secret: string): Promise<ErrorBody> {
   try {
-    const payload = parseJson(await exchange.bytes(16 * 1024));
+    const bytes = await exchange.bytes(16 * 1024);
+    let payload: unknown;
+    try {
+      payload = parseJson(bytes);
+    } catch {
+      return { code: xmlCode(bytes, secret), message: null };
+    }
     if (!isRecord(payload)) return { code: null, message: null };
     const nested = isRecord(payload.error) ? payload.error : {};
     const message = providerSentence(nested.message ?? payload.message ?? payload.error, secret);
