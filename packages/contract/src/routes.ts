@@ -8,7 +8,9 @@ import {
   Health,
   Limits,
   Me,
+  MediaCleared,
   ModelList,
+  MyStorage,
   ProviderDraft,
   ProviderModelsRequest,
   ProviderSettings,
@@ -17,6 +19,7 @@ import {
   SetPasswordRequest,
   SystemStatus,
   TokenList,
+  UpdateSiteSettingsRequest,
   UpdateUserRequest,
 } from "./account";
 import { Id } from "./common";
@@ -30,8 +33,6 @@ import {
   LibraryCategories,
   ListVideosQuery,
   Notes,
-  NotesVersionDetail,
-  NotesVersionList,
   PatchVideoRequest,
   SearchQuery,
   SearchResult,
@@ -71,13 +72,26 @@ export type RouteDef = {
 
 const route = <const R extends RouteDef>(r: R) => r;
 const IdParams = z.object({ id: Id });
-const NotesVersionParams = IdParams.extend({ revision: z.coerce.number().int().positive() });
 const SlotParams = z.object({ slot: ProviderSlot });
 
 export const routes = {
   health: route({ method: "GET", path: "/api/health", access: "public", response: Health }),
   limits: route({ method: "GET", path: "/api/limits", access: "session", response: Limits }),
   me: route({ method: "GET", path: "/api/me", access: "session", response: Me }),
+  /** What the person's videos take on the server, and how long audio stays (set by an admin). */
+  myStorage: route({
+    method: "GET",
+    path: "/api/me/storage",
+    access: "session",
+    response: MyStorage,
+  }),
+  /** Deletes all of the person's kept audio (text, notes and covers stay). */
+  clearMyMedia: route({
+    method: "DELETE",
+    path: "/api/me/media",
+    access: "session",
+    response: MediaCleared,
+  }),
 
   listVideos: route({
     method: "GET",
@@ -157,6 +171,17 @@ export const routes = {
     params: IdParams,
     response: "stream",
   }),
+  /**
+   * Deletes one video's kept audio (text, notes and cover stay). `conflict` while it is being
+   * transcribed; clearing a video without audio frees nothing and succeeds.
+   */
+  deleteVideoMedia: route({
+    method: "DELETE",
+    path: "/api/videos/:id/media",
+    access: "session",
+    params: IdParams,
+    response: MediaCleared,
+  }),
   /** The cover as JPEG; `not_found` while there is none. Cached for good: its URL changes with it. */
   getCover: route({
     method: "GET",
@@ -180,22 +205,6 @@ export const routes = {
     params: IdParams,
     body: UpdateNotesRequest,
     response: Notes,
-  }),
-  /** Earlier versions of the notes, newest first; empty when nothing has replaced them yet. */
-  listNotesVersions: route({
-    method: "GET",
-    path: "/api/videos/:id/notes/versions",
-    access: "session",
-    params: IdParams,
-    response: NotesVersionList,
-  }),
-  /** One earlier version with its text; `not_found` when it is not (or no longer) kept. */
-  getNotesVersion: route({
-    method: "GET",
-    path: "/api/videos/:id/notes/versions/:revision",
-    access: "session",
-    params: NotesVersionParams,
-    response: NotesVersionDetail,
   }),
   /** Queue a fresh AI version. `conflict` while the transcript is not ready or no LLM is configured. */
   regenerateNotes: route({
@@ -342,6 +351,29 @@ export const routes = {
     path: "/api/admin/system",
     access: "admin",
     response: SystemStatus,
+  }),
+  /** Site-wide settings; shortening retention deletes older audio at the next hourly cleanup. */
+  updateSiteSettings: route({
+    method: "PUT",
+    path: "/api/admin/settings",
+    access: "admin",
+    body: UpdateSiteSettingsRequest,
+    response: SystemStatus,
+  }),
+  /** Deletes one person's kept audio. `not_found` for an unknown person. */
+  clearUserMedia: route({
+    method: "DELETE",
+    path: "/api/admin/users/:id/media",
+    access: "admin",
+    params: IdParams,
+    response: MediaCleared,
+  }),
+  /** Deletes everyone's kept audio. */
+  clearAllMedia: route({
+    method: "DELETE",
+    path: "/api/admin/media",
+    access: "admin",
+    response: MediaCleared,
   }),
 } as const satisfies Record<string, RouteDef>;
 

@@ -6,6 +6,7 @@ import { createAuth } from "./auth";
 import type { ApiConfig } from "./config";
 import { createLibrary } from "./library/library";
 import { createProviders } from "./providers";
+import { createStorage } from "./storage";
 import { createTokens } from "./tokens";
 import { createUploads } from "./uploads";
 
@@ -33,6 +34,7 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
     uploads: createUploads({ db, paths, limits: config.limits }),
     providers: createProviders({ db, box: new SecretBox(secret), platforms }),
     admin: createAdmin({ db, auth, paths }),
+    storage: createStorage({ db, paths }),
     publicOrigin: config.publicOrigin,
     trustedOrigins,
     checkResponses: config.checkResponses,

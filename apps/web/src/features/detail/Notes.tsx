@@ -4,7 +4,7 @@ import type { Notes as NotesData, VideoDetail } from "@verbatim/contract";
 import { useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeJobError, isApiError, isSettingsProblem } from "../../api/errors";
-import { applySummary, keys, notesQuery, notesVersionsQuery } from "../../api/queries";
+import { applySummary, keys, notesQuery } from "../../api/queries";
 import { ErrorNote, Loading, LongText, ProgressBar } from "../../components/common";
 import { ConfirmDialog, Dialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
@@ -12,7 +12,6 @@ import { showToast, toast } from "../../components/toast";
 import { formatRelative, notesWritingLabel, tidyDraftTail } from "../../lib/format";
 import { useReveal } from "../../lib/useReveal";
 import { Markdown } from "./Markdown";
-import { NotesHistory } from "./NotesHistory";
 import { Thinking } from "./Thinking";
 
 type Draft = { text: string; baseRevision: number };
@@ -50,9 +49,6 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
   const n = video.notes;
   const hasAny = n.state !== "waiting" && n.state !== "unconfigured" && n.state !== "none";
   const notes = useQuery({ ...notesQuery(video.id), enabled: hasAny });
-  // Only to know whether there is any history; the sheet reads the list itself.
-  const versions = useQuery({ ...notesVersionsQuery(video.id), enabled: hasAny });
-  const [history, setHistory] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [conflict, setConflict] = useState(false);
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
@@ -98,7 +94,6 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       setDraft(null);
       setConflict(false);
       void queryClient.invalidateQueries({ queryKey: keys.video(video.id) });
-      void queryClient.invalidateQueries({ queryKey: keys.notesVersions(video.id) });
       toast.success("笔记已保存");
     },
     onError: (e) => {
@@ -199,17 +194,6 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
                 disabled={regenerate.isPending}
               >
                 <Icon name="autorenew" />
-              </button>
-            ) : null}
-            {versions.data?.versions.length ? (
-              <button
-                type="button"
-                className="tool-btn"
-                aria-label="历史版本"
-                title="历史版本"
-                onClick={() => setHistory(true)}
-              >
-                <Icon name="history" />
               </button>
             ) : null}
             <button
@@ -403,22 +387,13 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       <ConfirmDialog
         open={confirmRegenerate}
         title="重新生成笔记？"
-        body="你改过这份笔记。重新生成会用 AI 的新版本替换它；你改过的版本会存进「历史版本」，随时可以恢复。"
-        confirmLabel="重新生成"
+        body="你改过这份笔记。重新生成会用 AI 的新版本覆盖你的修改。"
+        confirmLabel="覆盖并重新生成"
         icon="autorenew"
         busy={regenerate.isPending}
         onConfirm={() => regenerate.mutate()}
         onClose={() => setConfirmRegenerate(false)}
       />
-      {notes.data ? (
-        <NotesHistory
-          open={history}
-          videoId={video.id}
-          current={notes.data}
-          onClose={() => setHistory(false)}
-          onSeek={onSeek}
-        />
-      ) : null}
       <DiscardDialog
         open={confirmCancel}
         title="放弃未保存的修改？"

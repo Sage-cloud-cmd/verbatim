@@ -16,7 +16,8 @@ export type DataPaths = {
   sources: string;
   /**
    * Audio kept after transcription, for the player and for transcribing again: `<videoId>/<name>`.
-   * Kept for good unless a retention is configured.
+   * Kept as long as the site's retention says (`settings.ts`), or until its owner or an admin
+   * deletes it (`audio.ts`).
    */
   media: string;
   /** Each video's cover, `<videoId>.jpg`, kept as long as the video. */

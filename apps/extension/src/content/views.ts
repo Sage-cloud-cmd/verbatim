@@ -180,9 +180,9 @@ export function notesView(input: NotesInput, actions: ViewActions): Node[] {
     nodes.push(
       note(
         "warn",
-        "你改过这份笔记。重新生成会用 AI 的新版本替换它；你改过的版本会存进历史版本，可以在网站上恢复。",
+        "你改过这份笔记。重新生成会用 AI 的新版本覆盖你的修改。",
         null,
-        button("重新生成", () => actions.confirmOverwrite(true), { class: "btn primary" }),
+        button("覆盖并重新生成", () => actions.confirmOverwrite(true), { class: "btn primary" }),
         button("取消", () => actions.confirmOverwrite(false)),
       ),
     );

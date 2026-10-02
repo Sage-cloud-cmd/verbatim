@@ -173,6 +173,21 @@ button.group-row:active:not(:disabled) {
   font-size: 20px;
   color: var(--mute-2);
 }
+/* Deleting all of one's audio: a red row that asks first. */
+.group-row.storage-clear {
+  color: var(--danger);
+}
+.storage-clear .group-icon {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.group-row.storage-clear:disabled {
+  color: var(--mute);
+}
+.storage-clear:disabled .group-icon {
+  background: var(--chip);
+  color: var(--mute);
+}
 .group-row.theme-row {
   padding-right: 12px;
 }

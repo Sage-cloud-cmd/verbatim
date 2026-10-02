@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "23fd52b5-e5c4-4614-8265-12e0ed00b380",
+  "id": "ea0723f4-bdac-4052-a1fb-464756a6726a",
   "prevId": "9ac6a286-696c-440e-9d38-18e455afc2c0",
   "tables": {
     "access_tokens": {
@@ -418,95 +418,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "notes_versions": {
-      "name": "notes_versions",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "video_id": {
-          "name": "video_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "markdown": {
-          "name": "markdown",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "edited": {
-          "name": "edited",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "written_at": {
-          "name": "written_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "replaced_at": {
-          "name": "replaced_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "notes_versions_video_revision": {
-          "name": "notes_versions_video_revision",
-          "columns": [
-            "video_id",
-            "revision"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {
-        "notes_versions_video_id_videos_id_fk": {
-          "name": "notes_versions_video_id_videos_id_fk",
-          "tableFrom": "notes_versions",
-          "tableTo": "videos",
-          "columnsFrom": [
-            "video_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "provider_settings": {
       "name": "provider_settings",
       "columns": {
@@ -684,6 +595,42 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
+    },
+    "site_settings": {
+      "name": "site_settings",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "media_retention_days": {
+          "name": "media_retention_days",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "site_settings_one_row": {
+          "name": "site_settings_one_row",
+          "value": "\"site_settings\".\"id\" = 1"
+        }
+      }
     },
     "transcripts": {
       "name": "transcripts",

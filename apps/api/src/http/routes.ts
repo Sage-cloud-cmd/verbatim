@@ -1,11 +1,19 @@
-import { type Limits, routes } from "@verbatim/contract";
+import { routes } from "@verbatim/contract";
 import { DomainError, type Library } from "@verbatim/core";
 import type { DataPaths } from "@verbatim/db";
-import { type Db, findUserRow, latestHeartbeat, retentionMs } from "@verbatim/db";
+import {
+  type Db,
+  findUserRow,
+  latestHeartbeat,
+  mediaRetentionDays,
+  mediaRetentionMs,
+} from "@verbatim/db";
 import { type Admin, roleOf } from "../admin";
+import type { ServerLimits } from "../config";
 import { exportVideo } from "../library/export";
 import { serveCover, serveMedia } from "../media";
 import type { Providers } from "../providers";
+import type { Storage } from "../storage";
 import { systemStatus } from "../system";
 import type { Tokens } from "../tokens";
 import type { Uploads } from "../uploads";
@@ -15,12 +23,13 @@ import type { Caller, Mount } from "./mount";
 export type RouteDeps = {
   db: Db;
   paths: DataPaths;
-  limits: Limits;
+  limits: ServerLimits;
   library: Library;
   uploads: Uploads;
   providers: Providers;
   tokens: Tokens;
   admin: Admin;
+  storage: Storage;
 };
 
 /** The worker writes a heartbeat every 15 s; three missed beats means it is down. */
@@ -33,7 +42,8 @@ function uid(caller: Caller | null): string {
 
 /** Mounts every route in the contract. The route-coverage test fails if one is missing here. */
 export function mountRoutes(mount: Mount, deps: RouteDeps): void {
-  const { db, library, uploads, providers, tokens, admin } = deps;
+  const { db, library, uploads, providers, tokens, admin, storage } = deps;
+  const status = () => systemStatus({ db, paths: deps.paths, dbFile: db.$client.filename });
 
   mount(routes.health, async () => {
     const lastSeen = latestHeartbeat(db);
@@ -46,12 +56,17 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
       },
     };
   });
-  mount(routes.limits, async () => deps.limits);
+  mount(routes.limits, async () => ({
+    ...deps.limits,
+    mediaRetentionDays: mediaRetentionDays(db),
+  }));
   mount(routes.me, async ({ caller }) => {
     const row = findUserRow(db, uid(caller));
     if (!row) throw new DomainError("unauthorized", "请先登录");
     return { id: row.id, email: row.email, name: row.name, role: roleOf(row) };
   });
+  mount(routes.myStorage, async ({ caller }) => storage.mine(uid(caller)));
+  mount(routes.clearMyMedia, async ({ caller }) => storage.clearMine(uid(caller)));
 
   mount(routes.listVideos, async ({ caller, query }) => library.listVideos(uid(caller), query));
   mount(routes.libraryCategories, async ({ caller }) => library.libraryCategories(uid(caller)));
@@ -78,8 +93,11 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
       uid(caller),
       params.id,
       request.headers.get("range"),
-      retentionMs(deps.limits.mediaRetentionDays),
+      mediaRetentionMs(db),
     ),
+  );
+  mount(routes.deleteVideoMedia, async ({ caller, params }) =>
+    storage.clearVideo(uid(caller), params.id),
   );
   mount(routes.getCover, async ({ caller, params }) =>
     serveCover(db, deps.paths, uid(caller), params.id),
@@ -87,12 +105,6 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
   mount(routes.getNotes, async ({ caller, params }) => library.notes(uid(caller), params.id));
   mount(routes.updateNotes, async ({ caller, params, body }) =>
     library.editNotes(uid(caller), params.id, body),
-  );
-  mount(routes.listNotesVersions, async ({ caller, params }) =>
-    library.notesVersions(uid(caller), params.id),
-  );
-  mount(routes.getNotesVersion, async ({ caller, params }) =>
-    library.notesVersion(uid(caller), params.id, params.revision),
   );
   mount(routes.regenerateNotes, async ({ caller, params }) =>
     library.regenerateNotes(uid(caller), params.id),
@@ -146,11 +158,11 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
     admin.remove(uid(caller), params.id);
     return undefined;
   });
-  mount(routes.systemStatus, async () =>
-    systemStatus({
-      dataDir: deps.paths.root,
-      dbFile: db.$client.filename,
-      mediaRetentionDays: deps.limits.mediaRetentionDays,
-    }),
-  );
+  mount(routes.systemStatus, status);
+  mount(routes.updateSiteSettings, async ({ body }) => {
+    storage.setRetention(body.mediaRetentionDays);
+    return status();
+  });
+  mount(routes.clearUserMedia, async ({ params }) => storage.clearUser(params.id));
+  mount(routes.clearAllMedia, async () => storage.clearAll());
 }

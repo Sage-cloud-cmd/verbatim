@@ -12,12 +12,13 @@ import {
   isActive,
   latestJobs,
   mediaExpiry,
+  mediaRetentionMs,
   pruneHeartbeats,
   videoById,
 } from "@verbatim/db";
 
 const HOUR = 3_600_000;
-/** How long a failed transcription's original stays for another try, while audio is kept for good. */
+/** How long a failed transcription's original stays for another try while audio is kept for good. */
 const FAILED_ORIGINAL_MS = 30 * DAY_MS;
 
 function entries(dir: string): string[] {
@@ -33,22 +34,19 @@ function olderThan(path: string, ageMs: number, now: number): boolean {
 }
 
 /**
- * Hourly housekeeping. Removes audio past the retention in force (none while it is null),
- * abandoned uploads, originals nobody will transcribe any more, covers of deleted videos, and
- * scratch left by crashed runs. Text is never deleted. Files are only removed once they are an
- * hour old, so work that is just being committed (files written first, database row second) is
- * never caught in between.
+ * Hourly housekeeping. Removes audio past the retention an admin set (read now, so a change
+ * applies to audio already kept; none while it is for good), abandoned uploads, originals nobody
+ * will transcribe any more, covers of deleted videos, and scratch left by crashed runs. Text is
+ * never deleted. Files are only removed once they are an hour old, so work that is just being
+ * committed (files written first, database row second) is never caught in between.
  */
-export function cleanUp(
-  db: Db,
-  paths: DataPaths,
-  options: { mediaRetentionMs: number | null; now?: number },
-): void {
+export function cleanUp(db: Db, paths: DataPaths, options: { now?: number } = {}): void {
   const now = options.now ?? Date.now();
+  const retentionMs = mediaRetentionMs(db);
 
   const kept = new Set<string>();
   for (const media of allMediaFiles(db)) {
-    const expiry = mediaExpiry(media, options.mediaRetentionMs);
+    const expiry = mediaExpiry(media, retentionMs);
     if (expiry !== null && expiry.getTime() <= now) {
       rmSync(join(paths.media, media.videoId), { recursive: true, force: true });
       deleteMediaFile(db, media.videoId);
@@ -73,7 +71,7 @@ export function cleanUp(
   }
 
   // An original still here was not transcribed: it waits for its job, or a while for a retry.
-  const failedOriginalMs = options.mediaRetentionMs ?? FAILED_ORIGINAL_MS;
+  const failedOriginalMs = retentionMs ?? FAILED_ORIGINAL_MS;
   for (const videoId of entries(paths.sources)) {
     const dir = join(paths.sources, videoId);
     if (!olderThan(dir, HOUR, now)) continue;

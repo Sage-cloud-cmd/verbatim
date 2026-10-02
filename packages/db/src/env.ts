@@ -1,22 +1,17 @@
 import { resolve } from "node:path";
 
-/** Settings both the API and the worker read, from the same environment variables. */
+/**
+ * Settings both the API and the worker read, from the same environment variables. How long audio
+ * is kept is not one of them: an admin chooses it on the admin page (`settings.ts`).
+ */
 export type RuntimeConfig = {
   dataDir: string;
   dbPath: string;
   secretFile: string;
   maxDurationMs: number;
-  /** How long audio is kept after it was transcribed; null (the default) keeps it for good. */
-  mediaRetentionMs: number | null;
 };
 
 type Env = Record<string, string | undefined>;
-
-export const DAY_MS = 86_400_000;
-
-/** A retention in days (`Limits.mediaRetentionDays`) as milliseconds; null stays null (for good). */
-export const retentionMs = (days: number | null): number | null =>
-  days === null ? null : days * DAY_MS;
 
 /** A positive integer from the environment, within bounds; anything else stops startup. */
 export function intFromEnv(env: Env, name: string, fallback: number, min = 1, max = 1e12): number {
@@ -38,8 +33,5 @@ export function runtimeConfig(env: Env = process.env): RuntimeConfig {
       ? resolve(env.VERBATIM_SECRET_FILE)
       : `${dataDir}/secret.key`,
     maxDurationMs: intFromEnv(env, "VERBATIM_MAX_DURATION_MINUTES", 180) * 60_000,
-    mediaRetentionMs: env.VERBATIM_MEDIA_RETENTION_DAYS?.trim()
-      ? intFromEnv(env, "VERBATIM_MEDIA_RETENTION_DAYS", 0, 1, 36_500) * DAY_MS
-      : null,
   };
 }

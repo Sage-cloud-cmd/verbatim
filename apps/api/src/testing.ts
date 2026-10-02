@@ -1,24 +1,24 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Limits, Role } from "@verbatim/contract";
+import type { Role } from "@verbatim/contract";
 import type { Platforms } from "@verbatim/core";
-import { retentionMs } from "@verbatim/db";
 import { fakePlatforms } from "@verbatim/db/testing";
 import { createAccount } from "./admin";
-import type { ApiConfig } from "./config";
+import type { ApiConfig, ServerLimits } from "./config";
 import { createServer } from "./server";
 
 export const ORIGIN = "http://localhost:5320";
 
 /** A full API over an in-memory database and a temp data directory. Call `cleanup()` after. */
-export function testServer(options: { platforms?: Platforms; limits?: Partial<Limits> } = {}) {
+export function testServer(
+  options: { platforms?: Platforms; limits?: Partial<ServerLimits> } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "verbatim-api-"));
-  const limits: Limits = {
+  const limits: ServerLimits = {
     maxUploadBytes: 1024 * 1024,
     maxDurationMs: 3 * 3_600_000,
     maxActiveJobsPerUser: 3,
-    mediaRetentionDays: null,
     ...options.limits,
   };
   const config: ApiConfig = {
@@ -26,7 +26,6 @@ export function testServer(options: { platforms?: Platforms; limits?: Partial<Li
     dbPath: ":memory:",
     secretFile: join(dir, "secret.key"),
     maxDurationMs: 3 * 3_600_000,
-    mediaRetentionMs: retentionMs(limits.mediaRetentionDays),
     host: "127.0.0.1",
     port: 0,
     publicOrigin: ORIGIN,

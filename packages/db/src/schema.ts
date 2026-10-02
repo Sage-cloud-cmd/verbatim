@@ -1,4 +1,6 @@
+import { sql } from "drizzle-orm";
 import {
+  check,
   index,
   integer,
   primaryKey,
@@ -14,12 +16,12 @@ import { user } from "./auth-schema";
  *   jobs        work the worker does for a video (the queue lives here and only here)
  *   transcripts / segments   the text, with timestamps, one row per segment
  *   notes       the AI notes, editable by the owner
- *   notes_versions           earlier notes, kept when an edit or a new AI version replaced them
  *   media_files audio kept for the player and for transcribing again; the text is never deleted
  *   uploads     local files in flight between `POST /api/uploads` and `POST /api/videos`
  *   provider_settings        each person's own ASR / LLM keys, encrypted
  *   worker_heartbeats        liveness for `/api/health`
  *   access_tokens            MCP and extension tokens, stored as SHA-256 only
+ *   site_settings            choices an admin makes for the whole site; one row, none = defaults
  * Accounts and sessions are Better Auth's tables (auth-schema.ts).
  * Every timestamp is milliseconds since epoch.
  */
@@ -151,28 +153,6 @@ export const notes = sqliteTable("notes", {
   updatedAt: ms("updated_at").notNull(),
 });
 
-/**
- * A version of a video's notes as it was before something replaced it, copied in the same
- * transaction as the replacement (not when the text stayed the same). The newest 30 per video.
- */
-export const notesVersions = sqliteTable(
-  "notes_versions",
-  {
-    id: integer("id").primaryKey(),
-    videoId: text("video_id")
-      .notNull()
-      .references(() => videos.id, { onDelete: "cascade" }),
-    /** The notes revision this was; unique per video, since each one is replaced only once. */
-    revision: integer("revision").notNull(),
-    markdown: text("markdown").notNull(),
-    edited: integer("edited", { mode: "boolean" }).notNull(),
-    model: text("model"),
-    writtenAt: ms("written_at").notNull(),
-    replacedAt: ms("replaced_at").notNull(),
-  },
-  (t) => [uniqueIndex("notes_versions_video_revision").on(t.videoId, t.revision)],
-);
-
 export const mediaFiles = sqliteTable("media_files", {
   videoId: text("video_id")
     .primaryKey()
@@ -253,4 +233,19 @@ export const accessTokens = sqliteTable(
     uniqueIndex("access_tokens_hash").on(t.tokenHash),
     index("access_tokens_owner").on(t.userId, t.kind),
   ],
+);
+
+/**
+ * Site-wide settings, at most one row (`id` 1). Without it every setting is its default; see
+ * `settings.ts`, the only reader and writer.
+ */
+export const siteSettings = sqliteTable(
+  "site_settings",
+  {
+    id: integer("id").primaryKey(),
+    /** Days audio is kept after transcription (30, 90 or 180); null keeps it for good. */
+    mediaRetentionDays: integer("media_retention_days"),
+    updatedAt: ms("updated_at").notNull(),
+  },
+  (t) => [check("site_settings_one_row", sql`${t.id} = 1`)],
 );
