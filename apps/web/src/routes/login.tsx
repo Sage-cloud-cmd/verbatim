@@ -9,6 +9,7 @@ import { TranscriptDemo } from "../features/login/TranscriptDemo";
 import { safeRedirect } from "../lib/redirect";
 import { useMediaQuery, useReducedMotion } from "../lib/useMediaQuery";
 import "../features/login/login.css";
+import { Logo } from "../components/Logo";
 
 type LoginSearch = { redirect?: string; expired?: boolean };
 
@@ -123,9 +124,7 @@ function LoginPage() {
     <main className="login">
       <div className="login-hero">
         <div className="login-brand">
-          <span className="login-logo">
-            <Icon name="subtitles-fill" />
-          </span>
+          <Logo className="login-logo" />
           <b>Verbatim</b>
         </div>
         <h1 className="login-title">
