@@ -52,16 +52,6 @@ export type MockNotes = {
   updatedAt: string;
 };
 
-/** An earlier version of the notes, as the server keeps them (newest first, at most 30). */
-export type MockNotesVersion = {
-  revision: number;
-  edited: boolean;
-  model: string | null;
-  writtenAt: string;
-  replacedAt: string;
-  markdown: string;
-};
-
 export type MockVideo = {
   id: string;
   ownerId: string;
@@ -81,9 +71,11 @@ export type MockVideo = {
   segments: Segment[];
   transcriptRevision: number;
   notes: MockNotes | null;
-  notesVersions: MockNotesVersion[];
   notesJob: NotesJob | null;
-  mediaExpiresAt: string | null;
+  /** When the server kept the audio after transcription; null when it has none. */
+  mediaKeptAt: string | null;
+  /** The size of that audio, or of the original while it waits. */
+  audioBytes: number;
   /**
    * The server still has the original file: uploads and extension imports until they are
    * transcribed, and a while after a failure. With kept audio, what transcribing again needs.
@@ -119,6 +111,11 @@ export type MockToken = {
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+
+/** About what the server keeps per minute of audio (AAC at ~128 kbit/s). */
+export function audioBytesFor(durationMs: number): number {
+  return Math.round((durationMs / 60_000) * 0.94 * 1024 * 1024);
+}
 
 export function isoAgo(ms: number, now = Date.now()): string {
   return new Date(now - ms).toISOString();
@@ -426,7 +423,6 @@ function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
     : [];
   const id = randomId("v");
   let notes: MockNotes | null = null;
-  let notesVersions: MockNotesVersion[] = [];
   if (ready && seed.notes) {
     const base = makeNotesMarkdown(seed.title, segments);
     const markdown = seed.notesExtra ? `${base}\n\n${seed.notesExtra}` : base;
@@ -449,27 +445,6 @@ function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
             stale: true,
             updatedAt: isoAgo(seed.ageMs - 2 * HOUR, now),
           };
-    // What the edited notes replaced: a first edit, and the AI version before it.
-    if (seed.notes === "edited_stale") {
-      notesVersions = [
-        {
-          revision: 2,
-          edited: true,
-          model,
-          writtenAt: isoAgo(seed.ageMs - HOUR, now),
-          replacedAt: isoAgo(seed.ageMs - 2 * HOUR, now),
-          markdown: `${markdown}\n\n我自己的补充：`,
-        },
-        {
-          revision: 1,
-          edited: false,
-          model,
-          writtenAt: isoAgo(seed.ageMs - 10 * 60_000, now),
-          replacedAt: isoAgo(seed.ageMs - HOUR, now),
-          markdown,
-        },
-      ];
-    }
   }
   return {
     id,
@@ -487,9 +462,10 @@ function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
     segments,
     transcriptRevision: ready ? (seed.notes === "edited_stale" ? 2 : 1) : 0,
     notes,
-    notesVersions,
     notesJob: seed.notesJob ?? null,
-    mediaExpiresAt: seed.media ? isoAgo(-5 * DAY, now) : null,
+    // Kept when the transcription finished, a few minutes after the video was added.
+    mediaKeptAt: seed.media ? isoAgo(Math.max(0, seed.ageMs - 5 * 60_000), now) : null,
+    audioBytes: audioBytesFor(seed.durationMs),
     original: seed.original ?? (!ready && seed.platform !== "youtube"),
     script: seed.script,
     cover: seed.cover ?? null,
@@ -777,8 +753,45 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       language: "zh",
       transcript: { phase: "ready" },
       notes: "ai",
+      media: i % 3 !== 0,
     });
   }
+  // Audio kept for months: what shortening the retention deletes (the mock starts at 180 days).
+  admin.push(
+    {
+      title: "去年秋天的组会录音 #组会",
+      platform: "upload",
+      sourceUrl: null,
+      durationMs: 48 * 60_000,
+      ageMs: 150 * DAY,
+      language: "zh",
+      transcript: { phase: "ready" },
+      notes: "ai",
+      media: true,
+    },
+    {
+      title: "播客：长期主义与复利 #播客",
+      platform: "web",
+      sourceUrl: "https://media.example.com/podcast/long-term.mp3",
+      durationMs: 62 * 60_000,
+      ageMs: 100 * DAY,
+      language: "zh",
+      transcript: { phase: "ready" },
+      notes: "ai",
+      media: true,
+    },
+    {
+      title: "抖音：三分钟讲清楚边际效应",
+      platform: "douyin",
+      sourceUrl: "https://www.douyin.com/video/7300000000000000021",
+      durationMs: 3 * 60_000 + 20_000,
+      ageMs: 45 * DAY,
+      language: "zh",
+      transcript: { phase: "ready" },
+      notes: "ai",
+      media: true,
+    },
+  );
   const member: SeedVideo[] = [
     {
       title: "Member 的第一个视频",
@@ -790,10 +803,59 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       transcript: { phase: "ready" },
       cover: cover("Member", 1),
     },
+    {
+      title: "导师的组会点评 0815",
+      platform: "upload",
+      sourceUrl: null,
+      durationMs: 52 * 60_000,
+      ageMs: 35 * DAY,
+      language: "zh",
+      transcript: { phase: "ready" },
+      media: true,
+    },
+    {
+      title: "抖音：高效记笔记的三个方法 #学习方法",
+      platform: "douyin",
+      sourceUrl: "https://www.douyin.com/video/7300000000000000031",
+      durationMs: 4 * 60_000,
+      ageMs: 10 * DAY,
+      language: "zh",
+      transcript: { phase: "ready" },
+      media: true,
+    },
+  ];
+  const others: [string, SeedVideo][] = [
+    [
+      "u_longname",
+      {
+        title: "课程录音：机器学习导论第 3 讲",
+        platform: "web",
+        sourceUrl: "https://media.example.com/courses/ml-03.m4a",
+        durationMs: 95 * 60_000,
+        ageMs: 70 * DAY,
+        language: "zh",
+        transcript: { phase: "ready" },
+        media: true,
+      },
+    ],
+    [
+      "u_disabled",
+      {
+        title: "老周的讲座录音",
+        platform: "upload",
+        sourceUrl: null,
+        durationMs: 80 * 60_000,
+        ageMs: 120 * DAY,
+        language: "zh",
+        transcript: { phase: "ready" },
+        media: true,
+      },
+    ],
   ];
   return [
     ...admin.map((seed) => build("u_admin", seed, now)),
     ...member.map((seed) => build("u_member", seed, now)),
+    ...others.map(([owner, seed]) => build(owner, seed, now)),
   ];
 }
 

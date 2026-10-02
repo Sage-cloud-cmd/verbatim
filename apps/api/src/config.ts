@@ -1,5 +1,8 @@
 import type { Limits } from "@verbatim/contract";
-import { DAY_MS, intFromEnv, type RuntimeConfig, runtimeConfig } from "@verbatim/db";
+import { intFromEnv, type RuntimeConfig, runtimeConfig } from "@verbatim/db";
+
+/** Limits from the environment. How long audio stays is a site setting, read per request. */
+export type ServerLimits = Omit<Limits, "mediaRetentionDays">;
 
 export type ApiConfig = RuntimeConfig & {
   /** Interface to listen on; only the reverse proxy should reach the API. */
@@ -9,7 +12,7 @@ export type ApiConfig = RuntimeConfig & {
   publicOrigin: string;
   /** Extra origins allowed to call with a session (e.g. the Vite dev server). */
   trustedOrigins: string[];
-  limits: Limits;
+  limits: ServerLimits;
   /** Validate every response against the contract (development and tests). */
   checkResponses: boolean;
 };
@@ -34,8 +37,6 @@ export function apiConfig(env: Env = process.env): ApiConfig {
       maxUploadBytes: intFromEnv(env, "VERBATIM_MAX_UPLOAD_MB", 4096) * 1024 * 1024,
       maxDurationMs: runtime.maxDurationMs,
       maxActiveJobsPerUser: intFromEnv(env, "VERBATIM_MAX_ACTIVE_JOBS", 3, 1, 100),
-      mediaRetentionDays:
-        runtime.mediaRetentionMs === null ? null : runtime.mediaRetentionMs / DAY_MS,
     },
     checkResponses: env.NODE_ENV !== "production",
   };

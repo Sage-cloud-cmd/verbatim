@@ -1,4 +1,10 @@
-import type { NotesState, Platform, TranscriptState, VideoSummary } from "@verbatim/contract";
+import type {
+  MediaCleared,
+  NotesState,
+  Platform,
+  TranscriptState,
+  VideoSummary,
+} from "@verbatim/contract";
 import { formatTimestamp, splitHashtags } from "@verbatim/core";
 import { describeJobError } from "../api/errors";
 import type { IconName } from "../components/icons.gen";
@@ -59,6 +65,15 @@ export function titleSize(text: string): TitleSize {
 
 export function formatDuration(ms: number | null): string {
   return ms === null ? "" : formatTimestamp(ms);
+}
+
+/** The toast after audio was deleted: what went, and what was left because it was being transcribed. */
+export function clearedMessage(cleared: MediaCleared): string {
+  const freed =
+    cleared.files > 0
+      ? `已清理 ${cleared.files} 个音频，释放 ${formatBytes(cleared.bytes)}`
+      : "没有可以清理的音频";
+  return cleared.skipped > 0 ? `${freed}；${cleared.skipped} 个正在转录的视频跳过了` : freed;
 }
 
 export function formatBytes(bytes: number): string {

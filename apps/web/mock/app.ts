@@ -8,6 +8,8 @@ import {
   type ExportFormat,
   type LibrarySort,
   type Limits,
+  type MediaCleared,
+  type MediaRetentionDays,
   type NotesState,
   type OffsiteBackup,
   type Platform,
@@ -18,6 +20,7 @@ import {
   type RouteName,
   routes,
   type SearchHit,
+  type StorageUse,
   type TokenInfo,
   type TranscriptState,
   type VideoDetail,
@@ -34,13 +37,13 @@ import {
 } from "@verbatim/core";
 import type { z } from "zod";
 import {
+  audioBytesFor,
   chatModels,
   coverSvg,
   isoAgo,
   LONG_PROVIDER_MESSAGE,
   linesFor,
   MOCK_THINKING,
-  type MockNotesVersion,
   type MockProvider,
   type MockToken,
   type MockUser,
@@ -98,6 +101,11 @@ export type MockOptions = {
   log?: boolean;
   /** The off-site backup state the admin page shows. */
   offsite?: OffsiteBackup["health"];
+  /**
+   * How long audio stays when the mock starts. The server's default is 30 days; the mock starts at
+   * 180, as if an admin had chosen it, so that shortening has older audio to delete.
+   */
+  mediaRetentionDays?: MediaRetentionDays;
 };
 
 const SESSION_COOKIE = "verbatim_mock_session";
@@ -112,7 +120,7 @@ const READ_TICKS = 1;
 const THINK_TICKS = 4;
 const WRITE_TICKS = 8;
 const MAX_TOKENS_PER_KIND = 5;
-const NOTES_VERSIONS_KEPT = 30;
+const DAY = 86_400_000;
 
 /** A list cursor: the order and the last item's place in it (the server's are opaque too). */
 function writeCursor(key: OrderKey, sort: LibrarySort): string {
@@ -132,13 +140,13 @@ function readCursor(cursor: string, sort: LibrarySort): OrderKey | null {
 
 export function createMockApp(options: MockOptions = {}) {
   const latencyMs = options.latencyMs ?? 0;
-  const limits: Limits = {
+  const limits: Omit<Limits, "mediaRetentionDays"> = {
     maxUploadBytes: options.maxUploadBytes ?? 4 * 1024 ** 3,
     maxDurationMs: 3 * 3_600_000,
     maxActiveJobsPerUser: 3,
-    // Like the server's default: audio is kept for good.
-    mediaRetentionDays: null,
   };
+  let mediaRetentionDays: MediaRetentionDays =
+    options.mediaRetentionDays === undefined ? 180 : options.mediaRetentionDays;
 
   const users = seedUsers();
   let videos = seedVideos();
@@ -216,37 +224,89 @@ export function createMockApp(options: MockOptions = {}) {
   /** Like the server: its own address for the kept copy, changing when the picture does. */
   const coverUrl = (v: MockVideo) => (v.cover ? `/api/videos/${v.id}/cover?v=1` : null);
 
+  /** Like the server: audio kept plus the retention in force now; null keeps it for good. */
+  const mediaExpiry = (v: MockVideo): number | null =>
+    v.mediaKeptAt === null || mediaRetentionDays === null
+      ? null
+      : new Date(v.mediaKeptAt).getTime() + mediaRetentionDays * DAY;
   const mediaAvailable = (v: MockVideo) =>
-    v.mediaExpiresAt !== null && new Date(v.mediaExpiresAt).getTime() > Date.now();
+    v.mediaKeptAt !== null && (mediaExpiry(v) ?? Number.POSITIVE_INFINITY) > Date.now();
+
+  /** The server's hourly cleanup, at once: audio past the retention goes. */
+  function sweepExpired() {
+    for (const v of videos) if (v.mediaKeptAt !== null && !mediaAvailable(v)) v.mediaKeptAt = null;
+  }
+  sweepExpired();
+
+  const transcribing = (v: MockVideo) =>
+    v.transcript.phase === "queued" ||
+    v.transcript.phase === "fetching" ||
+    v.transcript.phase === "transcribing";
+
+  /** Like the server: deletes kept audio and waiting originals, leaving videos being transcribed. */
+  function clearAudio(list: readonly MockVideo[]): MediaCleared {
+    const cleared = { files: 0, bytes: 0, skipped: 0 };
+    for (const v of list) {
+      if (transcribing(v)) {
+        cleared.skipped += 1;
+        continue;
+      }
+      for (const had of [v.mediaKeptAt !== null, v.original]) {
+        if (!had) continue;
+        cleared.files += 1;
+        cleared.bytes += v.audioBytes;
+      }
+      v.mediaKeptAt = null;
+      v.original = false;
+    }
+    return cleared;
+  }
+
+  function storageOf(userId: string): StorageUse {
+    const use = { videos: 0, audioFiles: 0, audioBytes: 0 };
+    for (const v of videos) {
+      if (v.ownerId !== userId) continue;
+      use.videos += 1;
+      const files = (v.mediaKeptAt !== null ? 1 : 0) + (v.original ? 1 : 0);
+      use.audioFiles += files;
+      use.audioBytes += files * v.audioBytes;
+    }
+    return use;
+  }
+
+  function systemStatus() {
+    const people = users
+      .map((u) => ({
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        disabled: u.disabled,
+        ...storageOf(u.id),
+      }))
+      .sort((a, b) => b.audioBytes - a.audioBytes);
+    const olderThan = ([30, 90, 180] as const).map((days) => {
+      const old = videos.filter(
+        (v) =>
+          v.mediaKeptAt !== null && new Date(v.mediaKeptAt).getTime() <= Date.now() - days * DAY,
+      );
+      return { days, files: old.length, bytes: old.reduce((sum, v) => sum + v.audioBytes, 0) };
+    });
+    return mockSystemStatus(options.offsite ?? "off", {
+      mediaRetentionDays,
+      users: people,
+      audioOlderThan: olderThan,
+    });
+  }
 
   /** Like the server: the server fetches Bilibili and links; the rest need the original or audio. */
   const transcribeAgain = (v: MockVideo) =>
     SERVER_FETCHED.has(v.platform) || v.original || mediaAvailable(v);
 
-  /** Like the server: the notes about to be replaced go into their history, unless unchanged. */
-  function keepNotesVersion(v: MockVideo, next: string) {
-    const current = v.notes;
-    if (!current || current.markdown === next) return;
-    v.notesVersions.unshift({
-      revision: current.revision,
-      edited: current.edited,
-      model: current.model,
-      writtenAt: current.updatedAt,
-      replacedAt: new Date().toISOString(),
-      markdown: current.markdown,
-    });
-    v.notesVersions.length = Math.min(v.notesVersions.length, NOTES_VERSIONS_KEPT);
-  }
-
-  const versionInfo = ({ markdown, ...rest }: MockNotesVersion) => ({
-    ...rest,
-    length: [...markdown].length,
-  });
-
   function detail(v: MockVideo): VideoDetail {
     // The previous transcript is still described while it is transcribed again.
     const hasTranscript = v.transcript.phase === "ready" || v.segments.length > 0;
     const media = mediaAvailable(v);
+    const expiry = mediaExpiry(v);
     return {
       ...summary(v),
       language: v.language,
@@ -260,7 +320,7 @@ export function createMockApp(options: MockOptions = {}) {
         : null,
       media: {
         available: media,
-        expiresAt: media && limits.mediaRetentionDays !== null ? v.mediaExpiresAt : null,
+        expiresAt: media && expiry !== null ? new Date(expiry).toISOString() : null,
       },
       transcribeAgain: transcribeAgain(v),
       notesDraft: v.notesJob?.phase === "generating" ? (v.notesJob.draft ?? null) : null,
@@ -346,7 +406,6 @@ export function createMockApp(options: MockOptions = {}) {
         } else {
           const model = slotsOf(v.ownerId).find((p) => p.slot === "llm")?.model ?? null;
           const markdown = makeNotesMarkdown(v.title, v.segments);
-          keepNotesVersion(v, markdown);
           v.notes = {
             markdown,
             revision: (v.notes?.revision ?? 0) + 1,
@@ -384,10 +443,12 @@ export function createMockApp(options: MockOptions = {}) {
     v.segments = makeSegments(duration, v.script ?? linesFor(v.platform, v.language));
     v.transcript = { phase: "ready" };
     v.transcriptRevision += 1;
-    // Transcribed: the original goes, the audio is kept (for good unless a retention is set).
+    // Transcribed: the original goes, the audio is kept (counted from now).
     v.original = false;
-    if (v.platform !== "youtube")
-      v.mediaExpiresAt = isoAgo(-(limits.mediaRetentionDays ?? 36_500) * 24 * 3_600_000);
+    if (v.platform !== "youtube") {
+      v.mediaKeptAt = new Date().toISOString();
+      v.audioBytes = audioBytesFor(duration);
+    }
     if (v.notes?.edited) {
       v.notes.stale = true;
     } else if (hasLlm(v.ownerId)) {
@@ -455,9 +516,9 @@ export function createMockApp(options: MockOptions = {}) {
       segments: [],
       transcriptRevision: 0,
       notes: null,
-      notesVersions: [],
       notesJob: null,
-      mediaExpiresAt: null,
+      mediaKeptAt: null,
+      audioBytes: 0,
       original: false,
       // The server keeps Bilibili's cover when it reads the video; a stand-in picture here.
       cover: source.platform === "bilibili" ? { label: "B 站视频", shade: videos.length } : null,
@@ -628,8 +689,10 @@ export function createMockApp(options: MockOptions = {}) {
       version: "mock",
       worker: { alive: true, lastSeenAt: new Date().toISOString() },
     }),
-    limits: () => limits,
+    limits: () => ({ ...limits, mediaRetentionDays }),
     me: ({ me }) => ({ id: me.id, email: me.email, name: me.name, role: me.role }),
+    myStorage: ({ me }) => ({ ...storageOf(me.id), mediaRetentionDays }),
+    clearMyMedia: ({ me }) => clearAudio(videos.filter((v) => v.ownerId === me.id)),
 
     // Like the server: filter and order in memory, continue after the cursor's place.
     listVideos: ({ me, query }) => {
@@ -680,9 +743,9 @@ export function createMockApp(options: MockOptions = {}) {
         segments: [],
         transcriptRevision: 0,
         notes: null,
-        notesVersions: [],
         notesJob: null,
-        mediaExpiresAt: null,
+        mediaKeptAt: null,
+        audioBytes: upload.sizeBytes,
         original: true,
         cover: null,
       };
@@ -741,6 +804,11 @@ export function createMockApp(options: MockOptions = {}) {
       if (!v.media.available) fail("not_found", "音频已过期");
       return mediaResponse(req, ownVideo(me, params.id));
     },
+    deleteVideoMedia: ({ me, params }) => {
+      const v = ownVideo(me, params.id);
+      if (transcribing(v)) fail("conflict", "这个视频正在转录，转录完成后才能删除音频");
+      return clearAudio([v]);
+    },
     // The server sends its JPEG copy; the mock draws an SVG stand-in. `missing` has none.
     getCover: ({ me, params }) => {
       const v = ownVideo(me, params.id);
@@ -757,7 +825,6 @@ export function createMockApp(options: MockOptions = {}) {
       const v = ownVideo(me, params.id);
       if (!v.notes) return fail("not_found", "还没有笔记");
       if (v.notes.revision !== body.baseRevision) return fail("conflict", "笔记已有新版本");
-      keepNotesVersion(v, body.markdown);
       v.notes = {
         ...v.notes,
         markdown: body.markdown,
@@ -766,16 +833,6 @@ export function createMockApp(options: MockOptions = {}) {
         updatedAt: new Date().toISOString(),
       };
       return v.notes;
-    },
-    listNotesVersions: ({ me, params }) => ({
-      versions: ownVideo(me, params.id).notesVersions.map(versionInfo),
-    }),
-    getNotesVersion: ({ me, params }) => {
-      const version = ownVideo(me, params.id).notesVersions.find(
-        (x) => x.revision === params.revision,
-      );
-      if (!version) return fail("not_found", "这个版本已经不在了");
-      return { ...versionInfo(version), markdown: version.markdown };
     },
     regenerateNotes: ({ me, params }) => {
       const v = ownVideo(me, params.id);
@@ -874,9 +931,9 @@ export function createMockApp(options: MockOptions = {}) {
         segments: [],
         transcriptRevision: 0,
         notes: null,
-        notesVersions: [],
         notesJob: null,
-        mediaExpiresAt: null,
+        mediaKeptAt: null,
+        audioBytes: body.kind === "media" ? audioBytesFor(body.durationMs ?? 5 * 60_000) : 0,
         original: body.kind === "media",
         cover: null,
       };
@@ -994,7 +1051,18 @@ export function createMockApp(options: MockOptions = {}) {
       tokens = tokens.filter((t) => t.ownerId !== user.id);
       return undefined;
     },
-    systemStatus: () => mockSystemStatus(options.offsite ?? "off", limits.mediaRetentionDays),
+    systemStatus,
+    updateSiteSettings: ({ body }) => {
+      mediaRetentionDays = body.mediaRetentionDays;
+      // The server deletes within the hour; the mock at once.
+      sweepExpired();
+      return systemStatus();
+    },
+    clearUserMedia: ({ params }) => {
+      const user = findUser(params.id);
+      return clearAudio(videos.filter((v) => v.ownerId === user.id));
+    },
+    clearAllMedia: () => clearAudio(videos),
   };
 
   // ------------------------------------------------------------ Better Auth stand-in

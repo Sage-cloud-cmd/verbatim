@@ -26,6 +26,8 @@ export const PAGE_SIZE = 24;
 export const keys = {
   me: ["me"] as const,
   limits: ["limits"] as const,
+  /** What the person's videos take on the server. */
+  myStorage: ["storage"] as const,
   /** Every list of videos and the category counts: what a change to any video invalidates. */
   videos: ["videos"] as const,
   videoLists: ["videos", "list"] as const,
@@ -35,13 +37,12 @@ export const keys = {
   video: (id: string) => ["video", id] as const,
   transcript: (id: string, revision: number) => ["transcript", id, revision] as const,
   notes: (id: string) => ["notes", id] as const,
-  /** Under the notes' key, so whatever refreshes the notes refreshes their history too. */
-  notesVersions: (id: string) => ["notes", id, "versions"] as const,
-  notesVersion: (id: string, revision: number) => ["notes", id, "versions", revision] as const,
   search: (q: string) => ["search", q] as const,
   providers: ["providers"] as const,
   tokens: ["tokens"] as const,
   users: ["users"] as const,
+  /** The admin page's storage and backups card. */
+  system: ["admin", "system"] as const,
 };
 
 export const meQuery = queryOptions({
@@ -55,6 +56,27 @@ export const limitsQuery = queryOptions({
   queryFn: ({ signal }) => api("limits", {}, { signal }),
   staleTime: 30 * 60_000,
 });
+
+export const myStorageQuery = queryOptions({
+  queryKey: keys.myStorage,
+  queryFn: ({ signal }) => api("myStorage", {}, { signal }),
+});
+
+export const systemQuery = queryOptions({
+  queryKey: keys.system,
+  queryFn: ({ signal }) => api("systemStatus", {}, { signal }),
+  staleTime: 60_000,
+});
+
+/**
+ * After audio was deleted or the retention changed: the storage figures, how long audio stays,
+ * and every video's player and 「重新转录」 may differ now.
+ */
+export function afterAudioChange(client: QueryClient) {
+  for (const queryKey of [keys.myStorage, keys.system, keys.limits, ["video"]]) {
+    void client.invalidateQueries({ queryKey });
+  }
+}
 
 /** A page of a list, marked with the order it is in (shown while the next order loads). */
 export type ListPage = VideoPage & { sort: LibrarySort };
@@ -135,21 +157,6 @@ export const notesQuery = (id: string) =>
         throw error;
       }
     },
-  });
-
-/** Earlier versions of the notes, newest first. */
-export const notesVersionsQuery = (id: string) =>
-  queryOptions({
-    queryKey: keys.notesVersions(id),
-    queryFn: ({ signal }) => api("listNotesVersions", { params: { id } }, { signal }),
-  });
-
-/** One earlier version with its text; a kept version never changes. */
-export const notesVersionQuery = (id: string, revision: number) =>
-  queryOptions({
-    queryKey: keys.notesVersion(id, revision),
-    queryFn: ({ signal }) => api("getNotesVersion", { params: { id, revision } }, { signal }),
-    staleTime: Number.POSITIVE_INFINITY,
   });
 
 export const providersQuery = queryOptions({

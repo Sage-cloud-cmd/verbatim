@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SystemStatus } from "@verbatim/contract";
+import { dataPaths, openDatabase } from "@verbatim/db";
 import { offsiteBackup, systemStatus } from "./system";
 import { testServer } from "./testing";
 
@@ -78,10 +79,11 @@ test("a broken status file reads as failing, never as an error", async () => {
   }
 });
 
-test("storage counts audio, covers, the database with its log, and local copies", async () => {
+test("storage counts audio (kept and originals), covers, the database with its log, and local copies", async () => {
   const dataDir = tempDir();
   put(join(dataDir, "media/v1/audio.m4a"), 1000);
   put(join(dataDir, "media/v2/audio.m4a"), 500);
+  put(join(dataDir, "sources/v3/talk.mp4"), 250);
   put(join(dataDir, "covers/v1.jpg"), 200);
   put(join(dataDir, "backups/verbatim-20261001-040000.db"), 100);
   put(join(dataDir, "backups/verbatim-20261002-040500.db"), 100);
@@ -89,17 +91,19 @@ test("storage counts audio, covers, the database with its log, and local copies"
   put(join(dataDir, "verbatim.db"), 300);
   put(join(dataDir, "verbatim.db-wal"), 30);
 
+  const db = openDatabase(":memory:");
   const status = await systemStatus({
-    dataDir,
+    db,
+    paths: dataPaths(dataDir),
     dbFile: join(dataDir, "verbatim.db"),
-    mediaRetentionDays: null,
     now: NOW,
   });
+  db.$client.close();
 
   expect(SystemStatus.parse(status)).toEqual(status);
   expect(status.storage).toMatchObject({
-    audioBytes: 1500,
-    audioFiles: 2,
+    audioBytes: 1750,
+    audioFiles: 3,
     coverBytes: 200,
     databaseBytes: 330,
     backupBytes: 207,

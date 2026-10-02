@@ -1,11 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { VideoDetail } from "@verbatim/contract";
 import { formatTimestamp, timestampLink } from "@verbatim/core";
 import { useEffect, useRef, useState } from "react";
-import { routeUrl } from "../../api/client";
-import { limitsQuery } from "../../api/queries";
+import { api, routeUrl } from "../../api/client";
+import { describeError } from "../../api/errors";
+import { afterAudioChange } from "../../api/queries";
+import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
-import { platformLabel } from "../../lib/format";
+import { toast } from "../../components/toast";
+import { formatBytes, platformLabel } from "../../lib/format";
 import {
   biliEmbedUrl,
   canSwitchToAudio,
@@ -230,8 +233,6 @@ function OriginSurface({
 }
 
 function NoneSurface({ onControl, ready }: SurfaceProps & { ready: boolean }) {
-  // Set when the server keeps audio only so long; null keeps it for good.
-  const retentionDays = useQuery(limitsQuery).data?.mediaRetentionDays ?? null;
   useEffect(() => {
     onControl({ kind: "none", seek: () => "unsupported" });
     return () => onControl(null);
@@ -240,13 +241,57 @@ function NoneSurface({ onControl, ready }: SurfaceProps & { ready: boolean }) {
     <div className="player-card">
       <Icon name="headphones" />
       <p>
-        {!ready
-          ? "暂时没有可以播放的音频。"
-          : retentionDays === null
-            ? "这个视频的音频已经不在服务器上了，文字会一直保留。"
-            : `音频只保留 ${retentionDays} 天，已经删除了；文字会一直保留。`}
+        {ready
+          ? "这个视频的音频已经删除（超过保留期或被手动清理），文字和笔记会一直保留。"
+          : "暂时没有可以播放的音频。"}
       </p>
     </div>
+  );
+}
+
+/** Platforms the server cannot fetch again: without the audio, no 「重新转录」. */
+const AUDIO_ONLY_HERE = new Set<VideoDetail["platform"]>(["upload", "douyin", "xiaoe"]);
+
+/** 「删除音频」 under the player, for a video whose audio the server keeps. */
+function DeleteAudio({ video }: { video: VideoDetail }) {
+  const queryClient = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => api("deleteVideoMedia", { params: { id: video.id } }),
+    onSuccess: (cleared) => {
+      setAsking(false);
+      toast.success(
+        cleared.files > 0 ? `音频已删除，释放 ${formatBytes(cleared.bytes)}` : "音频已经不在了",
+      );
+      afterAudioChange(queryClient);
+    },
+    onError: (e) => {
+      setAsking(false);
+      toast.error(describeError(e));
+    },
+  });
+  const lastCopy = AUDIO_ONLY_HERE.has(video.platform);
+  return (
+    <>
+      <button type="button" className="player-delete" onClick={() => setAsking(true)}>
+        删除音频
+      </button>
+      <ConfirmDialog
+        open={asking}
+        title="删除这个视频的音频？"
+        icon="delete"
+        body={
+          lastCopy
+            ? "删除后不能再用音频播放和精确跳转，这个视频也不能再重新转录（服务器上没有别的音频了）。文字、笔记和封面都会保留。"
+            : "删除后不能再用音频播放和精确跳转；需要时仍可以重新转录（服务器会重新下载）。文字、笔记和封面都会保留。"
+        }
+        confirmLabel="删除音频"
+        severe={lastCopy}
+        busy={remove.isPending}
+        onConfirm={() => remove.mutate()}
+        onClose={() => setAsking(false)}
+      />
+    </>
   );
 }
 
@@ -302,6 +347,7 @@ export function Player({
         {video.media.available && video.media.expiresAt ? (
           <span>音频保留到 {new Date(video.media.expiresAt).toLocaleDateString("zh-CN")}</span>
         ) : null}
+        {video.media.available ? <DeleteAudio video={video} /> : null}
       </div>
     </section>
   );

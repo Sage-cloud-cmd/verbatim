@@ -1,9 +1,18 @@
-// What the admin page shows about the server: disk use under the data directory, free space, and
-// how the backups are doing. `deploy/backup.ts` writes `backups/status.json`; this only reads it.
+// What the admin page shows about the server: disk use under the data directory, free space, each
+// person's audio, how long audio stays, and how the backups are doing. `deploy/backup.ts` writes
+// `backups/status.json`; this only reads it.
 import type { Dirent } from "node:fs";
 import { lstat, readdir, readFile, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import { IsoDateTime, type OffsiteBackup, type SystemStatus } from "@verbatim/contract";
+import {
+  audioOlderThan,
+  type Conn,
+  type DataPaths,
+  listUserRows,
+  mediaRetentionDays,
+  storageByUser,
+} from "@verbatim/db";
 import { z } from "zod";
 
 /** The timer runs daily; a day and a half without a copy means it is not running. */
@@ -118,19 +127,35 @@ async function disk(dir: string) {
   }
 }
 
+/** Every account with what its videos take, largest audio first (then in the order they were made). */
+function users(conn: Conn, paths: DataPaths): SystemStatus["users"] {
+  const use = storageByUser(conn, paths);
+  return listUserRows(conn)
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      email: row.email,
+      disabled: row.banned === true,
+      ...(use.get(row.id) ?? { videos: 0, audioFiles: 0, audioBytes: 0 }),
+    }))
+    .sort((a, b) => b.audioBytes - a.audioBytes);
+}
+
 export async function systemStatus(input: {
-  dataDir: string;
+  db: Conn;
+  paths: DataPaths;
   /** The open database file; `:memory:` in tests. */
   dbFile: string;
-  mediaRetentionDays: number | null;
   now?: number;
 }): Promise<SystemStatus> {
-  const { dataDir, dbFile } = input;
+  const { paths, dbFile } = input;
+  const dataDir = paths.root;
   const backupsDir = join(dataDir, "backups");
   const onDisk = dbFile !== ":memory:" && dbFile !== "";
-  const [audio, covers, backups, db, wal, space, local, offsite] = await Promise.all([
-    treeSize(join(dataDir, "media")),
-    treeSize(join(dataDir, "covers")),
+  const [kept, originals, covers, backups, db, wal, space, local, offsite] = await Promise.all([
+    treeSize(paths.media),
+    treeSize(paths.sources),
+    treeSize(paths.covers),
     treeSize(backupsDir),
     onDisk ? fileSize(dbFile) : 0,
     onDisk ? fileSize(`${dbFile}-wal`) : 0,
@@ -140,15 +165,18 @@ export async function systemStatus(input: {
   ]);
   return {
     storage: {
-      audioBytes: audio.bytes,
-      audioFiles: audio.files,
+      // Kept audio and originals not transcribed yet: what clearing audio would free.
+      audioBytes: kept.bytes + originals.bytes,
+      audioFiles: kept.files + originals.files,
       coverBytes: covers.bytes,
       databaseBytes: db + wal,
       backupBytes: backups.bytes,
       diskFreeBytes: space.free,
       diskTotalBytes: space.total,
     },
-    mediaRetentionDays: input.mediaRetentionDays,
+    mediaRetentionDays: mediaRetentionDays(input.db),
+    audioOlderThan: audioOlderThan(input.db, input.now),
+    users: users(input.db, paths),
     backups: { local, offsite },
   };
 }

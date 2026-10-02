@@ -1,3 +1,4 @@
+export * from "./audio";
 export * from "./auth-schema";
 export * from "./env";
 export * from "./files";
@@ -11,6 +12,7 @@ export * from "./queue";
 export * from "./schema";
 export * from "./search";
 export * from "./secrets";
+export * from "./settings";
 export * from "./tokens";
 export * from "./transcripts";
 export * from "./users";

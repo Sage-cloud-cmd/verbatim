@@ -228,6 +228,17 @@
   font-size: 12px;
   font-weight: 600;
 }
+/* Quiet until pointed at: deleting the audio is rare and asks first. */
+.player-delete {
+  margin-left: auto;
+  color: var(--mute);
+  font-size: 12px;
+  font-weight: 600;
+  transition: color 0.2s;
+}
+.player-delete:hover {
+  color: var(--danger);
+}
 
 /* ------------------------------------------------------------------ transcript */
 
@@ -543,70 +554,6 @@
 .notes-editor-actions > .btn-gray:not(.btn-sm) {
   padding: 0 20px;
   font-weight: 400;
-}
-
-/* Notes history (a sheet): versions newest first, then one read in full. */
-.history-list {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border-radius: 16px;
-  background: var(--field);
-  overflow: hidden;
-}
-.history-list > li + li {
-  border-top: 0.5px solid var(--sep);
-}
-.history-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 12px 12px 16px;
-  color: var(--ink);
-  text-align: left;
-  transition: background-color 0.2s;
-}
-.history-item:hover {
-  background: var(--hover);
-}
-.history-item > .icon {
-  flex: none;
-  color: var(--mute-2);
-  font-size: 20px;
-}
-.history-item-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-/* A long model name ends in "…" (whole name on hover). */
-.history-who {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 15px;
-  font-weight: 500;
-}
-.history-when {
-  font-size: 12.5px;
-  color: var(--mute);
-  font-variant-numeric: tabular-nums;
-}
-.history-preview {
-  max-height: min(56vh, 520px);
-  padding: 4px 16px 16px;
-  border-radius: 16px;
-  background: var(--field);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.history-preview .markdown {
-  font-size: 15px;
 }
 
 /* Markdown reading view: calm, long-form. */
@@ -925,7 +872,8 @@
   .player-foot > span {
     white-space: normal;
   }
-  .player-switch {
+  .player-switch,
+  .player-delete {
     padding: 6px 0;
   }
 

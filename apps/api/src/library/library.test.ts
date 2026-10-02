@@ -5,10 +5,8 @@ import type { ImportRequest, Platform } from "@verbatim/contract";
 import { DomainError, type Library } from "@verbatim/core";
 import {
   claimNextJob,
-  editNotes,
   enqueueJob,
   finishJob,
-  notesVersions,
   providerSettings,
   recordTranscript,
   reportLive,
@@ -36,7 +34,6 @@ beforeEach(() => {
 afterEach(() => server.cleanup());
 
 const BILI = "https://www.bilibili.com/video/BV1ab411c7de";
-const DAY = 86_400_000;
 
 function subtitles(pageUrl: string, text = "今天讲机器学习的基本概念"): ImportRequest {
   return {
@@ -86,7 +83,6 @@ test("another person's video id behaves exactly like a missing one in every meth
     transcriptRevision: 1,
     requestedAt: 0,
   });
-  await library.editNotes("alice", video.id, { markdown: "## 我的概要", baseRevision: 1 });
   const calls: Record<string, (id: string) => Promise<unknown>> = {
     getVideo: (id) => library.getVideo("bob", id),
     rename: (id) => library.rename("bob", id, "mine now"),
@@ -95,8 +91,6 @@ test("another person's video id behaves exactly like a missing one in every meth
     transcript: (id) => library.transcript("bob", id, { limit: 10 }),
     notes: (id) => library.notes("bob", id),
     editNotes: (id) => library.editNotes("bob", id, { markdown: "x", baseRevision: 1 }),
-    notesVersions: (id) => library.notesVersions("bob", id),
-    notesVersion: (id) => library.notesVersion("bob", id, 1),
     regenerateNotes: (id) => library.regenerateNotes("bob", id),
   };
   for (const [name, call] of Object.entries(calls)) {
@@ -162,53 +156,6 @@ test("notes edits use optimistic locking", async () => {
   );
   expect(stale.code).toBe("conflict");
   expect((await library.notes("alice", video.id)).markdown).toBe("mine");
-});
-
-test("replaced notes are kept: edits and AI versions, not unchanged text, the newest 30, gone with the video", async () => {
-  const { video } = await library.importFromExtension("alice", subtitles(BILI));
-  const ai = (markdown: string, at: number) =>
-    writeGeneratedNotes(
-      server.db,
-      { videoId: video.id, markdown, model: "m", transcriptRevision: 1, requestedAt: at },
-      at,
-    );
-  const versions = async () =>
-    (await library.notesVersions("alice", video.id)).versions.map((v) => [v.revision, v.edited]);
-  ai("AI 第一版", 1_000);
-  expect(await versions()).toEqual([]);
-
-  await library.editNotes("alice", video.id, { markdown: "我改的", baseRevision: 1 });
-  await library.editNotes("alice", video.id, { markdown: "我改的", baseRevision: 2 });
-  expect(await versions()).toEqual([[1, false]]);
-  const first = { revision: 1, edited: false, model: "m", writtenAt: "1970-01-01T00:00:01.000Z" };
-  expect((await library.notesVersions("alice", video.id)).versions).toMatchObject([
-    { ...first, length: 6 },
-  ]);
-  expect(await library.notesVersion("alice", video.id, 1)).toMatchObject({
-    ...first,
-    length: 6,
-    markdown: "AI 第一版",
-  });
-
-  // A regeneration's result replaces the person's version, which is kept.
-  ai("AI 第二版", Date.now() + 1_000);
-  expect(await versions()).toEqual([
-    [3, true],
-    [1, false],
-  ]);
-  expect((await library.notesVersion("alice", video.id, 3)).markdown).toBe("我改的");
-  expect((await errorOf(() => library.notesVersion("alice", video.id, 2))).code).toBe("not_found");
-
-  for (let revision = 4; revision < 40; revision++) {
-    editNotes(server.db, video.id, `第 ${revision} 次修改`, revision);
-  }
-  const kept = (await library.notesVersions("alice", video.id)).versions;
-  expect(kept).toHaveLength(30);
-  expect([kept[0]?.revision, kept.at(-1)?.revision]).toEqual([39, 10]);
-  expect((await errorOf(() => library.notesVersion("alice", video.id, 9))).code).toBe("not_found");
-
-  await library.remove("alice", video.id);
-  expect(server.db.select().from(notesVersions).all()).toEqual([]);
 });
 
 test("edited notes survive a new transcript as stale; regenerate replaces them", async () => {
@@ -452,33 +399,6 @@ test("transcribing again needs audio: fetched again, the original, or the kept a
   // A kept-audio row without its file is no audio.
   rmSync(join(server.paths.media, "dy"), { recursive: true });
   expect(await again("dy")).toBe(false);
-});
-
-test("audio is kept for good by default; a retention counts from when it was kept, under today's setting", async () => {
-  transcribed("v", "upload", "succeeded");
-  keepAudio("v", Date.now() - 400 * DAY);
-  expect(await library.getVideo("alice", "v")).toMatchObject({
-    media: { available: true, expiresAt: null },
-    transcribeAgain: true,
-  });
-
-  server.cleanup();
-  server = testServer({ limits: { mediaRetentionDays: 7 } });
-  library = server.library;
-  server.db.insert(user).values({ id: "alice", name: "a", email: "a@example.test" }).run();
-  transcribed("old", "upload", "succeeded");
-  keepAudio("old", Date.now() - 8 * DAY);
-  transcribed("new", "upload", "succeeded");
-  const savedAt = Date.now() - DAY;
-  keepAudio("new", savedAt);
-  expect(await library.getVideo("alice", "old")).toMatchObject({
-    media: { available: false, expiresAt: null },
-    transcribeAgain: false,
-  });
-  expect(await library.getVideo("alice", "new")).toMatchObject({
-    media: { available: true, expiresAt: new Date(savedAt + 7 * DAY).toISOString() },
-    transcribeAgain: true,
-  });
 });
 
 test("categories and orders are worked out over the whole library, and pages follow them", async () => {

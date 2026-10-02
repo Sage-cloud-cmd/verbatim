@@ -8,8 +8,6 @@ export type WorkerSettings = {
   /** Wall-clock limit per job; the job is aborted and fails with `timed_out`. */
   jobTimeoutMs: number;
   maxDurationMs: number;
-  /** How long audio is kept after transcription; null keeps it for good. */
-  mediaRetentionMs: number | null;
   /** A lease not renewed within this long is taken back by the queue. */
   leaseMs: number;
   renewEveryMs: number;
@@ -31,7 +29,6 @@ export function workerConfig(env: Record<string, string | undefined> = process.e
       concurrency: intFromEnv(env, "WORKER_CONCURRENCY", 2, 1, 4),
       jobTimeoutMs: intFromEnv(env, "VERBATIM_JOB_TIMEOUT_MINUTES", 90) * 60_000,
       maxDurationMs: runtime.maxDurationMs,
-      mediaRetentionMs: runtime.mediaRetentionMs,
       leaseMs: 90_000,
       renewEveryMs: 20_000,
       pollEveryMs: 2_000,

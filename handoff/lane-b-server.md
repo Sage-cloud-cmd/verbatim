@@ -155,10 +155,11 @@
 | `VERBATIM_MAX_UPLOAD_MB` | `4096` | |
 | `VERBATIM_MAX_DURATION_MINUTES` | `180` | |
 | `VERBATIM_MAX_ACTIVE_JOBS` | `3` | 每人同时的转录任务数 |
-| `VERBATIM_MEDIA_RETENTION_DAYS` | 空（永久保留） | 转录后音频保留的天数；改了对已保留的音频也生效。转录失败的原始文件保留这个天数，不设时 30 天 |
 | `WORKER_CONCURRENCY` | `2` | 1 到 4 |
 | `VERBATIM_JOB_TIMEOUT_MINUTES` | `90` | |
 | `NODE_ENV=production` | | 生产环境设置，关闭响应的契约校验 |
+
+音频保留期不是环境变量：管理员在管理页选（30 / 90 / 180 天或永久，没选过是 30 天），存在数据库的 `site_settings` 表；API 每个请求、worker 每次清理和每个任务都现读。旧的 `VERBATIM_MEDIA_RETENTION_DAYS` 已不再读取。
 
 ```bash
 bun apps/api/src/cli.ts create-admin --email you@example.com [--name 名字]  # 交互输入两次密码；管道输入时只读一行。邮箱已存在时改为提升成管理员、启用并重设密码

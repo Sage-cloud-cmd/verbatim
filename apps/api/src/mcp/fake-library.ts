@@ -117,8 +117,6 @@ export function fakeLibrary(videos: FakeVideo[]): Library {
       return notes;
     },
     editNotes: unsupported,
-    notesVersions: unsupported,
-    notesVersion: unsupported,
     regenerateNotes: unsupported,
     async search(userId, { q, limit }) {
       const hits = videos

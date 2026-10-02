@@ -1,11 +1,10 @@
-import type { Notes, NotesVersion, VideoDetail, VideoSummary } from "@verbatim/contract";
+import type { Notes, VideoDetail, VideoSummary } from "@verbatim/contract";
 import { coverPath, notesState, transcriptState, type VideoStatusInput } from "@verbatim/core";
 import {
   type Conn,
   findTranscript,
   loadStatusInputs,
   type NotesRow,
-  type NotesVersionEntry,
   runningNotesLive,
   type TranscriptRow,
   type VideoRow,
@@ -81,16 +80,5 @@ export function toNotes(row: NotesRow, transcript: TranscriptRow | undefined): N
     model: row.model,
     stale: transcript !== undefined && row.transcriptRevision !== transcript.revision,
     updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
-export function toNotesVersion(entry: NotesVersionEntry): NotesVersion {
-  return {
-    revision: entry.revision,
-    edited: entry.edited,
-    model: entry.model,
-    writtenAt: entry.writtenAt.toISOString(),
-    replacedAt: entry.replacedAt.toISOString(),
-    length: entry.length,
   };
 }

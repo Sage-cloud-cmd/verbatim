@@ -24,6 +24,7 @@ import {
   type Db,
   finishJob,
   loadCredentials,
+  mediaRetentionMs,
   recordTranscript,
   saveMediaFile,
   storedAudio,
@@ -156,7 +157,7 @@ export async function runTranscribe(ctx: JobContext): Promise<void> {
   const { db, job, settings } = ctx;
   const video = videoById(db, job.videoId);
   if (!video) throw new JobFailure("canceled", "视频已被删除");
-  const input = mediaInput(db, video, ctx.paths, settings.mediaRetentionMs, ctx.now());
+  const input = mediaInput(db, video, ctx.paths, mediaRetentionMs(db), ctx.now());
 
   ctx.progress("fetching", 0);
   const fetched = await ctx.platforms.fetchMedia(input, ctx.workDir, ctx.signal, (p) =>
@@ -219,7 +220,7 @@ export async function runTranscribe(ctx: JobContext): Promise<void> {
         mime: kept.mime,
         bytes: kept.bytes,
         // Not read any more (see `mediaExpiry`); far in the future while audio is kept for good.
-        expiresAt: new Date(at + (settings.mediaRetentionMs ?? KEPT_FOR_GOOD_MS)),
+        expiresAt: new Date(at + (mediaRetentionMs(tx) ?? KEPT_FOR_GOOD_MS)),
         createdAt: new Date(at),
       });
     },

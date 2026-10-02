@@ -44,21 +44,22 @@ function offsite(health: OffsiteBackup["health"]): OffsiteBackup {
   }
 }
 
+/** The disk and backup figures are fixed; audio, people and retention come from the mock's state. */
 export function mockSystemStatus(
   health: OffsiteBackup["health"],
-  mediaRetentionDays: number | null,
+  state: Pick<SystemStatus, "mediaRetentionDays" | "users" | "audioOlderThan">,
 ): SystemStatus {
   return {
     storage: {
-      audioBytes: Math.round(1.8 * 1024 * MB),
-      audioFiles: 46,
+      audioBytes: state.users.reduce((sum, u) => sum + u.audioBytes, 0),
+      audioFiles: state.users.reduce((sum, u) => sum + u.audioFiles, 0),
       coverBytes: Math.round(9.4 * MB),
       databaseBytes: 38 * MB,
       backupBytes: 410 * MB,
       diskFreeBytes: 31 * 1024 * MB,
       diskTotalBytes: 45 * 1024 * MB,
     },
-    mediaRetentionDays,
+    ...state,
     backups: {
       local: { lastAt: isoAgo(5 * HOUR), count: 14 },
       offsite: offsite(health),

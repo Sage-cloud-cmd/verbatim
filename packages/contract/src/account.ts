@@ -170,17 +170,48 @@ export const SetPasswordRequest = z.object({ password: Password });
 
 // ---------------------------------------------------------------- system
 
+/**
+ * How many days a video's audio is kept after it was transcribed (for the player and for
+ * transcribing again); null keeps it for good. One setting for the whole site, chosen by an admin;
+ * 30 days until one does. Text, notes and covers are never deleted by it.
+ */
+export const MediaRetentionDays = z
+  .union([z.literal(30), z.literal(90), z.literal(180)])
+  .nullable();
+export type MediaRetentionDays = z.infer<typeof MediaRetentionDays>;
+
 export const Limits = z.object({
   maxUploadBytes: z.number().int().positive(),
   maxDurationMs: Milliseconds,
   maxActiveJobsPerUser: z.number().int().positive(),
-  /**
-   * How many days a video's audio is kept after it was transcribed (for the player and for
-   * transcribing again); null keeps it for good. Server-wide (`VERBATIM_MEDIA_RETENTION_DAYS`).
-   */
-  mediaRetentionDays: z.number().int().positive().nullable(),
+  mediaRetentionDays: MediaRetentionDays,
 });
 export type Limits = z.infer<typeof Limits>;
+
+/**
+ * Kept audio deleted on request. `skipped`: videos left alone because they were being
+ * transcribed at that moment.
+ */
+export const MediaCleared = z.object({
+  files: z.number().int().nonnegative(),
+  bytes: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+});
+export type MediaCleared = z.infer<typeof MediaCleared>;
+
+/** One person's footprint on the server. Audio counts kept audio and not-yet-transcribed originals. */
+export const StorageUse = z.object({
+  videos: z.number().int().nonnegative(),
+  audioFiles: z.number().int().nonnegative(),
+  audioBytes: z.number().int().nonnegative(),
+});
+export type StorageUse = z.infer<typeof StorageUse>;
+
+export const MyStorage = StorageUse.extend({ mediaRetentionDays: MediaRetentionDays });
+export type MyStorage = z.infer<typeof MyStorage>;
+
+export const UpdateSiteSettingsRequest = z.object({ mediaRetentionDays: MediaRetentionDays });
+export type UpdateSiteSettingsRequest = z.infer<typeof UpdateSiteSettingsRequest>;
 
 /**
  * The off-site copy of the database, the key file and the covers, made daily by
@@ -210,7 +241,19 @@ export const SystemStatus = z.object({
     diskFreeBytes: z.number().int().nonnegative().nullable(),
     diskTotalBytes: z.number().int().nonnegative().nullable(),
   }),
-  mediaRetentionDays: z.number().int().positive().nullable(),
+  mediaRetentionDays: MediaRetentionDays,
+  /** Kept audio older than each choice: what shortening retention to it would delete. */
+  audioOlderThan: z.array(
+    z.object({
+      days: z.union([z.literal(30), z.literal(90), z.literal(180)]),
+      files: z.number().int().nonnegative(),
+      bytes: z.number().int().nonnegative(),
+    }),
+  ),
+  /** Every account's footprint, largest audio first. */
+  users: z.array(
+    StorageUse.extend({ id: Id, name: z.string(), email: z.email(), disabled: z.boolean() }),
+  ),
   backups: z.object({
     /** Daily database copies on the server itself; null before the first. */
     local: z

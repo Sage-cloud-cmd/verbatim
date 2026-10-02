@@ -1,6 +1,5 @@
 import { rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { Limits } from "@verbatim/contract";
 import { DomainError, validateUpload } from "@verbatim/core";
 import {
   type DataPaths,
@@ -10,6 +9,7 @@ import {
   newId,
   setUploadReceived,
 } from "@verbatim/db";
+import type { ServerLimits } from "./config";
 
 /** Unfinished uploads are removed by the worker's hourly cleanup after this long. */
 export const UPLOAD_TTL_MS = 24 * 3_600_000;
@@ -18,7 +18,7 @@ export const UPLOAD_TTL_MS = 24 * 3_600_000;
 export function createUploads(deps: {
   db: Db;
   paths: DataPaths;
-  limits: Limits;
+  limits: ServerLimits;
   now?: () => number;
 }) {
   const { db, paths, limits } = deps;

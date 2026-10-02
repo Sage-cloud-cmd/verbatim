@@ -4,7 +4,6 @@ import type {
   CreateVideoResponse,
   ImportRequest,
   LibrarySort,
-  Limits,
   SearchHit,
   TranscriptPage,
   VideoSummary,
@@ -38,7 +37,6 @@ import {
   editNotes,
   enqueueJob,
   findNotes,
-  findNotesVersion,
   findTranscript,
   findUpload,
   findVideo,
@@ -48,13 +46,12 @@ import {
   isActive,
   keptMediaFile,
   latestJobs,
-  listNotesVersions,
   listVideoRows,
   mediaExpiry,
+  mediaRetentionMs,
   newId,
   readSegments,
   recordTranscript,
-  retentionMs,
   searchSegments,
   searchTitles,
   storedAudio,
@@ -62,14 +59,15 @@ import {
   type VideoRow,
   type videos,
 } from "@verbatim/db";
+import type { ServerLimits } from "../config";
 import { KeyedLock } from "./keyed-lock";
-import { detail, summaries, summary, toNotes, toNotesVersion } from "./summaries";
+import { detail, summaries, summary, toNotes } from "./summaries";
 
 export type LibraryDeps = {
   db: Db;
   platforms: Platforms;
   paths: DataPaths;
-  limits: Limits;
+  limits: ServerLimits;
   now?: () => number;
 };
 
@@ -103,7 +101,6 @@ export function createLibrary(deps: LibraryDeps): Library {
   const { db, platforms, paths, limits } = deps;
   const now = deps.now ?? Date.now;
   const locks = new KeyedLock();
-  const keepMs = retentionMs(limits.mediaRetentionDays);
 
   /**
    * Every video a person has, with its status. Categories and orders are worked out from these in
@@ -143,7 +140,8 @@ export function createLibrary(deps: LibraryDeps): Library {
   /** Whether the audio can be had again: fetched by the server, or the original or kept audio. */
   function canRefetch(video: VideoRow): boolean {
     return (
-      SERVER_FETCHED.has(video.platform) || storedAudio(db, paths, video.id, keepMs, now()) !== null
+      SERVER_FETCHED.has(video.platform) ||
+      storedAudio(db, paths, video.id, mediaRetentionMs(db), now()) !== null
     );
   }
 
@@ -388,6 +386,7 @@ export function createLibrary(deps: LibraryDeps): Library {
 
     async getVideo(userId, id) {
       const video = owned(userId, id);
+      const keepMs = mediaRetentionMs(db);
       const media = keptMediaFile(db, video.id, keepMs, now());
       const available = media !== undefined && existsSync(join(paths.media, media.path));
       const expiry = media && available ? mediaExpiry(media, keepMs) : null;
@@ -482,21 +481,6 @@ export function createLibrary(deps: LibraryDeps): Library {
       const row = editNotes(db, video.id, request.markdown, request.baseRevision, now());
       if (!row) throw new DomainError("conflict", "笔记已经有了新版本，请重新载入后再改");
       return toNotes(row, findTranscript(db, video.id));
-    },
-
-    async notesVersions(userId, id) {
-      const video = owned(userId, id);
-      return { versions: listNotesVersions(db, video.id).map(toNotesVersion) };
-    },
-
-    async notesVersion(userId, id, revision) {
-      const video = owned(userId, id);
-      const row = findNotesVersion(db, video.id, revision);
-      if (!row) throw new DomainError("not_found", "这个版本已经不在了");
-      return {
-        ...toNotesVersion({ ...row, length: [...row.markdown].length }),
-        markdown: row.markdown,
-      };
     },
 
     async regenerateNotes(userId, id): Promise<VideoSummary> {

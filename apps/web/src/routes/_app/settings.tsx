@@ -2,6 +2,7 @@ import { createFileRoute, useNavigate, useRouterState } from "@tanstack/react-ro
 import { Segmented } from "../../components/Segmented";
 import { AccountSection, ExtensionSection } from "../../features/settings/Account";
 import { ProvidersSection } from "../../features/settings/Providers";
+import { StorageSection } from "../../features/settings/Storage";
 import { TokensSection } from "../../features/settings/Tokens";
 import "../../features/settings/settings.css";
 
@@ -44,7 +45,12 @@ function SettingsPage() {
           <TokensSection />
         </section>
       ) : null}
-      {tab === "account" ? <AccountSection /> : null}
+      {tab === "account" ? (
+        <>
+          <AccountSection />
+          <StorageSection />
+        </>
+      ) : null}
     </main>
   );
 }

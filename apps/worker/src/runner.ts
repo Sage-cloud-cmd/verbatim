@@ -217,7 +217,7 @@ export function createWorker(deps: WorkerDeps) {
 
   function housekeep(): void {
     try {
-      cleanUp(db, deps.paths, { mediaRetentionMs: settings.mediaRetentionMs, now: now() });
+      cleanUp(db, deps.paths, { now: now() });
     } catch (error) {
       log(`cleanup failed: ${(error as Error)?.message ?? error}`);
     }

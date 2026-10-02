@@ -4,9 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProviderSlot } from "@verbatim/contract";
-import { JobFailure, type Platforms } from "@verbatim/core";
+import { JobFailure, noAudioReason, type Platforms } from "@verbatim/core";
 import {
   claimNextJob,
+  clearAudio,
   coverFile,
   type DataPaths,
   type Db,
@@ -16,16 +17,16 @@ import {
   findJob,
   findMediaFile,
   findNotes,
-  findNotesVersion,
   findTranscript,
   keyContext,
   latestJobs,
-  listNotesVersions,
   openDatabase,
   providerSettings,
   recordTranscript,
   requeueExpiredLeases,
   SecretBox,
+  saveMediaFile,
+  setMediaRetentionDays,
   updateVideo,
   user,
   videoById,
@@ -46,7 +47,6 @@ const settings: WorkerSettings = {
   concurrency: 2,
   jobTimeoutMs: 5_000,
   maxDurationMs: 3 * 3_600_000,
-  mediaRetentionMs: 7 * 86_400_000,
   leaseMs: 60_000,
   renewEveryMs: 1_000,
   pollEveryMs: 1_000,
@@ -281,6 +281,49 @@ test("uploads and Douyin videos are transcribed again from the audio kept the fi
   }
 });
 
+test("an upload is transcribed again from kept audio only while the site keeps it; else the job says why", async () => {
+  configure("asr_primary", "good");
+  const at = new Date();
+  db.insert(videos)
+    .values({
+      id: "up",
+      userId: "u",
+      platform: "upload",
+      title: "up",
+      createdAt: at,
+      updatedAt: at,
+    })
+    .run();
+  mkdirSync(join(paths.media, "up"), { recursive: true });
+  writeFileSync(join(paths.media, "up", "audio.mp3"), "kept");
+  saveMediaFile(db, {
+    videoId: "up",
+    path: join("up", "audio.mp3"),
+    mime: "audio/mpeg",
+    bytes: 4,
+    expiresAt: at,
+    createdAt: new Date(Date.now() - 40 * 86_400_000),
+  });
+  const again = async () => {
+    enqueueJob(db, { videoId: "up", userId: "u", kind: "transcribe" });
+    await runAll(fakePlatforms());
+    return latestJobs(db, ["up"], "transcribe").get("up");
+  };
+  const gone = {
+    state: "failed",
+    errorCode: "source_unavailable",
+    errorDetail: noAudioReason("upload"),
+  };
+
+  // Kept 40 days ago: past the default 30 days, within 90 once an admin chooses them.
+  expect(await again()).toMatchObject(gone);
+  setMediaRetentionDays(db, 90);
+  expect((await again())?.state).toBe("succeeded");
+  // Deleted by its owner or an admin: a transcription that slipped in afterwards fails the same way.
+  clearAudio(db, paths, { userId: "u", videoId: "up" });
+  expect(await again()).toMatchObject(gone);
+});
+
 test("a job past its wall-clock limit is aborted and fails as timed_out", async () => {
   configure("asr_primary", "good");
   const jobId = queueVideo();
@@ -350,45 +393,6 @@ test("notes a person edits while generation runs are kept; a re-transcript only 
   expect(again.notesQueued).toBe(false);
   expect(findNotes(db, "v")?.transcriptRevision).toBe(1);
   expect(findTranscript(db, "v")?.revision).toBe(2);
-});
-
-test("notes the worker replaces are kept: rewritten after a new transcript, regenerated over an edit", async () => {
-  configure("llm", "good");
-  addVideo();
-  const transcribe = (text: string) =>
-    recordTranscript(
-      db,
-      { id: "v", userId: "u" },
-      { origin: "asr", engine: null, language: null, segments: [{ startMs: 0, endMs: 1, text }] },
-    );
-  const history = () => listNotesVersions(db, "v").map((v) => [v.revision, v.edited]);
-  const platforms = fakePlatforms();
-  transcribe("第一遍");
-  await runAll(platforms);
-  expect(history()).toEqual([]);
-
-  transcribe("第二遍");
-  await runAll(platforms);
-  expect(findNotes(db, "v")?.markdown).toContain("第二遍");
-  expect(history()).toEqual([[1, false]]);
-  expect(findNotesVersion(db, "v", 1)?.markdown).toContain("第一遍");
-
-  // Written again with the same result: not another version.
-  enqueueJob(db, { videoId: "v", userId: "u", kind: "notes" });
-  await runAll(platforms);
-  expect(findNotes(db, "v")?.revision).toBe(3);
-  expect(history()).toEqual([[1, false]]);
-
-  editNotes(db, "v", "我的版本", 3);
-  enqueueJob(db, { videoId: "v", userId: "u", kind: "notes" }, Date.now() + 1_000);
-  await runAll(platforms);
-  expect(findNotes(db, "v")).toMatchObject({ revision: 5, edited: false });
-  expect(history()).toEqual([
-    [4, true],
-    [3, false],
-    [1, false],
-  ]);
-  expect(findNotesVersion(db, "v", 4)?.markdown).toBe("我的版本");
 });
 
 test("speakers stored with the transcript reach the notes model", async () => {
