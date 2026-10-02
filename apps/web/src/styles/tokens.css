@@ -30,6 +30,12 @@
   --editor-bg: #fafafb;
   --scrim: rgba(0, 0, 0, 0.18);
 
+  /* The logo (components/Logo.tsx): a deep teal tile, a glass ring, white progress */
+  --logo-tile: #0b4f57;
+  --logo-ring: rgba(255, 255, 255, 0.24);
+  --logo-edge: rgba(255, 255, 255, 0.6);
+  --logo-arc: #ffffff;
+
   /* The one accent: teal */
   --accent: #0e7c86;
   --on-accent: #ffffff;
@@ -132,6 +138,11 @@
   --cover-empty: #2c2c2e;
   --cover-empty-fg: rgba(235, 235, 245, 0.35);
   --cover-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+
+  --logo-tile: #141518;
+  --logo-ring: rgba(79, 195, 201, 0.2);
+  --logo-edge: rgba(79, 195, 201, 0.45);
+  --logo-arc: #4fc3c9;
 
   --accent: #4fc3c9;
   --on-accent: #002326;

@@ -7,6 +7,7 @@ import type { Me } from "@verbatim/contract";
 import { createContext, type ReactNode, use, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
+import { Logo } from "./Logo";
 import { Menu, MenuItem } from "./Menu";
 
 type Slots = {
@@ -50,6 +51,7 @@ export function TopBar({
       <header className="topbar">
         <div className="tb-left glass" ref={setLeft}>
           <Link to="/" className="tb-wordmark">
+            <Logo />
             Verbatim
           </Link>
         </div>

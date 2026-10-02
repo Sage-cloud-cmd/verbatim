@@ -12,6 +12,10 @@ const light = `
   --chip: rgba(60, 60, 67, 0.07);
   --sep: rgba(60, 60, 67, 0.12);
   --hairline: rgba(0, 0, 0, 0.08);
+  --logo-tile: #0b4f57;
+  --logo-ring: rgba(255, 255, 255, 0.24);
+  --logo-edge: rgba(255, 255, 255, 0.6);
+  --logo-arc: #ffffff;
   --accent: #0e7c86;
   --on-accent: #ffffff;
   --accent-soft: rgba(14, 124, 134, 0.08);
@@ -58,6 +62,10 @@ const dark = `
   --seg-track: rgba(118, 118, 128, 0.24);
   --seg-thumb: #636366;
   --seg-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  --logo-tile: #141518;
+  --logo-ring: rgba(79, 195, 201, 0.2);
+  --logo-edge: rgba(79, 195, 201, 0.45);
+  --logo-arc: #4fc3c9;
 `;
 
 export const css = `
@@ -107,11 +115,13 @@ button:disabled { cursor: default; }
 }
 .launcher:hover { padding-right: 16px; }
 .launcher:active { transform: scale(0.93); }
-.launcher .mark {
-  flex: none; width: 24px; height: 24px; border-radius: 12px;
-  background: var(--accent); color: var(--on-accent);
-  font: 800 13px/24px var(--font); text-align: center;
-}
+.launcher .mark { width: 24px; height: 24px; }
+.logo { display: block; flex: none; }
+.logo-tile, .logo-dot { fill: var(--logo-tile); }
+.logo-ring { fill: none; stroke: var(--logo-ring); stroke-width: 13; }
+.logo-edge { fill: none; stroke: var(--logo-edge); stroke-width: 0.6; }
+.logo-arc { fill: none; stroke: var(--logo-arc); stroke-width: 12; stroke-linecap: round; }
+.logo-head { fill: var(--logo-arc); }
 .launcher .label { overflow: hidden; text-overflow: ellipsis; }
 .launcher .dot { flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--accent); }
 .launcher[data-tone="busy"] .label { color: var(--accent); }

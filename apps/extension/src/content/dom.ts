@@ -49,3 +49,29 @@ export function trusted<E extends Event>(run: (event: E) => void): (event: E) =>
     if (event.isTrusted) run(event);
   };
 }
+
+const SVG = "http://www.w3.org/2000/svg";
+
+/**
+ * The Verbatim mark (时间环), the same drawing as the website's `Logo`: a glass ring, a stretch of
+ * progress and the playhead on a tile. Colours come from `--logo-*` in styles.ts.
+ */
+export function logoMark(className: string): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", `logo ${className}`);
+  svg.setAttribute("viewBox", "0 0 100 100");
+  svg.setAttribute("aria-hidden", "true");
+  const shape = (tag: string, attrs: Record<string, string>) => {
+    const node = document.createElementNS(SVG, tag);
+    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+    svg.append(node);
+  };
+  shape("rect", { class: "logo-tile", width: "100", height: "100", rx: "22.9" });
+  shape("circle", { class: "logo-ring", cx: "50", cy: "50", r: "26" });
+  shape("circle", { class: "logo-edge", cx: "50", cy: "50", r: "32.5" });
+  shape("circle", { class: "logo-edge", cx: "50", cy: "50", r: "19.5" });
+  shape("path", { class: "logo-arc", d: "M50 24A26 26 0 0 1 74.46 41.19" });
+  shape("circle", { class: "logo-head", cx: "74.46", cy: "41.19", r: "9.1" });
+  shape("circle", { class: "logo-dot", cx: "74.46", cy: "41.19", r: "3.4" });
+  return svg;
+}

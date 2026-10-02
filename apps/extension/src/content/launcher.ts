@@ -1,5 +1,5 @@
 import type { Tone } from "../lib/labels";
-import { h } from "./dom";
+import { h, logoMark } from "./dom";
 
 /**
  * The small glass button docked at the right edge of a video page while the panel is closed. Its
@@ -11,7 +11,7 @@ export function createLauncher(onOpen: () => void) {
   const node = h(
     "button",
     { class: "launcher", attrs: { "aria-label": "打开 Verbatim" } },
-    h("span", { class: "mark", text: "V", attrs: { "aria-hidden": "true" } }),
+    logoMark("mark"),
     label,
     dot,
   );
