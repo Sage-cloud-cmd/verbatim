@@ -11,9 +11,12 @@
       #server { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
       /* Three lines at most; the whole title is in the tooltip and on the detail page. */
       .title { margin-top: 8px; font-weight: 600; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+      #update { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border-radius: 12px; background: var(--accent-tint); color: var(--accent); font-size: 12.5px; font-weight: 600; }
+      #update[hidden] { display: none; }
     </style>
   </head>
   <body>
+    <div id="update" hidden></div>
     <main id="app" aria-live="polite"><p class="muted">正在读取…</p></main>
     <footer>
       <span class="muted" id="server"></span>

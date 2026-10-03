@@ -10,5 +10,6 @@ export * from "./domain/status";
 export * from "./domain/subtitles";
 export * from "./domain/timeline";
 export * from "./domain/titles";
+export * from "./domain/versions";
 export * from "./ports/library";
 export * from "./ports/platforms";

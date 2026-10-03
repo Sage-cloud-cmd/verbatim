@@ -36,6 +36,7 @@ import {
   orderKey,
 } from "@verbatim/core";
 import type { z } from "zod";
+import { serveDownloads } from "./downloads";
 import {
   audioBytesFor,
   chatModels,
@@ -106,6 +107,8 @@ export type MockOptions = {
    * 180, as if an admin had chosen it, so that shortening has older audio to delete.
    */
   mediaRetentionDays?: MediaRetentionDays;
+  /** The extension version /downloads offers (default 0.2.2); null: no release, like a fresh server. */
+  extensionLatest?: string | null;
 };
 
 const SESSION_COOKIE = "verbatim_mock_session";
@@ -1259,14 +1262,20 @@ export function createMockApp(options: MockOptions = {}) {
     }
   }
 
+  const downloads = serveDownloads(
+    options.extensionLatest === undefined ? "0.2.2" : options.extensionLatest,
+  );
+
   async function fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     if (latencyMs > 0 && !url.pathname.endsWith("/media")) await Bun.sleep(latencyMs);
-    const response = url.pathname.startsWith("/api/auth/")
-      ? await handleAuth(req, url.pathname.slice("/api/auth".length))
-      : url.pathname.startsWith("/api/")
-        ? await handleApi(req, url.pathname, url.searchParams)
-        : errorResponse("not_found", "没有这个接口");
+    const response =
+      downloads(url.pathname) ??
+      (url.pathname.startsWith("/api/auth/")
+        ? await handleAuth(req, url.pathname.slice("/api/auth".length))
+        : url.pathname.startsWith("/api/")
+          ? await handleApi(req, url.pathname, url.searchParams)
+          : errorResponse("not_found", "没有这个接口"));
     if (options.log) console.log(`${req.method} ${url.pathname} ${response.status}`);
     return response;
   }

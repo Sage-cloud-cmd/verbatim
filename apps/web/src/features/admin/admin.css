@@ -62,6 +62,14 @@
   line-height: 1.7;
   color: var(--mute);
 }
+/* The message for a new user, right after creating them: read, select, copy. */
+.invite-text {
+  height: auto;
+  padding: 12px 14px;
+  font-size: 14px;
+  line-height: 1.65;
+  resize: none;
+}
 
 /* ------------------------------------------------------------------ table (wide) */
 

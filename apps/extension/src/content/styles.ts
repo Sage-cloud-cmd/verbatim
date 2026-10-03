@@ -269,6 +269,17 @@ button:disabled { cursor: default; }
   transition: transform 0.45s var(--spring-press);
 }
 .resume:active { transform: translateX(-50%) scale(0.93); }
+.panel[data-update] .resume { bottom: 52px; }
+
+/* ---------------------------------------------------------------- extension update */
+
+.update {
+  flex: none; margin: 0; padding: 8px 18px 10px; border-top: 0.5px solid var(--sep);
+  font-size: 12px; line-height: 1.5; color: var(--mute);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.update-link { color: var(--accent); font-weight: 600; }
+.update-link:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 
 /* ---------------------------------------------------------------- notes Markdown */
 

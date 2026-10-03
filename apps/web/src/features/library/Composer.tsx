@@ -1,7 +1,14 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { CreateVideoResponse, Limits } from "@verbatim/contract";
-import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { keys } from "../../api/queries";
@@ -11,6 +18,19 @@ import { formatBytes, truncate } from "../../lib/format";
 import { extractUrl } from "../../lib/shareText";
 import { useMediaQuery } from "../../lib/useMediaQuery";
 import { useUpload } from "./useUpload";
+
+/** 「浏览器扩展」 in a hint or an error becomes a link to the page that installs it. */
+function linkExtension(text: string): ReactNode {
+  const at = text.indexOf("浏览器扩展");
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at)}
+      <Link to="/connect/extension">浏览器扩展</Link>
+      {text.slice(at + "浏览器扩展".length)}
+    </>
+  );
+}
 
 export function Composer({
   limits,
@@ -180,7 +200,7 @@ export function Composer({
         />
       </form>
       <p className="composer-hint">
-        抖音、小鹅通、YouTube 请用浏览器扩展导入。
+        抖音、小鹅通、YouTube 请用<Link to="/connect/extension">浏览器扩展</Link>导入。
         {maxUpload
           ? phone
             ? `本地文件最大 ${maxUpload}。`
@@ -191,7 +211,7 @@ export function Composer({
       {(error ?? upload.error) ? (
         <p className="note note-error" role="alert">
           <Icon name="error" />
-          <span className="note-text">{error ?? upload.error}</span>
+          <span className="note-text">{linkExtension(error ?? upload.error ?? "")}</span>
         </p>
       ) : null}
 

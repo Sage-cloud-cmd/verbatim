@@ -15,6 +15,8 @@ SHA=$(git rev-parse --short HEAD)
 bun install --frozen-lockfile
 bun run check
 (cd apps/web && bunx vite build --logLevel warn)
+# The site serves the extension download itself: apps/web/dist/downloads/.
+bun deploy/pack-extension.ts
 
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT

@@ -10,6 +10,7 @@ import type { VideoPage } from "../capture/pages";
 import type { CaptionTrack } from "../capture/youtube";
 import type { Result } from "./api";
 import type { Prefs } from "./prefs";
+import type { UpdateStatus } from "./update";
 
 // Messages between the extension's own contexts. Web pages never reach these: without
 // `externally_connectable` only the extension's popup, options page and content scripts can send.
@@ -21,13 +22,15 @@ export type PageTarget = "detail" | "settings" | "connect" | "library" | "option
 
 /**
  * Popup, options page and content scripts → background. `page_*` and `panel_*` come from the
- * top-frame content script of a video tab and act on that tab; `tab_state`, `open_panel` and
- * `verify_connection` come from the extension's own pages.
+ * top-frame content script of a video tab and act on that tab; `tab_state`, `open_panel`,
+ * `verify_connection` and `update_*` come from the extension's own pages.
  */
 export type BackgroundRequest =
   | { type: "tab_state"; tabId: number }
   | { type: "open_panel"; tabId: number }
   | { type: "verify_connection" }
+  | { type: "update_status" }
+  | { type: "update_check" }
   | { type: "bridge_status" }
   | { type: "bridge_pair"; token: string }
   | { type: "page_state" }
@@ -50,6 +53,8 @@ export type TabState = {
   problem: string | null;
   /** Why, when the server said: `unauthorized` asks for connecting again. */
   problemCode: ApiErrorCode | null;
+  /** A newer extension version the server offers, from the last update check. */
+  newVersion: string | null;
 };
 
 export type Imported = Result<{ video: VideoSummary; reused: boolean }>;
@@ -58,6 +63,8 @@ export type BackgroundResponse = {
   tab_state: TabState;
   open_panel: Result<null>;
   verify_connection: Result<null>;
+  update_status: UpdateStatus;
+  update_check: UpdateStatus;
   bridge_status: { paired: boolean };
   bridge_pair: { ok: boolean };
   page_state: TabState;

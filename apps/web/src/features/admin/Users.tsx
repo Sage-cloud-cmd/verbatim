@@ -4,6 +4,7 @@ import { type FormEvent, useId, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { keys, meQuery, usersQuery } from "../../api/queries";
+import { CopyButton } from "../../components/CopyButton";
 import { ErrorNote } from "../../components/common";
 import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
@@ -58,6 +59,68 @@ function PasswordField({
   );
 }
 
+/** What to send a new user: where to sign in, with what, and how to set up keys and the extension. */
+function inviteMessage(email: string, password: string): string {
+  const origin = window.location.origin;
+  return [
+    "我给你开了 Verbatim 账号，它能把视频变成带时间戳的文字和笔记。",
+    `网址：${origin}`,
+    `邮箱：${email}`,
+    `初始密码：${password}`,
+    "登录后在「设置」里改密码，填上你自己的语音识别和 AI Key。",
+    `抖音、小鹅通、YouTube 的视频要用浏览器扩展：在电脑上用 Chrome 或 Edge 打开 ${origin}/connect/extension，按页面步骤装好就行。`,
+  ].join("\n");
+}
+
+/** Right after creating: the message to send, which is the only place the password shows again. */
+function UserCreated({
+  email,
+  password,
+  onDone,
+}: {
+  email: string;
+  password: string;
+  onDone: () => void;
+}) {
+  const id = useId();
+  const message = inviteMessage(email, password);
+  return (
+    <div className="sheet-form">
+      <p className="note note-ok">
+        <Icon name="check_circle" />
+        <span className="note-text">已创建 {truncate(email, 40)}。</span>
+      </p>
+      <Field label="发给对方的话" htmlFor={`${id}-invite`}>
+        <textarea
+          id={`${id}-invite`}
+          className="input invite-text"
+          readOnly
+          rows={8}
+          value={message}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+      </Field>
+      <p className="note note-warn">
+        <Icon name="warning" />
+        <span className="note-text">
+          初始密码只在这里显示这一次，关掉后就看不到了。请现在复制发给对方。
+        </span>
+      </p>
+      <div className="sheet-actions">
+        <button type="button" className="btn btn-gray" onClick={onDone}>
+          完成
+        </button>
+        <CopyButton
+          text={message}
+          label="复制"
+          toastText="已复制，发给对方就行"
+          className="btn btn-primary"
+        />
+      </div>
+    </div>
+  );
+}
+
 function CreateUserForm({ onDone }: { onDone: () => void }) {
   const queryClient = useQueryClient();
   const id = useId();
@@ -65,13 +128,13 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [created, setCreated] = useState<{ email: string; password: string } | null>(null);
   const create = useMutation({
     mutationFn: () =>
       api("createUser", { body: { email: email.trim(), name: name.trim(), password } }),
     onSuccess: (user) => {
-      toast.success(`已创建 ${truncate(user.email, 32)}，请把密码告诉对方`);
+      setCreated({ email: user.email, password });
       void queryClient.invalidateQueries({ queryKey: keys.users });
-      onDone();
     },
     onError: (e) =>
       setError(
@@ -93,6 +156,7 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
     set(value);
     setError(null);
   };
+  if (created) return <UserCreated {...created} onDone={onDone} />;
   return (
     <form className="sheet-form" onSubmit={submit}>
       <fieldset disabled={create.isPending}>
@@ -341,7 +405,7 @@ export function UsersAdmin() {
         </button>
       </header>
       <p className="admin-hint">
-        不开放注册。建好后把邮箱和初始密码告诉对方，对方登录后可以自己改密码。
+        不开放注册。建好后会给你一段可以直接发给对方的话：网址、邮箱、初始密码和装扩展的方法。
       </p>
 
       {users.isError ? (
@@ -375,7 +439,7 @@ export function UsersAdmin() {
       <Sheet
         open={creating}
         title="新建用户"
-        subtitle="建好后把邮箱和初始密码告诉对方。"
+        subtitle="建好后会给你一段可以直接发给对方的话。"
         onClose={() => setCreating(false)}
       >
         <CreateUserForm onDone={() => setCreating(false)} />

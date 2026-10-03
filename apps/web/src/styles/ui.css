@@ -415,6 +415,14 @@ mark {
 .note .btn {
   align-self: center;
 }
+/* A link inside a message keeps the message's color and reads as a link by its underline. */
+.note a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
 .note-warn {
   background: var(--warn-bg);
   color: var(--warn);

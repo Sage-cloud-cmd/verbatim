@@ -4,9 +4,12 @@ import { defineBackground } from "wxt/utils/define-background";
 import { syncActionPopup, syncAllActionPopups, toggleFromToolbar } from "../background/action";
 import { bridgePair, bridgeStatus, syncBridgeScript } from "../background/bridge";
 import { captureTab } from "../background/capture";
+import { afterInstall } from "../background/install";
 import { readPrefs, writePrefs } from "../background/prefs";
 import { broadcast, sendToTab } from "../background/tabs";
+import { checkForUpdate, ensureUpdateAlarm, readUpdate, UPDATE_ALARM } from "../background/update";
 import { recognizePage } from "../capture/pages";
+import { CONNECT_PATH } from "../config";
 import { createApi, type Result } from "../lib/api";
 import type {
   BackgroundRequest,
@@ -39,7 +42,7 @@ function trackInflight(): void {
 }
 
 async function tabState(tabId: number): Promise<TabState> {
-  const settings = await readSettings();
+  const [settings, update] = await Promise.all([readSettings(), readUpdate()]);
   const tab = await browser.tabs.get(tabId).catch(() => null);
   const page = recognizePage(tab?.url);
   const state: TabState = {
@@ -50,6 +53,7 @@ async function tabState(tabId: number): Promise<TabState> {
     video: null,
     problem: null,
     problemCode: null,
+    newVersion: update.available ? update.latest : null,
   };
   if (!page || !state.paired) return state;
   const found = await api.lookup(page.pageUrl);
@@ -113,7 +117,7 @@ async function openPage(
       ? videoId
         ? `/videos/${encodeURIComponent(videoId)}`
         : null
-      : { settings: "/settings", connect: "/connect/extension", library: "/" }[target];
+      : { settings: "/settings", connect: CONNECT_PATH, library: "/" }[target];
   if (path === null) return { ok: false, message: "不知道要打开哪个视频。" };
   const opener = sender.tab;
   await browser.tabs.create({
@@ -164,6 +168,10 @@ async function handle(
       const probe = await api.lookup("https://www.bilibili.com/video/BV1xx411c7mD");
       return probe.ok ? { ok: true, value: null } : probe;
     }
+    case "update_status":
+      return page ? readUpdate() : undefined;
+    case "update_check":
+      return page ? checkForUpdate() : undefined;
     case "bridge_status":
       return topFrame ? bridgeStatus(sender.url) : { paired: false };
     case "bridge_pair":
@@ -203,9 +211,17 @@ export default defineBackground(() => {
   const syncAll = () => {
     void syncBridgeScript().catch(() => undefined);
     void syncAllActionPopups().catch(() => undefined);
+    void ensureUpdateAlarm().catch(() => undefined);
+    void checkForUpdate().catch(() => undefined);
   };
-  browser.runtime.onInstalled.addListener(syncAll);
+  browser.runtime.onInstalled.addListener(({ reason }) => {
+    syncAll();
+    void afterInstall(reason).catch(() => undefined);
+  });
   browser.runtime.onStartup.addListener(syncAll);
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === UPDATE_ALARM) void checkForUpdate().catch(() => undefined);
+  });
   browser.permissions.onAdded.addListener(() => void syncBridgeScript().catch(() => undefined));
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
@@ -213,6 +229,10 @@ export default defineBackground(() => {
       void syncBridgeScript().catch(() => undefined);
       // Panels showing the previous account's videos close and look the page up again.
       void broadcast({ type: "reset" }).catch(() => undefined);
+    }
+    // Another server may offer another version.
+    if (changes.serverOrigin && changes.serverOrigin.newValue !== changes.serverOrigin.oldValue) {
+      void checkForUpdate().catch(() => undefined);
     }
     if (changes.launcher) {
       void readPrefs()

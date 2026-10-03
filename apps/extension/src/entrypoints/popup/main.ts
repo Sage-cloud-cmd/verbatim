@@ -1,5 +1,6 @@
 import { browser } from "wxt/browser";
 import { platformNames } from "../../capture/pages";
+import { CONNECT_PATH } from "../../config";
 import { statusLine } from "../../lib/labels";
 import type { TabState } from "../../lib/messages";
 import { ask } from "../../lib/runtime";
@@ -9,6 +10,7 @@ import { ask } from "../../lib/runtime";
 
 const app = document.getElementById("app") as HTMLElement;
 const serverLabel = document.getElementById("server") as HTMLElement;
+const update = document.getElementById("update") as HTMLElement;
 
 document.getElementById("settings")?.addEventListener("click", () => {
   void browser.runtime.openOptionsPage();
@@ -33,7 +35,7 @@ function openTab(url: string): void {
 
 function notConnected(state: TabState): void {
   const connect = el("button", "去连接", "primary");
-  connect.addEventListener("click", () => openTab(`${state.serverOrigin}/connect/extension`));
+  connect.addEventListener("click", () => openTab(`${state.serverOrigin}${CONNECT_PATH}`));
   const manual = el("button", "手动填写", "quiet");
   manual.addEventListener("click", () => {
     void browser.runtime.openOptionsPage();
@@ -91,6 +93,17 @@ function videoPage(state: TabState, tabId: number): void {
   app.replaceChildren(...nodes, row, problem);
 }
 
+/** One line above everything else; the install page on the site walks through updating. */
+function newVersion(state: TabState, version: string): void {
+  const go = el("button", "去更新", "link");
+  go.addEventListener("click", () => openTab(`${state.serverOrigin}${CONNECT_PATH}`));
+  update.replaceChildren(
+    el("span", `有新版本 ${version}（当前 ${browser.runtime.getManifest().version}）`),
+    go,
+  );
+  update.hidden = false;
+}
+
 async function start(): Promise<void> {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (tab?.id === undefined) {
@@ -100,6 +113,7 @@ async function start(): Promise<void> {
   const state = await ask({ type: "tab_state", tabId: tab.id });
   serverLabel.textContent = state.serverOrigin.replace(/^https?:\/\//, "");
   serverLabel.title = state.serverOrigin;
+  if (state.newVersion) newVersion(state, state.newVersion);
   if (!state.paired) notConnected(state);
   else if (!state.page) notVideoPage(state);
   else videoPage(state, tab.id);

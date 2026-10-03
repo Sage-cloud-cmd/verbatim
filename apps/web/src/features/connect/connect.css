@@ -1,0 +1,559 @@
+/* Install and connect the browser extension (designs/06): a status card with three stages across
+   the top; below it, while there is something to do, the numbered steps and 「遇到问题」. */
+
+.connect {
+  width: min(600px, 100% - 48px);
+  margin: 0 auto;
+  padding: 48px 0 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.connect-back {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.connect-back .icon {
+  font-size: 20px;
+}
+.connect h1 {
+  font-size: 34px;
+  line-height: 1.2;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+.connect-card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 28px;
+  border-radius: 24px;
+  background: var(--card);
+}
+
+.connect-stages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  gap: 8px;
+}
+.connect-stages li {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mute);
+  white-space: nowrap;
+  transition: color 0.3s;
+}
+.connect-stages li > span {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--track);
+  transition: background-color 0.4s;
+}
+.connect-stages li[data-state="current"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.connect-stages li[data-state="current"] > span {
+  background: var(--accent-tint);
+}
+.connect-stages li[data-state="done"] {
+  color: var(--ink);
+}
+.connect-stages li[data-state="done"] > span {
+  background: var(--accent);
+}
+.connect-stages li[data-state="failed"] {
+  color: var(--error);
+  font-weight: 600;
+}
+.connect-stages li[data-state="failed"] > span {
+  background: var(--error);
+}
+
+.connect-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0 4px;
+  text-align: center;
+}
+.connect-icon {
+  width: 72px;
+  height: 72px;
+  border-radius: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-size: 36px;
+  transition:
+    background-color 0.3s,
+    color 0.3s;
+}
+.connect-icon[data-tone="mute"] {
+  background: var(--chip);
+  color: var(--mute);
+}
+.connect-icon[data-tone="warn"] {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.connect-icon[data-tone="error"] {
+  background: var(--error-bg);
+  color: var(--error);
+}
+.connect-spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 14px;
+  border: 3px solid currentColor;
+  border-top-color: transparent;
+  animation: spin 0.9s linear infinite;
+}
+.connect-body h2 {
+  margin-top: 8px;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.connect-body p {
+  max-width: 420px;
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--mute);
+  text-wrap: pretty;
+}
+
+.connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.connect-actions:empty {
+  display: none;
+}
+.connect-actions .btn {
+  height: 44px;
+  padding: 0 24px;
+  font-size: 15px;
+}
+.connect-actions .btn-gray {
+  padding: 0 20px;
+}
+
+/* ------------------------------------------------------------------ done: what to try first */
+
+.connect-try {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: var(--field);
+}
+.connect-try h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mute);
+}
+.connect-try ol {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+.connect-body .note {
+  align-self: stretch;
+  text-align: left;
+}
+
+/* ------------------------------------------------------------------ browsers that cannot install */
+
+.connect-url {
+  align-self: stretch;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--field);
+  font: 13px var(--mono);
+  color: var(--ink-2);
+  text-align: center;
+  user-select: all;
+  word-break: break-all;
+}
+.connect-foot {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--mute);
+  text-align: center;
+  text-wrap: pretty;
+}
+
+/* ------------------------------------------------------------------ the numbered steps */
+
+.connect-guide {
+  gap: 6px;
+  padding: 14px;
+}
+.guide-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px 6px;
+}
+.guide-head h2 {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.guide-head span {
+  font-size: 13px;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.connect-guide > .note {
+  margin: 0 4px 6px;
+}
+.guide {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.guide-step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 14px;
+  padding: 14px;
+  border-radius: 16px;
+  transition: background-color 0.3s;
+}
+.guide-step[data-state="current"] {
+  background: var(--accent-soft);
+}
+.guide-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--chip);
+  color: var(--mute);
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color 0.3s,
+    color 0.3s;
+}
+.guide-num .icon {
+  font-size: 18px;
+}
+.guide-step[data-state="current"] .guide-num {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.guide-step[data-state="done"] .guide-num {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+.guide-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.guide-body h3 {
+  margin: 3px 0 2px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.guide-body p {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.guide-body .guide-hint {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--mute);
+}
+.guide-body > .btn,
+.guide-body > .copy-row,
+.guide-body > .note {
+  margin-top: 8px;
+}
+.guide-body > .copy-row,
+.guide-body > .note {
+  align-self: stretch;
+}
+.guide-download {
+  height: 44px;
+  padding: 0 22px;
+  font-size: 15px;
+}
+.guide-body .copy-row code {
+  font-size: 14px;
+}
+.guide-live {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.guide-live .spinner {
+  color: var(--accent);
+}
+.guide-live span:not(.spinner) {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  color: var(--mute);
+}
+
+/* The browser drawings (Schematics.tsx): tokens only, so they follow the theme. */
+.schematic {
+  display: block;
+  width: 100%;
+  max-width: 360px;
+  height: auto;
+  margin-top: 10px;
+  font-family: var(--font);
+}
+.sc-window {
+  fill: var(--field);
+  stroke: var(--hairline);
+}
+.sc-page {
+  fill: var(--card);
+}
+.sc-field,
+.sc-card {
+  fill: var(--field);
+}
+.sc-bar {
+  fill: var(--track);
+}
+.sc-sep {
+  stroke: var(--sep);
+}
+.sc-outline {
+  fill: none;
+  stroke: var(--sep);
+}
+.sc-logo {
+  fill: var(--logo-tile);
+}
+.sc-text {
+  fill: var(--ink-2);
+  font-size: 10px;
+}
+.sc-title {
+  fill: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+}
+.sc-mute {
+  fill: var(--mute);
+  font-size: 9px;
+}
+.sc-mono {
+  fill: var(--ink-2);
+  font: 10px var(--mono);
+}
+.sc-accent {
+  fill: var(--accent);
+}
+.sc-knob {
+  fill: var(--on-accent);
+}
+.sc-tint {
+  fill: var(--accent-tint);
+}
+.sc-accent-text {
+  fill: var(--accent);
+  font-size: 9px;
+  font-weight: 600;
+}
+.sc-focus {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.sc-drop {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+.sc-file {
+  fill: var(--card);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.sc-file-label {
+  fill: var(--accent);
+  font-size: 7px;
+  font-weight: 700;
+}
+.sc-cursor {
+  fill: var(--ink);
+  stroke: var(--card);
+  stroke-width: 1;
+}
+
+/* 「拖进去没反应？」: the folder way, folded under the drop step. */
+.guide-fallback {
+  align-self: stretch;
+  margin-top: 10px;
+  border-radius: 14px;
+  background: var(--field);
+}
+.guide-fallback summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px 0 14px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+}
+.guide-fallback summary::-webkit-details-marker {
+  display: none;
+}
+.guide-fallback-caret {
+  font-size: 20px;
+  color: var(--mute);
+  transition: transform 0.35s var(--spring-pop);
+}
+.guide-fallback[open] .guide-fallback-caret {
+  transform: rotate(180deg);
+}
+.guide-fallback > p,
+.guide-fallback > ol,
+.guide-fallback > .schematic {
+  margin-left: 14px;
+  margin-right: 14px;
+}
+.guide-fallback > ol {
+  margin-top: 4px;
+  margin-bottom: 4px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+.guide-fallback > .schematic {
+  width: calc(100% - 28px);
+  margin-bottom: 14px;
+}
+
+/* ------------------------------------------------------------------ 遇到问题 */
+
+.connect-help {
+  border-radius: 24px;
+  background: var(--card);
+}
+.connect-help summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 0 20px;
+  border-radius: 24px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.connect-help summary::-webkit-details-marker {
+  display: none;
+}
+.connect-help summary > .icon {
+  font-size: 20px;
+  color: var(--mute);
+}
+.connect-help summary > span {
+  flex: 1;
+}
+.connect-help-caret {
+  transition: transform 0.35s var(--spring-pop);
+}
+.connect-help[open] .connect-help-caret {
+  transform: rotate(180deg);
+}
+.connect-help dl {
+  margin: 0;
+  padding: 0 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.connect-help dt {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.connect-help dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+
+@media (max-width: 719px) {
+  .connect {
+    width: auto;
+    padding: 12px 14px 48px;
+  }
+  .connect h1 {
+    font-size: 28px;
+  }
+  .connect-card {
+    padding: 22px 18px;
+  }
+  .connect-guide {
+    padding: 8px;
+  }
+  .guide-step {
+    gap: 12px;
+    padding: 14px 12px;
+  }
+  .guide-head {
+    padding: 12px 12px 4px;
+  }
+  .connect-actions .btn {
+    flex: 1 1 auto;
+  }
+}

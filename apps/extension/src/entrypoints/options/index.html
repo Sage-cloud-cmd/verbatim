@@ -15,6 +15,10 @@
       #connection[data-tone="ok"] { color: var(--accent); }
       #connection[data-tone="error"] { color: var(--error); }
       #connection[data-tone="plain"] { color: var(--mute); }
+      #release { font-size: 13px; }
+      #release[data-tone="new"] { color: var(--accent); font-weight: 600; }
+      #release[data-tone="error"] { color: var(--error); }
+      #release[data-tone="plain"] { color: var(--mute); }
     </style>
   </head>
   <body>
@@ -42,6 +46,17 @@
         </div>
       </form>
       <p id="status" aria-live="polite"></p>
+    </section>
+
+    <section class="card">
+      <h2>版本</h2>
+      <p class="muted" id="installed"></p>
+      <p id="release" data-tone="plain" aria-live="polite">正在读取…</p>
+      <p class="muted">从网站下载安装的扩展不会自动更新：有新版本时，工具栏图标上会出现「新」字。</p>
+      <div class="row">
+        <button type="button" id="check-update">检查更新</button>
+        <button type="button" id="how-update" class="quiet">怎么更新</button>
+      </div>
     </section>
     <script type="module" src="./main.ts"></script>
   </body>

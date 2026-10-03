@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import type { ExtensionRelease } from "@verbatim/contract";
+import { isNewerVersion } from "@verbatim/core";
+import { type FormEvent, useId, useState } from "react";
 import { authClient, describeAuthError } from "../../api/auth";
 import { meQuery } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
@@ -8,19 +10,23 @@ import { Segmented } from "../../components/Segmented";
 import { Field, Sheet, Switch } from "../../components/Sheet";
 import { initialOf } from "../../components/TopBar";
 import { toast } from "../../components/toast";
-import { type ExtensionPresence, pingExtension } from "../../lib/extension";
+import type { ExtensionPresence } from "../../lib/extension";
 import { readTheme, setTheme, type ThemeChoice } from "../../lib/theme";
+import { useExtensionPresence, useExtensionRelease } from "../../lib/useExtension";
 
-type ExtensionState = ExtensionPresence | null | "checking";
+type ExtensionState = ExtensionPresence | null | undefined;
 
-function extensionView(presence: ExtensionState): {
+function extensionView(
+  presence: ExtensionState,
+  release: ExtensionRelease | null | undefined,
+): {
   title: string;
   sub: string;
   icon: IconName;
   tone: "mute" | "warn" | "on";
   action: { label: string; primary: boolean } | null;
 } {
-  if (presence === "checking")
+  if (presence === undefined)
     return {
       title: "正在检测扩展…",
       sub: "稍等一下。",
@@ -30,23 +36,32 @@ function extensionView(presence: ExtensionState): {
     };
   if (presence === null)
     return {
-      title: "没检测到 Verbatim 扩展",
-      sub: "安装后刷新这个页面，再点「连接扩展」。",
+      title: "没装 Verbatim 扩展",
+      sub: "在电脑的 Chrome 或 Edge 里装，跟着步骤走大约 2 分钟。",
       icon: "extension_off",
       tone: "mute",
-      action: { label: "连接扩展", primary: true },
+      action: { label: "安装扩展", primary: true },
     };
+  const latest = release && isNewerVersion(release.version, presence.version) ? release : null;
   if (!presence.paired)
     return {
       title: "扩展已安装，还没连接",
-      sub: `版本 ${presence.version}`,
+      sub: `版本 ${presence.version}${latest ? ` · 有新版本 ${latest.version}` : ""}`,
       icon: "link_off",
       tone: "warn",
       action: { label: "连接扩展", primary: true },
     };
+  if (latest)
+    return {
+      title: `有新版本 ${latest.version}（当前 ${presence.version}）`,
+      sub: "更新只要 1 分钟，连接会保留。",
+      icon: "downloading",
+      tone: "warn",
+      action: { label: "更新", primary: true },
+    };
   return {
     title: "扩展已连接",
-    sub: `版本 ${presence.version}`,
+    sub: `版本 ${presence.version}${release ? " · 已是最新" : ""}`,
     icon: "check_circle",
     tone: "on",
     action: { label: "重新连接", primary: false },
@@ -54,24 +69,16 @@ function extensionView(presence: ExtensionState): {
 }
 
 export function ExtensionSection() {
-  const [presence, setPresence] = useState<ExtensionState>("checking");
-  useEffect(() => {
-    let alive = true;
-    void pingExtension().then((p) => {
-      if (alive) setPresence(p);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
-  const view = extensionView(presence);
+  const { presence } = useExtensionPresence();
+  const release = useExtensionRelease();
+  const view = extensionView(presence, release);
   return (
     <div className="settings-block">
       <h2 className="eyebrow settings-block-label">浏览器扩展</h2>
       <div className="group">
         <div className="group-row static">
           <span className="group-icon" data-tone={view.tone}>
-            <Icon name={view.icon} className={presence === "checking" ? "spin" : undefined} />
+            <Icon name={view.icon} className={presence === undefined ? "spin" : undefined} />
           </span>
           <span className="group-text">
             <b>{view.title}</b>
