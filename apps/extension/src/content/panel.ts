@@ -1,6 +1,5 @@
 import type { ApiErrorCode, Notes, VideoDetail, VideoSummary } from "@verbatim/contract";
 import { groupParagraphs, type Paragraph } from "@verbatim/core";
-import { browser } from "wxt/browser";
 import { platformNames, recognizePage, type VideoPage } from "../capture/pages";
 import type { Result } from "../lib/api";
 import { launcherLabel, statusLine } from "../lib/labels";
@@ -20,7 +19,7 @@ import {
   notesDue,
   transcriptDue,
 } from "../lib/refresh";
-import { ask } from "../lib/runtime";
+import { ask, contextLost, extensionAlive } from "../lib/runtime";
 import { button, h, trusted } from "./dom";
 import { createLauncher } from "./launcher";
 import {
@@ -52,14 +51,6 @@ const CONNECTION_LOST = "和扩展的连接断了，请刷新页面后再试。"
 /** The extension was reloaded or updated under this page: this script can no longer reach it. */
 class StaleExtension extends Error {}
 
-function extensionAlive(): boolean {
-  try {
-    return browser.runtime?.id !== undefined;
-  } catch {
-    return false;
-  }
-}
-
 /** `ask`, telling an orphaned script (extension reloaded) apart from an ordinary failure. */
 async function call<M extends BackgroundRequest>(
   message: M,
@@ -70,9 +61,7 @@ async function call<M extends BackgroundRequest>(
     if (answer === undefined) throw new Error("no answer");
     return answer;
   } catch (error) {
-    if (!extensionAlive() || /context invalidated/i.test(String(error))) {
-      throw new StaleExtension();
-    }
+    if (contextLost(error)) throw new StaleExtension();
     throw error;
   }
 }
@@ -150,6 +139,19 @@ export function createPageUi() {
   );
   const resume = button("回到当前位置", () => follow.resume(), { class: "resume" });
   resume.hidden = true;
+  // A newer extension on the server: one quiet line under everything, never in the way.
+  const updateText = h("span");
+  const updateBar = h(
+    "p",
+    { class: "update" },
+    updateText,
+    " · ",
+    button("去更新", () => openPage("connect"), {
+      class: "update-link",
+      title: "在 Verbatim 网站上更新扩展",
+    }),
+  );
+  updateBar.hidden = true;
   const panel = h(
     "section",
     { class: "panel", attrs: { "aria-label": "Verbatim" } },
@@ -159,6 +161,7 @@ export function createPageUi() {
     single,
     notesPane,
     transcriptPane,
+    updateBar,
     resume,
   );
   panel.hidden = true;
@@ -170,6 +173,8 @@ export function createPageUi() {
   let page: VideoPage | null = recognizePage(location.href);
   /** The page's last lookup. */
   let tab: TabState | null = null;
+  /** From the last lookup; kept while the page moves between videos. */
+  let newVersion: string | null = null;
   let videoId: string | null = null;
   let detail: VideoDetail | null = null;
   let detailProblem: { message: string; code: ApiErrorCode | null } | null = null;
@@ -227,6 +232,7 @@ export function createPageUi() {
         const state = await call({ type: "page_state" });
         if (mine !== generation) return null;
         tab = state;
+        newVersion = state.newVersion;
         if (!open || !state.video) {
           if (open && state.importing && busy === null) void importPage();
           render();
@@ -501,6 +507,7 @@ export function createPageUi() {
     const wasHidden = panel.hidden;
     panel.hidden = false;
     if (wasHidden) place(position);
+    renderUpdate();
 
     // A revoked token shows the way to connect again rather than a stale video.
     const video =
@@ -645,6 +652,13 @@ export function createPageUi() {
     copyButton.disabled = copyText() === "";
     if (choice !== "transcript") resume.hidden = true;
     if (choice === "transcript" && before !== "transcript") follow.shownAgain();
+  }
+
+  function renderUpdate(): void {
+    const shown = !stale && newVersion !== null;
+    updateBar.hidden = !shown;
+    panel.toggleAttribute("data-update", shown);
+    if (shown) updateText.textContent = `扩展有新版本 ${newVersion}`;
   }
 
   function renderLauncher(): void {

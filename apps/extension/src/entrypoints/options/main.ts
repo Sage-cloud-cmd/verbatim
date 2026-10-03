@@ -1,9 +1,10 @@
 import { browser } from "wxt/browser";
-import { originMatchPattern } from "../../config";
+import { CONNECT_PATH, originMatchPattern } from "../../config";
 import type { Result } from "../../lib/api";
 import { isBuiltInServer, normalizeServerOrigin } from "../../lib/origin";
 import { ask } from "../../lib/runtime";
 import { plausibleToken, readSettings, writeSettings } from "../../lib/settings";
+import type { UpdateStatus } from "../../lib/update";
 
 const form = document.getElementById("form") as HTMLFormElement;
 const serverInput = document.getElementById("server") as HTMLInputElement;
@@ -11,6 +12,10 @@ const tokenInput = document.getElementById("token") as HTMLInputElement;
 const status = document.getElementById("status") as HTMLElement;
 const connection = document.getElementById("connection") as HTMLElement;
 const launcher = document.getElementById("launcher") as HTMLInputElement;
+const installed = document.getElementById("installed") as HTMLElement;
+const release = document.getElementById("release") as HTMLElement;
+const checkUpdate = document.getElementById("check-update") as HTMLButtonElement;
+const howUpdate = document.getElementById("how-update") as HTMLButtonElement;
 
 function say(text: string, error = false): void {
   status.textContent = text;
@@ -99,7 +104,58 @@ launcher.addEventListener("change", async () => {
   launcher.checked = prefs.launcher;
 });
 
+// ---------------------------------------------------------------- version
+
+function when(iso: string): string {
+  return new Date(iso).toLocaleString("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function releaseLine(status: UpdateStatus): [string, "new" | "error" | "plain"] {
+  if (status.available && status.latest) return [`最新版本 ${status.latest}，可以更新了`, "new"];
+  if (status.checkedAt === null) return ["还没检查过", "plain"];
+  if (status.failed) return [`检查失败（${when(status.checkedAt)}），过一会儿再试`, "error"];
+  return [`已是最新（${when(status.checkedAt)} 检查）`, "plain"];
+}
+
+function showRelease(status: UpdateStatus): void {
+  installed.textContent = `当前版本 ${status.installed}`;
+  const [text, tone] = releaseLine(status);
+  release.textContent = text;
+  release.dataset.tone = tone;
+  howUpdate.className = status.available ? "primary" : "quiet";
+}
+
+checkUpdate.addEventListener("click", async () => {
+  checkUpdate.disabled = true;
+  release.textContent = "正在检查…";
+  release.dataset.tone = "plain";
+  try {
+    showRelease(await ask({ type: "update_check" }));
+  } catch {
+    release.textContent = "检查更新时出错了。";
+    release.dataset.tone = "error";
+  } finally {
+    checkUpdate.disabled = false;
+  }
+});
+
+// The site's install page says how: download the new zip, replace the folder, reload.
+howUpdate.addEventListener("click", async () => {
+  const { serverOrigin } = await readSettings();
+  void browser.tabs.create({ url: `${serverOrigin}${CONNECT_PATH}` });
+});
+
+installed.textContent = `当前版本 ${browser.runtime.getManifest().version}`;
+
 void load();
+void ask({ type: "update_status" })
+  .then(showRelease)
+  .catch(() => undefined);
 void ask({ type: "prefs_get" }).then((prefs) => {
   launcher.checked = prefs.launcher;
 });

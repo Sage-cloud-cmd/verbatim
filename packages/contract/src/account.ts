@@ -143,6 +143,25 @@ export const ExtensionToPage = z.discriminatedUnion("type", [
 ]);
 export type ExtensionToPage = z.infer<typeof ExtensionToPage>;
 
+/**
+ * The extension download the site serves as a static file next to the web build
+ * (`deploy/pack-extension.ts` writes it on every release). The install page offers `file`; the
+ * extension and the page compare `version` with the installed one to say an update is out. Being
+ * static, a missing file comes back as the page's HTML: always `safeParse`.
+ */
+export const EXTENSION_RELEASE_PATH = "/downloads/extension.json";
+export const ExtensionRelease = z.object({
+  /** The manifest version: one to four dot-separated integers. */
+  version: z.string().regex(/^\d+(\.\d+){0,3}$/),
+  /** Same-origin path of the zip, e.g. `/downloads/verbatim-extension-0.2.3.zip`. */
+  file: z.string().regex(/^\/downloads\/[\w.-]+\.zip$/),
+  /** Bytes. */
+  size: z.number().int().positive(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  releasedAt: IsoDateTime,
+});
+export type ExtensionRelease = z.infer<typeof ExtensionRelease>;
+
 // ---------------------------------------------------------------- admin
 
 export const AdminUser = z.object({

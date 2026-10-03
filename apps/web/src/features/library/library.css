@@ -854,6 +854,88 @@
   color: var(--mute);
 }
 
+/* 开始使用: three rows under the empty library, each ticking itself off. */
+.start {
+  width: min(460px, 100%);
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  border-radius: 18px;
+  background: var(--card);
+  overflow: hidden;
+  text-align: left;
+}
+.start li + li {
+  border-top: 0.5px solid var(--sep);
+}
+.start-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px 13px 16px;
+  color: var(--ink);
+  text-align: left;
+  transition: background-color 0.2s;
+}
+.start-row:hover {
+  background: rgba(127, 127, 127, 0.06);
+}
+.start-mark {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--chip);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 700;
+  transition:
+    background-color 0.3s,
+    color 0.3s;
+}
+.start-mark .icon {
+  font-size: 17px;
+}
+.start li[data-done="true"] .start-mark {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+.start-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.start-text b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.start li[data-done="true"] .start-text b {
+  color: var(--ink-2);
+}
+.start-text span {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--mute);
+}
+.start-state {
+  flex: none;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.start-state .icon {
+  font-size: 20px;
+  color: var(--mute-2);
+}
+
 /* ------------------------------------------------------------------ narrower screens */
 
 @media (max-width: 1023px) {

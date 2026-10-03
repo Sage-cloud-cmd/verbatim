@@ -28,6 +28,9 @@ export const PLATFORM_MATCHES = {
 
 export const ALL_PLATFORM_MATCHES = Object.values(PLATFORM_MATCHES).flat();
 
+/** The website's page that installs, updates and connects the extension. */
+export const CONNECT_PATH = "/connect/extension";
+
 /** Where WXT writes the pairing bridge; the background registers it again for a custom server. */
 export const BRIDGE_SCRIPT = "content-scripts/verbatim.js";
 export const PLATFORM_SCRIPT = "content-scripts/platform.js";

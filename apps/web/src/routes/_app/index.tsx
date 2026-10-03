@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { limitsQuery, videosQuery } from "../../api/queries";
 import { CategoryBar, useLibraryCounts } from "../../features/library/Categories";
 import { Composer } from "../../features/library/Composer";
+import { GettingStarted } from "../../features/library/GettingStarted";
 import { SearchBox, SearchResults, useLibrarySearch } from "../../features/library/Search";
 import { parseLibrarySearch } from "../../features/library/shelf";
 import { VideoList } from "../../features/library/VideoList";
@@ -85,9 +86,8 @@ function LibraryPage() {
             <span />
           </div>
           <p className="library-empty-title">还没有视频。</p>
-          <p className="library-empty-body">
-            粘贴一个 B 站或公开音视频链接，或者上传本地文件开始。
-          </p>
+          <p className="library-empty-body">做完下面三步就能开始；B 站链接和本地文件只要第一步。</p>
+          <GettingStarted />
         </div>
       ) : searching ? (
         <div className="shelf">

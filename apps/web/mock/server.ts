@@ -2,6 +2,8 @@
 // MOCK_MAX_UPLOAD_BYTES shrinks the upload limit to exercise 413 handling.
 // MOCK_OFFSITE=off|ok|late|failing picks the off-site backup state on the admin page.
 // MOCK_RETENTION=30|90|180|forever is how long audio stays at start (default 180).
+// MOCK_EXTENSION_LATEST=0.2.3 is the extension version /downloads offers (default 0.2.2); `none`
+// answers like a server without a release, to see the install page's "no package" state.
 import type { MediaRetentionDays } from "@verbatim/contract";
 import { createMockApp } from "./app";
 import { offsiteStates } from "./system";
@@ -18,12 +20,14 @@ const mediaRetentionDays: MediaRetentionDays | undefined =
     : retention === "30" || retention === "90" || retention === "180"
       ? (Number(retention) as 30 | 90 | 180)
       : undefined;
+const latest = process.env.MOCK_EXTENSION_LATEST;
 const app = createMockApp({
   latencyMs: 250,
   log: true,
   maxUploadBytes,
   offsite,
   mediaRetentionDays,
+  extensionLatest: latest === "none" ? null : latest,
 });
 
 setInterval(app.tick, 1500);
