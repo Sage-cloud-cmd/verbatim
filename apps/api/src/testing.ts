@@ -5,14 +5,18 @@ import type { Role } from "@verbatim/contract";
 import type { Platforms } from "@verbatim/core";
 import { fakePlatforms } from "@verbatim/db/testing";
 import { createAccount } from "./admin";
-import type { ApiConfig, ServerLimits } from "./config";
+import type { ApiConfig, DeepTutorConfig, ServerLimits } from "./config";
 import { createServer } from "./server";
 
 export const ORIGIN = "http://localhost:5320";
 
 /** A full API over an in-memory database and a temp data directory. Call `cleanup()` after. */
 export function testServer(
-  options: { platforms?: Platforms; limits?: Partial<ServerLimits> } = {},
+  options: {
+    platforms?: Platforms;
+    limits?: Partial<ServerLimits>;
+    deeptutor?: DeepTutorConfig;
+  } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "verbatim-api-"));
   const limits: ServerLimits = {
@@ -32,6 +36,7 @@ export function testServer(
     trustedOrigins: [],
     limits,
     checkResponses: true,
+    deeptutor: options.deeptutor ?? null,
   };
   const server = createServer(config, options.platforms ?? fakePlatforms());
   let counter = 0;

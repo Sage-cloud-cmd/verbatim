@@ -184,4 +184,20 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
   });
   mount(routes.clearUserMedia, async ({ params }) => storage.clearUser(params.id));
   mount(routes.clearAllMedia, async () => storage.clearAll());
+
+  // Baseline placeholders: the invites, DeepTutor and sponsorship lanes each replace their own.
+  const pending = async (): Promise<never> => {
+    throw new DomainError("unavailable", "这个功能还没有接上");
+  };
+  mount(routes.getInvite, pending);
+  mount(routes.acceptInvite, pending);
+  mount(routes.listInvites, pending);
+  mount(routes.createInvite, pending);
+  mount(routes.revokeInvite, pending);
+  mount(routes.deeptutorStatus, pending);
+  mount(routes.openDeepTutor, pending);
+  mount(routes.adminDeepTutor, pending);
+  mount(routes.repairUserDeepTutor, pending);
+  mount(routes.getSponsorship, pending);
+  mount(routes.updateSponsorship, pending);
 }

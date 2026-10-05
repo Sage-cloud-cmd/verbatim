@@ -250,7 +250,7 @@ test("provider endpoints on internal addresses are refused before saving or call
     expect({ baseUrl, status: response.status }).toEqual({ baseUrl, status: 400 });
   }
   const listed = await server.request("/api/settings/providers", { cookie: person.cookie });
-  expect(await listed.json()).toEqual({ slots: [] });
+  expect(await listed.json()).toMatchObject({ slots: [] });
 });
 
 test("a local upload is checked, streamed to disk and becomes a queued video", async () => {

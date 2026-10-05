@@ -61,6 +61,8 @@ export function createApp(deps: AppDeps): Hono {
       if (!link) throw new DomainError("unauthorized", "上传链接无效");
       return { userId: link.userId, role: null, via: "upload_link", linkId: link.id };
     }
+    // Baseline: the invites lane resolves the code in INVITE_HEADER here.
+    if (route.access === "invite") throw new DomainError("unauthorized", "邀请链接无效");
     const bearer = bearerToken(request);
     if (route.access === "extension" || (route.access === "session_or_extension" && bearer)) {
       const userId = bearer ? await deps.tokens.auth.userForToken("extension", bearer) : null;
