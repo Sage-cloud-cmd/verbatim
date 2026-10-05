@@ -15,6 +15,8 @@ export const ApiErrorCode = z.enum([
   "limit_reached",
   "payload_too_large",
   "unsupported_source",
+  /** Something this server depends on (DeepTutor) is not connected or not answering. */
+  "unavailable",
   "internal",
 ]);
 export type ApiErrorCode = z.infer<typeof ApiErrorCode>;
@@ -28,6 +30,7 @@ export const apiErrorStatus = {
   limit_reached: 429,
   payload_too_large: 413,
   unsupported_source: 422,
+  unavailable: 503,
   internal: 500,
 } as const satisfies Record<ApiErrorCode, number>;
 
@@ -47,6 +50,8 @@ export const JobErrorCode = z.enum([
   "asr_auth_failed",
   "asr_quota_exceeded",
   "asr_failed",
+  /** This month's allowance of transcription on the site's keys is used up (`Sponsorship`). */
+  "sponsor_quota_exceeded",
   "llm_not_configured",
   "llm_auth_failed",
   "llm_quota_exceeded",

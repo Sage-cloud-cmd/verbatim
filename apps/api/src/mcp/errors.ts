@@ -16,6 +16,7 @@ const domainErrorText: Record<ApiErrorCode, string> = {
   payload_too_large: "内容超过大小上限。",
   unsupported_source:
     "服务器抓不到这个链接，它只能抓 B 站和公开的音视频文件链接。其他来源（抖音、小鹅通、YouTube 等）：用户在手机或平板上，请他保存视频或录屏，再用 create_upload_link 给他一个上传链接；在电脑上，可以在那个页面用 Verbatim 浏览器扩展。",
+  unavailable: "Verbatim 依赖的服务暂时连不上，请稍后再试。",
   internal: "Verbatim 服务器内部出错，请稍后再试。",
 };
 

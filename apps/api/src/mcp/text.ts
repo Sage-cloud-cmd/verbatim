@@ -30,6 +30,8 @@ const jobErrorLabel: Record<JobErrorCode, string> = {
   asr_auth_failed: "语音识别的 Key 无效",
   asr_quota_exceeded: "语音识别额度用完了",
   asr_failed: "语音识别失败",
+  sponsor_quota_exceeded:
+    "这个月用站点提供的 Key 转录的额度用完了（下个月恢复，或请用户在 Verbatim 设置里填自己的 Key）",
   llm_not_configured: "没有配置 LLM",
   llm_auth_failed: "LLM 的 Key 无效",
   llm_quota_exceeded: "LLM 额度用完了",

@@ -59,6 +59,7 @@ export function createProviders(deps: {
         keyHint: row.keyHint || null,
         updatedAt: row.updatedAt.toISOString(),
       })),
+      sponsored: null,
     };
   }
 

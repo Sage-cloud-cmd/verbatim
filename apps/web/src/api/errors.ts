@@ -10,6 +10,7 @@ const defaults: Record<ErrorCode, string> = {
   limit_reached: "已达上限或操作太频繁，请稍后再试",
   payload_too_large: "文件太大，超过了上传上限",
   unsupported_source: "暂不支持这个来源",
+  unavailable: "暂时连不上，请稍后再试",
   internal: "服务器出错了，请稍后再试",
   network: "连不上服务器，请检查网络后重试",
   invalid_response: "服务器返回的数据异常，请刷新页面重试",

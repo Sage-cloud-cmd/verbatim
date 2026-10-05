@@ -44,7 +44,23 @@ export const ProviderSetting = z.object({
 });
 export type ProviderSetting = z.infer<typeof ProviderSetting>;
 
-export const ProviderSettings = z.object({ slots: z.array(ProviderSetting) });
+/**
+ * What a person without keys of their own gets from the site (see `Sponsorship`): the slots that
+ * run on the site's keys for them, and this month's transcription allowance. Null when the site
+ * lends nothing, or when this person is the one lending.
+ */
+export const SponsoredUse = z.object({
+  /** Slots this person has not filled that the site's keys cover. */
+  slots: z.array(ProviderSlot),
+  monthlyMinutes: z.number().int().positive(),
+  usedMinutes: z.number().nonnegative(),
+});
+export type SponsoredUse = z.infer<typeof SponsoredUse>;
+
+export const ProviderSettings = z.object({
+  slots: z.array(ProviderSetting),
+  sponsored: SponsoredUse.nullable(),
+});
 export type ProviderSettings = z.infer<typeof ProviderSettings>;
 
 /**
@@ -162,6 +178,118 @@ export const ExtensionRelease = z.object({
 });
 export type ExtensionRelease = z.infer<typeof ExtensionRelease>;
 
+// ---------------------------------------------------------------- invites
+
+/**
+ * An invitation: whoever opens `<origin>/join#<code>` may create one ordinary account for
+ * themselves, until the invitation runs out of uses, expires or is revoked. An admin makes one and
+ * sends the link (one link can serve a whole group of friends). Like an upload link, the code
+ * stays in the fragment and travels in a header (`INVITE_HEADER`, access `invite`), never in a
+ * path or query. The server keeps its hash for lookup and a sealed copy so the admin page can
+ * show the link again.
+ */
+export const INVITE_HEADER = "x-verbatim-invite";
+/** 32 random bytes, base64url. */
+export const InviteCode = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const InviteState = z.enum(["open", "used_up", "expired", "revoked"]);
+export type InviteState = z.infer<typeof InviteState>;
+
+/** What the join page may know before anyone signs up. */
+export const InviteInfo = z.object({
+  state: InviteState,
+  /** Who is inviting, by display name only. */
+  inviterName: z.string(),
+  expiresAt: IsoDateTime,
+  /** Whether a new account continues into DeepTutor (see `DeepTutorStatus`). */
+  deeptutor: z.boolean(),
+});
+export type InviteInfo = z.infer<typeof InviteInfo>;
+
+export const Password = z.string().min(10).max(200);
+
+export const AcceptInviteRequest = z.object({
+  name: z.string().trim().min(1).max(50),
+  email: z.email(),
+  password: Password,
+});
+export type AcceptInviteRequest = z.infer<typeof AcceptInviteRequest>;
+
+/** The account now exists and this browser is signed in to it (the response sets the session). */
+export const AcceptInviteResponse = z.object({ me: Me, deeptutor: z.boolean() });
+export type AcceptInviteResponse = z.infer<typeof AcceptInviteResponse>;
+
+export const CreateInviteRequest = z.object({
+  maxUses: z.number().int().min(1).max(50).default(10),
+  expiresInDays: z.number().int().min(1).max(30).default(7),
+  /** For the admin's own eyes: who it is for. */
+  note: z.string().trim().min(1).max(100).optional(),
+});
+export type CreateInviteRequest = z.infer<typeof CreateInviteRequest>;
+
+export const AdminInvite = z.object({
+  id: Id,
+  /** The whole link to send, `<origin>/join#<code>`. */
+  url: z.string(),
+  note: z.string().nullable(),
+  state: InviteState,
+  maxUses: z.number().int().positive(),
+  uses: z.number().int().nonnegative(),
+  createdAt: IsoDateTime,
+  expiresAt: IsoDateTime,
+  /** Accounts made through it that still exist, oldest first. */
+  joined: z.array(z.object({ id: Id, name: z.string(), email: z.email() })),
+});
+export type AdminInvite = z.infer<typeof AdminInvite>;
+export const AdminInviteList = z.object({ invites: z.array(AdminInvite) });
+
+// ---------------------------------------------------------------- DeepTutor
+
+/**
+ * DeepTutor is where people study; Verbatim feeds it. When the server is connected to one
+ * (`enabled`), every Verbatim account gets a DeepTutor account that only Verbatim holds the
+ * password of, lent the models an admin may lend, with its own 「MCP 服务 → Verbatim」 pointing at
+ * this person's library. People never sign in to DeepTutor themselves: `openDeepTutor` returns a
+ * one-time sign-in link (DeepTutor's own session handoff), so one account opens both.
+ * `account`: `none` until first opened; `failed` keeps the reason in `problem`.
+ */
+export const DeepTutorAccountState = z.enum(["none", "ready", "failed"]);
+export type DeepTutorAccountState = z.infer<typeof DeepTutorAccountState>;
+
+export const DeepTutorStatus = z.object({
+  enabled: z.boolean(),
+  /** Where DeepTutor lives, for showing; open it through `openDeepTutor`. Null when not enabled. */
+  url: z.string().nullable(),
+  account: DeepTutorAccountState,
+  problem: z.string().nullable(),
+});
+export type DeepTutorStatus = z.infer<typeof DeepTutorStatus>;
+
+export const OpenDeepTutorRequest = z.object({
+  /** A path inside DeepTutor to land on (what its sign-in page was asked for), e.g. `/chat/abc`. */
+  next: z
+    .string()
+    .max(500)
+    .regex(/^\/(?!\/)/)
+    .optional(),
+});
+/** `url` signs this browser in to DeepTutor once; it expires in five minutes. */
+export const OpenDeepTutorResponse = z.object({ url: z.string() });
+export type OpenDeepTutorResponse = z.infer<typeof OpenDeepTutorResponse>;
+
+/** The admin page's view of the connection. `problem` never carries a password or a token. */
+export const AdminDeepTutor = z.object({
+  enabled: z.boolean(),
+  url: z.string().nullable(),
+  /** Whether Verbatim can sign in to DeepTutor as its own admin right now. */
+  reachable: z.boolean(),
+  problem: z.string().nullable(),
+  /** Models an admin may lend. With none, friends can open DeepTutor but not chat. */
+  lendableModels: z.number().int().nonnegative(),
+  /** Verbatim accounts that have their DeepTutor account ready. */
+  accounts: z.number().int().nonnegative(),
+});
+export type AdminDeepTutor = z.infer<typeof AdminDeepTutor>;
+
 // ---------------------------------------------------------------- admin
 
 export const AdminUser = z.object({
@@ -171,11 +299,12 @@ export const AdminUser = z.object({
   role: Role,
   disabled: z.boolean(),
   createdAt: IsoDateTime,
+  /** `none` also when the server has no DeepTutor. */
+  deeptutor: DeepTutorAccountState,
 });
 export type AdminUser = z.infer<typeof AdminUser>;
 
 export const AdminUserList = z.object({ users: z.array(AdminUser) });
-export const Password = z.string().min(10).max(200);
 export const CreateUserRequest = z.object({
   email: z.email(),
   name: z.string().trim().min(1).max(50),
@@ -231,6 +360,34 @@ export type MyStorage = z.infer<typeof MyStorage>;
 
 export const UpdateSiteSettingsRequest = z.object({ mediaRetentionDays: MediaRetentionDays });
 export type UpdateSiteSettingsRequest = z.infer<typeof UpdateSiteSettingsRequest>;
+
+/**
+ * Lending the site's keys. With it on, a person who has not filled a provider slot runs that slot
+ * on the keys of the admin who switched it on (`sponsor`): they can transcribe and get notes the
+ * moment their account exists. Transcription through lent keys is metered: `monthlyMinutes` of
+ * audio per person per calendar month (UTC), after which jobs fail with `sponsor_quota_exceeded`
+ * until the month turns or the person adds a key of their own. Keys are only ever used on the
+ * server; nobody else sees them. Off until an admin turns it on.
+ */
+export const Sponsorship = z.object({
+  /** Null = off. */
+  sponsor: z.object({ id: Id, name: z.string() }).nullable(),
+  monthlyMinutes: z.number().int().min(10).max(100_000),
+  /** Slots the sponsor has filled: what can actually be lent. */
+  slots: z.array(ProviderSlot),
+  /** This month, per person who used lent keys, most first. */
+  usage: z.array(
+    z.object({ id: Id, name: z.string(), email: z.email(), minutes: z.number().nonnegative() }),
+  ),
+});
+export type Sponsorship = z.infer<typeof Sponsorship>;
+
+/** Turning it on makes the calling admin the sponsor. */
+export const UpdateSponsorshipRequest = z.object({
+  enabled: z.boolean(),
+  monthlyMinutes: z.number().int().min(10).max(100_000),
+});
+export type UpdateSponsorshipRequest = z.infer<typeof UpdateSponsorshipRequest>;
 
 /**
  * The off-site copy of the database, the key file and the covers, made daily by

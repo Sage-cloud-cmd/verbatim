@@ -28,6 +28,7 @@ function toAdminUser(row: UserRow): AdminUser {
     role: roleOf(row),
     disabled: row.banned === true,
     createdAt: row.createdAt.toISOString(),
+    deeptutor: "none",
   };
 }
 
