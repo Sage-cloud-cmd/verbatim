@@ -107,6 +107,7 @@
    - **已验证**：`bun run check` 612 个测试；真实 API（临时数据目录、假平台）+ 内置浏览器 375 宽：MCP 建链接 → `/u` 打开后网址里的码被抹掉 → 无声录屏被拦 → 65 MB 视频只传了 422 KB 的 m4a → 页面显示已交给 Verbatim → `get_upload_link` 返回视频；用过的链接再传 409；码放查询参数 401；数据库文件里查不到码。
    - **未验证**：真机 iPhone / 安卓（相册选大视频、Safari 重载后恢复、微信里打开 `/u#…`）、真实 DeepTutor 对话里模型是否按指引给链接、线上 nginx 下的 `/u` 和大文件。小鹅通 App 在 iPhone 上防录屏（暂停且无声），安卓录出来黑屏但有声音。
    - **决定**：iPad / iPhone 的 Safari 扩展先不做（要苹果开发者年费，TestFlight 每版 90 天）；DeepTutor 开多用户（步骤见 `deploy/deeptutor/README.md`）。
+   - **DeepTutor 多用户**（2026-10-04 已在生产打开登录并重启，备份和回滚见 `deploy/deeptutor/README.md`）：用户在 `/register` 注册成管理员后，用 `deploy/deeptutor/add-friend.sh` 一条命令给朋友开通两边的账号并接好 MCP（`apps/api/src/cli.ts` 新增 `add-member`、`mcp-token`）。未验证：脚本在真实 DeepTutor 上的运行（替身服务测过）；nginx 的公共密码还在，等用户确认登录正常后再撤。
 
 ## 契约变更请求
 

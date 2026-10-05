@@ -35,3 +35,33 @@ sudo docker restart deeptutor
 ```
 
 Verbatim 对应完整 release 为 `/opt/verbatim/releases/e6f4313-mcp-learning-20261003`；旧的 `/opt/verbatim/releases/e6f4313-mcp-cursor-20261003` 已保留，回退时原子切换 `/opt/verbatim/current` 到旧 release，再重启 `verbatim-api` 和 `verbatim-worker`。源码分支尚未合并，常规发布前必须纳入本轮修改。
+
+# 多用户：每位朋友一个 DeepTutor 账号，连自己的 Verbatim
+
+2026-10-04 在生产环境打开了 DeepTutor 自带的登录（1.6.12）：`data/user/settings/auth.json` 的 `enabled: true`、`token_expire_hours: 720`、`cookie_secure: true`，`system.json` 的 `cors_origins` 填了站点地址，然后重启容器。开关只认这个文件（环境变量会被入口脚本清掉），改完必须重启。
+
+- 第一个在 `/register` 注册的人成为管理员，接管原来单用户的全部数据（会话、知识库、`local-admin` 名下的 MCP）。之后 `/register` 关闭。
+- 朋友必须是普通账号，不能设成管理员：所有管理员共用同一份数据和同一个 MCP 密钥。
+- 朋友的 MCP 只能由他本人的会话配置（没有「替别人配」的接口），地址必须是公网域名；朋友不能自己填模型 Key，也不能自己改密码。
+- 登录绑定的模型（Codex 账号）不能分给别人；要先在「设置 → 模型」里有一个用 API Key 的模型。
+
+## 给一位朋友开通
+
+```sh
+sudo bash /opt/verbatim/current/deploy/deeptutor/add-friend.sh
+```
+
+它依次：建 Verbatim 账号（已有就不动）→ 生成这位朋友的 MCP 令牌（不显示，直接经管道交给 DeepTutor）→ 建 DeepTutor 账号并分配管理员可分配的模型 → 以这位朋友的身份把「MCP 服务 → Verbatim」配好并测通 → 打印一段可以直接发给对方的话。对同一个邮箱重跑是安全的：Verbatim 账号不变，DeepTutor 密码和令牌换新。管理员密码只在运行时输入，不保存。
+
+容器内的步骤在 `add_friend.py`；`python3 deploy/deeptutor/test_add_friend.py` 用一个替身服务检查它（MCP 存在朋友名下、不打印任何密钥、重跑走重设密码、没有可分配模型时不建账号）。
+
+## 回滚
+
+备份：`/opt/deeptutor/backups/deeptutor-data-before-multiuser-20261004.tgz`（整个数据卷）；原来的两份设置在 `/opt/deeptutor/patches/rollback-multiuser-20261004/`。关掉登录：
+
+```sh
+sudo cp -p /opt/deeptutor/patches/rollback-multiuser-20261004/{auth.json,system.json} /var/lib/docker/volumes/deeptutor-data/_data/user/settings/
+sudo docker restart deeptutor
+```
+
+关掉后回到单用户：管理员的数据还在，朋友各自的数据留在 `data/users/<id>/` 下，不再可见。
