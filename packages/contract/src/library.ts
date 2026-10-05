@@ -178,6 +178,38 @@ export const CreateUploadResponse = z.object({
 
 export const PatchVideoRequest = z.object({ title: Title });
 
+// ---------------------------------------------------------------- upload links
+
+/**
+ * A one-time link that lets whoever opens it add one file to its owner's library without signing
+ * in. DeepTutor hands it out (MCP `create_upload_link`) when the person has a file the server
+ * cannot fetch for them: a video saved from Douyin, a screen recording of a 小鹅通 course. The
+ * link is `<origin>/u#<code>`: the code stays in the fragment, so it never reaches a server log,
+ * and the page sends it in `UPLOAD_LINK_HEADER` (access `upload_link`). The code is shown once,
+ * stored hashed, open for `UPLOAD_LINK_TTL_HOURS` and spent by the first video made through it.
+ */
+export const UPLOAD_LINK_HEADER = "x-verbatim-upload-link";
+export const UPLOAD_LINK_TTL_HOURS = 24;
+/** 32 random bytes, base64url. */
+export const UploadLinkCode = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const UploadLinkState = z.enum(["open", "used", "expired"]);
+export type UploadLinkState = z.infer<typeof UploadLinkState>;
+
+/** What the upload page may know: never the owner's account, only what this link is for. */
+export const UploadLinkInfo = z.object({
+  state: UploadLinkState,
+  /** What to upload, as DeepTutor put it (e.g. the Douyin video's title); also the video's title. */
+  title: Title.nullable(),
+  expiresAt: IsoDateTime,
+  maxUploadBytes: z.number().int().positive(),
+  /** The video this link made, once used. */
+  video: z.object({ title: z.string(), transcript: TranscriptState }).nullable(),
+});
+export type UploadLinkInfo = z.infer<typeof UploadLinkInfo>;
+
+/** Step 3 through a link: steps 1 and 2 are `uploadLinkCreateUpload` and its `putPath`. */
+export const UploadLinkVideoRequest = z.object({ uploadId: Id, title: Title.optional() });
+
 // ---------------------------------------------------------------- transcript
 
 /**

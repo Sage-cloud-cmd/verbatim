@@ -16,6 +16,7 @@ import type { Providers } from "../providers";
 import type { Storage } from "../storage";
 import { systemStatus } from "../system";
 import type { Tokens } from "../tokens";
+import type { LinkCaller, UploadLinkService } from "../upload-links";
 import type { Uploads } from "../uploads";
 import { VERSION } from "../version";
 import type { Caller, Mount } from "./mount";
@@ -26,6 +27,7 @@ export type RouteDeps = {
   limits: ServerLimits;
   library: Library;
   uploads: Uploads;
+  uploadLinks: UploadLinkService;
   providers: Providers;
   tokens: Tokens;
   admin: Admin;
@@ -40,9 +42,14 @@ function uid(caller: Caller | null): string {
   return caller.userId;
 }
 
+function linkOf(caller: Caller | null): LinkCaller {
+  if (caller?.via !== "upload_link") throw new DomainError("unauthorized", "上传链接无效");
+  return { userId: caller.userId, linkId: caller.linkId };
+}
+
 /** Mounts every route in the contract. The route-coverage test fails if one is missing here. */
 export function mountRoutes(mount: Mount, deps: RouteDeps): void {
-  const { db, library, uploads, providers, tokens, admin, storage } = deps;
+  const { db, library, uploads, uploadLinks, providers, tokens, admin, storage } = deps;
   const status = () => systemStatus({ db, paths: deps.paths, dbFile: db.$client.filename });
 
   mount(routes.health, async () => {
@@ -116,6 +123,18 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
     await uploads.receive(uid(caller), params.id, body);
     return undefined;
   });
+
+  mount(routes.uploadLinkInfo, async ({ caller }) => uploadLinks.info(linkOf(caller)));
+  mount(routes.uploadLinkCreateUpload, async ({ caller, body }) =>
+    uploadLinks.createUpload(linkOf(caller), body),
+  );
+  mount(routes.uploadLinkPutUpload, async ({ caller, params, body }) => {
+    await uploadLinks.receive(linkOf(caller), params.id, body);
+    return undefined;
+  });
+  mount(routes.uploadLinkCreateVideo, async ({ caller, body }) =>
+    uploadLinks.createVideo(linkOf(caller), body),
+  );
 
   mount(routes.createImport, async ({ caller, body }) =>
     library.importFromExtension(uid(caller), body),

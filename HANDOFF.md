@@ -99,6 +99,15 @@
    - **验证边界**：线上库只有 1 个视频、该关键词只有 1 处命中；更多视频 / 多结果游标和权限隔离由临时目录、内存数据库测试验证。重试与生成笔记验证了复用任务、并发、权限和缺少配置，未重转录或重写用户的生产视频。其他用户与模型提供方尚未真实对话验收。检索翻页读取当前库，不承诺跨请求快照；超出内部读取上限会明确失败。
    - **交还**：实现分支 `codex/mcp-learning-tools`，源码、测试和部署补丁未提交、未推送、未合并。Claude 合入后再常规发布，避免后续 release 遗漏本轮能力。执行记录：`docs/superpowers/plans/2026-10-03-mcp-learning-tools.md`。
 
+14. **手机和平板：DeepTutor 为主，Verbatim 在后面**（2026-10-04，用户定：朋友主要用 DeepTutor，不要求他们去用 Verbatim）：
+   - 服务器抓不了抖音（实测分享页要先跑字节的安全脚本、数据签名后才拿得到），不做绕过。手机上的路是「保存或录屏 → 上传」。
+   - **上传链接**：MCP 新增 `create_upload_link` / `get_upload_link`（共 11 个工具，API 与 MCP 版本 0.3.0）。DeepTutor 给出 `<站点>/u#<码>`，朋友不登录 Verbatim 就能传一个文件进自己的库。码 43 位、只在网址 `#` 后面和请求头 `x-verbatim-upload-link` 里出现，库里只存哈希（表 `upload_links`，迁移 0007），24 小时、只能出一个视频，每人最多 20 个未用链接，过期 3 天后清掉。`transcribe_video` 遇到抖音、小鹅通、YouTube 时改为指引「手机上保存或录屏 + 上传链接；电脑上用扩展」。
+   - **只传声音**（`apps/web/src/lib/audio`，mediabunny，用到时才加载）：超过 50 MB 的 MP4/MOV 在浏览器里取出 AAC 存成 m4a（不重新编码，嵌一张封面）再传；没有音轨的直接拦下并说明怎么录；其他情况照旧传原文件。视频库的上传和 `/u` 共用。
+   - **网页**：`/u`（不登录）、`/mobile`（DeepTutor 打头，再是保存 / 录屏步骤和放到主屏幕；文案集中在 `features/mobile/mobileGuide.ts`）、`/share`（清单 `share_target`，只在装了谷歌服务的安卓 Chrome 上有用；打开后要点一下才提交）；触屏上输入框为空时显示「粘贴」。
+   - **已验证**：`bun run check` 612 个测试；真实 API（临时数据目录、假平台）+ 内置浏览器 375 宽：MCP 建链接 → `/u` 打开后网址里的码被抹掉 → 无声录屏被拦 → 65 MB 视频只传了 422 KB 的 m4a → 页面显示已交给 Verbatim → `get_upload_link` 返回视频；用过的链接再传 409；码放查询参数 401；数据库文件里查不到码。
+   - **未验证**：真机 iPhone / 安卓（相册选大视频、Safari 重载后恢复、微信里打开 `/u#…`）、真实 DeepTutor 对话里模型是否按指引给链接、线上 nginx 下的 `/u` 和大文件。小鹅通 App 在 iPhone 上防录屏（暂停且无声），安卓录出来黑屏但有声音。
+   - **决定**：iPad / iPhone 的 Safari 扩展先不做（要苹果开发者年费，TestFlight 每版 90 天）；DeepTutor 开多用户（步骤见 `deploy/deeptutor/README.md`）。
+
 ## 契约变更请求
 
 - 无待处理请求。本轮已在 `mcpTools.list_videos` 和 `cursor` 字段说明中补齐第一页省略、后续复用返回游标的规则；用户明确批准本轮跨线修改。

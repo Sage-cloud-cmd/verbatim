@@ -1,5 +1,6 @@
 // Step 2 of a local upload: PUT the raw bytes to the `putPath` the server handed out.
 // XHR rather than fetch because fetch cannot report upload progress.
+// `headers`: only the upload-link page passes one (its code, see ./uploadLink.ts).
 import { ApiError, errorFromBody } from "./client";
 
 export function putFile(
@@ -7,6 +8,7 @@ export function putFile(
   file: File,
   onProgress: (loaded: number, total: number) => void,
   signal: AbortSignal,
+  headers: Record<string, string> = {},
 ): Promise<void> {
   // Only ever send the file back to our own origin.
   if (!putPath.startsWith("/") || putPath.startsWith("//")) {
@@ -17,6 +19,7 @@ export function putFile(
     xhr.open("PUT", putPath);
     xhr.withCredentials = true;
     xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded, event.total);
     };

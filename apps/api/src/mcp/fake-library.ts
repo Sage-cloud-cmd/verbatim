@@ -1,5 +1,11 @@
 import type { Notes, Segment, VideoDetail } from "@verbatim/contract";
-import { countCategories, DomainError, type Library, type TokenAuth } from "@verbatim/core";
+import {
+  countCategories,
+  DomainError,
+  type Library,
+  type TokenAuth,
+  type UploadLinks,
+} from "@verbatim/core";
 
 // Test double for the MCP tests (and a local Inspector run): an in-memory library per person,
 // scoped the way the contract requires. Not used by the server itself.
@@ -150,3 +156,13 @@ export function fakeTokens(tokens: Record<string, string>): TokenAuth {
     },
   };
 }
+
+/** For tests without upload links: no link exists and none can be made. */
+export const noUploadLinks: UploadLinks = {
+  async create() {
+    throw new Error("upload links are not part of this test");
+  },
+  async status() {
+    throw new DomainError("not_found");
+  },
+};

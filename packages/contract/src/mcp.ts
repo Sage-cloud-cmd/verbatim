@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Cursor, Id, IsoDateTime } from "./common";
+import { Cursor, Id, IsoDateTime, Title } from "./common";
 import {
   LibraryCategory,
   LibrarySort,
@@ -120,7 +120,7 @@ export const mcpTools = {
   transcribe_video: tool({
     title: "Transcribe video",
     description:
-      "Add a Bilibili link or a public audio/video URL to the library and start transcribing it. If the video is already there, returns it instead. Transcription takes a few minutes: poll get_video_status. Douyin, Xiaoe and YouTube cannot be fetched by the server; ask the user to use the Verbatim browser extension on that page.",
+      "Add a Bilibili link or a public audio/video URL to the library and start transcribing it. If the video is already there, returns it instead. Transcription takes a few minutes: poll get_video_status. Douyin, Xiaoe and YouTube cannot be fetched by the server: on a phone or tablet, have the user save the video (Douyin: 分享 → 保存本地) or screen-record it, then give them a link from create_upload_link; on a computer the Verbatim browser extension imports that page directly.",
     input: z.object({ url: z.string().min(1).max(2000) }),
     output: z.object({ video: McpVideo, reused: z.boolean() }),
   }),
@@ -236,6 +236,25 @@ export const mcpTools = {
     input: z.object({ video_id: Id }),
     output: z.object({ video: McpVideo, reused: z.boolean() }),
   }),
+  create_upload_link: tool({
+    title: "Create upload link",
+    description:
+      "Make a one-time link the user opens on their phone, tablet or computer to upload one video or audio file into their library without signing in: a video saved from Douyin, a screen recording of a 小鹅通 course or a YouTube video, a voice memo. Use it when the user has a file to transcribe or transcribe_video says the server cannot fetch the link. Pass what it is as title when known (e.g. the title in a Douyin share text). Give the url to the user exactly as returned; it works once and expires in 24 hours. Recordings without sound are refused on the page. When the user says it is uploaded, call get_upload_link with link_id.",
+    input: z.object({ title: Title.optional() }),
+    output: z.object({ url: z.string(), link_id: Id, expires_at: IsoDateTime }),
+  }),
+
+  get_upload_link: tool({
+    title: "Get upload link",
+    description:
+      "Whether the user has uploaded through a link from create_upload_link, and the video it made: then follow it with get_video_status like any other video. An expired or unused link can simply be replaced by a new one.",
+    input: z.object({ link_id: Id }),
+    output: z.object({
+      state: z.enum(["open", "used", "expired"]),
+      expires_at: IsoDateTime,
+      video: McpVideo.nullable(),
+    }),
+  }),
 } as const;
 
 export type McpToolName = keyof typeof mcpTools;
@@ -248,5 +267,5 @@ export const mcpServer = {
     "长原文要跟随 next_from_seconds 分页并传 expected_revision=transcript_revision，不要把一页当成全文。仅在用户要求重试或生成笔记时调用 retry_transcription 或 generate_video_notes；遇到失败先解释原因，不要无限轮询。" +
     "AI 笔记是模型写的概览和目录，用来了解讲了什么、定位在哪一段；原文（get_transcript）才是依据：引用原话、用到事实和数字、判断是谁说的、出题和判对错之前，先按笔记小节标题的时间区间或 search_videos 的命中时刻读那一段原文核对，两者不一致时以原文为准。" +
     "原文是语音识别结果，专名和术语可能有同音错字。有的视频按声音标了说话人 1、说话人 2……，编号不代表身份，要结合开场介绍、谁提问谁回答来判断谁是主持人、谁是嘉宾，拿不准就说「说话人 1」；没有标注的，分不清是谁说的就照实说原文没有标注，不要替原文认定。" +
-    "抖音、小鹅通、YouTube 服务器抓不到，请用户在那个页面用 Verbatim 浏览器扩展。引用内容时保留 [mm:ss](链接) 时间戳，方便用户跳回原视频。",
+    "抖音、小鹅通、YouTube 服务器抓不到：用户在手机或平板上，就请他先保存视频（抖音：分享 → 保存本地）或录屏，再用 create_upload_link 给他一个上传链接，传好后用 get_upload_link 找到视频；用户手机里已有要转录的视频或录音时也这样做。用户在电脑上，也可以在那个页面用 Verbatim 浏览器扩展。引用内容时保留 [mm:ss](链接) 时间戳，方便用户跳回原视频。",
 } as const;

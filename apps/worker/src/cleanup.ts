@@ -7,6 +7,7 @@ import {
   type Db,
   deleteMediaFile,
   deleteUpload,
+  deleteUploadLinksExpiredBefore,
   expiredUploads,
   findJob,
   isActive,
@@ -20,6 +21,8 @@ import {
 const HOUR = 3_600_000;
 /** How long a failed transcription's original stays for another try while audio is kept for good. */
 const FAILED_ORIGINAL_MS = 30 * DAY_MS;
+/** Expired upload links stay this long, so an MCP client asking about one still gets "expired". */
+const UPLOAD_LINK_GRACE_MS = 3 * DAY_MS;
 
 function entries(dir: string): string[] {
   return existsSync(dir) ? readdirSync(dir) : [];
@@ -35,7 +38,8 @@ function olderThan(path: string, ageMs: number, now: number): boolean {
 
 /**
  * Hourly housekeeping. Removes audio past the retention an admin set (read now, so a change
- * applies to audio already kept; none while it is for good), abandoned uploads, originals nobody
+ * applies to audio already kept; none while it is for good), abandoned uploads (those started
+ * through an upload link too), upload links a few days after they expired, originals nobody
  * will transcribe any more, covers of deleted videos, and scratch left by crashed runs. Text is
  * never deleted. Files are only removed once they are an hour old, so work that is just being
  * committed (files written first, database row second) is never caught in between.
@@ -64,6 +68,7 @@ export function cleanUp(db: Db, paths: DataPaths, options: { now?: number } = {}
     rmSync(upload.path, { force: true });
     deleteUpload(db, upload.id);
   }
+  deleteUploadLinksExpiredBefore(db, new Date(now - UPLOAD_LINK_GRACE_MS));
   // Uploads expire after 24 hours, so any file older than that is a leftover (e.g. a cut-off PUT).
   for (const name of entries(paths.uploads)) {
     const path = join(paths.uploads, name);

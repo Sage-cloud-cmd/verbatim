@@ -15,6 +15,7 @@
     "@verbatim/core": "workspace:*",
     "better-auth": "^1.7.6",
     "marked": "^18.0.14",
+    "mediabunny": "^1.61.1",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "zod": "^4.6.5"

@@ -23,6 +23,9 @@ import {
   type StorageUse,
   type TokenInfo,
   type TranscriptState,
+  UPLOAD_LINK_HEADER,
+  UPLOAD_LINK_TTL_HOURS,
+  type UploadLinkInfo,
   type VideoDetail,
   type VideoSummary,
 } from "@verbatim/contract";
@@ -112,6 +115,26 @@ export type MockOptions = {
 };
 
 const SESSION_COOKIE = "verbatim_mock_session";
+
+/**
+ * Development only: the upload links the mock starts with, one per state, opened as `/u#<code>`.
+ * The real server makes a random code per link and stores only its hash; these are fixed so the
+ * page can be opened without DeepTutor. `POST /api/__mock/upload-link?state=open|used|expired`
+ * (mock only, not in the contract) makes another, since an open one is spent by its first upload.
+ */
+export const MOCK_UPLOAD_LINKS = {
+  open: "mock-open-upload-link".padEnd(43, "0"),
+  used: "mock-used-upload-link".padEnd(43, "0"),
+  expired: "mock-expired-upload-link".padEnd(43, "0"),
+} as const;
+
+type MockLink = {
+  code: string;
+  ownerId: string;
+  title: string | null;
+  expiresAt: number;
+  videoId: string | null;
+};
 const WORKER_SLOTS = 2;
 /** Sources the server downloads itself, so their audio can always be fetched again. */
 const SERVER_FETCHED = new Set<Platform>(["bilibili", "web"]);
@@ -165,8 +188,34 @@ export function createMockApp(options: MockOptions = {}) {
       contentType: string;
       received: boolean;
       used: boolean;
+      /** Made through this upload link, and only usable through it. */
+      linkCode: string | null;
     }
   >();
+  const LINK_TTL_MS = UPLOAD_LINK_TTL_HOURS * 3_600_000;
+  const links: MockLink[] = [
+    {
+      code: MOCK_UPLOAD_LINKS.open,
+      ownerId: "u_member",
+      title: "抖音：三分钟讲清楚傅里叶变换",
+      expiresAt: Date.now() + LINK_TTL_MS,
+      videoId: null,
+    },
+    {
+      code: MOCK_UPLOAD_LINKS.used,
+      ownerId: "u_member",
+      title: null,
+      expiresAt: Date.now() + LINK_TTL_MS / 2,
+      videoId: videos.find((v) => v.ownerId === "u_member")?.id ?? null,
+    },
+    {
+      code: MOCK_UPLOAD_LINKS.expired,
+      ownerId: "u_member",
+      title: "小鹅通课程录屏",
+      expiresAt: Date.now() - 3_600_000,
+      videoId: null,
+    },
+  ];
   const testCalls = new Map<string, number[]>();
 
   // ------------------------------------------------------------ derived state
@@ -686,6 +735,133 @@ export function createMockApp(options: MockOptions = {}) {
 
   // ------------------------------------------------------------ handlers
 
+  // ------------------------------------------------------------ local uploads and upload links
+
+  type UploadRequest = { filename: string; sizeBytes: number; contentType: string };
+
+  function newUpload(me: MockUser, body: UploadRequest, link: MockLink | null) {
+    if (body.sizeBytes > limits.maxUploadBytes) fail("payload_too_large", "文件超过上传上限");
+    if (!/^(audio|video)\//.test(body.contentType))
+      fail("unsupported_source", "只支持音频和视频文件");
+    const uploadId = randomId("up");
+    uploads.set(uploadId, {
+      ownerId: me.id,
+      ...body,
+      received: false,
+      used: false,
+      linkCode: link?.code ?? null,
+    });
+    const path = link ? routes.uploadLinkPutUpload.path : routes.putUpload.path;
+    return {
+      uploadId,
+      putPath: path.replace(":id", uploadId),
+      expiresAt: isoAgo(-24 * 3_600_000),
+    };
+  }
+
+  /** The upload `id` when it is the caller's: their own, or the one made through their link. */
+  function ownUpload(me: MockUser, id: string, link: MockLink | null) {
+    const upload = uploads.get(id);
+    if (!upload || upload.ownerId !== me.id || upload.linkCode !== (link?.code ?? null))
+      return fail("not_found", "没有这个上传");
+    return upload;
+  }
+
+  async function receiveUpload(upload: { sizeBytes: number; received: boolean }, req: Request) {
+    let total = 0;
+    if (req.body) {
+      for await (const chunk of req.body) {
+        total += chunk.byteLength;
+        if (total > upload.sizeBytes || total > limits.maxUploadBytes)
+          fail("payload_too_large", "文件超过声明的大小");
+        // Slow enough that the progress bar is visible on localhost.
+        await Bun.sleep(2);
+      }
+    }
+    if (total !== upload.sizeBytes) fail("validation_failed", "文件大小和声明的不一致");
+    upload.received = true;
+  }
+
+  function videoFromUpload(me: MockUser, uploadId: string, title: string | undefined) {
+    const upload = uploads.get(uploadId);
+    if (!upload || upload.ownerId !== me.id) return fail("not_found", "没有这个上传");
+    if (!upload.received) return fail("conflict", "文件还没传完");
+    const existing = videos.find(
+      (v) => v.ownerId === me.id && v.sourceKey === `upload:${uploadId}`,
+    );
+    if (existing) return { video: existing, reused: true };
+    requireCapacity(me.id);
+    upload.used = true;
+    const v: MockVideo = {
+      id: randomId("v"),
+      ownerId: me.id,
+      title: title ?? upload.filename.replace(/\.[^.]+$/, ""),
+      platform: "upload",
+      sourceUrl: null,
+      sourceKey: `upload:${uploadId}`,
+      durationMs: null,
+      createdAt: new Date().toISOString(),
+      language: null,
+      transcript: { phase: "queued", queuedAt: Date.now() },
+      failWith: upload.filename.toLowerCase().includes("fail") ? "asr_failed" : null,
+      origin: "asr",
+      segments: [],
+      transcriptRevision: 0,
+      notes: null,
+      notesJob: null,
+      mediaKeptAt: null,
+      audioBytes: upload.sizeBytes,
+      original: true,
+      cover: null,
+    };
+    videos.unshift(v);
+    return { video: v, reused: false };
+  }
+
+  const linkState = (link: MockLink): UploadLinkInfo["state"] =>
+    link.videoId ? "used" : link.expiresAt <= Date.now() ? "expired" : "open";
+
+  function linkInfo(link: MockLink): UploadLinkInfo {
+    const video = link.videoId ? videos.find((v) => v.id === link.videoId) : undefined;
+    return {
+      state: linkState(link),
+      title: link.title,
+      expiresAt: new Date(link.expiresAt).toISOString(),
+      maxUploadBytes: limits.maxUploadBytes,
+      video: video ? { title: video.title, transcript: transcriptState(video) } : null,
+    };
+  }
+
+  /** The link whose code the request carries (any state); the info route answers for all of them. */
+  const linkOf = (req: Request): MockLink =>
+    links.find((l) => l.code === req.headers.get(UPLOAD_LINK_HEADER)) ??
+    fail("unauthorized", "上传链接无效");
+
+  function openLinkOf(req: Request): MockLink {
+    const link = linkOf(req);
+    const state = linkState(link);
+    if (state === "used") fail("conflict", "这个上传链接已经用过了");
+    if (state === "expired") fail("conflict", "这个上传链接已经过期了");
+    return link;
+  }
+
+  /** Development only (see `MOCK_UPLOAD_LINKS`): another link in the asked state, for u_member. */
+  function mintLink(search: URLSearchParams): Response {
+    const state = search.get("state") ?? "open";
+    const link: MockLink = {
+      code: randomId("mocklink")
+        .replace(/[^A-Za-z0-9_-]/g, "")
+        .padEnd(43, "0")
+        .slice(0, 43),
+      ownerId: "u_member",
+      title: search.get("title"),
+      expiresAt: state === "expired" ? Date.now() - 60_000 : Date.now() + LINK_TTL_MS,
+      videoId: state === "used" ? (videos.find((v) => v.ownerId === "u_member")?.id ?? null) : null,
+    };
+    links.push(link);
+    return json({ state: linkState(link), url: `/u#${link.code}` });
+  }
+
   const handlers: Handlers = {
     health: () => ({
       ok: true,
@@ -721,39 +897,10 @@ export function createMockApp(options: MockOptions = {}) {
       countCategories(videos.filter((v) => v.ownerId === me.id).map(summary)),
     createVideo: ({ me, body }) => {
       if (body.kind === "url") return createFromSource(me, body.url);
-      const upload = uploads.get(body.uploadId);
-      if (!upload || upload.ownerId !== me.id) return fail("not_found", "没有这个上传");
-      if (!upload.received) return fail("conflict", "文件还没传完");
-      const existing = videos.find(
-        (v) => v.ownerId === me.id && v.sourceKey === `upload:${body.uploadId}`,
-      );
-      if (existing) return { video: summary(existing), reused: true };
-      requireCapacity(me.id);
-      upload.used = true;
-      const v: MockVideo = {
-        id: randomId("v"),
-        ownerId: me.id,
-        title: body.title ?? upload.filename.replace(/\.[^.]+$/, ""),
-        platform: "upload",
-        sourceUrl: null,
-        sourceKey: `upload:${body.uploadId}`,
-        durationMs: null,
-        createdAt: new Date().toISOString(),
-        language: null,
-        transcript: { phase: "queued", queuedAt: Date.now() },
-        failWith: upload.filename.toLowerCase().includes("fail") ? "asr_failed" : null,
-        origin: "asr",
-        segments: [],
-        transcriptRevision: 0,
-        notes: null,
-        notesJob: null,
-        mediaKeptAt: null,
-        audioBytes: upload.sizeBytes,
-        original: true,
-        cover: null,
-      };
-      videos.unshift(v);
-      return { video: summary(v), reused: false };
+      // An upload made through a link belongs to that link, not to the library's composer.
+      ownUpload(me, body.uploadId, null);
+      const { video, reused } = videoFromUpload(me, body.uploadId, body.title);
+      return { video: summary(video), reused };
     },
     getVideo: ({ me, params }) => detail(ownVideo(me, params.id)),
     patchVideo: ({ me, params, body }) => {
@@ -883,34 +1030,24 @@ export function createMockApp(options: MockOptions = {}) {
       return { hits: hits.slice(0, query.limit) };
     },
 
-    createUpload: ({ me, body }) => {
-      if (body.sizeBytes > limits.maxUploadBytes) fail("payload_too_large", "文件超过上传上限");
-      if (!/^(audio|video)\//.test(body.contentType))
-        fail("unsupported_source", "只支持音频和视频文件");
-      const uploadId = randomId("up");
-      uploads.set(uploadId, { ownerId: me.id, ...body, received: false, used: false });
-      return {
-        uploadId,
-        putPath: routes.putUpload.path.replace(":id", uploadId),
-        expiresAt: isoAgo(-24 * 3_600_000),
-      };
-    },
+    createUpload: ({ me, body }) => newUpload(me, body, null),
     putUpload: async ({ me, params, body: req }) => {
-      const upload = uploads.get(params.id);
-      if (!upload || upload.ownerId !== me.id) return fail("not_found", "没有这个上传");
-      let total = 0;
-      if (req.body) {
-        for await (const chunk of req.body) {
-          total += chunk.byteLength;
-          if (total > upload.sizeBytes || total > limits.maxUploadBytes)
-            fail("payload_too_large", "文件超过声明的大小");
-          // Slow enough that the progress bar is visible on localhost.
-          await Bun.sleep(2);
-        }
-      }
-      if (total !== upload.sizeBytes) fail("validation_failed", "文件大小和声明的不一致");
-      upload.received = true;
+      await receiveUpload(ownUpload(me, params.id, null), req);
       return undefined;
+    },
+
+    uploadLinkInfo: ({ req }) => linkInfo(linkOf(req)),
+    uploadLinkCreateUpload: ({ me, body, req }) => newUpload(me, body, openLinkOf(req)),
+    uploadLinkPutUpload: async ({ me, params, body, req }) => {
+      await receiveUpload(ownUpload(me, params.id, openLinkOf(req)), body);
+      return undefined;
+    },
+    uploadLinkCreateVideo: ({ me, body, req }) => {
+      const link = openLinkOf(req);
+      ownUpload(me, body.uploadId, link);
+      const { video } = videoFromUpload(me, body.uploadId, body.title ?? link.title ?? undefined);
+      link.videoId = video.id;
+      return linkInfo(link);
     },
 
     createImport: ({ me, body }) => {
@@ -1213,6 +1350,9 @@ export function createMockApp(options: MockOptions = {}) {
           tokenOwner,
           me: session ?? tokenOwner ?? fail("unauthorized", "请先登录"),
         };
+      case "upload_link":
+        // The link acts as its owner, whoever (if anyone) is signed in.
+        return { user: session, tokenOwner, me: userById(linkOf(req).ownerId) };
     }
   }
 
@@ -1273,9 +1413,11 @@ export function createMockApp(options: MockOptions = {}) {
       downloads(url.pathname) ??
       (url.pathname.startsWith("/api/auth/")
         ? await handleAuth(req, url.pathname.slice("/api/auth".length))
-        : url.pathname.startsWith("/api/")
-          ? await handleApi(req, url.pathname, url.searchParams)
-          : errorResponse("not_found", "没有这个接口"));
+        : url.pathname === "/api/__mock/upload-link" && req.method === "POST"
+          ? mintLink(url.searchParams)
+          : url.pathname.startsWith("/api/")
+            ? await handleApi(req, url.pathname, url.searchParams)
+            : errorResponse("not_found", "没有这个接口"));
     if (options.log) console.log(`${req.method} ${url.pathname} ${response.status}`);
     return response;
   }

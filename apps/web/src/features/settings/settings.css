@@ -90,10 +90,12 @@
 .group-row:first-child {
   border-top: 0;
 }
-button.group-row:hover:not(:disabled) {
+button.group-row:hover:not(:disabled),
+a.group-row:hover {
   background: rgba(127, 127, 127, 0.06);
 }
-button.group-row:active:not(:disabled) {
+button.group-row:active:not(:disabled),
+a.group-row:active {
   background: rgba(127, 127, 127, 0.1);
 }
 .group-row.static {

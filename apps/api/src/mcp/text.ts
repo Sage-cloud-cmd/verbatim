@@ -146,6 +146,20 @@ export function extensionOnlyPlatform(url: string): Platform | null {
   return null;
 }
 
-export function extensionHint(platform: Platform): string {
-  return `服务器抓不到${platformLabel[platform]}的视频。请用户在浏览器里打开这个视频页面，点 Verbatim 扩展的「交给 Verbatim」；导入后可以用 search_videos 或 list_videos 找到它。`;
+/** What to do with a link the server cannot fetch, when the library does not have it yet. */
+export function cannotFetchHint(platform: Platform): string {
+  const keep =
+    platform === "douyin"
+      ? "先把视频保存到手机（抖音：分享 → 保存本地）"
+      : "先把视频连声音一起录屏";
+  return [
+    `服务器抓不到${platformLabel[platform]}的视频，库里也还没有这个视频。不确定用户在用什么设备就先问一句。`,
+    `- 在手机或平板上：请用户${keep}，然后调用 create_upload_link（分享文字里有标题就作为 title 传入），把返回的 url 原样发给用户打开上传；用户说传好后用 get_upload_link 找到视频。`,
+    "- 在电脑上：请用户在浏览器里打开这个视频页面，点 Verbatim 扩展的「交给 Verbatim」；导入后可以用 search_videos 或 list_videos 找到它。",
+  ].join("\n");
+}
+
+/** The page a person opens to upload through a link; the code stays in the fragment. */
+export function uploadLinkUrl(publicOrigin: string, code: string): string {
+  return `${publicOrigin.replace(/\/+$/, "")}/u#${code}`;
 }

@@ -110,6 +110,11 @@
 .composer-go:active:not(:disabled) {
   transform: scale(0.93);
 }
+/* Touch screens, empty field: 粘贴 in the button's place, tinted so it reads as something to tap. */
+.composer-paste {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
 .composer-upload {
   flex: none;
   width: 60px;
@@ -147,73 +152,6 @@
 .composer .note {
   margin-top: 2px;
   padding: 11px 14px;
-}
-
-/* A file on its way up: ring, name and progress, 取消. */
-.upload {
-  margin-top: 2px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 8px 12px 16px;
-  border-radius: 18px;
-  background: var(--card);
-}
-.upload-ring {
-  flex: none;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: conic-gradient(var(--accent) var(--share, 0deg), var(--track) 0);
-}
-.upload-ring > span {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--card);
-  color: var(--accent);
-  font-size: 16px;
-}
-.upload-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.upload-name,
-.upload-status {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.upload-name {
-  font-size: 14px;
-  font-weight: 500;
-}
-.upload-status {
-  font-size: 12.5px;
-  color: var(--mute);
-  font-variant-numeric: tabular-nums;
-}
-.upload-cancel {
-  flex: none;
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 18px;
-  background: var(--chip);
-  color: var(--ink);
-  font-size: 13px;
-  transition: transform 0.45s var(--spring-press);
-}
-.upload-cancel:active {
-  transform: scale(0.92);
 }
 
 /* ------------------------------------------------------------------ search (title row; phones: under the composer) */
@@ -958,10 +896,21 @@
   }
   .composer-go {
     height: 40px;
+    padding: 0 16px;
   }
   .composer-upload {
     width: 52px;
     height: 52px;
+  }
+  /* Phones: 「上传」 beside the icon, so picking a saved video or a recording is obvious. */
+  .composer-upload[data-labelled="true"] {
+    width: auto;
+    gap: 4px;
+    padding: 0 16px 0 13px;
+  }
+  .composer-upload > span {
+    font-size: 15px;
+    font-weight: 600;
   }
 
   .search {

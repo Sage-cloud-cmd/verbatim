@@ -4,7 +4,7 @@ import {
   isLegacyRequest,
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
-import type { Library, TokenAuth } from "@verbatim/core";
+import type { Library, TokenAuth, UploadLinks } from "@verbatim/core";
 import { createRateLimiter } from "./rate-limit";
 import { buildMcpServer } from "./server";
 import type { ToolContext } from "./tools";
@@ -12,6 +12,7 @@ import type { ToolContext } from "./tools";
 export type McpDeps = {
   library: Library;
   tokens: TokenAuth;
+  uploadLinks: UploadLinks;
   /** e.g. `https://verbatim.example.com`; tool text links to `${publicOrigin}/videos/:id`. */
   publicOrigin: string;
 };
@@ -87,6 +88,7 @@ export function mcpEndpoint(deps: McpDeps): (request: Request) => Promise<Respon
   const limiter = createRateLimiter({ limit: REQUESTS_PER_MINUTE, windowMs: 60_000 });
   const context = (userId: string): ToolContext => ({
     library: deps.library,
+    uploadLinks: deps.uploadLinks,
     userId,
     publicOrigin: deps.publicOrigin,
   });
