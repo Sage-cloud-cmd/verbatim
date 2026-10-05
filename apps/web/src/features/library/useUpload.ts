@@ -1,4 +1,5 @@
 // Local upload in three steps: createUpload → PUT putPath (progress, cancel) → createVideo{upload}.
+// Before them, big phone videos are cut down to their sound in the browser (lib/audio).
 
 import { useQueryClient } from "@tanstack/react-query";
 import type { CreateVideoResponse, Limits } from "@verbatim/contract";
@@ -7,12 +8,11 @@ import { api } from "../../api/client";
 import { describeError, isApiError } from "../../api/errors";
 import { keys } from "../../api/queries";
 import { contentTypeOf, putFile } from "../../api/upload";
+import type { UploadProgress } from "../../components/UploadCard";
+import { prepareUpload, SILENT_VIDEO } from "../../lib/audio/prepare";
 import { formatBytes, truncate } from "../../lib/format";
 
-export type UploadState =
-  | { phase: "preparing"; name: string }
-  | { phase: "uploading"; name: string; loaded: number; total: number }
-  | { phase: "creating"; name: string };
+export type UploadState = UploadProgress;
 
 /** The bytes are on the server but the video could not be created yet (e.g. job limit). */
 export type StalledUpload = {
@@ -81,12 +81,6 @@ export function useUpload({
       setError(null);
       setStalled(null);
       const { limits: l, activeJobs: active } = latest.current;
-      if (l && file.size > l.maxUploadBytes) {
-        setError(
-          `文件太大：本地文件最大 ${formatBytes(l.maxUploadBytes)}，「${truncate(file.name, 40)}」有 ${formatBytes(file.size)}。可以先压缩音轨，或者把视频传到 B 站后粘贴链接。`,
-        );
-        return;
-      }
       if (file.size === 0) {
         setError("这是一个空文件");
         return;
@@ -97,27 +91,45 @@ export function useUpload({
       }
       const abort = new AbortController();
       controller.current = abort;
-      setState({ phase: "preparing", name: file.name });
+      const name = file.name;
+      setState({ phase: "preparing", name });
       try {
+        // The video's sound alone when it is big; a video without sound stops here.
+        const prepared = await prepareUpload(file, {
+          signal: abort.signal,
+          onExtracting: (percent) => setState({ phase: "extracting", name, percent }),
+        });
+        if (prepared.kind === "silent") {
+          setError(SILENT_VIDEO);
+          return;
+        }
+        const { file: body, from } = prepared;
+        if (l && body.size > l.maxUploadBytes) {
+          setError(
+            `文件太大：本地文件最大 ${formatBytes(l.maxUploadBytes)}，「${truncate(name, 40)}」有 ${formatBytes(body.size)}。可以先压缩音轨，或者把视频传到 B 站后粘贴链接。`,
+          );
+          return;
+        }
+        setState({ phase: "preparing", name });
         const { uploadId, putPath } = await api(
           "createUpload",
           {
             body: {
-              filename: file.name.slice(0, 255),
-              sizeBytes: file.size,
-              contentType: contentTypeOf(file),
+              filename: body.name.slice(0, 255),
+              sizeBytes: body.size,
+              contentType: contentTypeOf(body),
             },
           },
           { signal: abort.signal },
         );
-        setState({ phase: "uploading", name: file.name, loaded: 0, total: file.size });
+        setState({ phase: "uploading", name, loaded: 0, total: body.size, from });
         await putFile(
           putPath,
-          file,
-          (loaded, total) => setState({ phase: "uploading", name: file.name, loaded, total }),
+          body,
+          (loaded, total) => setState({ phase: "uploading", name, loaded, total, from }),
           abort.signal,
         );
-        await createVideo(uploadId, file.name, titleFrom(file.name));
+        await createVideo(uploadId, name, titleFrom(name));
       } catch (e) {
         if (abort.signal.aborted) {
           setError(null);

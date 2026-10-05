@@ -1,9 +1,10 @@
-import type {
-  CreateVideoResponse,
-  McpToolName,
-  mcpTools,
-  Notes,
-  VideoDetail,
+import {
+  type CreateVideoResponse,
+  type McpToolName,
+  type mcpTools,
+  type Notes,
+  UPLOAD_LINK_TTL_HOURS,
+  type VideoDetail,
 } from "@verbatim/contract";
 import {
   DomainError,
@@ -12,14 +13,15 @@ import {
   type Library,
   type Paragraph,
   speakerLabel,
+  type UploadLinks,
 } from "@verbatim/core";
 import type { z } from "zod";
 import { ToolFailure } from "./errors";
 import { readySegments, revisionChanged, videoContext } from "./materials";
 import { searchVideos } from "./search";
 import {
+  cannotFetchHint,
   detailLink,
-  extensionHint,
   extensionOnlyPlatform,
   linkTimestamps,
   momentLink,
@@ -29,6 +31,7 @@ import {
   stamp,
   toMcpVideo,
   transcriptLabel,
+  uploadLinkUrl,
 } from "./text";
 import { transcriptPage } from "./transcript-page";
 
@@ -39,7 +42,12 @@ export type ToolOutput<N extends McpToolName> = z.output<Tools[N]["output"]>;
 /** A successful tool call: Markdown for models that read text, the contract shape for the rest. */
 export type ToolResult<N extends McpToolName> = { text: string; structured: ToolOutput<N> };
 
-export type ToolContext = { library: Library; userId: string; publicOrigin: string };
+export type ToolContext = {
+  library: Library;
+  uploadLinks: UploadLinks;
+  userId: string;
+  publicOrigin: string;
+};
 
 type Handlers = {
   [N in McpToolName]: (ctx: ToolContext, input: ToolInput<N>) => Promise<ToolResult<N>>;
@@ -146,7 +154,7 @@ export const toolHandlers: Handlers = {
     if (extensionOnly) {
       // These arrive through the extension; the server cannot fetch them, but it may already have one.
       const existing = await ctx.library.lookup(ctx.userId, url);
-      if (!existing) throw new ToolFailure(extensionHint(extensionOnly));
+      if (!existing) throw new ToolFailure(cannotFetchHint(extensionOnly));
       response = { video: existing, reused: true };
     } else {
       response = await ctx.library.submit(ctx.userId, { kind: "url", url });
@@ -338,5 +346,77 @@ export const toolHandlers: Handlers = {
       text: `${active ? "复用正在生成的笔记任务" : "已请求生成笔记"}：${oneLine(video.title)}。用 get_video_status 查看进度；完成后用 get_video_context 或 get_video_notes 阅读。`,
       structured: { video: toMcpVideo(video), reused: active },
     };
+  },
+
+  async create_upload_link(ctx, input) {
+    const link = await ctx.uploadLinks.create(ctx.userId, input.title).catch((error: unknown) => {
+      if (error instanceof DomainError && error.code === "limit_reached") {
+        throw new ToolFailure(
+          `还没用的上传链接太多了，不能再新建。请让用户用已经给出的链接上传（每个链接 ${UPLOAD_LINK_TTL_HOURS} 小时后自动失效），不要反复新建。`,
+        );
+      }
+      throw error;
+    });
+    const url = uploadLinkUrl(ctx.publicOrigin, link.code);
+    const what = input.title ? `「${oneLine(input.title)}」的` : "";
+    const lines = [
+      `${what}上传链接（只能用一次，${UPLOAD_LINK_TTL_HOURS} 小时内有效，到 ${link.expiresAt}）：`,
+      "",
+      url,
+      "",
+      `link_id: \`${link.id}\``,
+      "请把链接原样发给用户：在手机、平板或电脑上打开，选一个视频或音频文件上传，不用登录 Verbatim。没有声音的录屏会被拒绝。",
+      "用户说传好后，用 get_upload_link 查询这个 link_id，拿到视频后用 get_video_status 跟进转录。",
+    ];
+    return {
+      text: lines.join("\n"),
+      structured: { url, link_id: link.id, expires_at: link.expiresAt },
+    };
+  },
+
+  async get_upload_link(ctx, input) {
+    const link = await ctx.uploadLinks.status(ctx.userId, input.link_id).catch((error: unknown) => {
+      if (error instanceof DomainError && error.code === "not_found") {
+        throw new ToolFailure(
+          "找不到这个上传链接：link_id 不存在或不属于当前用户（过期几天后的链接会被清除）。需要的话用 create_upload_link 新建一个。",
+        );
+      }
+      throw error;
+    });
+    const video =
+      link.videoId === null
+        ? null
+        : await ctx.library.getVideo(ctx.userId, link.videoId).catch((error: unknown) => {
+            if (error instanceof DomainError && error.code === "not_found") return null;
+            throw error;
+          });
+    const structured = {
+      state: link.state,
+      expires_at: link.expiresAt,
+      video: video ? toMcpVideo(video) : null,
+    };
+    if (link.state === "open") {
+      const text = `用户还没有通过这个链接传上文件（链接到 ${link.expiresAt} 前有效）。传大文件要一会儿；等用户说传好了再查。`;
+      return { text, structured };
+    }
+    if (link.state === "expired") {
+      const text = `这个上传链接已经过期（${link.expiresAt}），没有传上文件。需要的话用 create_upload_link 新建一个。`;
+      return { text, structured };
+    }
+    if (!video) {
+      return {
+        text: "这个链接已经用过，但它生成的视频后来被删除了。需要的话用 create_upload_link 新建一个。",
+        structured,
+      };
+    }
+    const lines = [
+      `用户已经通过链接上传：**${oneLine(video.title)}**`,
+      `video_id: \`${video.id}\` · 状态：${transcriptLabel(video.transcript)}`,
+      `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
+      video.transcript.state === "ready"
+        ? "转录已就绪，可以直接用 get_video_notes 或 get_transcript。"
+        : "转录需要几分钟。用 get_video_status 查询进度，就绪后再用 get_video_notes / get_transcript。",
+    ];
+    return { text: lines.join("\n"), structured };
   },
 };

@@ -4,9 +4,9 @@ import { DomainError } from "@verbatim/core";
 import { ToolFailure, toolErrorText } from "./errors";
 import { type ToolContext, type ToolInput, toolHandlers } from "./tools";
 
-export const SERVER_VERSION = "0.2.0";
+export const SERVER_VERSION = "0.3.0";
 
-/** Tools that only read; `transcribe_video` is the one that adds to the library. */
+/** Tools that only read; the others add to the library, queue work or open an upload link. */
 const readOnly: Record<McpToolName, boolean> = {
   list_videos: true,
   search_videos: true,
@@ -17,6 +17,8 @@ const readOnly: Record<McpToolName, boolean> = {
   get_video_context: true,
   retry_transcription: false,
   generate_video_notes: false,
+  create_upload_link: false,
+  get_upload_link: true,
 };
 
 async function runTool<N extends McpToolName>(

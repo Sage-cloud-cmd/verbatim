@@ -11,9 +11,12 @@
 import { Route as rootRouteImport } from "./routes/__root";
 import { Route as AppRouteImport } from "./routes/_app";
 import { Route as LoginRouteImport } from "./routes/login";
+import { Route as URouteImport } from "./routes/u";
 import { Route as AppIndexRouteImport } from "./routes/_app/index";
 import { Route as AppAdminRouteImport } from "./routes/_app/admin";
+import { Route as AppMobileRouteImport } from "./routes/_app/mobile";
 import { Route as AppSettingsRouteImport } from "./routes/_app/settings";
+import { Route as AppShareRouteImport } from "./routes/_app/share";
 import { Route as AppConnectExtensionRouteImport } from "./routes/_app/connect/extension";
 import { Route as AppVideosIdRouteImport } from "./routes/_app/videos/$id";
 
@@ -26,6 +29,11 @@ const LoginRoute = LoginRouteImport.update({
   path: "/login",
   getParentRoute: () => rootRouteImport,
 } as any);
+const URoute = URouteImport.update({
+  id: "/u",
+  path: "/u",
+  getParentRoute: () => rootRouteImport,
+} as any);
 const AppIndexRoute = AppIndexRouteImport.update({
   id: "/",
   path: "/",
@@ -36,9 +44,19 @@ const AppAdminRoute = AppAdminRouteImport.update({
   path: "/admin",
   getParentRoute: () => AppRoute,
 } as any);
+const AppMobileRoute = AppMobileRouteImport.update({
+  id: "/mobile",
+  path: "/mobile",
+  getParentRoute: () => AppRoute,
+} as any);
 const AppSettingsRoute = AppSettingsRouteImport.update({
   id: "/settings",
   path: "/settings",
+  getParentRoute: () => AppRoute,
+} as any);
+const AppShareRoute = AppShareRouteImport.update({
+  id: "/share",
+  path: "/share",
   getParentRoute: () => AppRoute,
 } as any);
 const AppConnectExtensionRoute = AppConnectExtensionRouteImport.update({
@@ -55,15 +73,21 @@ const AppVideosIdRoute = AppVideosIdRouteImport.update({
 export interface FileRoutesByFullPath {
   "/": typeof AppIndexRoute;
   "/login": typeof LoginRoute;
+  "/u": typeof URoute;
   "/admin": typeof AppAdminRoute;
+  "/mobile": typeof AppMobileRoute;
   "/settings": typeof AppSettingsRoute;
+  "/share": typeof AppShareRoute;
   "/connect/extension": typeof AppConnectExtensionRoute;
   "/videos/$id": typeof AppVideosIdRoute;
 }
 export interface FileRoutesByTo {
   "/login": typeof LoginRoute;
+  "/u": typeof URoute;
   "/admin": typeof AppAdminRoute;
+  "/mobile": typeof AppMobileRoute;
   "/settings": typeof AppSettingsRoute;
+  "/share": typeof AppShareRoute;
   "/": typeof AppIndexRoute;
   "/connect/extension": typeof AppConnectExtensionRoute;
   "/videos/$id": typeof AppVideosIdRoute;
@@ -72,8 +96,11 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport;
   "/_app": typeof AppRouteWithChildren;
   "/login": typeof LoginRoute;
+  "/u": typeof URoute;
   "/_app/admin": typeof AppAdminRoute;
+  "/_app/mobile": typeof AppMobileRoute;
   "/_app/settings": typeof AppSettingsRoute;
+  "/_app/share": typeof AppShareRoute;
   "/_app/": typeof AppIndexRoute;
   "/_app/connect/extension": typeof AppConnectExtensionRoute;
   "/_app/videos/$id": typeof AppVideosIdRoute;
@@ -83,15 +110,21 @@ export interface FileRouteTypes {
   fullPaths:
     | "/"
     | "/login"
+    | "/u"
     | "/admin"
+    | "/mobile"
     | "/settings"
+    | "/share"
     | "/connect/extension"
     | "/videos/$id";
   fileRoutesByTo: FileRoutesByTo;
   to:
     | "/login"
+    | "/u"
     | "/admin"
+    | "/mobile"
     | "/settings"
+    | "/share"
     | "/"
     | "/connect/extension"
     | "/videos/$id";
@@ -99,8 +132,11 @@ export interface FileRouteTypes {
     | "__root__"
     | "/_app"
     | "/login"
+    | "/u"
     | "/_app/admin"
+    | "/_app/mobile"
     | "/_app/settings"
+    | "/_app/share"
     | "/_app/"
     | "/_app/connect/extension"
     | "/_app/videos/$id";
@@ -109,6 +145,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren;
   LoginRoute: typeof LoginRoute;
+  URoute: typeof URoute;
 }
 
 declare module "@tanstack/react-router" {
@@ -127,6 +164,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof LoginRouteImport;
       parentRoute: typeof rootRouteImport;
     };
+    "/u": {
+      id: "/u";
+      path: "/u";
+      fullPath: "/u";
+      preLoaderRoute: typeof URouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
     "/_app/": {
       id: "/_app/";
       path: "/";
@@ -141,11 +185,25 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof AppAdminRouteImport;
       parentRoute: typeof AppRoute;
     };
+    "/_app/mobile": {
+      id: "/_app/mobile";
+      path: "/mobile";
+      fullPath: "/mobile";
+      preLoaderRoute: typeof AppMobileRouteImport;
+      parentRoute: typeof AppRoute;
+    };
     "/_app/settings": {
       id: "/_app/settings";
       path: "/settings";
       fullPath: "/settings";
       preLoaderRoute: typeof AppSettingsRouteImport;
+      parentRoute: typeof AppRoute;
+    };
+    "/_app/share": {
+      id: "/_app/share";
+      path: "/share";
+      fullPath: "/share";
+      preLoaderRoute: typeof AppShareRouteImport;
       parentRoute: typeof AppRoute;
     };
     "/_app/connect/extension": {
@@ -167,7 +225,9 @@ declare module "@tanstack/react-router" {
 
 interface AppRouteChildren {
   AppAdminRoute: typeof AppAdminRoute;
+  AppMobileRoute: typeof AppMobileRoute;
   AppSettingsRoute: typeof AppSettingsRoute;
+  AppShareRoute: typeof AppShareRoute;
   AppIndexRoute: typeof AppIndexRoute;
   AppConnectExtensionRoute: typeof AppConnectExtensionRoute;
   AppVideosIdRoute: typeof AppVideosIdRoute;
@@ -175,7 +235,9 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppAdminRoute: AppAdminRoute,
+  AppMobileRoute: AppMobileRoute,
   AppSettingsRoute: AppSettingsRoute,
+  AppShareRoute: AppShareRoute,
   AppIndexRoute: AppIndexRoute,
   AppConnectExtensionRoute: AppConnectExtensionRoute,
   AppVideosIdRoute: AppVideosIdRoute,
@@ -186,6 +248,7 @@ const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren);
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   LoginRoute: LoginRoute,
+  URoute: URoute,
 };
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1,35 +1,39 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { CreateVideoResponse, Limits } from "@verbatim/contract";
-import {
-  type CSSProperties,
-  type FormEvent,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { keys } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { showToast } from "../../components/toast";
+import { UploadCard } from "../../components/UploadCard";
+import { UPLOAD_ACCEPT } from "../../lib/audio/prepare";
 import { formatBytes, truncate } from "../../lib/format";
 import { extractUrl } from "../../lib/shareText";
 import { useMediaQuery } from "../../lib/useMediaQuery";
+import { ImportHint } from "../mobile/ImportHint";
 import { useUpload } from "./useUpload";
 
-/** 「浏览器扩展」 in a hint or an error becomes a link to the page that installs it. */
-function linkExtension(text: string): ReactNode {
-  const at = text.indexOf("浏览器扩展");
-  if (at < 0) return text;
-  return (
-    <>
-      {text.slice(0, at)}
-      <Link to="/connect/extension">浏览器扩展</Link>
-      {text.slice(at + "浏览器扩展".length)}
-    </>
-  );
+/** Where a phrase in a hint or an error leads: the page that installs the extension, or the phone guide. */
+const PHRASE_LINKS = [
+  { phrase: "浏览器扩展", to: "/connect/extension" },
+  { phrase: "手机上怎么用", to: "/mobile" },
+] as const;
+
+function linkPhrases(text: string): ReactNode {
+  for (const { phrase, to } of PHRASE_LINKS) {
+    const at = text.indexOf(phrase);
+    if (at < 0) continue;
+    return (
+      <>
+        {text.slice(0, at)}
+        <Link to={to}>{phrase}</Link>
+        {text.slice(at + phrase.length)}
+      </>
+    );
+  }
+  return text;
 }
 
 export function Composer({
@@ -45,6 +49,7 @@ export function Composer({
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLInputElement>(null);
 
   function announce({ video, reused }: CreateVideoResponse) {
     const open = {
@@ -72,8 +77,10 @@ export function Composer({
       setError(
         describeError(e, {
           limit_reached: `同时最多 ${limits?.maxActiveJobsPerUser ?? 3} 个视频在转录，等其中一个完成后再提交`,
-          unsupported_source:
-            "服务器抓不了这个链接。抖音、小鹅通和 YouTube 请打开视频页面，用 Verbatim 浏览器扩展导入。",
+          // A phone cannot run the extension: there the way is to save or record, then upload.
+          unsupported_source: window.matchMedia("(max-width: 719px)").matches
+            ? "服务器抓不了这个链接。抖音、小鹅通和 YouTube 要先保存或录屏再上传，看看手机上怎么用。"
+            : "服务器抓不了这个链接。抖音、小鹅通和 YouTube 请打开视频页面，用 Verbatim 浏览器扩展导入。",
           validation_failed: "链接格式不对",
         }),
       ),
@@ -81,6 +88,8 @@ export function Composer({
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
+    // Enter on an empty field does nothing, as when its button was a disabled 转录 (now 粘贴 on touch).
+    if (text.trim() === "") return;
     setError(null);
     const url = extractUrl(text);
     if (!url) {
@@ -88,6 +97,28 @@ export function Composer({
       return;
     }
     submit.mutate(url);
+  }
+
+  /**
+   * 粘贴 on touch screens: iOS shows its own 「粘贴」 bubble to tap, Android may ask once. Where
+   * reading is not allowed, the field gets focus so the person can long-press and paste.
+   */
+  async function paste() {
+    if (!navigator.clipboard?.readText) {
+      field.current?.focus();
+      return;
+    }
+    try {
+      const pasted = (await navigator.clipboard.readText()).trim();
+      if (pasted !== "") {
+        setText(pasted);
+        setError(null);
+        return;
+      }
+    } catch {
+      // Refused or dismissed: fall through to pasting by hand.
+    }
+    field.current?.focus();
   }
 
   function pickFile(files: FileList | null) {
@@ -134,6 +165,7 @@ export function Composer({
   }, []);
 
   const phone = useMediaQuery("(max-width: 719px)");
+  const touch = useMediaQuery("(hover: none) and (pointer: coarse)");
   const busyUploading = upload.state !== null;
   const maxUpload = limits ? formatBytes(limits.maxUploadBytes) : null;
   const u = upload.state;
@@ -153,12 +185,13 @@ export function Composer({
             视频链接或分享文字
           </label>
           <input
+            ref={field}
             id="composer-input"
             type="text"
             inputMode="url"
             autoComplete="off"
             placeholder={
-              phone ? "粘贴视频链接或分享文字" : "粘贴视频链接或分享文字（B 站、公开音视频链接）"
+              phone ? "链接或分享文字" : "粘贴视频链接或分享文字（B 站、公开音视频链接）"
             }
             value={text}
             onChange={(e) => {
@@ -167,31 +200,43 @@ export function Composer({
             }}
             disabled={submit.isPending}
           />
-          <button
-            type="submit"
-            className="composer-go"
-            data-ready={ready}
-            disabled={submit.isPending || !ready}
-          >
-            {submit.isPending ? "提交中…" : "转录"}
-          </button>
+          {touch && text === "" ? (
+            <button
+              type="button"
+              className="composer-go composer-paste"
+              onClick={() => void paste()}
+            >
+              粘贴
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="composer-go"
+              data-ready={ready}
+              disabled={submit.isPending || !ready}
+            >
+              {submit.isPending ? "提交中…" : "转录"}
+            </button>
+          )}
         </div>
         <button
           type="button"
           className="composer-upload"
+          data-labelled={phone}
           data-invalid={upload.error !== null}
           data-dragging={dragging}
           onClick={() => fileInput.current?.click()}
           disabled={busyUploading}
           aria-label="上传文件"
-          title="上传文件（也可以拖进页面）"
+          title="上传视频或音频（也可以拖进页面）"
         >
           <Icon name="upload" />
+          {phone ? <span>上传</span> : null}
         </button>
         <input
           ref={fileInput}
           type="file"
-          accept="audio/*,video/*,.mkv,.opus"
+          accept={UPLOAD_ACCEPT}
           hidden
           onChange={(e) => {
             pickFile(e.target.files);
@@ -200,7 +245,7 @@ export function Composer({
         />
       </form>
       <p className="composer-hint">
-        抖音、小鹅通、YouTube 请用<Link to="/connect/extension">浏览器扩展</Link>导入。
+        <ImportHint />
         {maxUpload
           ? phone
             ? `本地文件最大 ${maxUpload}。`
@@ -211,7 +256,7 @@ export function Composer({
       {(error ?? upload.error) ? (
         <p className="note note-error" role="alert">
           <Icon name="error" />
-          <span className="note-text">{linkExtension(error ?? upload.error ?? "")}</span>
+          <span className="note-text">{linkPhrases(error ?? upload.error ?? "")}</span>
         </p>
       ) : null}
 
@@ -238,50 +283,4 @@ export function Composer({
       ) : null}
     </section>
   );
-}
-
-type Upload = NonNullable<ReturnType<typeof useUpload>["state"]>;
-
-/** The file on its way up: a ring that fills, the name and how much is across, and 取消. */
-function UploadCard({ state: u, onCancel }: { state: Upload; onCancel: () => void }) {
-  const percent =
-    u.phase === "uploading"
-      ? Math.floor((u.loaded / Math.max(1, u.total)) * 100)
-      : u.phase === "creating"
-        ? 100
-        : 0;
-  return (
-    <div className="upload">
-      <span
-        className="upload-ring"
-        role="progressbar"
-        aria-label="上传进度"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-        style={{ "--share": `${percent * 3.6}deg` } as CSSProperties}
-      >
-        <span>
-          <Icon name="upload" />
-        </span>
-      </span>
-      <span className="upload-info">
-        <span className="upload-name" title={u.name}>
-          {u.name}
-        </span>
-        <span className="upload-status">{uploadStatus(u, percent)}</span>
-      </span>
-      {u.phase !== "creating" ? (
-        <button type="button" className="upload-cancel" onClick={onCancel}>
-          取消
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-function uploadStatus(u: Upload, percent: number): string {
-  if (u.phase === "preparing") return "准备上传…";
-  if (u.phase === "creating") return "正在创建任务…";
-  return `${formatBytes(u.loaded)} / ${formatBytes(u.total)} · ${percent}%`;
 }

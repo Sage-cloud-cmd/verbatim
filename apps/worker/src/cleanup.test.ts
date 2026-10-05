@@ -14,6 +14,7 @@ import {
   findUpload,
   finishJob,
   insertUpload,
+  insertUploadLink,
   openDatabase,
   recordTranscript,
   saveMediaFile,
@@ -188,4 +189,31 @@ test("covers of deleted videos are swept; a live video's cover and one just writ
   expect(existsSync(live)).toBe(true);
   expect(existsSync(orphan)).toBe(false);
   expect(existsSync(fresh)).toBe(true);
+});
+
+test("upload links go a few days after they expire, used or not; younger ones stay", () => {
+  const now = Date.now();
+  const link = (id: string, expiredDaysAgo: number, used: boolean) =>
+    insertUploadLink(db, {
+      id,
+      userId: "u",
+      codeHash: id,
+      title: null,
+      uploadId: null,
+      usedAt: used ? new Date(now - (expiredDaysAgo + 1) * DAY + 3_600_000) : null,
+      videoId: null,
+      createdAt: new Date(now - (expiredDaysAgo + 1) * DAY),
+      expiresAt: new Date(now - expiredDaysAgo * DAY),
+    });
+  link("open", -0.5, false);
+  link("used-today", -0.5, true);
+  link("expired-yesterday", 1, false);
+  link("expired-long-ago", 4, false);
+  link("used-long-ago", 4, true);
+  cleanUp(db, paths, { now });
+  const left = db.$client
+    .query("SELECT id FROM upload_links ORDER BY id")
+    .all()
+    .map((row) => (row as { id: string }).id);
+  expect(left).toEqual(["expired-yesterday", "open", "used-today"]);
 });

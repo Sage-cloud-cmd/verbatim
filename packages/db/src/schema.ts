@@ -22,6 +22,7 @@ import { user } from "./auth-schema";
  *   worker_heartbeats        liveness for `/api/health`
  *   access_tokens            MCP and extension tokens, stored as SHA-256 only
  *   site_settings            choices an admin makes for the whole site; one row, none = defaults
+ *   upload_links             one-time links to add one file to someone's library, stored as SHA-256 only
  * Accounts and sessions are Better Auth's tables (auth-schema.ts).
  * Every timestamp is milliseconds since epoch.
  */
@@ -248,4 +249,33 @@ export const siteSettings = sqliteTable(
     updatedAt: ms("updated_at").notNull(),
   },
   (t) => [check("site_settings_one_row", sql`${t.id} = 1`)],
+);
+
+/**
+ * One-time upload links (`UploadLinkInfo` in the contract): whoever holds the code may add one file
+ * to the owner's library. Only the SHA-256 of the code is kept; the code is shown once. A link is
+ * open until `expires_at` or until a video is made through it (`used_at`). See `upload-links.ts`.
+ */
+export const uploadLinks = sqliteTable(
+  "upload_links",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    /** What to upload, as the MCP client put it; also the video's title. */
+    title: text("title"),
+    /** The upload started through this link last; only it may receive bytes and become the video. */
+    uploadId: text("upload_id"),
+    /** Set when a video is made through the link: the link is spent, even if the video goes later. */
+    usedAt: ms("used_at"),
+    videoId: text("video_id").references(() => videos.id, { onDelete: "set null" }),
+    createdAt: ms("created_at").notNull(),
+    expiresAt: ms("expires_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("upload_links_code").on(t.codeHash),
+    index("upload_links_owner").on(t.userId, t.expiresAt),
+  ],
 );

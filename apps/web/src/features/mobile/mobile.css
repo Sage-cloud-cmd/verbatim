@@ -1,0 +1,368 @@
+/* The phone page (/mobile) and the share page (/share): phone first, one column of cards in the
+   install page's materials (connect.css); tokens only, so both themes follow. */
+
+.mobile,
+.share {
+  width: min(600px, 100% - 48px);
+  margin: 0 auto;
+  padding: 36px 0 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.mobile-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.mobile h1 {
+  font-size: 34px;
+  line-height: 1.2;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+.mobile-head > p {
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--mute);
+  text-wrap: pretty;
+}
+
+/* ------------------------------------------------------------------ cards */
+
+.m-card {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+  border-radius: 24px;
+  background: var(--card);
+}
+.m-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.m-card-head > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.m-card-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--chip);
+  color: var(--ink-2);
+  font-size: 22px;
+}
+.m-card-icon[data-tone="accent"] {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+.m-card-head h2 {
+  font-size: 20px;
+  line-height: 1.35;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.m-card-head h3 {
+  font-size: 16.5px;
+  line-height: 1.4;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  /* Lines up with the 40px icon when it is one line. */
+  padding-top: 8px;
+}
+.m-card-head h3:has(+ p) {
+  padding-top: 0;
+}
+.m-card-head p {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--mute);
+  text-wrap: pretty;
+}
+.m-card .copy-row {
+  align-self: stretch;
+}
+.m-wide {
+  align-self: stretch;
+  height: 46px;
+  font-size: 15.5px;
+}
+
+/* The DeepTutor card: two short groups of steps, each under its own label. */
+.m-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--field);
+}
+.m-group h3,
+.m-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mute);
+}
+.m-or {
+  margin-top: -4px;
+  font-size: 13px;
+  color: var(--mute);
+  text-align: center;
+}
+
+/* ------------------------------------------------------------------ numbered taps */
+
+.m-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.m-steps li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 10px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.m-steps b,
+.m-rows b,
+.m-hints b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.m-num {
+  width: 24px;
+  height: 24px;
+  margin-top: 0.5px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.m-group .m-num {
+  background: var(--card);
+}
+.m-inline-icon {
+  font-size: 1.15em;
+  vertical-align: -0.2em;
+  color: var(--accent);
+}
+.m-hints {
+  margin: 0;
+  padding: 12px 0 0;
+  border-top: 0.5px solid var(--sep);
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--mute);
+  text-wrap: pretty;
+}
+
+/* ------------------------------------------------------------------ sections */
+
+.m-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+.m-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 4px 2px;
+}
+.m-section-head h2 {
+  font-size: 22px;
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.m-section-head p {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--mute);
+  text-wrap: pretty;
+}
+.m-systems {
+  width: min(320px, 100%);
+  height: 38px;
+  margin-top: 6px;
+}
+.m-foot {
+  margin: 0 4px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--mute);
+  text-wrap: pretty;
+}
+
+/* 「也可以直接用 Verbatim」: short rows in one card. */
+.m-rows {
+  gap: 0;
+  padding: 4px 20px;
+  list-style: none;
+}
+.m-rows li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 14px 0;
+}
+.m-rows li + li {
+  border-top: 0.5px solid var(--sep);
+}
+.m-rows h3 {
+  font-size: 15.5px;
+  font-weight: 600;
+}
+.m-rows p {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+.m-rows .m-row-hint {
+  font-size: 13px;
+  color: var(--mute);
+}
+.m-row-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.m-row-link .icon {
+  font-size: 18px;
+}
+
+/* ------------------------------------------------------------------ the share page */
+
+.share {
+  width: min(480px, 100% - 48px);
+}
+.share-card {
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 28px 22px 22px;
+}
+.share-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-size: 30px;
+}
+.share-icon[data-tone="mute"] {
+  background: var(--chip);
+  color: var(--mute);
+}
+.share-card h1 {
+  margin-top: 6px;
+  font-size: 21px;
+  line-height: 1.35;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.share-card > p {
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--mute);
+  text-wrap: pretty;
+}
+.share-title {
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.share-card > p.share-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.share-url {
+  align-self: stretch;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--field);
+  font: 13px var(--mono);
+  color: var(--ink-2);
+  word-break: break-all;
+}
+.share-actions {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.share-actions .btn {
+  height: 46px;
+  font-size: 15.5px;
+}
+.share-card .note {
+  align-self: stretch;
+  text-align: left;
+}
+.share-foot {
+  margin: 0 4px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--mute);
+  text-align: center;
+}
+
+@media (max-width: 719px) {
+  .mobile,
+  .share {
+    width: auto;
+    padding: 12px 14px 48px;
+  }
+  .mobile h1 {
+    font-size: 28px;
+  }
+  .m-card {
+    padding: 20px 18px;
+  }
+  .m-rows {
+    padding: 2px 18px;
+  }
+  .m-group {
+    padding: 12px 14px;
+  }
+}

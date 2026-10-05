@@ -155,3 +155,104 @@ test("a desktop chat app is told apart from one on a phone", () => {
   expect(detectBrowser(pc ?? "").mobile).toBe(false);
   expect(detectBrowser(phone ?? "").mobile).toBe(true);
 });
+
+const SAFARI_MAC =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+
+// Phones and tablets: whose steps the phone page shows. [label, user agent, maxTouchPoints,
+// expected kind / system / browser / phone or tablet]
+const phones: [string, string, number, string][] = [
+  [
+    "iPhone Safari",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+    5,
+    "mobile/ios/safari/phone",
+  ],
+  [
+    "iPhone Chrome",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/129.0.6668.69 Mobile/15E148 Safari/604.1",
+    5,
+    "mobile/ios/chrome/phone",
+  ],
+  [
+    "iPhone QQ Browser",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1 MQQBrowser/15.1.0 QBWebViewType/1 WKType/1",
+    5,
+    "mobile/ios/other/phone",
+  ],
+  [
+    "An iPhone app's own web view (no Safari version)",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+    5,
+    "mobile/ios/other/phone",
+  ],
+  ["iPad Safari, which reports a Mac", SAFARI_MAC, 5, "mobile/ios/safari/tablet"],
+  ["Safari on a Mac (no touch screen)", SAFARI_MAC, 0, "unsupported/-/-/computer"],
+  [
+    "iPad Chrome",
+    "Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/129.0.6668.69 Mobile/15E148 Safari/604.1",
+    5,
+    "mobile/ios/chrome/tablet",
+  ],
+  [
+    "Android Chrome",
+    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Mobile Safari/537.36",
+    5,
+    "mobile/android/chrome/phone",
+  ],
+  [
+    "Android Edge",
+    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Mobile Safari/537.36 EdgA/129.0.0.0",
+    5,
+    "mobile/android/edge/phone",
+  ],
+  [
+    "Xiaomi's browser",
+    "Mozilla/5.0 (Linux; U; Android 13; zh-cn; 22081212C Build/TKQ1.220829.002) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/109.0.5414.118 Mobile Safari/537.36 XiaoMi/MiuiBrowser/18.1.70625",
+    5,
+    "mobile/android/xiaomi/phone",
+  ],
+  [
+    "Huawei's browser on HarmonyOS 4",
+    "Mozilla/5.0 (Linux; Android 12; HarmonyOS; NOH-AN00; HMSCore 6.11.0.302) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/99.0.4844.88 HuaweiBrowser/14.0.0.322 Mobile Safari/537.36",
+    5,
+    "mobile/android/huawei/phone",
+  ],
+  [
+    "Huawei's browser on HarmonyOS NEXT",
+    "Mozilla/5.0 (Phone; OpenHarmony 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36 ArkWeb/4.1.6.1 Mobile HuaweiBrowser/5.0.4.300",
+    5,
+    "mobile/android/huawei/phone",
+  ],
+  [
+    "UC Browser on Android",
+    "Mozilla/5.0 (Linux; U; Android 12; zh-CN; PEHM00 Build/SKQ1.210216.001) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/100.0.4896.58 UCBrowser/16.3.0.1281 Mobile Safari/537.36",
+    5,
+    "mobile/android/other/phone",
+  ],
+  [
+    "Android tablet Chrome",
+    "Mozilla/5.0 (Linux; Android 13; SM-X700) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
+    10,
+    "mobile/android/chrome/tablet",
+  ],
+  [
+    "WeChat on iPhone",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.49(0x18003137) NetType/WIFI Language/zh_CN",
+    5,
+    "inapp/ios/other/phone",
+  ],
+  [
+    "WeChat on Android",
+    "Mozilla/5.0 (Linux; Android 13; V2148A Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36 XWEB/1160065 MMWEBSDK/20231202 MMWEBID/2247 MicroMessenger/8.0.47.2560(0x28002F30) WeChat/arm64 Weixin NetType/WIFI Language/zh_CN ABI/arm64",
+    5,
+    "inapp/android/other/phone",
+  ],
+  ["Chrome on a Windows touch laptop", CHROME_WIN, 10, "chromium/-/-/computer"],
+];
+
+test.each(phones)("%s", (_label, ua, touchPoints, expected) => {
+  const env = detectBrowser(ua, undefined, touchPoints);
+  const device = env.mobile ? (env.tablet ? "tablet" : "phone") : "computer";
+  expect(`${env.kind}/${env.mobileOs ?? "-"}/${env.mobileBrowser ?? "-"}/${device}`).toBe(expected);
+});

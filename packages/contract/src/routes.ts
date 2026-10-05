@@ -39,6 +39,8 @@ import {
   TranscriptPage,
   TranscriptQuery,
   UpdateNotesRequest,
+  UploadLinkInfo,
+  UploadLinkVideoRequest,
   VideoDetail,
   VideoPage,
   VideoSummary,
@@ -50,10 +52,18 @@ import {
  * `extension`: `Authorization: Bearer <extension token>`.
  * `session_or_extension`: either; used by what the extension's in-page panel needs: reading a
  *   video, its transcript and notes, and transcribing again or regenerating notes after a failure.
+ * `upload_link`: an open upload link's code in `UPLOAD_LINK_HEADER`; acts as the link's owner for
+ *   the upload-link routes only, and never for more than the one video the link may make.
  * Sign-in, sign-out and password change are Better Auth's own endpoints under `/api/auth/*`
  * and are not listed here.
  */
-export type Access = "public" | "session" | "admin" | "extension" | "session_or_extension";
+export type Access =
+  | "public"
+  | "session"
+  | "admin"
+  | "extension"
+  | "session_or_extension"
+  | "upload_link";
 
 /**
  * `json`: body is `response` as JSON. `empty`: 204.
@@ -236,6 +246,38 @@ export const routes = {
     params: IdParams,
     body: "raw",
     response: "empty",
+  }),
+
+  // An upload link (see `UploadLinkInfo`). The info route also answers for a used or expired
+  // link, so the page can say so; the others need it open. The PUT path sits under
+  // `/api/uploads/` so the proxy's large-body limit applies to it as well.
+  uploadLinkInfo: route({
+    method: "GET",
+    path: "/api/upload-link",
+    access: "upload_link",
+    response: UploadLinkInfo,
+  }),
+  uploadLinkCreateUpload: route({
+    method: "POST",
+    path: "/api/upload-link/uploads",
+    access: "upload_link",
+    body: CreateUploadRequest,
+    response: CreateUploadResponse,
+  }),
+  uploadLinkPutUpload: route({
+    method: "PUT",
+    path: "/api/uploads/by-link/:id",
+    access: "upload_link",
+    params: IdParams,
+    body: "raw",
+    response: "empty",
+  }),
+  uploadLinkCreateVideo: route({
+    method: "POST",
+    path: "/api/upload-link/video",
+    access: "upload_link",
+    body: UploadLinkVideoRequest,
+    response: UploadLinkInfo,
   }),
 
   createImport: route({

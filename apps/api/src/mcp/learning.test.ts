@@ -25,6 +25,7 @@ beforeEach(() => {
   handle = mcpEndpoint({
     library: server.library,
     tokens: fakeTokens({ a: "alice", b: "bob" }),
+    uploadLinks: server.uploadLinks.owner,
     publicOrigin: "https://v.example.test",
   });
 });
@@ -357,6 +358,7 @@ test("legal long search and full filter cursors can traverse through the actual 
   handle = mcpEndpoint({
     library: server.library,
     tokens: fakeTokens({ a: owner }),
+    uploadLinks: server.uploadLinks.owner,
     publicOrigin: "https://v.example.test",
   });
   const filtered = {

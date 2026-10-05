@@ -1,4 +1,4 @@
-import type { RouteDef } from "@verbatim/contract";
+import { type RouteDef, UPLOAD_LINK_HEADER } from "@verbatim/contract";
 import { DomainError, type Library } from "@verbatim/core";
 import { Hono } from "hono";
 import { roleOf } from "./admin";
@@ -47,12 +47,20 @@ export function createApp(deps: AppDeps): Hono {
   const mcp = mcpEndpoint({
     library: deps.library,
     tokens: deps.tokens.auth,
+    uploadLinks: deps.uploadLinks.owner,
     publicOrigin: deps.publicOrigin,
   });
   app.all("/mcp", (c) => mcp(c.req.raw));
 
   async function authenticate(route: RouteDef, request: Request): Promise<Caller | null> {
     if (route.access === "public") return null;
+    // Only from the header: a code in the address would end up in proxy logs and history.
+    // Custom headers also keep other sites out (no CORS here, so they cannot send one).
+    if (route.access === "upload_link") {
+      const link = deps.uploadLinks.byCode(request.headers.get(UPLOAD_LINK_HEADER));
+      if (!link) throw new DomainError("unauthorized", "上传链接无效");
+      return { userId: link.userId, role: null, via: "upload_link", linkId: link.id };
+    }
     const bearer = bearerToken(request);
     if (route.access === "extension" || (route.access === "session_or_extension" && bearer)) {
       const userId = bearer ? await deps.tokens.auth.userForToken("extension", bearer) : null;

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ExtensionRelease } from "@verbatim/contract";
 import { isNewerVersion } from "@verbatim/core";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useId, useMemo, useState } from "react";
 import { authClient, describeAuthError } from "../../api/auth";
 import { meQuery } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
@@ -10,9 +10,11 @@ import { Segmented } from "../../components/Segmented";
 import { Field, Sheet, Switch } from "../../components/Sheet";
 import { initialOf } from "../../components/TopBar";
 import { toast } from "../../components/toast";
+import { currentBrowser } from "../../lib/browser";
 import type { ExtensionPresence } from "../../lib/extension";
 import { readTheme, setTheme, type ThemeChoice } from "../../lib/theme";
 import { useExtensionPresence, useExtensionRelease } from "../../lib/useExtension";
+import { entries } from "../mobile/mobileGuide";
 
 type ExtensionState = ExtensionPresence | null | undefined;
 
@@ -68,7 +70,45 @@ function extensionView(
   };
 }
 
+/** 手机和平板: where the phone page (/mobile) is found again. */
+function MobileBlock() {
+  const { label, title, sub } = entries.settings;
+  return (
+    <div className="settings-block">
+      <h2 className="eyebrow settings-block-label">{label}</h2>
+      <div className="group">
+        <Link to="/mobile" className="group-row">
+          <span className="group-icon">
+            <Icon name="smartphone" />
+          </span>
+          <span className="group-text">
+            <b>{title}</b>
+            <span>{sub}</span>
+          </span>
+          <Icon name="chevron_right" className="group-chevron" />
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+/** The extension, and phones and tablets: on a phone, which cannot take the extension, phones first. */
 export function ExtensionSection() {
+  const onPhone = useMemo(() => currentBrowser().mobile, []);
+  return onPhone ? (
+    <>
+      <MobileBlock />
+      <ExtensionBlock />
+    </>
+  ) : (
+    <>
+      <ExtensionBlock />
+      <MobileBlock />
+    </>
+  );
+}
+
+function ExtensionBlock() {
   const { presence } = useExtensionPresence();
   const release = useExtensionRelease();
   const view = extensionView(presence, release);

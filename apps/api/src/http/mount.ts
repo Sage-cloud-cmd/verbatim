@@ -3,7 +3,10 @@ import { DomainError } from "@verbatim/core";
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
 
-export type Caller = { userId: string; role: Role | null; via: "session" | "token" };
+/** `upload_link`: the owner of the link in the request, for that one link's routes only. */
+export type Caller =
+  | { userId: string; role: Role | null; via: "session" | "token" }
+  | { userId: string; role: null; via: "upload_link"; linkId: string };
 
 /** A download: sent with `Content-Disposition: attachment`. */
 export type FileReply = { body: string | Blob; contentType: string; filename: string };

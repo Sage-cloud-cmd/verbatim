@@ -8,6 +8,7 @@ import { createLibrary } from "./library/library";
 import { createProviders } from "./providers";
 import { createStorage } from "./storage";
 import { createTokens } from "./tokens";
+import { createUploadLinks } from "./upload-links";
 import { createUploads } from "./uploads";
 
 /** Builds the whole API from config and the platform adapters (real or fake). */
@@ -24,6 +25,8 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
   });
   const library = createLibrary({ db, platforms, paths, limits: config.limits });
   const tokens = createTokens(db);
+  const uploads = createUploads({ db, paths, limits: config.limits });
+  const uploadLinks = createUploadLinks({ db, library, uploads, limits: config.limits });
   const app = createApp({
     db,
     paths,
@@ -31,7 +34,8 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
     auth,
     library,
     tokens,
-    uploads: createUploads({ db, paths, limits: config.limits }),
+    uploads,
+    uploadLinks,
     providers: createProviders({ db, box: new SecretBox(secret), platforms }),
     admin: createAdmin({ db, auth, paths }),
     storage: createStorage({ db, paths }),
@@ -39,7 +43,16 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
     trustedOrigins,
     checkResponses: config.checkResponses,
   });
-  return { app, db, auth, library, tokens, paths, close: () => db.$client.close() };
+  return {
+    app,
+    db,
+    auth,
+    library,
+    tokens,
+    uploadLinks,
+    paths,
+    close: () => db.$client.close(),
+  };
 }
 
 export type Server = ReturnType<typeof createServer>;

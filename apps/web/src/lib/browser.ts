@@ -1,6 +1,7 @@
-// Which browser the page is open in, as far as installing the extension goes. The extension is a
-// Chrome MV3 one loaded by hand ("load unpacked"), so only desktop Chromium browsers can take it;
-// chat apps' built-in browsers, phones, Firefox and Safari cannot.
+// Which browser the page is open in. Two questions use it: can it install the extension (a Chrome
+// MV3 one loaded by hand, "load unpacked", so only desktop Chromium browsers can take it; chat
+// apps' built-in browsers, phones, tablets, Firefox and Safari cannot), and, on a phone or tablet,
+// whose steps to show for adding Verbatim to the home screen and recording the screen.
 
 /**
  * - `inapp`: a chat or social app's built-in browser (WeChat, QQ, DingTalk…), desktop or phone.
@@ -12,14 +13,28 @@ export type BrowserKind = "inapp" | "mobile" | "unsupported" | "chromium";
 /** Chrome and Edge get their own instructions; every other Chromium browser follows Chrome's. */
 export type ChromiumFlavor = "chrome" | "edge" | "other";
 export type OsKind = "mac" | "windows" | "other";
+/** iPhone and iPad (iPadOS too), or Android; HarmonyOS phones follow Android's steps. */
+export type MobileOs = "ios" | "android";
+/**
+ * On a phone: browsers whose menus the phone page names (Safari, Chrome, Edge, and the ones Huawei
+ * and Xiaomi phones come with); every other browser gets general words.
+ */
+export type MobileBrowser = "safari" | "chrome" | "edge" | "huawei" | "xiaomi" | "other";
 
 export type BrowserEnv = {
   kind: BrowserKind;
   /** Only for `chromium`. */
   flavor: ChromiumFlavor | null;
+  /** The computer's system; `other` on phones and tablets. */
   os: OsKind;
-  /** On a phone (matters for `inapp`: a desktop chat app can hand the page to a real browser). */
+  /** On a phone or tablet (matters for `inapp`: a desktop chat app can hand the page to a real browser). */
   mobile: boolean;
+  /** Only when `mobile`, and null when neither iOS nor Android can be told. */
+  mobileOs: MobileOs | null;
+  /** Only when `mobile`; means little inside a chat app (`inapp`). */
+  mobileBrowser: MobileBrowser | null;
+  /** An iPad or an Android tablet rather than a phone, as far as the user agent tells. */
+  tablet: boolean;
   /** What to call it in a sentence: 「微信」「Edge」「QQ 浏览器」. */
   name: string;
 };
@@ -65,6 +80,13 @@ const brandNames: [RegExp, string][] = [
   [/Yandex/, "Yandex"],
 ];
 
+/**
+ * Phone browsers that carry Safari's or Chrome's tokens but have menus of their own (Chinese
+ * phone makers' and app makers' browsers, Firefox, Opera, Android's in-app web views).
+ */
+const otherPhoneBrowsers =
+  /CriOS|FxiOS|EdgiOS|OPiOS|OPR\/|Firefox|MQQBrowser|QQBrowser|UCBrowser|Quark|baiduboxapp|baidubrowser|SogouMobileBrowser|QHBrowser|Mb2345Browser|LieBaoFast|HuaweiBrowser|HeyTapBrowser|VivoBrowser|MiuiBrowser|SamsungBrowser|YaBrowser|ArkWeb|DuckDuckGo|GSA\/|; wv\)/;
+
 function osOf(ua: string): OsKind {
   if (/Windows/.test(ua)) return "windows";
   if (/Macintosh|Mac OS X/.test(ua) && !/iPhone|iPad|iPod/.test(ua)) return "mac";
@@ -75,16 +97,44 @@ function flavorOf(name: string): ChromiumFlavor {
   return name === "Chrome" ? "chrome" : name === "Edge" ? "edge" : "other";
 }
 
-export function detectBrowser(userAgent: string, brands?: readonly Brand[]): BrowserEnv {
-  const ua = userAgent;
-  const os = osOf(ua);
-  const mobile = /Mobile|Android|iPhone|iPad|iPod/.test(ua);
+function phoneBrowserOf(ua: string, os: MobileOs | null): MobileBrowser {
+  if (/CriOS\//.test(ua)) return "chrome";
+  if (/EdgiOS\/|EdgA\//.test(ua)) return "edge";
+  if (/HuaweiBrowser\//.test(ua)) return "huawei";
+  if (/MiuiBrowser\//.test(ua)) return "xiaomi";
+  if (otherPhoneBrowsers.test(ua)) return "other";
+  if (os === "ios") return /Version\/[\d.]+.*Safari\//.test(ua) ? "safari" : "other";
+  return /Chrome\/[\d.]+ Mobile Safari\/|Chrome\/[\d.]+ Safari\//.test(ua) ? "chrome" : "other";
+}
 
+/**
+ * @param touchPoints `navigator.maxTouchPoints`: iPadOS Safari asks for desktop pages with a Mac
+ *   user agent, and only the touch screen, which no Mac has, gives the iPad away.
+ */
+export function detectBrowser(
+  userAgent: string,
+  brands?: readonly Brand[],
+  touchPoints = 0,
+): BrowserEnv {
+  const ua = userAgent;
+  const ipadAsMac = /Macintosh/.test(ua) && touchPoints > 1;
+  const ios = ipadAsMac || /iPhone|iPad|iPod/.test(ua);
+  const android = !ios && /Android|OpenHarmony|HarmonyOS/.test(ua);
+  const mobile = ios || android || /Mobile/.test(ua);
+  const mobileOs: MobileOs | null = ios ? "ios" : android ? "android" : null;
   const inApp = inApps.find(([pattern]) => pattern.test(ua));
-  if (inApp) return { kind: "inapp", flavor: null, os, mobile, name: inApp[1] };
-  if (mobile) return { kind: "mobile", flavor: null, os, mobile, name: "手机浏览器" };
-  if (/Firefox\//.test(ua))
-    return { kind: "unsupported", flavor: null, os, mobile, name: "Firefox" };
+  const base = {
+    flavor: null,
+    os: mobile ? "other" : osOf(ua),
+    mobile,
+    mobileOs,
+    mobileBrowser: mobile ? phoneBrowserOf(ua, mobileOs) : null,
+    tablet: mobile && (ipadAsMac || /iPad|Tablet/.test(ua) || (android && !/Mobile/.test(ua))),
+  } satisfies Omit<BrowserEnv, "kind" | "name">;
+
+  if (inApp) return { ...base, kind: "inapp", name: inApp[1] };
+  if (mobile) return { ...base, kind: "mobile", name: base.tablet ? "平板浏览器" : "手机浏览器" };
+  if (/Firefox\//.test(ua)) return { ...base, kind: "unsupported", name: "Firefox" };
 
   const brandList = brands?.map((b) => b.brand).join(",") ?? "";
   const chromium = /Chromium/.test(brandList) || /Chrome\/|Chromium\//.test(ua);
@@ -94,14 +144,14 @@ export function detectBrowser(userAgent: string, brands?: readonly Brand[]): Bro
       chromiumNames.find(([pattern]) => pattern.test(ua));
     // Brands present but neither Chrome nor Edge among them: a Chromium browser dressed as Chrome.
     const name = named?.[1] ?? (brandList ? "这个浏览器" : "Chrome");
-    return { kind: "chromium", flavor: flavorOf(name), os, mobile, name };
+    return { ...base, kind: "chromium", flavor: flavorOf(name), name };
   }
-  if (/Safari\//.test(ua)) return { kind: "unsupported", flavor: null, os, mobile, name: "Safari" };
-  return { kind: "unsupported", flavor: null, os, mobile, name: "这个浏览器" };
+  if (/Safari\//.test(ua)) return { ...base, kind: "unsupported", name: "Safari" };
+  return { ...base, kind: "unsupported", name: "这个浏览器" };
 }
 
 /** The current page's browser. */
 export function currentBrowser(): BrowserEnv {
   const data = (navigator as Navigator & { userAgentData?: { brands?: Brand[] } }).userAgentData;
-  return detectBrowser(navigator.userAgent, data?.brands);
+  return detectBrowser(navigator.userAgent, data?.brands, navigator.maxTouchPoints);
 }

@@ -15,5 +15,6 @@ export * from "./secrets";
 export * from "./settings";
 export * from "./tokens";
 export * from "./transcripts";
+export * from "./upload-links";
 export * from "./users";
 export * from "./videos";

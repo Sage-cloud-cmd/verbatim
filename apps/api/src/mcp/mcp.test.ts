@@ -3,7 +3,7 @@ import { type McpToolName, mcpTools } from "@verbatim/contract";
 import { groupParagraphs } from "@verbatim/core";
 import { user } from "@verbatim/db";
 import { testServer } from "../testing";
-import { fakeLibrary, fakeSegments, fakeTokens, fakeVideo } from "./fake-library";
+import { fakeLibrary, fakeSegments, fakeTokens, fakeVideo, noUploadLinks } from "./fake-library";
 import { mcpEndpoint } from "./index";
 import { createRateLimiter } from "./rate-limit";
 import { toolHandlers } from "./tools";
@@ -40,6 +40,7 @@ function endpoint() {
   return mcpEndpoint({
     library: library(),
     tokens: fakeTokens({ "alice-token": "alice", "bob-token": "bob" }),
+    uploadLinks: noUploadLinks,
     publicOrigin: "https://verbatim.example.com",
   });
 }
@@ -134,6 +135,7 @@ test("an invented list cursor gives a safe first-page retry that can traverse th
     const handle = mcpEndpoint({
       library: server.library,
       tokens: fakeTokens({ "alice-token": "alice" }),
+      uploadLinks: server.uploadLinks.owner,
       publicOrigin: "https://v.example.com",
     });
     for (const cursor of [":first:", "private-invalid-cursor"]) {
@@ -183,7 +185,12 @@ test("get_transcript pages cover the whole transcript exactly once and always en
     startMs: Math.floor(segment.startMs / 60_000) * 60_000,
   }));
   const lib = fakeLibrary([fakeVideo("alice", "long", {}, segments)]);
-  const ctx = { library: lib, userId: "alice", publicOrigin: "https://v.example.com" };
+  const ctx = {
+    library: lib,
+    userId: "alice",
+    publicOrigin: "https://v.example.com",
+    uploadLinks: noUploadLinks,
+  };
   const expected = groupParagraphs(segments).map((p) => p.text);
 
   const seen: string[] = [];
@@ -215,7 +222,12 @@ test("notes times, ranges too, link to where they start only where the platform 
       { ...notes, markdown },
     ),
   ]);
-  const ctx = { library: lib, userId: "alice", publicOrigin: "https://v.example.com" };
+  const ctx = {
+    library: lib,
+    userId: "alice",
+    publicOrigin: "https://v.example.com",
+    uploadLinks: noUploadLinks,
+  };
   const bv = "https://www.bilibili.com/video/BV1bvxxxxxxx";
   const bilibili = await toolHandlers.get_video_notes(ctx, { video_id: "bv" });
   expect(bilibili.structured.markdown).toBe(
@@ -226,7 +238,12 @@ test("notes times, ranges too, link to where they start only where the platform 
 });
 
 test("notes come with the pointer back to the transcript, outside the notes themselves", async () => {
-  const ctx = { library: library(), userId: "alice", publicOrigin: "https://v.example.com" };
+  const ctx = {
+    library: library(),
+    userId: "alice",
+    publicOrigin: "https://v.example.com",
+    uploadLinks: noUploadLinks,
+  };
   const result = await toolHandlers.get_video_notes(ctx, { video_id: "a1" });
   const [hint] = result.text.split("\n").filter((line) => line.includes("get_transcript"));
   expect(hint).toContain("from_seconds");
@@ -240,7 +257,12 @@ test("a transcript with speakers names them and says the numbers are not identit
     fakeVideo("alice", "talk", {}, talk, notes),
     fakeVideo("alice", "plain", {}, fakeSegments(4), notes),
   ]);
-  const ctx = { library: lib, userId: "alice", publicOrigin: "https://v.example.com" };
+  const ctx = {
+    library: lib,
+    userId: "alice",
+    publicOrigin: "https://v.example.com",
+    uploadLinks: noUploadLinks,
+  };
   const result = await toolHandlers.get_transcript(ctx, {
     video_id: "talk",
     from_seconds: 0,
@@ -310,6 +332,7 @@ test("a notes draft or thinking being written never reaches MCP clients", async 
       ),
     ]),
     tokens: fakeTokens({ "alice-token": "alice" }),
+    uploadLinks: noUploadLinks,
     publicOrigin: "https://verbatim.example.com",
   });
   const calls: [McpToolName, Record<string, unknown>][] = [

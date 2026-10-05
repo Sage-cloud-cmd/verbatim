@@ -220,6 +220,12 @@ export function EnvNotice({ env }: { env: BrowserEnv }) {
           }
           className={env.kind === "unsupported" ? "btn btn-gray" : "btn btn-primary"}
         />
+        {notice.phoneGuide ? (
+          <Link to="/mobile" className="btn btn-gray">
+            <Icon name="smartphone" />
+            {notice.phoneGuide}
+          </Link>
+        ) : null}
         {onPhone ? (
           <Link to="/" className="btn btn-gray">
             去视频库

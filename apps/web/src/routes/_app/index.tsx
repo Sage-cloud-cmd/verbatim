@@ -86,7 +86,11 @@ function LibraryPage() {
             <span />
           </div>
           <p className="library-empty-title">还没有视频。</p>
-          <p className="library-empty-body">做完下面三步就能开始；B 站链接和本地文件只要第一步。</p>
+          <p className="library-empty-body">
+            {phone
+              ? "填好 Key 就能开始：粘贴链接，或者上传手机里的视频和录屏。"
+              : "做完下面三步就能开始；B 站链接和本地文件只要第一步。"}
+          </p>
           <GettingStarted />
         </div>
       ) : searching ? (

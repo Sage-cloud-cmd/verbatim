@@ -13,6 +13,7 @@ import type {
   TranscriptPage,
   TranscriptQuery,
   UpdateNotesRequest,
+  UploadLinkState,
   VideoDetail,
   VideoPage,
   VideoSummary,
@@ -65,4 +66,25 @@ export interface Library {
 /** Resolves a Bearer token of the given kind to its owner. Revoked, unknown or disabled-owner tokens give null. */
 export interface TokenAuth {
   userForToken(kind: TokenKind, token: string): Promise<UserId | null>;
+}
+
+/**
+ * One-time upload links as their owner (an MCP client acting for them) sees them; the page that
+ * uploads through a link is served by the HTTP layer. Scoped to `userId` like `Library`: another
+ * person's link id is `not_found`, exactly like a missing one.
+ */
+export interface UploadLinks {
+  /**
+   * Opens a link for one file. `code` is returned this once (only its hash is kept); the link is
+   * `<origin>/u#<code>`. `limit_reached` while the owner already has too many open links.
+   */
+  create(
+    userId: UserId,
+    title: string | undefined,
+  ): Promise<{ id: string; code: string; expiresAt: string }>;
+  /** Its state and the video made through it (null until used, or once that video is deleted). */
+  status(
+    userId: UserId,
+    id: string,
+  ): Promise<{ state: UploadLinkState; expiresAt: string; videoId: string | null }>;
 }

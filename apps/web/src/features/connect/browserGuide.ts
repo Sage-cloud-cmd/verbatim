@@ -9,6 +9,7 @@
 import { isNewerVersion } from "@verbatim/core";
 import type { IconName } from "../../components/Icon";
 import type { BrowserEnv, ChromiumFlavor, OsKind } from "../../lib/browser";
+import { entries } from "../mobile/mobileGuide";
 
 /** One browser's extensions page. Chromium browsers other than Edge get Chrome's. */
 export type BrowserGuide = {
@@ -274,6 +275,8 @@ export function envNotice(env: BrowserEnv): {
   title: string;
   body: string;
   hint: string | null;
+  /** On a phone or tablet: the button to the phone page (/mobile). */
+  phoneGuide: string | null;
 } {
   if (env.kind === "inapp")
     return env.mobile
@@ -282,12 +285,14 @@ export function envNotice(env: BrowserEnv): {
           title: `在${env.name}里装不了扩展`,
           body: "扩展要装在电脑的 Chrome 或 Edge 里。复制下面的链接，发到电脑上打开。",
           hint: onPhone,
+          phoneGuide: entries.connect,
         }
       : {
           icon: "open_in_new",
           title: `在${env.name}里装不了扩展`,
           body: "请用电脑上的 Chrome 或 Edge 打开这个页面：复制下面的链接，粘贴到浏览器的地址栏。",
           hint: null,
+          phoneGuide: null,
         };
   if (env.kind === "mobile")
     return {
@@ -295,12 +300,14 @@ export function envNotice(env: BrowserEnv): {
       title: "扩展要在电脑上安装",
       body: "手机和平板的浏览器装不了扩展。复制下面的链接，在电脑上用 Chrome 或 Edge 打开。",
       hint: onPhone,
+      phoneGuide: entries.connect,
     };
   return {
     icon: "extension_off",
     title: `${env.name} 装不了 Verbatim 扩展`,
     body: "扩展只能装在 Chrome 或 Edge 里，Windows 和 Mac 都可以。装好其中一个，再用它打开这个页面。",
     hint: "Edge 在国内可以直接下载。",
+    phoneGuide: null,
   };
 }
 
