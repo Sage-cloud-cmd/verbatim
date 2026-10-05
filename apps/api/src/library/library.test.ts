@@ -253,6 +253,7 @@ test("search uses the index for 3+ characters, LIKE below, and treats the query 
       sourceUrl: BILI,
       coverUrl: null,
       match: "transcript",
+      transcriptRevision: 1,
       startMs: 0,
       snippet: "今天讲机器学习的基本概念",
     },

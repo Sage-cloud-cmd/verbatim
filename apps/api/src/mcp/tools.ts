@@ -3,7 +3,6 @@ import type {
   McpToolName,
   mcpTools,
   Notes,
-  Segment,
   VideoDetail,
 } from "@verbatim/contract";
 import {
@@ -16,6 +15,8 @@ import {
 } from "@verbatim/core";
 import type { z } from "zod";
 import { ToolFailure } from "./errors";
+import { readySegments, revisionChanged, videoContext } from "./materials";
+import { searchVideos } from "./search";
 import {
   detailLink,
   extensionHint,
@@ -44,11 +45,9 @@ type Handlers = {
   [N in McpToolName]: (ctx: ToolContext, input: ToolInput<N>) => Promise<ToolResult<N>>;
 };
 
-/** Enough segments for a 3-hour video many times over; guards against a cursor that never ends. */
-const MAX_TRANSCRIPT_PAGES = 100;
-
 function videoFacts(video: VideoDetail): string {
   const facts = [platformLabel[video.platform]];
+  if (video.transcribedAt) facts.push(`转录完成：${video.transcribedAt}`);
   if (video.durationMs !== null) facts.push(`时长 ${formatTimestamp(video.durationMs)}`);
   if (video.sourceUrl) facts.push(`原视频：${video.sourceUrl}`);
   return facts.join(" · ");
@@ -65,95 +64,77 @@ function notReady(ctx: ToolContext, video: VideoDetail): ToolFailure {
   return new ToolFailure(lines.join("\n"));
 }
 
-async function readySegments(ctx: ToolContext, video: VideoDetail): Promise<Segment[]> {
-  const segments: Segment[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < MAX_TRANSCRIPT_PAGES; page++) {
-    const result = await ctx.library.transcript(ctx.userId, video.id, { cursor, limit: 1000 });
-    segments.push(...result.segments);
-    if (result.nextCursor === null || result.nextCursor === cursor) break;
-    cursor = result.nextCursor;
-  }
-  return segments;
-}
-
 export const toolHandlers: Handlers = {
   async list_videos(ctx, input) {
-    const page = await ctx.library.listVideos(ctx.userId, {
-      cursor: input.cursor,
-      limit: input.limit,
-    });
-    const structured = { videos: page.items.map(toMcpVideo), next_cursor: page.nextCursor };
+    const page = await ctx.library
+      .listVideos(ctx.userId, {
+        cursor: input.cursor,
+        limit: input.limit,
+        category: input.category,
+        platform: input.platform,
+        transcriptState: input.transcript_state,
+        sort: input.sort,
+        dateField: input.date_field,
+        after: input.after,
+        before: input.before,
+      })
+      .catch((error: unknown) => {
+        if (
+          input.cursor !== undefined &&
+          error instanceof DomainError &&
+          error.code === "validation_failed"
+        ) {
+          throw new ToolFailure(
+            "cursor 无效：第一页请省略 cursor；翻页时只能原样使用上次返回的 next_cursor，不要自行填写或猜测。" +
+              "请立即用下面的参数重新调用 list_videos：\n\n```json\n" +
+              JSON.stringify(
+                Object.fromEntries(
+                  Object.entries(input).filter(
+                    ([key]) =>
+                      key !== "cursor" &&
+                      !(key === "sort" && input.sort === "newest") &&
+                      !(key === "date_field" && input.date_field === "added"),
+                  ),
+                ),
+              ) +
+              "\n```",
+          );
+        }
+        throw error;
+      });
+    const structured = {
+      videos: page.items.map(toMcpVideo),
+      next_cursor: page.nextCursor,
+      total: page.total,
+    };
     if (page.items.length === 0) {
       const text = input.cursor
         ? "没有更多视频了。"
-        : "库里还没有视频。可以用 transcribe_video 提交一个 B 站链接或公开的音视频链接。";
+        : "没有符合当前筛选条件的视频。可以调整筛选，或用 transcribe_video 提交视频。";
       return { text, structured };
     }
     const lines = [
-      input.cursor
-        ? `接下来的 ${page.items.length} 个视频（新的在前）：`
-        : `最近的 ${page.items.length} 个视频（新的在前）：`,
+      `匹配共 ${page.total} 个；本页 ${page.items.length} 个（排序：${input.sort}）：`,
       "",
     ];
     page.items.forEach((video, index) => {
       const facts = [platformLabel[video.platform], transcriptLabel(video.transcript)];
+      if (video.transcribedAt) facts.push(`转录完成：${video.transcribedAt}`);
       if (video.durationMs !== null) facts.push(`时长 ${formatTimestamp(video.durationMs)}`);
       facts.push(video.notes.state === "ready" ? "有 AI 笔记" : "暂无 AI 笔记");
       facts.push(`video_id: \`${video.id}\``, `详情：${detailLink(ctx.publicOrigin, video.id)}`);
       lines.push(`${index + 1}. **${oneLine(video.title)}** — ${facts.join(" · ")}`);
     });
     if (page.nextCursor) {
-      lines.push("", `还有更早的视频：list_videos(cursor="${page.nextCursor}")`);
-    }
-    return { text: lines.join("\n"), structured };
-  },
-
-  async search_videos(ctx, input) {
-    const query = input.query.trim();
-    if (query === "") throw new ToolFailure("关键词不能为空。");
-    const { hits } = await ctx.library.search(ctx.userId, { q: query, limit: input.limit });
-
-    const structured = {
-      hits: hits.map((hit) => ({
-        video_id: hit.videoId,
-        title: hit.title,
-        start_seconds: hit.startMs === null ? null : hit.startMs / 1000,
-        link:
-          hit.startMs === null
-            ? null
-            : momentLink({ platform: hit.platform, sourceUrl: hit.sourceUrl }, hit.startMs),
-        snippet: hit.snippet,
-      })),
-    };
-    if (hits.length === 0) {
-      return {
-        text: `没有找到「${query}」。可以换个关键词，或用 list_videos 看看库里有哪些视频。`,
-        structured,
-      };
-    }
-
-    const groups = new Map<string, typeof hits>();
-    for (const hit of hits) groups.set(hit.videoId, [...(groups.get(hit.videoId) ?? []), hit]);
-    const lines = [`「${query}」共 ${hits.length} 处命中，来自 ${groups.size} 个视频：`];
-    for (const [videoId, videoHits] of groups) {
-      const head = videoHits[0] as (typeof hits)[number];
-      const linkable = { platform: head.platform, sourceUrl: head.sourceUrl };
       lines.push(
         "",
-        `### ${oneLine(head.title)}`,
-        `video_id: \`${videoId}\` · ${platformLabel[head.platform]} · 详情：${detailLink(ctx.publicOrigin, videoId)}`,
+        `还有结果：next_cursor=${page.nextCursor}；保持筛选和排序不变继续 list_videos。`,
       );
-      for (const hit of videoHits) {
-        lines.push(
-          hit.startMs === null
-            ? `- 标题命中：${oneLine(hit.snippet)}`
-            : `- ${stamp(linkable, hit.startMs)} ${oneLine(hit.snippet)}`,
-        );
-      }
     }
     return { text: lines.join("\n"), structured };
   },
+
+  search_videos: searchVideos,
 
   async transcribe_video(ctx, input) {
     const url = input.url.trim();
@@ -244,6 +225,10 @@ export const toolHandlers: Handlers = {
         markdown,
         edited: notes.edited,
         stale: notes.stale,
+        revision: notes.revision,
+        updated_at: notes.updatedAt,
+        model: notes.model,
+        transcript_revision: video.transcriptInfo?.revision ?? null,
       },
     };
   },
@@ -257,12 +242,17 @@ export const toolHandlers: Handlers = {
     const video = await ctx.library.getVideo(ctx.userId, input.video_id);
     if (video.transcript.state !== "ready") throw notReady(ctx, video);
 
+    if (
+      input.expected_revision !== undefined &&
+      video.transcriptInfo?.revision !== input.expected_revision
+    )
+      throw revisionChanged();
     const all = groupParagraphs(await readySegments(ctx, video));
     const render = (p: Paragraph) =>
       `${stamp(video, p.startMs)} ${p.speaker === undefined ? "" : `${speakerLabel(p.speaker)}：`}${p.text}`;
     const voices = all.some((p) => p.speaker !== undefined)
-      ? "语音识别原文：说话人按声音区分并编号，编号不代表身份，谁是主持人、谁是嘉宾要结合上下文判断；专名和术语可能有同音错字。"
-      : "语音识别原文：没有标注说话人，专名和术语可能有同音错字。";
+      ? `${video.transcriptInfo?.origin === "platform_subtitles" ? "平台字幕原文" : "语音识别原文"}：说话人按声音区分并编号，编号不代表身份，谁是主持人、谁是嘉宾要结合上下文判断；专名和术语可能有同音错字。`
+      : `${video.transcriptInfo?.origin === "platform_subtitles" ? "平台字幕原文" : "语音识别原文"}：没有标注说话人，专名和术语可能有同音错字。`;
     const header = (startMs: number) =>
       `# ${oneLine(video.title)} — 原文（从 ${formatTimestamp(startMs)} 起）\n\n${voices}\n\n`;
     const page = transcriptPage({
@@ -285,6 +275,16 @@ export const toolHandlers: Handlers = {
         link: momentLink(video, p.startMs),
       })),
       next_from_seconds: nextFromSeconds,
+      transcript_revision: video.transcriptInfo?.revision ?? null,
+      origin: video.transcriptInfo?.origin ?? null,
+      has_more: nextFromSeconds !== null,
+      complete: nextFromSeconds === null,
+      returned_range: page.paragraphs.length
+        ? {
+            from_seconds: (page.paragraphs[0]?.startMs ?? 0) / 1000,
+            to_seconds: Math.max(...page.paragraphs.map((p) => p.endMs)) / 1000,
+          }
+        : null,
     };
     const first = page.paragraphs[0];
     if (!first) {
@@ -295,8 +295,48 @@ export const toolHandlers: Handlers = {
         ? toMs === undefined
           ? "（已到结尾）"
           : "（已到 to_seconds）"
-        : `（未完）下一页：from_seconds=${nextFromSeconds}`;
+        : `（未完）下一页：from_seconds=${nextFromSeconds}，expected_revision=${video.transcriptInfo?.revision ?? "当前版本"}`;
     const text = `${header(first.startMs)}${page.paragraphs.map(render).join("\n\n")}\n\n${footer}`;
     return { text, structured };
+  },
+  get_video_context: videoContext,
+  async retry_transcription(ctx, input) {
+    const detail = await ctx.library.getVideo(ctx.userId, input.video_id);
+    const active = ["queued", "fetching", "transcribing"].includes(detail.transcript.state);
+    if (!active && !detail.transcribeAgain)
+      throw new ToolFailure(
+        "无法重新转录：服务器没有保留可用音频，且不能直接抓取这个来源。请在原视频页用 Verbatim 扩展重新导入，或重新上传原文件。",
+      );
+    let reused = active;
+    const video = active
+      ? detail
+      : await ctx.library.retry(ctx.userId, detail.id).catch(async (error: unknown) => {
+          if (error instanceof DomainError && error.code === "conflict") {
+            const current = await ctx.library.getVideo(ctx.userId, detail.id);
+            if (["queued", "fetching", "transcribing"].includes(current.transcript.state)) {
+              reused = true;
+              return current;
+            }
+          }
+          throw error;
+        });
+    return {
+      text: `${reused ? "复用正在处理的转录任务" : "已请求重新转录"}：${oneLine(video.title)}。用 get_video_status 查看进度；若失败先解释原因，不要无限重试。`,
+      structured: { video: toMcpVideo(video), reused },
+    };
+  },
+  async generate_video_notes(ctx, input) {
+    const detail = await ctx.library.getVideo(ctx.userId, input.video_id);
+    if (detail.transcript.state !== "ready") throw notReady(ctx, detail);
+    if (detail.notes.state === "unconfigured")
+      throw new ToolFailure(
+        "尚未配置 LLM，无法生成笔记。请先在 Verbatim 设置中配置自己的 LLM；已有转录可用 get_transcript 阅读。",
+      );
+    const active = detail.notes.state === "queued" || detail.notes.state === "generating";
+    const video = active ? detail : await ctx.library.regenerateNotes(ctx.userId, detail.id);
+    return {
+      text: `${active ? "复用正在生成的笔记任务" : "已请求生成笔记"}：${oneLine(video.title)}。用 get_video_status 查看进度；完成后用 get_video_context 或 get_video_notes 阅读。`,
+      structured: { video: toMcpVideo(video), reused: active },
+    };
   },
 };

@@ -95,6 +95,7 @@ export function toMcpVideo(video: VideoSummary): McpVideo {
     source_url: video.sourceUrl,
     duration_seconds: video.durationMs === null ? null : video.durationMs / 1000,
     created_at: video.createdAt,
+    transcribed_at: video.transcribedAt ?? null,
     transcript: video.transcript,
     notes: video.notes,
   };

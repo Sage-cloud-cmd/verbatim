@@ -4,8 +4,8 @@ import type {
   CreateVideoResponse,
   ImportRequest,
   LibraryCategories,
-  LibraryCategory,
   LibrarySort,
+  ListVideosQuery,
   Notes,
   SearchQuery,
   SearchResult,
@@ -41,11 +41,9 @@ export interface Library {
   /** One page of a category in an order; `sort` defaults to newest first. */
   listVideos(
     userId: UserId,
-    query: {
-      cursor?: string | undefined;
-      limit: number;
-      category?: LibraryCategory | undefined;
+    query: Omit<ListVideosQuery, "sort" | "dateField"> & {
       sort?: LibrarySort | undefined;
+      dateField?: "added" | "transcribed" | undefined;
     },
   ): Promise<VideoPage>;
   /** How many videos each category holds, over the whole library. */
