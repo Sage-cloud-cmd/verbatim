@@ -15,7 +15,39 @@ export type ApiConfig = RuntimeConfig & {
   limits: ServerLimits;
   /** Validate every response against the contract (development and tests). */
   checkResponses: boolean;
+  /**
+   * The DeepTutor this server feeds (`DeepTutorStatus` in the contract), or null when none is
+   * connected. `internalUrl` is how the API reaches it on this machine (its web port on loopback,
+   * e.g. `http://127.0.0.1:3782`); `publicOrigin` where people open it. The admin account is one
+   * made for Verbatim alone (`deploy/deeptutor/connect.sh`), never a person's.
+   */
+  deeptutor: DeepTutorConfig | null;
 };
+
+export type DeepTutorConfig = {
+  internalUrl: string;
+  publicOrigin: string;
+  adminUser: string;
+  adminPassword: string;
+};
+
+/** All four `VERBATIM_DEEPTUTOR_*` variables, or none: a half-filled set stops startup. */
+function deeptutorConfig(env: Env): DeepTutorConfig | null {
+  const names = ["URL", "PUBLIC_ORIGIN", "ADMIN_USER", "ADMIN_PASSWORD"] as const;
+  const values = names.map((name) => env[`VERBATIM_DEEPTUTOR_${name}`]?.trim() ?? "");
+  if (values.every((value) => value === "")) return null;
+  const missing = names.filter((_, i) => values[i] === "");
+  if (missing.length > 0) {
+    throw new Error(`VERBATIM_DEEPTUTOR_${missing[0]} is missing: set all four or none`);
+  }
+  const [url, publicOrigin, adminUser, adminPassword] = values as [string, string, string, string];
+  return {
+    internalUrl: new URL(url).origin,
+    publicOrigin: new URL(publicOrigin).origin,
+    adminUser,
+    adminPassword,
+  };
+}
 
 type Env = Record<string, string | undefined>;
 
@@ -39,5 +71,6 @@ export function apiConfig(env: Env = process.env): ApiConfig {
       maxActiveJobsPerUser: intFromEnv(env, "VERBATIM_MAX_ACTIVE_JOBS", 3, 1, 100),
     },
     checkResponses: env.NODE_ENV !== "production",
+    deeptutor: deeptutorConfig(env),
   };
 }
