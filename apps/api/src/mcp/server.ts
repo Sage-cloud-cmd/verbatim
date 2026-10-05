@@ -4,7 +4,7 @@ import { DomainError } from "@verbatim/core";
 import { ToolFailure, toolErrorText } from "./errors";
 import { type ToolContext, type ToolInput, toolHandlers } from "./tools";
 
-export const SERVER_VERSION = "0.1.0";
+export const SERVER_VERSION = "0.2.0";
 
 /** Tools that only read; `transcribe_video` is the one that adds to the library. */
 const readOnly: Record<McpToolName, boolean> = {
@@ -14,6 +14,9 @@ const readOnly: Record<McpToolName, boolean> = {
   get_video_status: true,
   get_video_notes: true,
   get_transcript: true,
+  get_video_context: true,
+  retry_transcription: false,
+  generate_video_notes: false,
 };
 
 async function runTool<N extends McpToolName>(

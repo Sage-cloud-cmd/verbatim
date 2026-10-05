@@ -51,6 +51,8 @@ export const VideoSummary = z.object({
   sourceUrl: z.url().nullable(),
   durationMs: Milliseconds.nullable(),
   createdAt: IsoDateTime,
+  /** Last successful transcript save, independent of when the video was added. */
+  transcribedAt: IsoDateTime.nullable().optional(),
   transcript: TranscriptState,
   notes: NotesState,
   /** The video's cover, served by Verbatim itself (`getCover`); null while there is none. */
@@ -70,6 +72,7 @@ export const VideoDetail = VideoSummary.extend({
       engine: z.string().nullable(),
       segmentCount: z.number().int().nonnegative(),
       revision: z.number().int().positive(),
+      updatedAt: IsoDateTime.optional(),
     })
     .nullable(),
   /**
@@ -103,7 +106,7 @@ export const VideoPage = page(VideoSummary).extend({ total: z.number().int().non
 export type VideoPage = z.infer<typeof VideoPage>;
 
 /** Newest first, oldest first, or longest first (unknown lengths last). */
-export const LibrarySort = z.enum(["newest", "oldest", "longest"]);
+export const LibrarySort = z.enum(["newest", "oldest", "longest", "recent_transcript"]);
 export type LibrarySort = z.infer<typeof LibrarySort>;
 
 /**
@@ -125,6 +128,12 @@ export const ListVideosQuery = z.object({
   category: LibraryCategory.optional(),
   /** A cursor only continues the order it was made in. */
   sort: LibrarySort.default("newest"),
+  platform: Platform.optional(),
+  transcriptState: z.enum(["queued", "fetching", "transcribing", "ready", "failed"]).optional(),
+  dateField: z.enum(["added", "transcribed"]).default("added"),
+  /** Inclusive lower and exclusive upper date bounds. */
+  after: IsoDateTime.optional(),
+  before: IsoDateTime.optional(),
 });
 export type ListVideosQuery = z.infer<typeof ListVideosQuery>;
 
@@ -195,12 +204,14 @@ export const TranscriptQuery = z.object({
   toMs: z.coerce.number().int().nonnegative().optional(),
   cursor: Cursor.optional(),
   limit: z.coerce.number().int().min(1).max(1000).default(500),
+  expectedRevision: z.coerce.number().int().positive().optional(),
 });
 export type TranscriptQuery = z.infer<typeof TranscriptQuery>;
 
 export const TranscriptPage = z.object({
   segments: z.array(Segment),
   totalSegments: z.number().int().nonnegative(),
+  revision: z.number().int().positive().nullable().optional(),
   nextCursor: Cursor.nullable(),
 });
 export type TranscriptPage = z.infer<typeof TranscriptPage>;
@@ -236,6 +247,8 @@ export type UpdateNotesRequest = z.infer<typeof UpdateNotesRequest>;
 export const SearchQuery = z.object({
   q: z.string().trim().min(1).max(200),
   limit: z.coerce.number().int().min(1).max(50).default(20),
+  videoId: Id.optional(),
+  cursor: Cursor.optional(),
 });
 export type SearchQuery = z.infer<typeof SearchQuery>;
 
@@ -248,11 +261,17 @@ export const SearchHit = z.object({
   /** As on `VideoSummary`. */
   coverUrl: CoverPath.nullable(),
   match: z.enum(["title", "transcript"]),
+  /** Revision that the search evidence was read from; null for title matches. */
+  transcriptRevision: z.number().int().positive().nullable().optional(),
   /** Where the match starts in the video; null for title matches. */
   startMs: Milliseconds.nullable(),
   snippet: z.string(),
 });
 export type SearchHit = z.infer<typeof SearchHit>;
 
-export const SearchResult = z.object({ hits: z.array(SearchHit) });
+export const SearchResult = z.object({
+  hits: z.array(SearchHit),
+  total: z.number().int().nonnegative().optional(),
+  nextCursor: Cursor.nullable().optional(),
+});
 export type SearchResult = z.infer<typeof SearchResult>;

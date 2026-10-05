@@ -60,7 +60,7 @@ export type JobErrorCode = z.infer<typeof JobErrorCode>;
 export const JobError = z.object({ code: JobErrorCode, detail: z.string().nullable() });
 export type JobError = z.infer<typeof JobError>;
 
-export const Cursor = z.string().min(1).max(200);
+export const Cursor = z.string().min(1).max(1024);
 
 export function page<T extends z.ZodType>(item: T) {
   return z.object({ items: z.array(item), nextCursor: Cursor.nullable() });

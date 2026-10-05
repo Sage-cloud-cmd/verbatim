@@ -26,6 +26,11 @@ export type TranscriptPageResult = { paragraphs: Paragraph[]; nextFromMs: number
 export function transcriptPage(input: TranscriptPageInput): TranscriptPageResult {
   const { fromMs, toMs, maxChars, render } = input;
   const ordered = [...input.paragraphs]
+    .filter(
+      (paragraph) =>
+        paragraph.endMs > fromMs ||
+        (paragraph.endMs === paragraph.startMs && paragraph.startMs >= fromMs),
+    )
     .filter((paragraph) => toMs === undefined || paragraph.startMs < toMs)
     .sort((a, b) => a.startMs - b.startMs);
   if (ordered.length === 0) return { paragraphs: [], nextFromMs: null };

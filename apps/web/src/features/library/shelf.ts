@@ -29,6 +29,7 @@ export const sortLabel: Record<LibrarySort, string> = {
   newest: "最近添加",
   oldest: "最早添加",
   longest: "时长最长",
+  recent_transcript: "最近转录完成",
 };
 
 // ---------------------------------------------------------------- category chips

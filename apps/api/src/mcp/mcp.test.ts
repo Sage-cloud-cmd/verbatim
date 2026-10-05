@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { type McpToolName, mcpTools } from "@verbatim/contract";
 import { groupParagraphs } from "@verbatim/core";
+import { user } from "@verbatim/db";
+import { testServer } from "../testing";
 import { fakeLibrary, fakeSegments, fakeTokens, fakeVideo } from "./fake-library";
 import { mcpEndpoint } from "./index";
 import { createRateLimiter } from "./rate-limit";
@@ -102,6 +104,75 @@ describe("structuredContent matches the contract", () => {
       expect(mcpTools[name].output.safeParse(result.structuredContent).success).toBe(true);
       expect(result.content[0]?.text.length).toBeGreaterThan(0);
     });
+  }
+});
+
+test("an invented list cursor gives a safe first-page retry that can traverse the real library", async () => {
+  const server = testServer();
+  try {
+    for (const id of ["alice", "bob"]) {
+      server.db
+        .insert(user)
+        .values({ id, name: id, email: `${id}@example.test` })
+        .run();
+    }
+    const ownIds: string[] = [];
+    for (const [owner, suffix] of [
+      ["alice", "1"],
+      ["alice", "2"],
+      ["bob", "3"],
+    ] as const) {
+      const { video } = await server.library.importFromExtension(owner, {
+        kind: "subtitles",
+        pageUrl: `https://www.bilibili.com/video/BV1ab411c7d${suffix}`,
+        title: `Video ${suffix}`,
+        language: "zh",
+        segments: [{ startMs: 0, endMs: 1000, text: "Test transcript" }],
+      });
+      if (owner === "alice") ownIds.push(video.id);
+    }
+    const handle = mcpEndpoint({
+      library: server.library,
+      tokens: fakeTokens({ "alice-token": "alice" }),
+      publicOrigin: "https://v.example.com",
+    });
+    for (const cursor of [":first:", "private-invalid-cursor"]) {
+      const result = await callTool(handle, "list_videos", { limit: 1, cursor });
+      const text = result.content[0]?.text ?? "";
+      const retryJson = /```json\s*([\s\S]*?)```/.exec(text)?.[1];
+      const retry = retryJson ? JSON.parse(retryJson) : null;
+      const ids: string[] = [];
+      const sizes: number[] = [];
+      if (retry) {
+        let args = retry;
+        for (let pages = 0; pages < 3; pages++) {
+          const page = await callTool(handle, "list_videos", args);
+          const parsed = mcpTools.list_videos.output.safeParse(page.structuredContent);
+          if (!parsed.success) break;
+          ids.push(...parsed.data.videos.map((video) => video.video_id));
+          sizes.push(parsed.data.videos.length);
+          if (parsed.data.next_cursor === null) break;
+          args = { ...retry, cursor: parsed.data.next_cursor };
+        }
+      }
+      expect({
+        isError: result.isError,
+        structured: result.structuredContent,
+        leakedCursor: text.includes(cursor),
+        retry,
+        sizes,
+        ids: ids.sort(),
+      }).toEqual({
+        isError: true,
+        structured: undefined,
+        leakedCursor: false,
+        retry: { limit: 1 },
+        sizes: [1, 1],
+        ids: ownIds.sort(),
+      });
+    }
+  } finally {
+    server.cleanup();
   }
 });
 

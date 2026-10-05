@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type {
@@ -52,8 +53,7 @@ import {
   newId,
   readSegments,
   recordTranscript,
-  searchSegments,
-  searchTitles,
+  searchPage,
   storedAudio,
   updateVideo,
   type VideoRow,
@@ -362,12 +362,49 @@ export function createLibrary(deps: LibraryDeps): Library {
   return {
     async listVideos(userId, query) {
       const sort = query.sort ?? "newest";
-      const after = query.cursor === undefined ? null : decodeOrderCursor(query.cursor, sort);
+      const fingerprint = createHash("sha256")
+        .update(
+          JSON.stringify([
+            userId,
+            query.category ?? null,
+            query.platform ?? null,
+            query.transcriptState ?? null,
+            query.dateField ?? "added",
+            query.after ?? null,
+            query.before ?? null,
+          ]),
+        )
+        .digest("base64url");
+      const legacy =
+        !query.category &&
+        !query.platform &&
+        !query.transcriptState &&
+        !query.after &&
+        !query.before &&
+        (!query.dateField || query.dateField === "added");
+      const after =
+        query.cursor === undefined
+          ? null
+          : decodeOrderCursor(query.cursor, sort, fingerprint, legacy);
+      if (query.after && query.before && Date.parse(query.after) >= Date.parse(query.before))
+        throw new DomainError("validation_failed");
       if (query.cursor !== undefined && !after) {
         throw new DomainError("validation_failed", "cursor 无效");
       }
+      if (after?.legacy && !findVideo(db, userId, after.id))
+        throw new DomainError("validation_failed");
       const listed = everything(userId)
-        .filter((video) => inCategory(video, query.category))
+        .filter((video) => {
+          const date = query.dateField === "transcribed" ? video.transcribedAt : video.createdAt;
+          return (
+            inCategory(video, query.category) &&
+            (!query.platform || video.platform === query.platform) &&
+            (!query.transcriptState || video.transcript.state === query.transcriptState) &&
+            (sort !== "recent_transcript" || video.transcribedAt != null) &&
+            (!query.after || (date != null && Date.parse(date) >= Date.parse(query.after))) &&
+            (!query.before || (date != null && Date.parse(date) < Date.parse(query.before)))
+          );
+        })
         .map((video) => ({ video, key: orderKey(video, sort) }))
         .sort((a, b) => compareOrder(a.key, b.key, sort));
       const rest = after ? listed.filter(({ key }) => compareOrder(key, after, sort) > 0) : listed;
@@ -375,7 +412,8 @@ export function createLibrary(deps: LibraryDeps): Library {
       const last = page.at(-1);
       return {
         items: page.map(({ video }) => video),
-        nextCursor: rest.length > query.limit && last ? encodeOrderCursor(last.key, sort) : null,
+        nextCursor:
+          rest.length > query.limit && last ? encodeOrderCursor(last.key, sort, fingerprint) : null,
         total: listed.length,
       };
     },
@@ -453,7 +491,9 @@ export function createLibrary(deps: LibraryDeps): Library {
         throw new DomainError("validation_failed", "cursor 无效");
       }
       const transcript = findTranscript(db, video.id);
-      if (!transcript) return { segments: [], totalSegments: 0, nextCursor: null };
+      if (query.expectedRevision !== undefined && transcript?.revision !== query.expectedRevision)
+        throw new DomainError("conflict");
+      if (!transcript) return { segments: [], totalSegments: 0, nextCursor: null, revision: null };
       const rows = readSegments(db, video.id, {
         fromIdx,
         fromMs: query.fromMs,
@@ -464,6 +504,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       return {
         segments: rows.slice(0, query.limit),
         totalSegments: transcript.segmentCount,
+        revision: transcript.revision,
         nextCursor: next ? String(next.index) : null,
       };
     },
@@ -501,24 +542,47 @@ export function createLibrary(deps: LibraryDeps): Library {
     },
 
     async search(userId, query) {
-      const titles: SearchHit[] = searchTitles(db, userId, query.q, query.limit).map((t) => ({
-        ...t,
-        coverUrl: coverPath(t.videoId, t.coverAt === null ? null : new Date(t.coverAt)),
-        match: "title",
-        startMs: null,
-        snippet: t.title,
+      if (query.videoId !== undefined) owned(userId, query.videoId);
+      const scope = createHash("sha256")
+        .update(JSON.stringify([userId, query.q, query.videoId ?? null]))
+        .digest("base64url");
+      let offset = 0;
+      if (query.cursor !== undefined) {
+        try {
+          const raw = JSON.parse(Buffer.from(query.cursor, "base64url").toString("utf8"));
+          if (
+            raw.scope !== scope ||
+            !Number.isSafeInteger(raw.offset) ||
+            raw.offset < 0 ||
+            raw.offset > 1_000_000
+          )
+            throw new Error("cursor");
+          offset = raw.offset;
+        } catch {
+          throw new DomainError("validation_failed");
+        }
+      }
+      const result = searchPage(db, userId, query.q, query.videoId, offset, query.limit);
+      const hits: SearchHit[] = result.hits.map((hit) => ({
+        videoId: hit.videoId,
+        title: hit.title,
+        platform: hit.platform,
+        sourceUrl: hit.sourceUrl,
+        coverUrl: coverPath(hit.videoId, hit.coverAt === null ? null : new Date(hit.coverAt)),
+        match: hit.match,
+        transcriptRevision: hit.transcriptRevision,
+        startMs: hit.startMs,
+        snippet: hit.match === "title" ? hit.snippet : snippet(hit.snippet, query.q),
       }));
-      const lines: SearchHit[] = searchSegments(db, userId, query.q, query.limit).map((s) => ({
-        videoId: s.videoId,
-        title: s.title,
-        platform: s.platform,
-        sourceUrl: s.sourceUrl,
-        coverUrl: coverPath(s.videoId, s.coverAt === null ? null : new Date(s.coverAt)),
-        match: "transcript",
-        startMs: s.startMs,
-        snippet: snippet(s.text, query.q),
-      }));
-      return { hits: [...titles, ...lines].slice(0, query.limit) };
+      const next = offset + hits.length;
+      return {
+        hits,
+        total: result.total,
+        nextCursor:
+          next < result.total
+            ? Buffer.from(JSON.stringify({ scope, offset: next })).toString("base64url")
+            : null,
+      };
     },
   };
 }
@@ -527,21 +591,27 @@ export function createLibrary(deps: LibraryDeps): Library {
  * A list cursor: the order it was made in and the last item's place in it, so the next page
  * starts right after it even if videos were added or removed meanwhile.
  */
-function encodeOrderCursor(key: OrderKey, sort: LibrarySort): string {
+function encodeOrderCursor(key: OrderKey, sort: LibrarySort, fingerprint: string): string {
   return Buffer.from(
-    JSON.stringify({ s: sort, p: key.primary, c: key.created, i: key.id }),
+    JSON.stringify({ s: sort, p: key.primary, c: key.created, i: key.id, f: fingerprint }),
   ).toString("base64url");
 }
 
 /** The place a cursor points after, or null when it is malformed or from another order. */
-function decodeOrderCursor(cursor: string, sort: LibrarySort): OrderKey | null {
+function decodeOrderCursor(
+  cursor: string,
+  sort: LibrarySort,
+  fingerprint: string,
+  legacy: boolean,
+): (OrderKey & { legacy: boolean }) | null {
   try {
     const raw: unknown = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
     if (typeof raw !== "object" || raw === null) return null;
-    const { s, p, c, i } = raw as Record<string, unknown>;
+    const { s, p, c, i, f } = raw as Record<string, unknown>;
+    if (f !== fingerprint && !(legacy && f === undefined)) return null;
     if (s !== sort || typeof i !== "string" || i === "" || i.length > 64) return null;
     if (!Number.isSafeInteger(p) || !Number.isSafeInteger(c)) return null;
-    return { primary: p as number, created: c as number, id: i };
+    return { primary: p as number, created: c as number, id: i, legacy: f === undefined };
   } catch {
     return null;
   }

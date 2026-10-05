@@ -8,7 +8,7 @@ import { splitHashtags } from "./titles";
 
 type Listed = Pick<
   VideoSummary,
-  "id" | "title" | "durationMs" | "createdAt" | "transcript" | "notes"
+  "id" | "title" | "durationMs" | "createdAt" | "transcribedAt" | "transcript" | "notes"
 >;
 
 /** Transcript or notes queued or running: the 处理中 category. */
@@ -69,7 +69,14 @@ export type OrderKey = { primary: number; created: number; id: string };
 export function orderKey(video: Listed, sort: LibrarySort): OrderKey {
   const created = Date.parse(video.createdAt);
   return {
-    primary: sort === "longest" ? (video.durationMs ?? -1) : created,
+    primary:
+      sort === "longest"
+        ? (video.durationMs ?? -1)
+        : sort === "recent_transcript"
+          ? video.transcribedAt
+            ? Date.parse(video.transcribedAt)
+            : -1
+          : created,
     created,
     id: video.id,
   };
@@ -83,6 +90,8 @@ export function compareOrder(a: OrderKey, b: OrderKey, sort: LibrarySort): numbe
   const up = sort === "oldest" ? 1 : -1;
   const byId = a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   return (
-    (sort === "longest" ? b.primary - a.primary : 0) || up * (a.created - b.created) || up * byId
+    (sort === "longest" || sort === "recent_transcript" ? b.primary - a.primary : 0) ||
+    up * (a.created - b.created) ||
+    up * byId
   );
 }

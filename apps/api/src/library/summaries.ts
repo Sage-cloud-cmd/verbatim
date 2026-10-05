@@ -18,6 +18,7 @@ function toSummary(video: VideoRow, status: VideoStatusInput): VideoSummary {
     sourceUrl: video.sourceUrl,
     durationMs: video.durationMs,
     createdAt: video.createdAt.toISOString(),
+    transcribedAt: status.transcript ? new Date(status.transcript.updatedAt).toISOString() : null,
     transcript: transcriptState(status),
     notes: notesState(status),
     coverUrl: coverPath(video.id, video.coverAt),
@@ -64,6 +65,7 @@ export function detail(
           engine: transcript.engine,
           segmentCount: transcript.segmentCount,
           revision: transcript.revision,
+          updatedAt: transcript.updatedAt.toISOString(),
         }
       : null,
     ...files,
