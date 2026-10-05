@@ -34,6 +34,7 @@ const errorText: Record<ApiErrorCode, string> = {
   limit_reached: "同时进行的转录任务太多了，等一会儿再试。",
   payload_too_large: "内容太大，Verbatim 不接受。",
   unsupported_source: "Verbatim 不支持这个页面。",
+  unavailable: "Verbatim 依赖的服务暂时连不上，请稍后再试。",
   internal: "Verbatim 服务器出错了，请稍后再试。",
 };
 

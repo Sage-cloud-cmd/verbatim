@@ -1,25 +1,37 @@
 import { z } from "zod";
 import {
+  AcceptInviteRequest,
+  AcceptInviteResponse,
+  AdminDeepTutor,
+  AdminInvite,
+  AdminInviteList,
   AdminUser,
   AdminUserList,
+  CreateInviteRequest,
   CreateTokenRequest,
   CreateTokenResponse,
   CreateUserRequest,
+  DeepTutorStatus,
   Health,
+  InviteInfo,
   Limits,
   Me,
   MediaCleared,
   ModelList,
   MyStorage,
+  OpenDeepTutorRequest,
+  OpenDeepTutorResponse,
   ProviderDraft,
   ProviderModelsRequest,
   ProviderSettings,
   ProviderSlot,
   ProviderTestResult,
   SetPasswordRequest,
+  Sponsorship,
   SystemStatus,
   TokenList,
   UpdateSiteSettingsRequest,
+  UpdateSponsorshipRequest,
   UpdateUserRequest,
 } from "./account";
 import { Id } from "./common";
@@ -54,6 +66,8 @@ import {
  *   video, its transcript and notes, and transcribing again or regenerating notes after a failure.
  * `upload_link`: an open upload link's code in `UPLOAD_LINK_HEADER`; acts as the link's owner for
  *   the upload-link routes only, and never for more than the one video the link may make.
+ * `invite`: an invitation's code in `INVITE_HEADER`, for the two join routes only. Reading one
+ *   answers for any state; accepting needs it open.
  * Sign-in, sign-out and password change are Better Auth's own endpoints under `/api/auth/*`
  * and are not listed here.
  */
@@ -63,7 +77,8 @@ export type Access =
   | "admin"
   | "extension"
   | "session_or_extension"
-  | "upload_link";
+  | "upload_link"
+  | "invite";
 
 /**
  * `json`: body is `response` as JSON. `empty`: 204.
@@ -416,6 +431,84 @@ export const routes = {
     path: "/api/admin/media",
     access: "admin",
     response: MediaCleared,
+  }),
+
+  // Invitations (see `InviteInfo`). `acceptInvite` creates the account, counts one use and signs
+  // the browser in; an email that already has an account is `conflict` and uses nothing.
+  getInvite: route({ method: "GET", path: "/api/invite", access: "invite", response: InviteInfo }),
+  acceptInvite: route({
+    method: "POST",
+    path: "/api/invite/accept",
+    access: "invite",
+    body: AcceptInviteRequest,
+    response: AcceptInviteResponse,
+  }),
+  listInvites: route({
+    method: "GET",
+    path: "/api/admin/invites",
+    access: "admin",
+    response: AdminInviteList,
+  }),
+  createInvite: route({
+    method: "POST",
+    path: "/api/admin/invites",
+    access: "admin",
+    body: CreateInviteRequest,
+    response: AdminInvite,
+  }),
+  /** Stops an invitation; accounts already made through it stay. */
+  revokeInvite: route({
+    method: "DELETE",
+    path: "/api/admin/invites/:id",
+    access: "admin",
+    params: IdParams,
+    response: "empty",
+  }),
+
+  // DeepTutor (see `DeepTutorStatus`). `openDeepTutor` makes the person's DeepTutor account on
+  // first use, then returns a one-time sign-in link; `unavailable` when DeepTutor cannot be
+  // reached or is not connected.
+  deeptutorStatus: route({
+    method: "GET",
+    path: "/api/deeptutor",
+    access: "session",
+    response: DeepTutorStatus,
+  }),
+  openDeepTutor: route({
+    method: "POST",
+    path: "/api/deeptutor/open",
+    access: "session",
+    body: OpenDeepTutorRequest,
+    response: OpenDeepTutorResponse,
+  }),
+  adminDeepTutor: route({
+    method: "GET",
+    path: "/api/admin/deeptutor",
+    access: "admin",
+    response: AdminDeepTutor,
+  }),
+  /** Sets one person's DeepTutor account up again (new password, models, MCP token). */
+  repairUserDeepTutor: route({
+    method: "POST",
+    path: "/api/admin/users/:id/deeptutor",
+    access: "admin",
+    params: IdParams,
+    response: AdminUser,
+  }),
+
+  // Lending the site's keys (see `Sponsorship`).
+  getSponsorship: route({
+    method: "GET",
+    path: "/api/admin/sponsorship",
+    access: "admin",
+    response: Sponsorship,
+  }),
+  updateSponsorship: route({
+    method: "PUT",
+    path: "/api/admin/sponsorship",
+    access: "admin",
+    body: UpdateSponsorshipRequest,
+    response: Sponsorship,
   }),
 } as const satisfies Record<string, RouteDef>;
 

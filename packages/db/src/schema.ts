@@ -23,6 +23,9 @@ import { user } from "./auth-schema";
  *   access_tokens            MCP and extension tokens, stored as SHA-256 only
  *   site_settings            choices an admin makes for the whole site; one row, none = defaults
  *   upload_links             one-time links to add one file to someone's library, stored as SHA-256 only
+ *   invites / invite_uses    invitations an admin hands out, and the accounts made through each
+ *   deeptutor_accounts       the DeepTutor account Verbatim keeps for a person
+ *   sponsored_usage          audio transcribed on the site's keys, per person per month
  * Accounts and sessions are Better Auth's tables (auth-schema.ts).
  * Every timestamp is milliseconds since epoch.
  */
@@ -246,6 +249,13 @@ export const siteSettings = sqliteTable(
     id: integer("id").primaryKey(),
     /** Days audio is kept after transcription (30, 90 or 180); null keeps it for good. */
     mediaRetentionDays: integer("media_retention_days"),
+    /**
+     * The admin whose provider keys are lent to people without their own (`Sponsorship` in the
+     * contract); null = nothing is lent. Cleared when that account goes.
+     */
+    sponsorUserId: text("sponsor_user_id").references(() => user.id, { onDelete: "set null" }),
+    /** Audio minutes each person may transcribe on lent keys per calendar month (UTC). */
+    sponsorMonthlyMinutes: integer("sponsor_monthly_minutes"),
     updatedAt: ms("updated_at").notNull(),
   },
   (t) => [check("site_settings_one_row", sql`${t.id} = 1`)],
@@ -278,4 +288,88 @@ export const uploadLinks = sqliteTable(
     uniqueIndex("upload_links_code").on(t.codeHash),
     index("upload_links_owner").on(t.userId, t.expiresAt),
   ],
+);
+
+/**
+ * Invitations (`InviteInfo` in the contract): whoever opens the link may create one ordinary
+ * account, `max_uses` times in all, until `expires_at` or `revoked_at`. `code_hash` (SHA-256) finds
+ * the row; `code_cipher` is the code sealed with the server secret (context `invite:<id>`), kept so
+ * the admin page can show the link again. See `invites.ts`.
+ */
+export const invites = sqliteTable(
+  "invites",
+  {
+    id: text("id").primaryKey(),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    codeCipher: text("code_cipher").notNull(),
+    note: text("note"),
+    maxUses: integer("max_uses").notNull(),
+    /** Accounts made through it, counted in the same transaction that makes each one. */
+    uses: integer("uses").notNull().default(0),
+    createdAt: ms("created_at").notNull(),
+    expiresAt: ms("expires_at").notNull(),
+    revokedAt: ms("revoked_at"),
+  },
+  (t) => [uniqueIndex("invites_code").on(t.codeHash), index("invites_created").on(t.createdAt)],
+);
+
+/** Which account came through which invitation; gone with either. */
+export const inviteUses = sqliteTable(
+  "invite_uses",
+  {
+    inviteId: text("invite_id")
+      .notNull()
+      .references(() => invites.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    usedAt: ms("used_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.inviteId, t.userId] }),
+    uniqueIndex("invite_uses_user").on(t.userId),
+  ],
+);
+
+/**
+ * The DeepTutor account Verbatim keeps for a person (`DeepTutorStatus` in the contract). Its
+ * password is random, known only to Verbatim and sealed with the server secret (context
+ * `deeptutor:<user id>`): people get in through one-time sign-in links, never by typing it.
+ * `role` is the DeepTutor role last set (`admin` or `user`); `mcp_token_id` the Verbatim MCP token
+ * wired into that account's own MCP settings. `ready_at` is null until every step has worked;
+ * `last_error` says which step did not, without secrets. See `apps/api/src/deeptutor`.
+ */
+export const deeptutorAccounts = sqliteTable("deeptutor_accounts", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  dtUserId: text("dt_user_id").notNull(),
+  dtUsername: text("dt_username").notNull(),
+  passwordCipher: text("password_cipher").notNull(),
+  role: text("role", { enum: ["admin", "user"] }).notNull(),
+  mcpTokenId: text("mcp_token_id"),
+  readyAt: ms("ready_at"),
+  lastError: text("last_error"),
+  createdAt: ms("created_at").notNull(),
+  updatedAt: ms("updated_at").notNull(),
+});
+
+/**
+ * Audio transcribed on the site's keys (`Sponsorship` in the contract): seconds per person per
+ * calendar month, UTC (`month` is `YYYY-MM`). Added to when a sponsored transcription finishes.
+ */
+export const sponsoredUsage = sqliteTable(
+  "sponsored_usage",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    month: text("month").notNull(),
+    seconds: integer("seconds").notNull().default(0),
+    updatedAt: ms("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.month] })],
 );

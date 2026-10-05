@@ -667,6 +667,8 @@ export function createMockApp(options: MockOptions = {}) {
         keyHint: p.apiKey.slice(-4),
         updatedAt: p.updatedAt,
       })),
+      // Baseline: the sponsorship lane fills this in.
+      sponsored: null,
     };
   }
 
@@ -728,6 +730,8 @@ export function createMockApp(options: MockOptions = {}) {
     role: u.role,
     disabled: u.disabled,
     createdAt: u.createdAt,
+    // Baseline: the DeepTutor lane fills this in.
+    deeptutor: "none" as const,
   });
 
   const findUser = (id: string) => userById(id) ?? fail("not_found", "没有这个用户");
@@ -1203,6 +1207,26 @@ export function createMockApp(options: MockOptions = {}) {
       return clearAudio(videos.filter((v) => v.ownerId === user.id));
     },
     clearAllMedia: () => clearAudio(videos),
+
+    // Baseline stand-ins so the route table is complete; each lane replaces its own.
+    getInvite: () => fail("unauthorized", "邀请链接无效"),
+    acceptInvite: () => fail("unauthorized", "邀请链接无效"),
+    listInvites: () => ({ invites: [] }),
+    createInvite: () => fail("internal", "mock 还没有实现邀请"),
+    revokeInvite: () => undefined,
+    deeptutorStatus: () => ({ enabled: false, url: null, account: "none" as const, problem: null }),
+    openDeepTutor: () => fail("unavailable", "这台服务器没有连接 DeepTutor"),
+    adminDeepTutor: () => ({
+      enabled: false,
+      url: null,
+      reachable: false,
+      problem: null,
+      lendableModels: 0,
+      accounts: 0,
+    }),
+    repairUserDeepTutor: ({ params }) => adminUser(findUser(params.id)),
+    getSponsorship: () => ({ sponsor: null, monthlyMinutes: 300, slots: [], usage: [] }),
+    updateSponsorship: () => ({ sponsor: null, monthlyMinutes: 300, slots: [], usage: [] }),
   };
 
   // ------------------------------------------------------------ Better Auth stand-in
@@ -1353,6 +1377,9 @@ export function createMockApp(options: MockOptions = {}) {
       case "upload_link":
         // The link acts as its owner, whoever (if anyone) is signed in.
         return { user: session, tokenOwner, me: userById(linkOf(req).ownerId) };
+      case "invite":
+        // Baseline: the invites lane checks the code in INVITE_HEADER here.
+        return { user: session, tokenOwner, me: session };
     }
   }
 
