@@ -90,7 +90,7 @@ export function StorageSection() {
                 {data.audioFiles} 个音频 · {formatBytes(data.audioBytes)}
               </span>
             ) : null}
-            删除后不能恢复：不能再用音频播放和精确跳转；本地上传、抖音、小鹅通的视频不能再重新转录。文字、笔记、封面都保留。正在转录的视频会跳过。
+            删除后不能恢复：不能再用音频播放和精确跳转；本地上传、小鹅通的视频不能再重新转录。文字、笔记、封面都保留。正在转录的视频会跳过。
           </>
         }
         confirmLabel="全部删除"

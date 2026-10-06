@@ -620,14 +620,15 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       transcript: { phase: "queued", queuedAt: now - 2 * 60_000 },
     },
     {
-      title: "抖音：考研英语长难句拆解 #英语",
-      platform: "douyin",
-      sourceUrl: "https://www.douyin.com/video/7300000000000000009",
+      title: "小鹅通：考研英语长难句拆解 #英语",
+      platform: "xiaoe",
+      sourceUrl: "https://appabc123.h5.xiaoeknow.com/v1/course/video/v_abc109",
       durationMs: 5 * 60_000,
       ageMs: 40 * DAY,
       language: "zh",
       transcript: { phase: "failed", error: "asr_quota_exceeded", detail: null },
-      // Failed long ago: the original is gone and there is no kept audio.
+      // Failed long ago: the original is gone and there is no kept audio, and the server cannot
+      // fetch a 小鹅通 lesson itself. (A Douyin video it would simply fetch again.)
       original: false,
     },
     {

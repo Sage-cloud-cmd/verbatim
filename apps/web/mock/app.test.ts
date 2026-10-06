@@ -121,6 +121,42 @@ test("the simulated worker moves a new video through every state within the cont
   expect(seen).toContain("ready/ready");
 });
 
+test("the mock takes a Douyin link as the server does, and still sends 小鹅通 and YouTube to the extension", async () => {
+  const { app, call } = await signedIn();
+  const created = await call("POST", "/api/videos", {
+    kind: "url",
+    url: "https://www.douyin.com/user/MS4wLjAB?modal_id=7300000000000000077",
+  });
+  expect(created.status).toBe(200);
+  const { video, reused } = (await created.json()) as {
+    video: { id: string; platform: string };
+    reused: boolean;
+  };
+  expect({ platform: video.platform, reused }).toEqual({ platform: "douyin", reused: false });
+  // The same work by its own page is the same video.
+  const again = await call("POST", "/api/videos", {
+    kind: "url",
+    url: "https://www.douyin.com/video/7300000000000000077",
+  });
+  expect(await again.json()).toMatchObject({ reused: true, video: { id: video.id } });
+
+  type Detail = { transcript: { state: string }; transcribeAgain: boolean };
+  const detail = async () =>
+    (await (await call("GET", `/api/videos/${video.id}`)).json()) as Detail;
+  for (let i = 0; i < 80 && (await detail()).transcript.state !== "ready"; i += 1) app.tick();
+  expect(await detail()).toMatchObject({ transcript: { state: "ready" }, transcribeAgain: true });
+  // Without its audio it can still be transcribed again: the server fetches it once more.
+  expect((await call("DELETE", `/api/videos/${video.id}/media`)).status).toBe(200);
+  expect((await detail()).transcribeAgain).toBe(true);
+
+  for (const url of [
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "https://appabc123.h5.xiaoeknow.com/v1/course/video/v_abc123x",
+  ]) {
+    expect((await call("POST", "/api/videos", { kind: "url", url })).status).toBe(422);
+  }
+});
+
 test("a finished transcript is transcribed again while the old text and notes stay readable", async () => {
   const { app, call } = await signedIn();
   const page = (await (await call("GET", "/api/videos?limit=100")).json()) as {

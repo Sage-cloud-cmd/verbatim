@@ -93,9 +93,16 @@ export function etaText(seconds: number): string {
   return seconds < 90 ? `${Math.ceil(seconds / 10) * 10} 秒` : `${Math.ceil(seconds / 60)} 分钟`;
 }
 
+/**
+ * Why the server could not get a Douyin video itself, where the person can still hand the file
+ * over: Douyin refused or could not be reached, or the video is not public. Not an image post
+ * (`source_unsupported`): there is no video to save.
+ */
+const DOUYIN_NOT_FETCHED = new Set<JobErrorCode>(["download_failed", "source_unavailable"]);
+
 /** The last line of an answer about a transcript: where it stands and the one thing to do next. */
 export function nextStepText(
-  video: Pick<VideoSummary, "id" | "transcript" | "durationMs">,
+  video: Pick<VideoSummary, "id" | "platform" | "transcript" | "durationMs">,
   next: McpNext,
   etaSeconds: number | null,
 ): string {
@@ -113,8 +120,16 @@ export function nextStepText(
       const eta = etaSeconds === null ? "，还需要一些时间" : `，预计还要约 ${etaText(etaSeconds)}`;
       return `还在处理：${label}${length}${eta}。下一步：告诉用户大约要等多久，请他过一会儿回来问；这一轮不要再等。`;
     }
-    case "failed":
-      return `${label}。下一步：向用户说明原因；用户要求重试时才调用 retry_transcription。`;
+    case "failed": {
+      const state = video.transcript;
+      const upload =
+        video.platform === "douyin" &&
+        state.state === "failed" &&
+        DOUYIN_NOT_FETCHED.has(state.error.code);
+      return upload
+        ? `${label}。下一步：向用户说明原因，并提出可以把视频保存到手机（抖音里点「分享」→「保存本地」；作者关了下载就录屏），再调用 create_upload_link 给他一个上传链接；用户要求重试时才调用 retry_transcription。`
+        : `${label}。下一步：向用户说明原因；用户要求重试时才调用 retry_transcription。`;
+    }
   }
 }
 
@@ -189,8 +204,8 @@ export function linkTimestamps(markdown: string, video: Linkable): string {
   return linkTimeMarks(markdown, (ms) => momentLink(video, ms));
 }
 
-/** Hosts the server cannot fetch; their videos arrive through the browser extension. */
-export function extensionOnlyPlatform(url: string): Platform | null {
+/** 小鹅通 or YouTube: hosts the server cannot fetch; their videos arrive through the extension. */
+export function extensionOnlyPlatform(url: string): "xiaoe" | "youtube" | null {
   let host: string;
   try {
     host = new URL(url).hostname.toLowerCase();
@@ -198,21 +213,16 @@ export function extensionOnlyPlatform(url: string): Platform | null {
     return null;
   }
   const under = (domain: string) => host === domain || host.endsWith(`.${domain}`);
-  if (under("douyin.com") || under("iesdouyin.com")) return "douyin";
   if (under("xet.pomoho.com") || under("xiaoe-tech.com") || under("xiaoeknow.com")) return "xiaoe";
   if (under("youtube.com") || host === "youtu.be") return "youtube";
   return null;
 }
 
 /** What to do with a link the server cannot fetch, when the library does not have it yet. */
-export function cannotFetchHint(platform: Platform): string {
-  const keep =
-    platform === "douyin"
-      ? "先把视频保存到手机（抖音：分享 → 保存本地）"
-      : "先把视频连声音一起录屏";
+export function cannotFetchHint(platform: "xiaoe" | "youtube"): string {
   return [
     `服务器抓不到${platformLabel[platform]}的视频，库里也还没有这个视频。不确定用户在用什么设备就先问一句。`,
-    `- 在手机或平板上：请用户${keep}，然后调用 create_upload_link（分享文字里有标题就作为 title 传入），把返回的 url 原样发给用户打开上传；用户说传好后用 get_upload_link 找到视频。`,
+    "- 在手机或平板上：请用户先把视频连声音一起录屏，然后调用 create_upload_link（分享文字里有标题就作为 title 传入），把返回的 url 原样发给用户打开上传；用户说传好后用 get_upload_link 找到视频。",
     "- 在电脑上：请用户在浏览器里打开这个视频页面，点 Verbatim 扩展的「交给 Verbatim」；导入后可以用 search_videos 或 list_videos 找到它。",
   ].join("\n");
 }

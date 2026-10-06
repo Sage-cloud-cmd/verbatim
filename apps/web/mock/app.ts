@@ -137,7 +137,7 @@ type MockLink = {
 };
 const WORKER_SLOTS = 2;
 /** Sources the server downloads itself, so their audio can always be fetched again. */
-const SERVER_FETCHED = new Set<Platform>(["bilibili", "web"]);
+const SERVER_FETCHED = new Set<Platform>(["bilibili", "douyin", "web"]);
 /**
  * The simulated model reads for a tick, thinks over a few more (its thinking grows), writes its
  * notes over a few more, then tidies up.
@@ -350,7 +350,7 @@ export function createMockApp(options: MockOptions = {}) {
     });
   }
 
-  /** Like the server: the server fetches Bilibili and links; the rest need the original or audio. */
+  /** Like the server: it fetches Bilibili, Douyin and links; the rest need the original or audio. */
   const transcribeAgain = (v: MockVideo) =>
     SERVER_FETCHED.has(v.platform) || v.original || mediaAvailable(v);
 
@@ -521,8 +521,6 @@ export function createMockApp(options: MockOptions = {}) {
       fail("unsupported_source", "只支持 http(s) 链接");
     const host = url.hostname.toLowerCase();
     const is = (domain: string) => host === domain || host.endsWith(`.${domain}`);
-    if (is("douyin.com") || is("iesdouyin.com"))
-      fail("unsupported_source", "抖音视频需要在视频页面用浏览器扩展导入");
     if (is("xiaoeknow.com") || is("xiaoe-tech.com"))
       fail("unsupported_source", "小鹅通课程需要在课程页面用浏览器扩展导入");
     if (is("youtube.com") || is("youtu.be"))
@@ -531,6 +529,15 @@ export function createMockApp(options: MockOptions = {}) {
       const bvid =
         /\/video\/(BV[0-9A-Za-z]+)/.exec(url.pathname)?.[1] ?? `BV1${url.pathname.slice(1, 10)}`;
       return { platform: "bilibili", key: `bilibili:${bvid}`, title: `B 站视频 ${bvid}` };
+    }
+    if (is("douyin.com") || is("iesdouyin.com")) {
+      // Like the server: a work's own page, a share page, an overlay's `modal_id`, a short link.
+      const id =
+        /\/(?:video|note|slides)\/([0-9]{8,32})/.exec(url.pathname)?.[1] ??
+        /^[0-9]{8,32}$/.exec(url.searchParams.get("modal_id") ?? "")?.[0] ??
+        (host === "v.douyin.com" ? url.pathname.replaceAll("/", "") : "");
+      if (id === "") fail("unsupported_source", "无法识别这个链接");
+      return { platform: "douyin", key: `douyin:${id}`, title: `抖音视频 ${id}` };
     }
     const name = decodeURIComponent(url.pathname.split("/").pop() ?? "") || url.hostname;
     return { platform: "web", key: `web:${url.href}`, title: name };
@@ -572,8 +579,14 @@ export function createMockApp(options: MockOptions = {}) {
       mediaKeptAt: null,
       audioBytes: 0,
       original: false,
-      // The server keeps Bilibili's cover when it reads the video; a stand-in picture here.
-      cover: source.platform === "bilibili" ? { label: "B 站视频", shade: videos.length } : null,
+      // The server keeps Bilibili's cover when it reads the video and takes a frame of a Douyin
+      // one; a stand-in picture here.
+      cover:
+        source.platform === "bilibili"
+          ? { label: "B 站视频", shade: videos.length }
+          : source.platform === "douyin"
+            ? { label: "抖音视频", shade: videos.length }
+            : null,
     };
     videos.unshift(v);
     return { video: summary(v), reused: false };

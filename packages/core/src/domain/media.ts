@@ -68,8 +68,8 @@ export function audioMime(path: string): string {
 
 /**
  * Why a video cannot be transcribed again (`VideoDetail.transcribeAgain` is false): the server
- * has neither the original nor the kept audio, and only Bilibili and public links can be fetched
- * again. The API refuses with these words; the website shows them in place of the button.
+ * has neither the original nor the kept audio, and only Bilibili, Douyin and public links can be
+ * fetched again. The API refuses with these words; the website shows them in place of the button.
  */
 export function noAudioReason(platform: Platform): string {
   if (platform === "youtube") return "YouTube 视频是用字幕导入的，没有音频可以重新转录";

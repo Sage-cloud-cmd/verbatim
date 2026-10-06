@@ -63,7 +63,7 @@ export function GettingStarted() {
               n={2}
               done={extensionDone}
               title="安装浏览器扩展"
-              hint="抖音、小鹅通、YouTube 需要，在电脑上装；B 站和本地文件不用"
+              hint="小鹅通、YouTube 需要，在电脑上装；B 站、抖音和本地文件不用"
             />
           </Link>
         </li>

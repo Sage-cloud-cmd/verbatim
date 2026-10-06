@@ -68,7 +68,7 @@ function inviteMessage(email: string, password: string): string {
     `邮箱：${email}`,
     `初始密码：${password}`,
     "登录后在「设置」里改密码，填上你自己的语音识别和 AI Key。",
-    `抖音、小鹅通、YouTube 的视频要用浏览器扩展：在电脑上用 Chrome 或 Edge 打开 ${origin}/connect/extension，按页面步骤装好就行。`,
+    `小鹅通、YouTube 的视频要用浏览器扩展：在电脑上用 Chrome 或 Edge 打开 ${origin}/connect/extension，按页面步骤装好就行。`,
   ].join("\n");
 }
 

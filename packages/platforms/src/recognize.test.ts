@@ -19,6 +19,9 @@ function redirects(map: Record<string, string>): typeof fetch {
 const recognize = (input: string, fetch: typeof globalThis.fetch = never) =>
   createRecognizer({ fetch, userAgent: "test" })(input, new AbortController().signal);
 
+const DOUYIN_KEY = "douyin:7412345678901234567";
+const DOUYIN_PAGE = "https://www.douyin.com/video/7412345678901234567";
+
 describe("recognize", () => {
   const accepted: [string, string, string][] = [
     // [input, sourceKey, canonicalUrl]
@@ -79,9 +82,32 @@ describe("recognize", () => {
     ],
     [
       "7.94 复制打开抖音，看看【某人的作品】 https://www.douyin.com/video/7412345678901234567?previous_page=app 。",
-      "douyin:7412345678901234567",
-      "https://www.douyin.com/video/7412345678901234567",
+      DOUYIN_KEY,
+      DOUYIN_PAGE,
     ],
+    // The same work, however the link names it: one key, so it is never in a library twice.
+    ["https://m.douyin.com/video/7412345678901234567/", DOUYIN_KEY, DOUYIN_PAGE],
+    ["https://www.douyin.com/note/7412345678901234567", DOUYIN_KEY, DOUYIN_PAGE],
+    ["https://www.douyin.com/user/MS4wLjAB?modal_id=7412345678901234567", DOUYIN_KEY, DOUYIN_PAGE],
+    ["https://www.douyin.com/jingxuan?modal_id=7412345678901234567", DOUYIN_KEY, DOUYIN_PAGE],
+    [
+      "https://www.douyin.com/discover?enter=guide&modal_id=7412345678901234567#top",
+      DOUYIN_KEY,
+      DOUYIN_PAGE,
+    ],
+    // On the work's own page, the page wins over an overlay, as in the extension.
+    [
+      "https://www.douyin.com/video/7412345678901234567?modal_id=7499999999999999999",
+      DOUYIN_KEY,
+      DOUYIN_PAGE,
+    ],
+    [
+      "https://www.iesdouyin.com/share/video/7412345678901234567/?region=CN&from=web_code_link",
+      DOUYIN_KEY,
+      DOUYIN_PAGE,
+    ],
+    ["https://www.iesdouyin.com/share/note/7412345678901234567/", DOUYIN_KEY, DOUYIN_PAGE],
+    ["https://iesdouyin.com/share/slides/7412345678901234567", DOUYIN_KEY, DOUYIN_PAGE],
     [
       "https://appabc123.h5.xet.pomoho.com/p/course/video/v_66a1b2c3d4e5f?product_id=p_1&type=2",
       "xiaoe:appabc123.h5.xet.pomoho.com:v_66a1b2c3d4e5f",
@@ -120,8 +146,19 @@ describe("recognize", () => {
     "https://evilbilibili.com/video/BV1GJ411x7h7",
     "https://www.youtube.com/@channel",
     "https://www.youtube.com/watch?v=bad!",
-    "https://www.douyin.com/user/MS4wLjAB?modal_id=7412345678901234567",
     "https://www.douyin.com/video/1234",
+    "https://www.douyin.com/note/1234",
+    "https://www.douyin.com/user/MS4wLjAB?modal_id=1234567",
+    "https://www.douyin.com/user/MS4wLjAB?modal_id=741234567890123456789012345678901",
+    "https://www.douyin.com/user/MS4wLjAB?modal_id=7412345678901234567x",
+    "https://www.douyin.com/user/7412345678901234567",
+    "https://www.douyin.com:8443/jingxuan?modal_id=7412345678901234567",
+    "https://user@www.douyin.com/note/7412345678901234567",
+    "https://www.iesdouyin.com/share/user/7412345678901234567",
+    "https://www.iesdouyin.com/share/video/1234/",
+    "https://www.iesdouyin.com/share/video/7412345678901234567/extra",
+    "https://www.iesdouyin.com:8443/share/video/7412345678901234567/",
+    "https://m.iesdouyin.com.evil.example/share/video/7412345678901234567/",
     "http://appabc.h5.xet.pomoho.com/p/course/video/v_66a1b2c3d4e5f",
     "https://a.b.h5.xet.pomoho.com/p/course/video/v_66a1b2c3d4e5f",
     "https://appabc.h5.xet.pomoho.com/p/course/text/v_66a1b2c3d4e5f",
@@ -178,5 +215,22 @@ describe("recognize", () => {
     });
     const source = await recognize("复制打开抖音 https://v.douyin.com/iAbCdEf/ 看看", fetch);
     expect(source?.sourceKey).toBe("douyin:7412345678901234567");
+  });
+
+  test("a short link to an image post is the same kind of source; one to a profile is none", async () => {
+    const share = "https://www.iesdouyin.com/share";
+    const fetch = redirects({
+      "https://v.douyin.com/note01/": `${share}/note/7412345678901234567/?region=CN`,
+      "https://v.douyin.com/slide1/": `${share}/slides/7412345678901234567/`,
+      "https://v.douyin.com/person/": `${share}/user/7412345678901234567?sec_uid=1`,
+    });
+    for (const code of ["note01", "slide1"]) {
+      expect(await recognize(`https://v.douyin.com/${code}/`, fetch)).toEqual({
+        platform: "douyin",
+        canonicalUrl: DOUYIN_PAGE,
+        sourceKey: DOUYIN_KEY,
+      });
+    }
+    expect(await recognize("https://v.douyin.com/person/", fetch)).toBeNull();
   });
 });

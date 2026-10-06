@@ -77,10 +77,10 @@ export function Composer({
       setError(
         describeError(e, {
           limit_reached: `同时最多 ${limits?.maxActiveJobsPerUser ?? 3} 个视频在转录，等其中一个完成后再提交`,
-          // A phone cannot run the extension: there the way is to save or record, then upload.
+          // A phone cannot run the extension: there the way is to record the screen, then upload.
           unsupported_source: window.matchMedia("(max-width: 719px)").matches
-            ? "服务器抓不了这个链接。抖音、小鹅通和 YouTube 要先保存或录屏再上传，看看手机上怎么用。"
-            : "服务器抓不了这个链接。抖音、小鹅通和 YouTube 请打开视频页面，用 Verbatim 浏览器扩展导入。",
+            ? "服务器抓不了这个链接。小鹅通和 YouTube 要先录屏再上传，看看手机上怎么用。"
+            : "服务器抓不了这个链接。小鹅通和 YouTube 请打开视频页面，用 Verbatim 浏览器扩展导入。",
           validation_failed: "链接格式不对",
         }),
       ),
@@ -191,7 +191,7 @@ export function Composer({
             inputMode="url"
             autoComplete="off"
             placeholder={
-              phone ? "链接或分享文字" : "粘贴视频链接或分享文字（B 站、公开音视频链接）"
+              phone ? "链接或分享文字" : "粘贴视频链接或分享文字（B 站、抖音、公开音视频链接）"
             }
             value={text}
             onChange={(e) => {

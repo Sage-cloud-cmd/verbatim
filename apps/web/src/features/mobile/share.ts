@@ -25,12 +25,11 @@ export function readShare(params: URLSearchParams): Shared {
 
 /** Host families of the platforms only the viewer's own browser or phone can get. */
 const phoneOnlyHosts: [PhoneOnly, string[]][] = [
-  ["douyin", ["douyin.com", "iesdouyin.com"]],
   ["youtube", ["youtube.com", "youtu.be"]],
   ["xiaoe", ["xiaoe-tech.com", "xiaoeknow.com", "pomoho.com", "xet.tech"]],
 ];
 
-/** Douyin, 小鹅通 or YouTube: the server would refuse the link, so say what to do instead. */
+/** 小鹅通 or YouTube: the server would refuse the link, so say what to do instead. */
 export function phoneOnlySource(url: string): PhoneOnly | null {
   let host: string;
   try {

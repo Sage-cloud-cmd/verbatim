@@ -3,8 +3,9 @@
 // DeepTutor path. Adjust wording here only; the pages read it from this file.
 //
 // Friends mostly learn in DeepTutor, which calls Verbatim itself: the page leads with that, and
-// using Verbatim directly comes after. The server cannot fetch Douyin, 小鹅通 or YouTube, so on a
-// phone those are saved from the app or screen-recorded first, then uploaded.
+// using Verbatim directly comes after. The server fetches Bilibili, Douyin and public links
+// itself. It cannot fetch 小鹅通 or YouTube, so on a phone those are screen-recorded first, then
+// uploaded; so is a Douyin video the server could not get, saved from the app instead.
 //
 // In the strings: 「…」 is something on screen to tap (drawn bold); {name} is an icon from
 // components/icons.gen.ts drawn inline (the test checks every name exists).
@@ -38,14 +39,14 @@ export const deepTutor = {
   body: "在 DeepTutor 里把链接发给它，说「帮我转录」，它会自己叫 Verbatim 转好。",
   /** Links the server can fetch: nothing to save first. */
   links: {
-    label: "B 站、公开的音视频链接",
+    label: "B 站、抖音、公开的音视频链接",
     steps: ["在 App 里点「分享」→「复制链接」", "在 DeepTutor 里粘贴链接，说「帮我转录」"],
   },
   /** Everything else goes through a file, and DeepTutor hands out a one-time upload link for it. */
   files: {
-    label: "抖音、小鹅通、YouTube、手机里的录屏",
+    label: "小鹅通、YouTube、手机里的录屏",
     steps: [
-      "先把视频存到手机：抖音点「保存本地」，其他的录屏（步骤在下面）",
+      "先把视频录屏存到手机（步骤在下面）",
       "在 DeepTutor 里说「帮我转录」",
       "DeepTutor 会给你一个上传链接，点开选保存好的视频或录屏就行",
     ],
@@ -56,10 +57,13 @@ export const deepTutor = {
 
 export const saving = {
   title: "先把视频存到手机",
-  lead: "抖音、小鹅通、YouTube 的视频，服务器拿不到，要先存到手机里再上传。",
+  lead: "抖音链接一般能直接转；取不到时（作者设了不公开，或抖音暂时拒绝）再保存后上传。小鹅通、YouTube 的视频，服务器拿不到，要先录屏再上传。",
 };
 
-/** 抖音: its own 「保存本地」. Creators can turn saving off; then record the screen. */
+/**
+ * 抖音, when the server could not fetch the link: its own 「保存本地」. Creators can turn saving
+ * off; then record the screen.
+ */
 export const douyinSave: Recipe = {
   steps: [
     "在抖音视频上点右下角的「分享」箭头",
@@ -197,7 +201,7 @@ export function directWays(
 ): { title: string; body: string; hints: string[] }[] {
   return [
     {
-      title: "B 站、公开的音视频链接：粘贴",
+      title: "B 站、抖音、公开的音视频链接：粘贴",
       body: "复制链接，在视频库点输入框里的「粘贴」，再点「转录」。",
       hints: [
         system === "ios"
@@ -224,7 +228,7 @@ export function directWays(
 
 export const computer = {
   title: "在电脑上：装浏览器扩展",
-  body: "在电脑的 Chrome 或 Edge 里装好扩展，抖音、小鹅通、YouTube 打开视频页面点一下就能导入，不用保存或录屏。",
+  body: "在电脑的 Chrome 或 Edge 里装好扩展，小鹅通、YouTube 打开视频页面点一下就能导入，不用录屏。",
   link: "怎么装扩展",
 };
 
@@ -234,23 +238,16 @@ export const tabletNote = "iPad 和安卓平板的浏览器暂时装不了扩展
 // ------------------------------------------------------------------ the share page (/share)
 
 /** Platforms the server cannot fetch: the share page explains the phone way instead. */
-export type PhoneOnly = "douyin" | "xiaoe" | "youtube";
+export type PhoneOnly = "xiaoe" | "youtube";
 
-export const phoneOnly: Record<PhoneOnly, { title: string; body: string; record: boolean }> = {
-  douyin: {
-    title: "抖音的视频要先存到手机",
-    body: "服务器拿不到抖音的视频。按下面的步骤保存，再到视频库上传；存不了的就录屏。",
-    record: false,
-  },
+export const phoneOnly: Record<PhoneOnly, { title: string; body: string }> = {
   xiaoe: {
     title: "小鹅通的课程要录屏",
     body: "服务器进不了小鹅通的课程。录屏后到视频库上传就行。",
-    record: true,
   },
   youtube: {
     title: "YouTube 的视频要录屏",
     body: "服务器打不开 YouTube。录屏后到视频库上传就行。",
-    record: true,
   },
 };
 
@@ -261,11 +258,11 @@ export const phoneOnlyOnComputer = "在电脑上，用浏览器扩展打开视�
 
 export const entries = {
   /** The library's hint under the link box, on phones and tablets. */
-  composer: { lead: "抖音、小鹅通、YouTube：", phone: "在手机上这样用", tablet: "在平板上这样用" },
+  composer: { lead: "小鹅通、YouTube：", phone: "在手机上这样用", tablet: "在平板上这样用" },
   /** The empty library's 「开始使用」, on phones and tablets: information, not a to-do. */
   gettingStarted: {
-    title: "手机上怎么用抖音、小鹅通",
-    hint: "保存或录屏后上传；也可以直接交给 DeepTutor",
+    title: "手机上怎么用小鹅通、YouTube",
+    hint: "录屏后上传；也可以直接交给 DeepTutor",
   },
   /** /connect/extension, opened on a phone or in a chat app on one. */
   connect: "看看手机上怎么用",

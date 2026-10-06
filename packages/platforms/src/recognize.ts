@@ -24,7 +24,7 @@ const B23_HOSTS = new Set(["b23.tv", "www.b23.tv"]);
 const YOUTUBE_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"]);
 const DOUYIN_HOSTS = new Set(["douyin.com", "www.douyin.com", "m.douyin.com"]);
 const DOUYIN_SHORT_HOST = "v.douyin.com";
-/** Where v.douyin.com short links land; accepted only as a redirect target. */
+/** Douyin's share pages: where v.douyin.com short links land, and what gets pasted as is. */
 const IESDOUYIN_HOSTS = new Set(["iesdouyin.com", "www.iesdouyin.com"]);
 const XIAOE_SUFFIX = ".h5.xet.pomoho.com";
 /** Platform sites and their CDNs are never "public media", even with a media extension. */
@@ -117,6 +117,10 @@ function youtube(url: URL, host: string): Classified {
   };
 }
 
+/**
+ * One Douyin work by its id, however the link named it; a video and an image post look the same
+ * here, and fetching says which it is.
+ */
 function douyin(id: string | undefined): Classified {
   if (!id) return null;
   return {
@@ -127,6 +131,20 @@ function douyin(id: string | undefined): Classified {
       sourceKey: `douyin:${id}`,
     },
   };
+}
+
+/**
+ * On douyin.com: the work's own page (`/video/<id>`, `/note/<id>`), else the one a list page
+ * (a profile, the feed, search) shows in its overlay and names in `modal_id`.
+ */
+function douyinPage(url: URL): Classified {
+  const fromPath = /^\/(?:video|note)\/([0-9]{8,32})\/?$/.exec(url.pathname)?.[1];
+  const modal = url.searchParams.get("modal_id") ?? "";
+  return douyin(fromPath ?? (/^[0-9]{8,32}$/.test(modal) ? modal : undefined));
+}
+
+function douyinSharePage(url: URL): Classified {
+  return douyin(/^\/share\/(?:video|note|slides)\/([0-9]{8,32})\/?$/.exec(url.pathname)?.[1]);
 }
 
 function xiaoe(url: URL, host: string): Classified {
@@ -159,10 +177,7 @@ async function publicMedia(url: URL): Promise<Classified> {
  * What one URL means, without any network access. Rejects non-http(s), credentials and
  * non-default ports for every platform.
  */
-export async function classifyUrl(
-  raw: string,
-  { redirectTarget = false } = {},
-): Promise<Classified> {
+export async function classifyUrl(raw: string): Promise<Classified> {
   let url: URL;
   try {
     url = new URL(raw);
@@ -176,11 +191,9 @@ export async function classifyUrl(
   if (BILIBILI_HOSTS.has(host)) return bilibili(url);
   if (B23_HOSTS.has(host)) return { kind: "short", platform: "bilibili", url };
   if (YOUTUBE_HOSTS.has(host)) return youtube(url, host);
-  if (DOUYIN_HOSTS.has(host)) return douyin(/^\/video\/([0-9]{8,32})\/?$/.exec(url.pathname)?.[1]);
+  if (DOUYIN_HOSTS.has(host)) return douyinPage(url);
   if (host === DOUYIN_SHORT_HOST) return { kind: "short", platform: "douyin", url };
-  if (redirectTarget && IESDOUYIN_HOSTS.has(host)) {
-    return douyin(/^\/share\/video\/([0-9]{8,32})\/?$/.exec(url.pathname)?.[1]);
-  }
+  if (IESDOUYIN_HOSTS.has(host)) return douyinSharePage(url);
   if (isXiaoeHost(host)) return xiaoe(url, host);
   if (inFamily(host, PLATFORM_FAMILIES)) return null;
   return publicMedia(url);
@@ -218,7 +231,7 @@ async function resolveShortLink(
       if (location === null) return null;
       const checked = checkPublicUrl(safeUrl(location, current) ?? "");
       if (!checked.ok) return null;
-      const next = await classifyUrl(checked.url.toString(), { redirectTarget: true });
+      const next = await classifyUrl(checked.url.toString());
       if (next?.kind === "source")
         return next.source.platform === start.platform ? next.source : null;
       if (next?.kind !== "short" || next.platform !== start.platform) return null;

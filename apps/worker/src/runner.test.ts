@@ -281,6 +281,58 @@ test("uploads and Douyin videos are transcribed again from the audio kept the fi
   }
 });
 
+test("Douyin is asked only when the server holds no audio of the video; Bilibili is fetched every time", async () => {
+  configure("asr_primary", "good");
+  const at = new Date();
+  const add = (id: string, platform: "douyin" | "bilibili", sourceUrl: string) =>
+    db
+      .insert(videos)
+      .values({
+        id,
+        userId: "u",
+        platform,
+        sourceUrl,
+        sourceKey: `${platform}:${id}`,
+        title: sourceUrl,
+        createdAt: at,
+        updatedAt: at,
+      })
+      .run();
+  add("pasted", "douyin", "https://www.douyin.com/video/7300000000000000001");
+  add("imported", "douyin", "https://www.douyin.com/video/7300000000000000002");
+  add("bili", "bilibili", "https://www.bilibili.com/video/BV1ab411c7de");
+  // What the extension handed over for the second one.
+  mkdirSync(join(paths.sources, "imported"), { recursive: true });
+  writeFileSync(join(paths.sources, "imported", "download.m4a"), "original");
+
+  const platforms = fakePlatforms();
+  const read: string[] = [];
+  const transcribe = async (id: string) => {
+    enqueueJob(db, { videoId: id, userId: "u", kind: "transcribe" });
+    await runAll({
+      ...platforms,
+      fetchMedia(input, workDir, signal, onProgress) {
+        read.push(input.kind === "source" ? `source ${input.source.sourceKey}` : input.path);
+        return platforms.fetchMedia(input, workDir, signal, onProgress);
+      },
+    });
+    expect(latestJobs(db, [id], "transcribe").get(id)?.state).toBe("succeeded");
+    return read.at(-1);
+  };
+  const kept = (id: string) => join(paths.media, id, "audio.mp3");
+
+  expect(await transcribe("pasted")).toBe("source douyin:pasted");
+  expect(await transcribe("pasted")).toBe(kept("pasted"));
+  expect(await transcribe("imported")).toBe(join(paths.sources, "imported", "download.m4a"));
+  expect(await transcribe("imported")).toBe(kept("imported"));
+  expect(await transcribe("bili")).toBe("source bilibili:bili");
+  expect(await transcribe("bili")).toBe("source bilibili:bili");
+
+  // Deleted (or past its retention): there is nothing left but Douyin itself.
+  clearAudio(db, paths, { userId: "u", videoId: "pasted" });
+  expect(await transcribe("pasted")).toBe("source douyin:pasted");
+});
+
 test("an upload is transcribed again from kept audio only while the site keeps it; else the job says why", async () => {
   configure("asr_primary", "good");
   const at = new Date();

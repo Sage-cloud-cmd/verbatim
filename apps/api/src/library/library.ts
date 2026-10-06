@@ -71,9 +71,12 @@ export type LibraryDeps = {
   now?: () => number;
 };
 
-/** Platforms whose audio the server fetches itself; the rest arrive through the extension. */
-const SERVER_FETCHED = new Set(["bilibili", "web"]);
-const EXTENSION_ONLY = "抖音、小鹅通和 YouTube 需要在视频页面用 Verbatim 浏览器扩展导入";
+/**
+ * Platforms whose audio the server fetches itself; the rest arrive through the extension. A Douyin
+ * video may come either way: pasted as a link, or imported from its page.
+ */
+const SERVER_FETCHED = new Set(["bilibili", "douyin", "web"]);
+const EXTENSION_ONLY = "小鹅通和 YouTube 需要在视频页面用 Verbatim 浏览器扩展导入";
 const RECOGNIZE_TIMEOUT_MS = 15_000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 

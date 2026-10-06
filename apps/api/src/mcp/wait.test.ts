@@ -4,7 +4,12 @@ import {
   CLIENT_INFO_META_KEY,
   PROTOCOL_VERSION_META_KEY,
 } from "@modelcontextprotocol/server";
-import { type McpToolName, mcpTools, type TranscriptState } from "@verbatim/contract";
+import {
+  type JobErrorCode,
+  type McpToolName,
+  mcpTools,
+  type TranscriptState,
+} from "@verbatim/contract";
 import type { Library } from "@verbatim/core";
 import { user } from "@verbatim/db";
 import { apiConfig } from "../config";
@@ -266,15 +271,45 @@ describe("transcribe_video takes the link out of share text", () => {
   });
 
   test("a link the server cannot fetch is looked up bare, and found when the library has it", async () => {
-    const page = "https://www.douyin.com/video/7400000000000000001";
+    const page = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
     const video = scripted([{ state: "ready" }]);
-    video.detail = { ...video.detail, platform: "douyin", sourceUrl: page };
+    video.detail = { ...video.detail, platform: "youtube", sourceUrl: page };
     const { ctx, submitted } = scene([video]);
     const result = await toolHandlers.transcribe_video(ctx, {
-      url: `7.94 复制打开抖音，看看【作品】${page}，好看`,
+      url: `分享一个视频，看看【作品】${page}，好看`,
     });
     expect(result.structured).toMatchObject({ reused: true, next: "read" });
     expect(submitted).toEqual([]);
+  });
+
+  test("a Douyin share text is submitted and queued, like a link from Bilibili", async () => {
+    const server = testServer();
+    try {
+      server.db.insert(user).values({ id: "alice", name: "alice", email: "a@example.test" }).run();
+      const handle = mcpEndpoint({
+        library: server.library,
+        tokens: fakeTokens({ "alice-token": "alice" }),
+        uploadLinks: server.uploadLinks.owner,
+        publicOrigin: "https://v.example.test",
+        defaultWaitSeconds: 0,
+      });
+      const page = "https://www.douyin.com/video/7400000000000000001";
+      const { json } = await rpc(handle, "transcribe_video", {
+        url: `7.94 复制打开抖音，看看【作品】${page}，好看`,
+      });
+      expect(json?.result.isError).toBeFalsy();
+      expect(json?.result.structuredContent).toMatchObject({
+        next: "wait",
+        reused: false,
+        video: {
+          platform: "douyin",
+          source_url: page,
+          transcript: { state: "queued", position: 1 },
+        },
+      });
+    } finally {
+      server.cleanup();
+    }
   });
 
   test("text without a link is a tool error and nothing is submitted or looked up", async () => {
@@ -290,6 +325,46 @@ describe("transcribe_video takes the link out of share text", () => {
     expect(result.json?.result.structuredContent).toBeUndefined();
     expect(result.json?.result.content[0]?.text).toContain("没有在这段文字里找到视频链接");
     expect({ submitted, lookups }).toEqual({ submitted: [], lookups: [] });
+  });
+});
+
+describe("a Douyin video the server could not fetch", () => {
+  const PAGE = "https://www.douyin.com/video/7400000000000000001";
+  /** A video of `platform` whose transcript fails with `code` while the call holds on. */
+  function failing(platform: "douyin" | "bilibili", code: JobErrorCode) {
+    const error = { code, detail: "这条抖音视频不公开或已被删除" };
+    const video = scripted([{ state: "fetching" }, { state: "failed", error }]);
+    video.detail = { ...video.detail, platform, sourceUrl: PAGE };
+    return video;
+  }
+
+  test.each(["download_failed", "source_unavailable"] as const)(
+    "%s: the next step gives the reason and offers an upload link",
+    async (code) => {
+      const result = await scene([failing("douyin", code)]).status();
+      expect(result).toMatchObject({ next: "failed", state: "failed" });
+      expect(result.lastLine).toContain("这条抖音视频不公开或已被删除");
+      expect(result.lastLine).toContain("create_upload_link");
+
+      const { ctx } = scene([failing("douyin", code)]);
+      const submitted = await toolHandlers.transcribe_video(ctx, { url: PAGE });
+      expect(submitted.structured.next).toBe("failed");
+      expect(submitted.text.split("\n").at(-1)).toBe(result.lastLine);
+    },
+  );
+
+  test("an image post, its other failures, and the same failure on another platform do not", async () => {
+    for (const video of [
+      // An image post has no video to save and upload: the reason is all there is to say.
+      failing("douyin", "source_unsupported"),
+      failing("douyin", "asr_failed"),
+      failing("bilibili", "download_failed"),
+    ]) {
+      const result = await scene([video]).status();
+      expect(result).toMatchObject({ next: "failed", state: "failed" });
+      expect(result.lastLine).toContain("retry_transcription");
+      expect(result.lastLine).not.toContain("create_upload_link");
+    }
   });
 });
 
