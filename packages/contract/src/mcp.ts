@@ -20,6 +20,28 @@ import {
 
 const Seconds = z.number().nonnegative();
 
+/** The longest one call may hold on for a transcript; the server's own default is shorter. */
+export const MCP_MAX_WAIT_SECONDS = 240;
+
+/**
+ * What to do after an answer about a transcript. The server decides, from the state and from how
+ * fast the transcript is moving, so the model does not guess whether holding on is worth it.
+ * `read`: the transcript is ready. `wait`: call get_video_status again now (it holds on too).
+ * `later`: it takes longer than a person should sit through; say so and stop.
+ * `failed`: explain `transcript.error`.
+ */
+export const McpNext = z.enum(["read", "wait", "later", "failed"]);
+export type McpNext = z.infer<typeof McpNext>;
+
+const WaitSeconds = z
+  .number()
+  .int()
+  .min(0)
+  .max(MCP_MAX_WAIT_SECONDS)
+  .describe(
+    "How long this call may hold on for the transcript. Omit it and the server picks; 0 answers at once.",
+  );
+
 export const McpVideo = z.object({
   video_id: Id,
   title: z.string(),
@@ -32,6 +54,16 @@ export const McpVideo = z.object({
   notes: NotesState,
 });
 export type McpVideo = z.infer<typeof McpVideo>;
+
+/**
+ * A video after the call held on for its transcript. `eta_seconds` is how long the transcript
+ * still needs, measured from its progress during the call; null when there was nothing to measure.
+ */
+const Awaited = {
+  video: McpVideo,
+  next: McpNext,
+  eta_seconds: Seconds.nullable(),
+};
 
 const McpParagraph = z.object({
   start_seconds: Seconds,
@@ -120,17 +152,17 @@ export const mcpTools = {
   transcribe_video: tool({
     title: "Transcribe video",
     description:
-      "Add a Bilibili link or a public audio/video URL to the library and start transcribing it. If the video is already there, returns it instead. Transcription takes a few minutes: poll get_video_status. Douyin, Xiaoe and YouTube cannot be fetched by the server: on a phone or tablet, have the user save the video (Douyin: 分享 → 保存本地) or screen-record it, then give them a link from create_upload_link; on a computer the Verbatim browser extension imports that page directly.",
-    input: z.object({ url: z.string().min(1).max(2000) }),
-    output: z.object({ video: McpVideo, reused: z.boolean() }),
+      "Add a video to the library, start transcribing it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it: the first http(s) link in it is used. Fetches Bilibili links and public audio/video URLs; a video already in the library is returned instead. Then follow next. read: the transcript is ready, read it (get_video_context, get_transcript) and answer what the user asked. wait: call get_video_status now, it holds on too. later: tell the user roughly how long it still takes (eta_seconds when known) and stop waiting. failed: explain transcript.error. Douyin, Xiaoe and YouTube cannot be fetched by the server: on a phone or tablet, have the user save the video (Douyin: 分享 → 保存本地) or screen-record it, then give them a link from create_upload_link; on a computer the Verbatim browser extension imports that page directly.",
+    input: z.object({ url: z.string().min(1).max(2000), wait_seconds: WaitSeconds.optional() }),
+    output: z.object({ ...Awaited, reused: z.boolean() }),
   }),
 
   get_video_status: tool({
     title: "Get video status",
     description:
-      "Transcript and notes progress of one video. Read the transcript once transcript.state is ready.",
-    input: z.object({ video_id: Id }),
-    output: z.object({ video: McpVideo }),
+      "Transcript and notes progress of one video. While the transcript is still being made the call holds on for it and reports progress, so call it again rather than asking the user to wait. Follow next as in transcribe_video.",
+    input: z.object({ video_id: Id, wait_seconds: WaitSeconds.optional() }),
+    output: z.object(Awaited),
   }),
 
   get_video_notes: tool({
@@ -263,8 +295,9 @@ export type McpToolName = keyof typeof mcpTools;
 export const mcpServer = {
   name: "Verbatim",
   instructions:
-    "Verbatim 是用户自己的视频转文字库。先用 search_videos 或 list_videos 找视频；最近转录完成用 sort=recent_transcript 和 transcript_state=ready。找到视频先用 get_video_context 看材料、来源、目录和下一步；指定视频检索用 search_videos(video_id=...)。新链接用 transcribe_video 提交，再用 get_video_status 查询进度。" +
-    "长原文要跟随 next_from_seconds 分页并传 expected_revision=transcript_revision，不要把一页当成全文。仅在用户要求重试或生成笔记时调用 retry_transcription 或 generate_video_notes；遇到失败先解释原因，不要无限轮询。" +
+    "Verbatim 是用户自己的视频转文字库。先用 search_videos 或 list_videos 找视频；最近转录完成用 sort=recent_transcript 和 transcript_state=ready。找到视频先用 get_video_context 看材料、来源、目录和下一步；指定视频检索用 search_videos(video_id=...)。" +
+    "用户发来视频链接，或从 App 里复制出来的整段分享文字，就原样交给 transcribe_video：它会等转录并报告进度，然后按返回的 next 做。read：转录好了，先读（get_video_context、get_transcript）再回答用户原来的问题；用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。wait：马上再调用 get_video_status，它也会等；连续 8 次还没好就按 later 处理。later：告诉用户大约还要多久（有 eta_seconds 就换算成分钟），请他过一会儿回来问，这一轮不要再等。failed：说明原因。" +
+    "长原文要跟随 next_from_seconds 分页并传 expected_revision=transcript_revision，不要把一页当成全文。仅在用户要求重试或生成笔记时调用 retry_transcription 或 generate_video_notes；遇到失败先解释原因。" +
     "AI 笔记是模型写的概览和目录，用来了解讲了什么、定位在哪一段；原文（get_transcript）才是依据：引用原话、用到事实和数字、判断是谁说的、出题和判对错之前，先按笔记小节标题的时间区间或 search_videos 的命中时刻读那一段原文核对，两者不一致时以原文为准。" +
     "原文是语音识别结果，专名和术语可能有同音错字。有的视频按声音标了说话人 1、说话人 2……，编号不代表身份，要结合开场介绍、谁提问谁回答来判断谁是主持人、谁是嘉宾，拿不准就说「说话人 1」；没有标注的，分不清是谁说的就照实说原文没有标注，不要替原文认定。" +
     "抖音、小鹅通、YouTube 服务器抓不到：用户在手机或平板上，就请他先保存视频（抖音：分享 → 保存本地）或录屏，再用 create_upload_link 给他一个上传链接，传好后用 get_upload_link 找到视频；用户手机里已有要转录的视频或录音时也这样做。用户在电脑上，也可以在那个页面用 Verbatim 浏览器扩展。引用内容时保留 [mm:ss](链接) 时间戳，方便用户跳回原视频。",

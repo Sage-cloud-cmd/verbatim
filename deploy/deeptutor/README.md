@@ -36,6 +36,14 @@ sudo docker restart deeptutor
 
 Verbatim 对应完整 release 为 `/opt/verbatim/releases/e6f4313-mcp-learning-20261003`；旧的 `/opt/verbatim/releases/e6f4313-mcp-cursor-20261003` 已保留，回退时原子切换 `/opt/verbatim/current` 到旧 release，再重启 `verbatim-api` 和 `verbatim-worker`。源码分支尚未合并，常规发布前必须纳入本轮修改。
 
+# 等转录：不依赖上面的补丁
+
+`transcribe_video` 和 `get_video_status` 自己等转录并报告进度（Verbatim 0.4.0 起），返回里的 `next` 告诉模型下一步。这些都在 Verbatim 这边，DeepTutor 升级不受影响；补丁失效时，工具说明和返回文字仍会把同样的指引带给模型。
+
+- DeepTutor 每个 MCP 服务有自己的工具超时（`tool_timeout`，默认 30 秒，上限 600 秒；`add-friend.sh` 开通的是 120 秒），进度通知不会延长它。Verbatim 单次调用默认只等 25 秒（`/etc/verbatim/verbatim.env` 的 `VERBATIM_MCP_WAIT_SECONDS`），没转完就让模型接着调 `get_video_status`。
+- 想让一次调用等得更久：先确认这台服务器上每个 DeepTutor 账号的 Verbatim 服务 `tool_timeout` 都不小于 120，再把 `VERBATIM_MCP_WAIT_SECONDS` 调到 100 并重启 `verbatim-api`。顺序反了会出现「MCP tool call timed out」。
+- 进度靠事件流送达：nginx 的 `/mcp` 必须保持 `proxy_buffering off`（`deploy/nginx.conf` 已是）。
+
 # 多用户：每位朋友一个 DeepTutor 账号，连自己的 Verbatim
 
 2026-10-04 在生产环境打开了 DeepTutor 自带的登录（1.6.12）：`data/user/settings/auth.json` 的 `enabled: true`、`token_expire_hours: 720`、`cookie_secure: true`，`system.json` 的 `cors_origins` 填了站点地址，然后重启容器。开关只认这个文件（环境变量会被入口脚本清掉），改完必须重启。

@@ -6,6 +6,7 @@ export * from "./domain/job-errors";
 export * from "./domain/media";
 export * from "./domain/providers";
 export * from "./domain/search";
+export * from "./domain/share-text";
 export * from "./domain/status";
 export * from "./domain/subtitles";
 export * from "./domain/timeline";

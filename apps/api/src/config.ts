@@ -1,4 +1,4 @@
-import type { Limits } from "@verbatim/contract";
+import { type Limits, MCP_MAX_WAIT_SECONDS } from "@verbatim/contract";
 import { intFromEnv, type RuntimeConfig, runtimeConfig } from "@verbatim/db";
 
 /** Limits from the environment. How long audio stays is a site setting, read per request. */
@@ -13,6 +13,11 @@ export type ApiConfig = RuntimeConfig & {
   /** Extra origins allowed to call with a session (e.g. the Vite dev server). */
   trustedOrigins: string[];
   limits: ServerLimits;
+  /**
+   * How long an MCP call holds on for a transcript unless it says otherwise. It has to stay under
+   * the tool-call timeout of the MCP clients in use, or they give up before the answer arrives.
+   */
+  mcpWaitSeconds: number;
   /** Validate every response against the contract (development and tests). */
   checkResponses: boolean;
 };
@@ -38,6 +43,7 @@ export function apiConfig(env: Env = process.env): ApiConfig {
       maxDurationMs: runtime.maxDurationMs,
       maxActiveJobsPerUser: intFromEnv(env, "VERBATIM_MAX_ACTIVE_JOBS", 3, 1, 100),
     },
+    mcpWaitSeconds: intFromEnv(env, "VERBATIM_MCP_WAIT_SECONDS", 25, 0, MCP_MAX_WAIT_SECONDS),
     checkResponses: env.NODE_ENV !== "production",
   };
 }

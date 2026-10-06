@@ -40,6 +40,7 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
     admin: createAdmin({ db, auth, paths }),
     storage: createStorage({ db, paths }),
     publicOrigin: config.publicOrigin,
+    mcpWaitSeconds: config.mcpWaitSeconds,
     trustedOrigins,
     checkResponses: config.checkResponses,
   });

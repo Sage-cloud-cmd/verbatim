@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { CreateVideoResponse, Limits } from "@verbatim/contract";
+import { extractUrl } from "@verbatim/core";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
@@ -10,7 +11,6 @@ import { showToast } from "../../components/toast";
 import { UploadCard } from "../../components/UploadCard";
 import { UPLOAD_ACCEPT } from "../../lib/audio/prepare";
 import { formatBytes, truncate } from "../../lib/format";
-import { extractUrl } from "../../lib/shareText";
 import { useMediaQuery } from "../../lib/useMediaQuery";
 import { ImportHint } from "../mobile/ImportHint";
 import { useUpload } from "./useUpload";

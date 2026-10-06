@@ -11,6 +11,8 @@ export type AppDeps = RouteDeps & {
   auth: Auth;
   library: Library;
   publicOrigin: string;
+  /** How long an MCP call holds on for a transcript by default, in seconds. */
+  mcpWaitSeconds: number;
   /** Origins whose pages may make cookie-authenticated writes (the public origin included). */
   trustedOrigins: string[];
   checkResponses: boolean;
@@ -49,6 +51,7 @@ export function createApp(deps: AppDeps): Hono {
     tokens: deps.tokens.auth,
     uploadLinks: deps.uploadLinks.owner,
     publicOrigin: deps.publicOrigin,
+    defaultWaitSeconds: deps.mcpWaitSeconds,
   });
   app.all("/mcp", (c) => mcp(c.req.raw));
 

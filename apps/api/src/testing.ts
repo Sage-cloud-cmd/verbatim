@@ -31,6 +31,8 @@ export function testServer(
     publicOrigin: ORIGIN,
     trustedOrigins: [],
     limits,
+    // Tests that reach /mcp through the app must not sit waiting for a worker that is not there.
+    mcpWaitSeconds: 0,
     checkResponses: true,
   };
   const server = createServer(config, options.platforms ?? fakePlatforms());

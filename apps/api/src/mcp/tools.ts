@@ -8,6 +8,7 @@ import {
 } from "@verbatim/contract";
 import {
   DomainError,
+  extractUrl,
   formatTimestamp,
   groupParagraphs,
   type Library,
@@ -25,15 +26,27 @@ import {
   extensionOnlyPlatform,
   linkTimestamps,
   momentLink,
+  nextStepText,
   notesLabel,
   oneLine,
   platformLabel,
+  receivedText,
   stamp,
   toMcpVideo,
   transcriptLabel,
+  transcriptStage,
   uploadLinkUrl,
 } from "./text";
 import { transcriptPage } from "./transcript-page";
+import {
+  awaitTranscript,
+  type Held,
+  progressPercent,
+  progressReporter,
+  type SendProgress,
+  systemClock,
+  type WaitClock,
+} from "./wait";
 
 type Tools = typeof mcpTools;
 export type ToolInput<N extends McpToolName> = z.output<Tools[N]["input"]>;
@@ -47,10 +60,35 @@ export type ToolContext = {
   uploadLinks: UploadLinks;
   userId: string;
   publicOrigin: string;
+  /** How long a call holds on for a transcript when it does not say (`wait_seconds` omitted). */
+  defaultWaitSeconds: number;
+  /** Time and sleep while holding on; tests replace it so that nothing really waits. */
+  clock?: WaitClock | undefined;
 };
 
+/** What belongs to one call rather than to the person making it. */
+export type ToolCall = {
+  /** Sends a progress notification; present only when the request carried a progress token. */
+  progress?: SendProgress | undefined;
+  /** Aborts when the client cancels the request or goes away. */
+  signal?: AbortSignal | undefined;
+};
+
+/**
+ * The tools that use `ToolCall.progress`. A request to one of these that carries a progress token
+ * is answered as an event stream; the others never have anything to say before their result.
+ */
+export const reportsProgress: ReadonlySet<McpToolName> = new Set<McpToolName>([
+  "transcribe_video",
+  "get_video_status",
+]);
+
 type Handlers = {
-  [N in McpToolName]: (ctx: ToolContext, input: ToolInput<N>) => Promise<ToolResult<N>>;
+  [N in McpToolName]: (
+    ctx: ToolContext,
+    input: ToolInput<N>,
+    call?: ToolCall,
+  ) => Promise<ToolResult<N>>;
 };
 
 function videoFacts(video: VideoDetail): string {
@@ -66,10 +104,38 @@ function notReady(ctx: ToolContext, video: VideoDetail): ToolFailure {
     `「${oneLine(video.title)}」的转录还没好：${transcriptLabel(video.transcript)}。`,
     video.transcript.state === "failed"
       ? "转录失败了，可以到详情页重试。"
-      : "转录通常要几分钟，可以用 get_video_status 查询进度。",
+      : `下一步：先调用 get_video_status（video_id: \`${video.id}\`），它会等待转录并报告进度，然后按返回的 next 做。`,
     `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
   ];
   return new ToolFailure(lines.join("\n"));
+}
+
+/** Seconds a call may take in all: what it asked for (`wait_seconds`), or the server's default. */
+function waitBudget(ctx: ToolContext, asked: number | undefined): number {
+  return asked ?? ctx.defaultWaitSeconds;
+}
+
+/**
+ * Holds the call on for the video's transcript for up to `waitSeconds`, reporting each visible
+ * change to a client that asked for progress. `report` carries on from whatever the caller
+ * already reported.
+ */
+function holdOn(
+  ctx: ToolContext,
+  videoId: string,
+  waitSeconds: number,
+  call: ToolCall | undefined,
+  report = call?.progress ? progressReporter(call.progress) : undefined,
+): Promise<Held> {
+  return awaitTranscript({
+    read: () => ctx.library.getVideo(ctx.userId, videoId),
+    waitSeconds,
+    signal: call?.signal,
+    clock: ctx.clock,
+    onRead: report
+      ? (video) => report(transcriptStage(video.transcript), progressPercent(video.transcript))
+      : undefined,
+  });
 }
 
 export const toolHandlers: Handlers = {
@@ -144,10 +210,16 @@ export const toolHandlers: Handlers = {
 
   search_videos: searchVideos,
 
-  async transcribe_video(ctx, input) {
-    const url = input.url.trim();
-    if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) {
-      throw new ToolFailure("请提供一个有效的 http 或 https 视频链接。");
+  async transcribe_video(ctx, input, call) {
+    // The budget covers the whole call. Submitting can take seconds by itself (the platform is
+    // asked about the link), and a client's timeout does not care where the time went.
+    const clock = ctx.clock ?? systemClock;
+    const started = clock.now();
+    const url = extractUrl(input.url);
+    if (!url) {
+      throw new ToolFailure(
+        "没有在这段文字里找到视频链接。请把视频链接，或 App 里复制的整段分享文字发来。",
+      );
     }
     const extensionOnly = extensionOnlyPlatform(url);
     let response: CreateVideoResponse;
@@ -159,26 +231,41 @@ export const toolHandlers: Handlers = {
     } else {
       response = await ctx.library.submit(ctx.userId, { kind: "url", url });
     }
-    const { video, reused } = response;
+    const { reused } = response;
+    const report = call?.progress ? progressReporter(call.progress) : undefined;
+    await report?.(receivedText(response.video), 0);
+    const spentSeconds = (clock.now() - started) / 1000;
+    const { video, next, etaSeconds } = await holdOn(
+      ctx,
+      response.video.id,
+      Math.max(0, waitBudget(ctx, input.wait_seconds) - spentSeconds),
+      call,
+      report,
+    );
+    const outcome = reused
+      ? "这个视频已经在库里，直接复用"
+      : next === "read"
+        ? "已转录完成"
+        : "已提交转录";
     const lines = [
-      `${reused ? "这个视频已经在库里，直接复用" : "已提交转录"}：**${oneLine(video.title)}**`,
+      `${outcome}：**${oneLine(video.title)}**`,
       `video_id: \`${video.id}\` · 状态：${transcriptLabel(video.transcript)}`,
       `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
-      video.transcript.state === "ready"
-        ? "转录已就绪，可以直接用 get_video_notes 或 get_transcript。"
-        : "转录需要几分钟。用 get_video_status 查询进度，就绪后再用 get_video_notes / get_transcript。",
+      nextStepText(video, next, etaSeconds),
     ];
-    return { text: lines.join("\n"), structured: { video: toMcpVideo(video), reused } };
+    return {
+      text: lines.join("\n"),
+      structured: { video: toMcpVideo(video), next, eta_seconds: etaSeconds, reused },
+    };
   },
 
-  async get_video_status(ctx, input) {
-    const video = await ctx.library.getVideo(ctx.userId, input.video_id);
-    const hint =
-      video.transcript.state === "ready"
-        ? "转录已就绪，可以用 get_video_notes 看笔记，用 get_transcript 读原文。"
-        : video.transcript.state === "failed"
-          ? "转录失败了，可以到详情页重试。"
-          : "还在处理，稍等一两分钟再用 get_video_status 查询。";
+  async get_video_status(ctx, input, call) {
+    const { video, next, etaSeconds } = await holdOn(
+      ctx,
+      input.video_id,
+      waitBudget(ctx, input.wait_seconds),
+      call,
+    );
     const lines = [
       `**${oneLine(video.title)}**`,
       `- 转录：${transcriptLabel(video.transcript)}`,
@@ -186,9 +273,12 @@ export const toolHandlers: Handlers = {
       `- 来源：${videoFacts(video)}`,
       `- 详情页：${detailLink(ctx.publicOrigin, video.id)}`,
       "",
-      hint,
+      nextStepText(video, next, etaSeconds),
     ];
-    return { text: lines.join("\n"), structured: { video: toMcpVideo(video) } };
+    return {
+      text: lines.join("\n"),
+      structured: { video: toMcpVideo(video), next, eta_seconds: etaSeconds },
+    };
   },
 
   async get_video_notes(ctx, input) {
@@ -329,7 +419,7 @@ export const toolHandlers: Handlers = {
           throw error;
         });
     return {
-      text: `${reused ? "复用正在处理的转录任务" : "已请求重新转录"}：${oneLine(video.title)}。用 get_video_status 查看进度；若失败先解释原因，不要无限重试。`,
+      text: `${reused ? "复用正在处理的转录任务" : "已请求重新转录"}：${oneLine(video.title)}。下一步：现在就调用 get_video_status（video_id: \`${video.id}\`），它会等待转录并报告进度；若失败先解释原因，不要无限重试。`,
       structured: { video: toMcpVideo(video), reused },
     };
   },
@@ -366,7 +456,7 @@ export const toolHandlers: Handlers = {
       "",
       `link_id: \`${link.id}\``,
       "请把链接原样发给用户：在手机、平板或电脑上打开，选一个视频或音频文件上传，不用登录 Verbatim。没有声音的录屏会被拒绝。",
-      "用户说传好后，用 get_upload_link 查询这个 link_id，拿到视频后用 get_video_status 跟进转录。",
+      "用户说传好后，用 get_upload_link 查询这个 link_id；拿到视频后调用 get_video_status，它会等待转录并报告进度。",
     ];
     return {
       text: lines.join("\n"),
@@ -415,7 +505,7 @@ export const toolHandlers: Handlers = {
       `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
       video.transcript.state === "ready"
         ? "转录已就绪，可以直接用 get_video_notes 或 get_transcript。"
-        : "转录需要几分钟。用 get_video_status 查询进度，就绪后再用 get_video_notes / get_transcript。",
+        : `下一步：现在就调用 get_video_status（video_id: \`${video.id}\`），它会等待转录并报告进度。`,
     ];
     return { text: lines.join("\n"), structured };
   },
