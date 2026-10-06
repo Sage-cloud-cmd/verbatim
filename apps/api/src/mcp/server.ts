@@ -1,10 +1,11 @@
-import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import { type CallToolResult, McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import { type McpToolName, mcpServer, mcpTools } from "@verbatim/contract";
 import { DomainError } from "@verbatim/core";
 import { ToolFailure, toolErrorText } from "./errors";
-import { type ToolContext, type ToolInput, toolHandlers } from "./tools";
+import { type ToolCall, type ToolContext, type ToolInput, toolHandlers } from "./tools";
+import { PROGRESS_TOTAL, WaitAborted } from "./wait";
 
-export const SERVER_VERSION = "0.3.0";
+export const SERVER_VERSION = "0.4.0";
 
 /** Tools that only read; the others add to the library, queue work or open an upload link. */
 const readOnly: Record<McpToolName, boolean> = {
@@ -21,19 +22,45 @@ const readOnly: Record<McpToolName, boolean> = {
   get_upload_link: true,
 };
 
+/**
+ * What the request itself brings to a tool: its cancellation, and a way to report progress when
+ * (and only when) the client sent a progress token. A notification that can no longer be
+ * delivered, because the client has gone, is dropped: the tool's work does not depend on it.
+ */
+function toolCall(request: ServerContext["mcpReq"]): ToolCall {
+  const progressToken = request._meta?.progressToken;
+  if (progressToken === undefined) return { signal: request.signal };
+  return {
+    signal: request.signal,
+    progress: ({ progress, message }) =>
+      request
+        .notify({
+          method: "notifications/progress",
+          params: { progressToken, progress, total: PROGRESS_TOTAL, message },
+        })
+        .catch(() => {}),
+  };
+}
+
 async function runTool<N extends McpToolName>(
   name: N,
   ctx: ToolContext,
   input: ToolInput<N>,
+  call: ToolCall,
 ): Promise<CallToolResult> {
   try {
     const handler = toolHandlers[name] as (
       c: ToolContext,
       i: ToolInput<N>,
+      call: ToolCall,
     ) => Promise<{ text: string; structured: Record<string, unknown> }>;
-    const result = await handler(ctx, input);
+    const result = await handler(ctx, input, call);
     return { content: [{ type: "text", text: result.text }], structuredContent: result.structured };
   } catch (error) {
+    // A cancelled call has nobody left to answer; the protocol layer drops whatever is returned.
+    if (error instanceof WaitAborted) {
+      return { content: [{ type: "text", text: "请求已取消。" }], isError: true };
+    }
     if (!(error instanceof ToolFailure) && !(error instanceof DomainError)) {
       console.error(`[mcp] ${name} failed`, error);
     }
@@ -61,7 +88,8 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
         outputSchema: def.output,
         annotations: { readOnlyHint: readOnly[name], openWorldHint: false },
       },
-      (input: ToolInput<typeof name>) => runTool(name, ctx, input),
+      (input: ToolInput<typeof name>, request: ServerContext) =>
+        runTool(name, ctx, input, toolCall(request.mcpReq)),
     );
   }
   return server;

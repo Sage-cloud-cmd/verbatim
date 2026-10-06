@@ -114,7 +114,7 @@ export async function videoContext(
       : [
           video.transcript.state === "failed"
             ? "解释转录失败原因；用户要求重试时调用 retry_transcription。"
-            : "稍后用 get_video_status 查询；不要连续无限轮询。",
+            : "调用 get_video_status：它会等待转录并报告进度，然后按返回的 next 做。",
         ];
   if (!notes)
     nextActions.push(

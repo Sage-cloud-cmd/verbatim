@@ -1,5 +1,6 @@
 // Share text from Chinese apps wraps the link in a title and instructions, e.g.
-// "【标题】 https://b23.tv/abc 复制此链接，打开哔哩哔哩". The contract wants the bare URL.
+// "【标题】 https://b23.tv/abc 复制此链接，打开哔哩哔哩". Submitting wants the bare URL, so the web
+// composer, the phone share target and MCP's transcribe_video all take it out the same way.
 const urlPattern = /https?:\/\/[^\s<>"'，。！？、；：（）【】《》「」]+/i;
 const trailing = /[.,!?;:)\]}'"]+$/;
 

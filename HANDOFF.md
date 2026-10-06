@@ -108,6 +108,16 @@
    - **未验证**：真机 iPhone / 安卓（相册选大视频、Safari 重载后恢复、微信里打开 `/u#…`）、真实 DeepTutor 对话里模型是否按指引给链接、线上 nginx 下的 `/u` 和大文件。小鹅通 App 在 iPhone 上防录屏（暂停且无声），安卓录出来黑屏但有声音。
    - **决定**：iPad / iPhone 的 Safari 扩展先不做（要苹果开发者年费，TestFlight 每版 90 天）；DeepTutor 开多用户（步骤见 `deploy/deeptutor/README.md`）。
    - **DeepTutor 多用户**（2026-10-04 已在生产打开登录并重启，备份和回滚见 `deploy/deeptutor/README.md`）：用户在 `/register` 注册成管理员后，用 `deploy/deeptutor/add-friend.sh` 一条命令给朋友开通两边的账号并接好 MCP（`apps/api/src/cli.ts` 新增 `add-member`、`mcp-token`）。未验证：脚本在真实 DeepTutor 上的运行（替身服务测过）；nginx 的公共密码还在，等用户确认登录正常后再撤。
+15. **贴链接后同一轮里等到转完**（2026-10-06，API 与 MCP 版本 0.4.0；0.3.0 从未单独发布）：
+   - 用户定的目标：安卓、iPhone、iPad、鸿蒙上都是「把链接扔给 DeepTutor 就能问」，朋友的设备上不装任何东西（「每种手机装一个小工具」的方案被否掉）。缺口在服务器这一侧补，分两步：本条是第一步；第二步是让服务器自己凭链接拿到抖音等平台的视频，用户选的做法是在服务器上用真实 Chrome 匿名打开视频页、读页面自己拿到的地址，不用第三方解析服务。第二步未开工，开工前要用户再确认一次。
+   - `transcribe_video`、`get_video_status` 自己等转录（每秒读一次库），返回 `next` 和 `eta_seconds`，由服务器替模型决定下一步：`read` 读了回答、`wait` 立刻再调 `get_video_status`、`later` 告诉用户大约多久并停止等、`failed` 说明原因。规则和阈值在 `apps/api/src/mcp/wait.ts`：预计超过 3 分钟、或 20 分钟以上的视频 10 秒内测不出速度，就提前返回 `later`。预计时间只从本次调用里看到的进度变化量出来，量不出就是 null，不按时长估。
+   - 单次调用默认等 25 秒（`VERBATIM_MCP_WAIT_SECONDS`，0–240），因为 DeepTutor 每个 MCP 服务的工具超时默认 30 秒且进度不会延长它；预算覆盖整次调用，提交本身花的时间会扣掉。调大之前先看 `deploy/deeptutor/README.md`。
+   - 进度：请求带 progress token 时发 `notifications/progress`（「已收到：《标题》」「排队中」「正在获取音频」「转录中」加百分比）。DeepTutor 1.6.12 走 `/mcp` 的旧协议路径，这条路径原来只回 JSON，现在只对这两个工具、且带 token 时改用事件流，其余请求和以前一样；客户端断开时等待在一个轮询间隔内停止。
+   - `transcribe_video` 的 `url` 可以是整段分享文字，服务器取第一个链接（`extractUrl` 从网页挪到了 core）。
+   - 这些都不依赖 10-03 的 DeepTutor 补丁：指引写在工具说明和返回文字里，原版 DeepTutor 也会传给模型。
+   - 根 `biome.json` 忽略 `.claude`，仓库里挂着工作区时主检出的 `bun run check` 不再失败。
+   - **已验证**：`bun run check` 657 个测试；新断言逐条做了突变检查（71 项里 70 项变红，剩下 1 项是等价突变：剩余等待时长的「不小于 0」）；本机真实套接字上进度事件每秒逐条到达、结果最后到，事件流和 JSON 两种应答下客户端断开后都不再读库。
+   - **未验证**：真实 DeepTutor 里的显示（进度标签、模型是否按 `next` 续等）、Python `mcp` 1.30.0 客户端读事件流应答、经线上 nginx 的链路、真实 worker 下预计时间准不准。发布后先在 DeepTutor 里贴一条 B 站链接并提问来验；不对就把 `/opt/verbatim/current` 切回上一个 release。
 
 ## 契约变更请求
 

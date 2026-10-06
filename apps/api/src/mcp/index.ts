@@ -4,10 +4,12 @@ import {
   isLegacyRequest,
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
+import type { McpToolName } from "@verbatim/contract";
 import type { Library, TokenAuth, UploadLinks } from "@verbatim/core";
 import { createRateLimiter } from "./rate-limit";
 import { buildMcpServer } from "./server";
-import type { ToolContext } from "./tools";
+import { reportsProgress, type ToolContext } from "./tools";
+import type { WaitClock } from "./wait";
 
 export type McpDeps = {
   library: Library;
@@ -15,6 +17,10 @@ export type McpDeps = {
   uploadLinks: UploadLinks;
   /** e.g. `https://verbatim.example.com`; tool text links to `${publicOrigin}/videos/:id`. */
   publicOrigin: string;
+  /** Seconds a call holds on for a transcript when it does not pass `wait_seconds`. */
+  defaultWaitSeconds: number;
+  /** Time and sleep for that waiting; tests replace it so that nothing really waits. */
+  clock?: WaitClock | undefined;
 };
 
 const REQUESTS_PER_MINUTE = 120;
@@ -45,10 +51,35 @@ function bearerToken(request: Request): string | null {
 }
 
 /**
+ * Whether the request is one call of a tool that reports progress, from a client that asked for
+ * it (`_meta.progressToken`) and can read an event stream. The body is read from a copy, so the
+ * request itself stays whole for the transport; `isLegacyRequest` has already turned away bodies
+ * over the transport's size limit. Everything else (other methods and tools, batches, a body that
+ * is not JSON) is not, and is answered the way it always was.
+ */
+async function asksForProgress(request: Request): Promise<boolean> {
+  if (!request.headers.get("accept")?.includes("text/event-stream")) return false;
+  try {
+    const message = JSON.parse(await request.clone().text()) as {
+      method?: unknown;
+      params?: { name?: unknown; _meta?: { progressToken?: unknown } };
+    } | null;
+    if (message?.method !== "tools/call") return false;
+    if (!reportsProgress.has(message.params?.name as McpToolName)) return false;
+    const token = message.params?._meta?.progressToken;
+    return typeof token === "string" || typeof token === "number";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Older clients (DeepTutor 1.6.12 among them) speak the 2025-era streamable HTTP protocol. They are
- * served statelessly with plain JSON responses, exactly like the previous server: no session, no
- * SSE, nothing for a proxy to buffer. The transport insists the client accepts both JSON and SSE
- * even when it only ever answers JSON, so a client that lists only one of them is let through too.
+ * served statelessly: no session, one server instance per request. The answer is plain JSON, with
+ * nothing for a proxy to buffer, except for a call that asked a waiting tool for progress: that
+ * one is answered as an event stream, so that the progress notifications reach the client while
+ * the tool is still holding on, followed by the result. The transport insists the client accepts
+ * both JSON and SSE whichever it answers with, so a client that lists only one is let through too.
  */
 async function serveLegacy(request: Request, ctx: ToolContext): Promise<Response> {
   if (request.method !== "POST") {
@@ -58,6 +89,7 @@ async function serveLegacy(request: Request, ctx: ToolContext): Promise<Response
       { Allow: "POST" },
     );
   }
+  const streaming = await asksForProgress(request);
   const accept = request.headers.get("accept") ?? "";
   let forwarded = request;
   if (!accept.includes("application/json") || !accept.includes("text/event-stream")) {
@@ -68,14 +100,62 @@ async function serveLegacy(request: Request, ctx: ToolContext): Promise<Response
   const server = buildMcpServer(ctx);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
-    enableJsonResponse: true,
+    enableJsonResponse: !streaming,
   });
   await server.connect(transport);
+
+  // The tool may still be running when this function returns (a stream is answered before its
+  // result exists), so the server is closed by whichever comes first: the answer being complete,
+  // or the client going away. Closing it aborts the tool's signal, which is what stops a call
+  // that is holding on for a transcript.
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    server.close().catch(() => {});
+  };
+  const gone = new Promise<Response>((resolve) => {
+    const leave = () => {
+      close();
+      resolve(new Response(null, { status: 499 }));
+    };
+    if (request.signal.aborted) leave();
+    else request.signal.addEventListener("abort", leave, { once: true });
+  });
+  let response: Response;
   try {
-    return await transport.handleRequest(forwarded);
-  } finally {
-    await server.close();
+    response = await Promise.race([transport.handleRequest(forwarded), gone]);
+  } catch (error) {
+    close();
+    throw error;
   }
+  // One JSON body, or a refusal before any tool ran (a bad header, an unsupported version).
+  if (response.body === null || !response.headers.get("content-type")?.includes("event-stream")) {
+    close();
+    return response;
+  }
+  const reader = response.body.getReader();
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          close();
+          controller.close();
+        } else {
+          controller.enqueue(value);
+        }
+      } catch (error) {
+        close();
+        controller.error(error);
+      }
+    },
+    async cancel(reason) {
+      close();
+      await reader.cancel(reason).catch(() => {});
+    },
+  });
+  return new Response(body, { status: response.status, headers: response.headers });
 }
 
 /**
@@ -91,9 +171,14 @@ export function mcpEndpoint(deps: McpDeps): (request: Request) => Promise<Respon
     uploadLinks: deps.uploadLinks,
     userId,
     publicOrigin: deps.publicOrigin,
+    defaultWaitSeconds: deps.defaultWaitSeconds,
+    clock: deps.clock,
   });
-  // 2026-07-28 clients: one exchange per request. The tools emit no progress or log messages, so
-  // the default `auto` mode always answers with a single JSON body.
+  // 2026-07-28 clients: one exchange per request, in the default `auto` mode. A call answers with
+  // a single JSON body unless its tool reports progress (transcribe_video and get_video_status do,
+  // for a request that carries a progress token); the first notification turns the response into
+  // an event stream that ends with the result. The handler closes the exchange itself, and aborts
+  // the tool's signal, when the client disconnects.
   const modern = createMcpHandler(
     ({ authInfo }) => {
       const userId = authInfo?.extra?.userId;

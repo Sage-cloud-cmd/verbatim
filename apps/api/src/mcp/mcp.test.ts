@@ -42,6 +42,7 @@ function endpoint() {
     tokens: fakeTokens({ "alice-token": "alice", "bob-token": "bob" }),
     uploadLinks: noUploadLinks,
     publicOrigin: "https://verbatim.example.com",
+    defaultWaitSeconds: 0,
   });
 }
 
@@ -137,6 +138,7 @@ test("an invented list cursor gives a safe first-page retry that can traverse th
       tokens: fakeTokens({ "alice-token": "alice" }),
       uploadLinks: server.uploadLinks.owner,
       publicOrigin: "https://v.example.com",
+      defaultWaitSeconds: 0,
     });
     for (const cursor of [":first:", "private-invalid-cursor"]) {
       const result = await callTool(handle, "list_videos", { limit: 1, cursor });
@@ -190,6 +192,7 @@ test("get_transcript pages cover the whole transcript exactly once and always en
     userId: "alice",
     publicOrigin: "https://v.example.com",
     uploadLinks: noUploadLinks,
+    defaultWaitSeconds: 0,
   };
   const expected = groupParagraphs(segments).map((p) => p.text);
 
@@ -227,6 +230,7 @@ test("notes times, ranges too, link to where they start only where the platform 
     userId: "alice",
     publicOrigin: "https://v.example.com",
     uploadLinks: noUploadLinks,
+    defaultWaitSeconds: 0,
   };
   const bv = "https://www.bilibili.com/video/BV1bvxxxxxxx";
   const bilibili = await toolHandlers.get_video_notes(ctx, { video_id: "bv" });
@@ -243,6 +247,7 @@ test("notes come with the pointer back to the transcript, outside the notes them
     userId: "alice",
     publicOrigin: "https://v.example.com",
     uploadLinks: noUploadLinks,
+    defaultWaitSeconds: 0,
   };
   const result = await toolHandlers.get_video_notes(ctx, { video_id: "a1" });
   const [hint] = result.text.split("\n").filter((line) => line.includes("get_transcript"));
@@ -262,6 +267,7 @@ test("a transcript with speakers names them and says the numbers are not identit
     userId: "alice",
     publicOrigin: "https://v.example.com",
     uploadLinks: noUploadLinks,
+    defaultWaitSeconds: 0,
   };
   const result = await toolHandlers.get_transcript(ctx, {
     video_id: "talk",
@@ -334,6 +340,7 @@ test("a notes draft or thinking being written never reaches MCP clients", async 
     tokens: fakeTokens({ "alice-token": "alice" }),
     uploadLinks: noUploadLinks,
     publicOrigin: "https://verbatim.example.com",
+    defaultWaitSeconds: 0,
   });
   const calls: [McpToolName, Record<string, unknown>][] = [
     ["list_videos", {}],

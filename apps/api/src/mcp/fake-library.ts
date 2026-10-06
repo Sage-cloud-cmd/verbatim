@@ -1,4 +1,4 @@
-import type { Notes, Segment, VideoDetail } from "@verbatim/contract";
+import type { Notes, Segment, TranscriptState, VideoDetail } from "@verbatim/contract";
 import {
   countCategories,
   DomainError,
@@ -15,6 +15,11 @@ export type FakeVideo = {
   detail: VideoDetail;
   segments: Segment[];
   notes: Notes | null;
+  /**
+   * Transcript states still to come: every `getVideo` moves the video on to the next one, the way
+   * a worker would between two looks; the last one stays.
+   */
+  script?: TranscriptState[];
 };
 
 export function fakeVideo(
@@ -86,7 +91,10 @@ export function fakeLibrary(videos: FakeVideo[]): Library {
       return countCategories(videos.filter((v) => v.owner === userId).map((v) => v.detail));
     },
     async getVideo(userId, id) {
-      return own(userId, id).detail;
+      const video = own(userId, id);
+      const transcript = video.script?.shift();
+      if (transcript) video.detail = { ...video.detail, transcript };
+      return video.detail;
     },
     async submit(userId, request) {
       if (request.kind !== "url") return unsupported();

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { extractUrl } from "./shareText";
+import { extractUrl } from "./share-text";
 
 test("finds the link inside app share text", () => {
   expect(extractUrl("【线性代数的本质】 https://b23.tv/AbC123x 复制此链接，打开哔哩哔哩")).toBe(

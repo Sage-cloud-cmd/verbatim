@@ -1,6 +1,6 @@
 // What was shared into Verbatim (/share?text=…&url=…&title=…, from Android's share sheet once the
 // site is installed, or a shortcut), and whether the server can fetch it at all.
-import { extractUrl } from "../../lib/shareText";
+import { extractUrl } from "@verbatim/core";
 import type { PhoneOnly } from "./mobileGuide";
 
 export type Shared = { url: string | null; title: string | null };

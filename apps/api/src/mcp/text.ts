@@ -1,6 +1,7 @@
 import type {
   JobError,
   JobErrorCode,
+  McpNext,
   McpVideo,
   NotesState,
   Platform,
@@ -45,18 +46,75 @@ export function jobErrorText(error: JobError): string {
   return error.detail ? `${base}：${oneLine(error.detail)}` : base;
 }
 
-export function transcriptLabel(state: TranscriptState): string {
+/**
+ * The stage alone, without its percentage or failure reason: what a progress notification says,
+ * because the client shows the percentage itself.
+ */
+export function transcriptStage(state: TranscriptState): string {
   switch (state.state) {
     case "queued":
       return state.position === null ? "排队中" : `排队中（第 ${state.position} 位）`;
     case "fetching":
       return "正在获取音频";
     case "transcribing":
-      return `转录中 ${state.progress}%`;
+      return "转录中";
     case "ready":
       return "转录已完成";
     case "failed":
-      return `转录失败：${jobErrorText(state.error)}`;
+      return "转录失败";
+  }
+}
+
+export function transcriptLabel(state: TranscriptState): string {
+  const stage = transcriptStage(state);
+  if (state.state === "transcribing") return `${stage} ${state.progress}%`;
+  if (state.state === "failed") return `${stage}：${jobErrorText(state.error)}`;
+  return stage;
+}
+
+/**
+ * The first thing a client that asked for progress is told: which video this is. A link that was
+ * only just submitted has no title yet (the worker finds it), just its own address, which the
+ * person has in front of them already.
+ */
+export function receivedText(
+  video: Pick<VideoSummary, "title" | "sourceUrl" | "durationMs">,
+): string {
+  if (video.title === video.sourceUrl) return "已收到链接";
+  const length = video.durationMs === null ? "" : `（时长 ${formatTimestamp(video.durationMs)}）`;
+  return `已收到：《${oneLine(video.title)}》${length}`;
+}
+
+/**
+ * How long is left, the way one would say it: tens of seconds up to a minute and a half, whole
+ * minutes from there. Rounded up, so the wait is never promised shorter than measured.
+ */
+export function etaText(seconds: number): string {
+  return seconds < 90 ? `${Math.ceil(seconds / 10) * 10} 秒` : `${Math.ceil(seconds / 60)} 分钟`;
+}
+
+/** The last line of an answer about a transcript: where it stands and the one thing to do next. */
+export function nextStepText(
+  video: Pick<VideoSummary, "id" | "transcript" | "durationMs">,
+  next: McpNext,
+  etaSeconds: number | null,
+): string {
+  const label = transcriptLabel(video.transcript);
+  switch (next) {
+    case "read":
+      return "下一步：用 get_video_context 看材料（需要原话再用 get_transcript），然后回答用户的问题；用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。";
+    case "wait": {
+      const eta = etaSeconds === null ? "" : `，预计还要约 ${etaText(etaSeconds)}`;
+      return `还在处理：${label}${eta}。下一步：现在就再调用 get_video_status（video_id: \`${video.id}\`），它会等待并报告进度。`;
+    }
+    case "later": {
+      const length =
+        video.durationMs === null ? "" : `，视频时长 ${formatTimestamp(video.durationMs)}`;
+      const eta = etaSeconds === null ? "，还需要一些时间" : `，预计还要约 ${etaText(etaSeconds)}`;
+      return `还在处理：${label}${length}${eta}。下一步：告诉用户大约要等多久，请他过一会儿回来问；这一轮不要再等。`;
+    }
+    case "failed":
+      return `${label}。下一步：向用户说明原因；用户要求重试时才调用 retry_transcription。`;
   }
 }
 

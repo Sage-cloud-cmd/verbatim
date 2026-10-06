@@ -27,6 +27,7 @@ beforeEach(() => {
     tokens: fakeTokens({ a: "alice", b: "bob" }),
     uploadLinks: server.uploadLinks.owner,
     publicOrigin: "https://v.example.test",
+    defaultWaitSeconds: 0,
   });
 });
 afterEach(() => server.cleanup());
@@ -360,6 +361,7 @@ test("legal long search and full filter cursors can traverse through the actual 
     tokens: fakeTokens({ a: owner }),
     uploadLinks: server.uploadLinks.owner,
     publicOrigin: "https://v.example.test",
+    defaultWaitSeconds: 0,
   });
   const filtered = {
     limit: 1,
