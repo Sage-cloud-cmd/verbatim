@@ -302,7 +302,7 @@ function AudioByAccount({ status }: { status: SystemStatus }) {
               <span className="ellipsis dialog-subject tabular">
                 全站 {total.files} 个音频 · {formatBytes(total.bytes)}
               </span>
-              所有人的音频都会删除，不能恢复：不能再用音频播放和精确跳转，本地上传、抖音、小鹅通的视频不能再重新转录。正在转录的视频会跳过；文字、笔记、封面都保留。
+              所有人的音频都会删除，不能恢复：不能再用音频播放和精确跳转，本地上传、小鹅通的视频不能再重新转录。正在转录的视频会跳过；文字、笔记、封面都保留。
             </>
           ) : (
             <>
@@ -310,7 +310,7 @@ function AudioByAccount({ status }: { status: SystemStatus }) {
                 {person?.name} · {person?.email}
               </span>
               {person
-                ? `${person.audioFiles} 个音频（${formatBytes(person.audioBytes)}）会删除，不能恢复：对方不能再用音频播放和精确跳转，本地上传、抖音、小鹅通的视频不能再重新转录。正在转录的视频会跳过；文字、笔记、封面都保留。`
+                ? `${person.audioFiles} 个音频（${formatBytes(person.audioBytes)}）会删除，不能恢复：对方不能再用音频播放和精确跳转，本地上传、小鹅通的视频不能再重新转录。正在转录的视频会跳过；文字、笔记、封面都保留。`
                 : null}
             </>
           )

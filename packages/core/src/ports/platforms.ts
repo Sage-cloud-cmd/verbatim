@@ -25,7 +25,8 @@ export type RecognizedSource = {
 
 /**
  * What the worker fetches audio from.
- * `source`: a platform the server can reach itself (bilibili audio, a public media URL).
+ * `source`: a platform the server can reach itself (bilibili audio, a public media URL, a public
+ * douyin video through the request its embeddable player makes).
  * `file`: bytes already on disk (a local upload, or audio the extension pointed at and the API
  * downloaded at import time through `downloadEphemeral`).
  */

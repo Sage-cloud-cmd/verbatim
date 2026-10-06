@@ -127,7 +127,7 @@ export function DeepTutorCard() {
   );
 }
 
-/** 2. Saving a video to the phone: Douyin's own save, or recording the screen. */
+/** 2. Saving a video to the phone: recording the screen, or Douyin's own save. */
 export function SavingSection({
   system,
   onSystem,
@@ -272,17 +272,12 @@ export function DirectSection({ env, system }: { env: BrowserEnv; system: Mobile
   );
 }
 
-/** On the share page: a Douyin, 小鹅通 or YouTube link, and how to get it in from a phone. */
-export function PhoneWay({ record, system }: { record: boolean; system: MobileOs }) {
-  return record ? (
+/** On the share page: a 小鹅通 or YouTube link, and how to get it in from a phone. */
+export function PhoneWay({ system }: { system: MobileOs }) {
+  return (
     <div className="m-card">
       <CardHead icon="screen_record" title={recordTitle} />
       <Steps recipe={screenRecord[system]} />
-    </div>
-  ) : (
-    <div className="m-card">
-      <CardHead icon="download" title={douyinTitle} />
-      <Steps recipe={douyinSave} />
     </div>
   );
 }

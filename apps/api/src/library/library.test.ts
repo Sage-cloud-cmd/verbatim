@@ -130,6 +130,56 @@ test("the same source returns the existing video; a failed one is queued again",
   expect(retried.video.transcript).toEqual({ state: "queued", position: 1 });
 });
 
+test("a Douyin link is queued for the server to fetch; 小鹅通 and YouTube links still need the extension", async () => {
+  const page = "https://www.douyin.com/video/7300000000000000005";
+  const pasted = await library.submit("alice", {
+    kind: "url",
+    url: `7.94 复制打开抖音，看看【作品】 ${page} 好看`,
+  });
+  expect(pasted).toMatchObject({
+    reused: false,
+    video: { platform: "douyin", sourceUrl: page, transcript: { state: "queued", position: 1 } },
+  });
+  expect(claimNextJob(server.db, "w", 60_000)).toMatchObject({
+    videoId: pasted.video.id,
+    kind: "transcribe",
+  });
+
+  for (const url of [
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "https://appabc.h5.xet.pomoho.com/p/course/video/v_66a1b2c3d4e5f",
+  ]) {
+    const refused = await errorOf(() => library.submit("alice", { kind: "url", url }));
+    expect(refused.code).toBe("unsupported_source");
+    // The refusal no longer sends anyone with a Douyin link to the extension.
+    expect(refused.message).not.toContain("抖音");
+  }
+});
+
+test("a Douyin video the extension imported is the one a pasted link returns, and the other way round", async () => {
+  const page = "https://www.douyin.com/video/7300000000000000006";
+  const media: ImportRequest = {
+    kind: "media",
+    pageUrl: page,
+    title: "抖音视频",
+    mediaUrl: "https://v26.douyinvod.com/audio/abc",
+  };
+  const imported = await library.importFromExtension("alice", media);
+  const pasted = await library.submit("alice", { kind: "url", url: page });
+  expect(pasted).toMatchObject({ reused: true, video: { id: imported.video.id } });
+
+  const first = await library.submit("bob", { kind: "url", url: page });
+  const fromPage = await library.importFromExtension("bob", media);
+  expect(fromPage).toMatchObject({ reused: true, video: { id: first.video.id } });
+  // One job each: neither second way in queued or downloaded anything.
+  const queued = [claimNextJob(server.db, "w", 60_000), claimNextJob(server.db, "w", 60_000)];
+  expect(queued.map((job) => job?.videoId).sort()).toEqual(
+    [imported.video.id, first.video.id].sort(),
+  );
+  expect(claimNextJob(server.db, "w", 60_000)).toBeNull();
+  expect(existsSync(join(server.paths.sources, first.video.id))).toBe(false);
+});
+
 test("more active transcriptions than the per-person limit are refused", async () => {
   await library.submit("alice", { kind: "url", url: BILI });
   await library.submit("alice", { kind: "url", url: "https://cdn.example.test/a.mp3" });
@@ -376,30 +426,30 @@ test("transcribing again needs audio: fetched again, the original, or the kept a
   expect(await again(yt.video.id)).toBe(false);
   expect(await refusal(yt.video.id)).toBe("YouTube 视频是用字幕导入的，没有音频可以重新转录");
 
-  // Neither the original nor kept audio: a failed upload, transcribed Douyin and Xiaoe videos.
+  // Neither the original nor kept audio: a failed upload, a transcribed Xiaoe lesson. A Douyin
+  // video needs neither: like Bilibili, the server fetches it again.
   transcribed("up", "upload", "failed");
-  transcribed("dy", "douyin", "succeeded");
   transcribed("xe", "xiaoe", "succeeded");
-  for (const id of ["up", "dy", "xe"]) expect(await again(id)).toBe(false);
+  transcribed("dy", "douyin", "succeeded");
+  for (const id of ["up", "xe"]) expect(await again(id)).toBe(false);
+  expect(await again("dy")).toBe(true);
   expect(await refusal("up")).toBe("音频已经不在服务器上了，请重新上传这个文件");
-  for (const id of ["dy", "xe"]) {
-    expect(await refusal(id)).toBe(
-      "音频已经不在服务器上了：删除这个视频后，回到视频页面用浏览器扩展重新导入",
-    );
-  }
+  expect(await refusal("xe")).toBe(
+    "音频已经不在服务器上了：删除这个视频后，回到视频页面用浏览器扩展重新导入",
+  );
 
-  // The upload's original back, the audio kept after Douyin's transcription.
+  // The upload's original back, the audio kept after the lesson's transcription.
   mkdirSync(join(server.paths.sources, "up"), { recursive: true });
   writeFileSync(join(server.paths.sources, "up", "talk.mp3"), "bytes");
-  keepAudio("dy");
-  for (const id of ["up", "dy"]) {
+  keepAudio("xe");
+  for (const id of ["up", "xe"]) {
     expect(await again(id)).toBe(true);
     expect((await library.retry("alice", id)).transcript.state).toBe("queued");
   }
   expect((await errorOf(() => library.retry("alice", "up"))).code).toBe("conflict");
   // A kept-audio row without its file is no audio.
-  rmSync(join(server.paths.media, "dy"), { recursive: true });
-  expect(await again("dy")).toBe(false);
+  rmSync(join(server.paths.media, "xe"), { recursive: true });
+  expect(await again("xe")).toBe(false);
 });
 
 test("categories and orders are worked out over the whole library, and pages follow them", async () => {

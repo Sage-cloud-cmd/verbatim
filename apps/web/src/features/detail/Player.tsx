@@ -250,7 +250,7 @@ function NoneSurface({ onControl, ready }: SurfaceProps & { ready: boolean }) {
 }
 
 /** Platforms the server cannot fetch again: without the audio, no 「重新转录」. */
-const AUDIO_ONLY_HERE = new Set<VideoDetail["platform"]>(["upload", "douyin", "xiaoe"]);
+const AUDIO_ONLY_HERE = new Set<VideoDetail["platform"]>(["upload", "xiaoe"]);
 
 /** 「删除音频」 under the player, for a video whose audio the server keeps. */
 function DeleteAudio({ video }: { video: VideoDetail }) {

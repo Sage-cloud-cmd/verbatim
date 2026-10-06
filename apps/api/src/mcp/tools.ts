@@ -224,7 +224,8 @@ export const toolHandlers: Handlers = {
     const extensionOnly = extensionOnlyPlatform(url);
     let response: CreateVideoResponse;
     if (extensionOnly) {
-      // These arrive through the extension; the server cannot fetch them, but it may already have one.
+      // 小鹅通 and YouTube arrive through the extension; the server cannot fetch them, but it may
+      // already have one.
       const existing = await ctx.library.lookup(ctx.userId, url);
       if (!existing) throw new ToolFailure(cannotFetchHint(extensionOnly));
       response = { video: existing, reused: true };

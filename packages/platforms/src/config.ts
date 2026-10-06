@@ -6,7 +6,10 @@ export type PlatformsConfig = {
   ffprobePath?: string;
   /** Longest video accepted, checked against platform metadata and ffprobe. Default 3 hours. */
   maxDurationMs?: number;
-  /** Largest file the server downloads itself (bilibili audio, public media). Default 4 GiB. */
+  /**
+   * Largest file the server downloads itself (bilibili audio, a douyin video, public media).
+   * Default 4 GiB.
+   */
   maxDownloadBytes?: number;
   /** Largest extension-captured audio file (douyin, xiaoe). Default 512 MiB, never above `maxDownloadBytes`. */
   maxEphemeralBytes?: number;

@@ -82,7 +82,7 @@ if [[ "${ACCOUNT}" == created ]]; then
 else
   echo "你的 Verbatim 账号（${VERBATIM_ORIGIN}）没有变，密码还是原来的。"
 fi
-echo "之后在 DeepTutor 里把 B 站或公开视频链接发给它，说「帮我转录」就行。"
-echo "抖音、小鹅通、YouTube 或手机里的录屏：跟它说要转录，它会给你一个上传链接，点开选文件。"
+echo "之后在 DeepTutor 里把 B 站、抖音或公开视频链接发给它，说「帮我转录」就行。"
+echo "小鹅通、YouTube 或手机里的录屏：跟它说要转录，它会给你一个上传链接，点开选文件。"
 echo "──────────────────────────────────────"
 echo "DeepTutor 的密码对方自己改不了，要改时重跑这个脚本。"

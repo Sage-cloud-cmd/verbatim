@@ -19,3 +19,4 @@ gh api 'repos/Sage-cloud-cmd/video-transcriber/contents/videotranscriber/integra
 - **每个外部调用都有期限和上限**：总时长、单次超时、响应字节上限，并响应 `AbortSignal`。
 - **失败统一抛 `JobFailure`**，错误码按含义归类（凭证、额度、临时故障、其他），`detail` 里不放 Key、签名地址或服务商原始响应。
 - **真实服务商调用不进 `bun run check`。** 需要真 Key 的冒烟脚本放在 `scripts/`，从环境变量读 Key，由人手动运行。
+- **抖音只发官方嵌入播放器那一条详情请求，被拒绝就停。** 实现在 `sources/douyin.ts` 和 `sources/douyin-gate.ts`。不伪造签名（`a_bogus` 等）、不带任何账号 cookie、不冒充手机 App、不过验证码，详情请求不重试、不跟随跳转。请求全部过闸：串行、两次之间至少 4 秒、每个 UTC 日最多 300 次。抖音明确不给（HTTP 4xx、跳转，或 200 但正文为空、不是 JSON、既没有 `aweme_detail` 也没有 `filter_detail`）才算被拒绝：暂停 30 分钟，连续被拒每次翻倍，最长 6 小时；暂停期间和超过日上限时一个请求都不发，任务直接失败。没连上（网络错误、超时、5xx、响应超大）只让这一次任务失败，不暂停，也不改变连续被拒的计数。「不公开」「图文」「超长」是抖音的正常回答，不算被拒绝。媒体地址来自抖音的回答，不可信：只下载 `checkDouyinMediaUrl` 放行的地址，跳转的每一跳重新检查。带签名的媒体地址只在 `fetchDouyin` 这一次调用里存在，不进返回值、错误信息、日志和数据库；熔断时日志只记原因的种类（如 `HTTP 403`）。真实抖音不进 `bun run check`：由人手动跑 `scripts/smoke-douyin.ts`。

@@ -134,7 +134,9 @@ function ExtensionBlock() {
           ) : null}
         </div>
       </div>
-      <p className="settings-foot">抖音、小鹅通、YouTube 的视频需要在浏览器里用扩展导入。</p>
+      <p className="settings-foot">
+        小鹅通、YouTube 的视频需要在浏览器里用扩展导入；B 站和抖音的链接可以直接提交。
+      </p>
     </div>
   );
 }

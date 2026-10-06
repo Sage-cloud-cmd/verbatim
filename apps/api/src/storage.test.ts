@@ -134,7 +134,7 @@ test("people delete their own audio, one video or all; text stays, and a video b
   const alice = await server.signedIn("member");
   const bob = await server.signedIn("member");
   withKeptAudio(alice.id, "a-upload", { bytes: 1_000 });
-  withKeptAudio(alice.id, "a-douyin", { bytes: 500, platform: "douyin" });
+  withKeptAudio(alice.id, "a-xiaoe", { bytes: 500, platform: "xiaoe" });
   withKeptAudio(alice.id, "a-running", { bytes: 50, platform: "bilibili" });
   withKeptAudio(bob.id, "b-upload", { bytes: 700 });
   addVideo(alice.id, "a-failed");
@@ -193,14 +193,14 @@ test("people delete their own audio, one video or all; text stays, and a video b
 
   const all = await call<MediaCleared>(alice.cookie, "DELETE", "/api/me/media");
   expect(all.body).toEqual({ files: 2, bytes: 800, skipped: 2 });
-  expect(["a-douyin", "a-failed", "a-queued", "a-running"].map(hasAudio)).toEqual([
+  expect(["a-xiaoe", "a-failed", "a-queued", "a-running"].map(hasAudio)).toEqual([
     false,
     false,
     true,
     true,
   ]);
   expect(await mine()).toMatchObject({ audioFiles: 2, audioBytes: 250 });
-  for (const id of ["a-douyin", "a-failed"]) {
+  for (const id of ["a-xiaoe", "a-failed"]) {
     expect((await call<VideoDetail>(alice.cookie, "GET", `/api/videos/${id}`)).body).toMatchObject({
       transcribeAgain: false,
     });

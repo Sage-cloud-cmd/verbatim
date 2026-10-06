@@ -120,7 +120,7 @@ function NoLink() {
   );
 }
 
-/** Douyin, 小鹅通 or YouTube: the server cannot get it, so save or record it and upload. */
+/** 小鹅通 or YouTube: the server cannot get it, so record it and upload. */
 function PhoneOnlyLink({
   url,
   title,
@@ -138,14 +138,14 @@ function PhoneOnlyLink({
       <TopBarBack to="/" label="返回视频库" />
       <section className="m-card share-card">
         <span className="share-icon" data-tone="mute" aria-hidden="true">
-          <Icon name={words.record ? "screen_record" : "download"} />
+          <Icon name="screen_record" />
         </span>
         <h1>{words.title}</h1>
         <p>{words.body}</p>
         {title ? <p className="share-title">{title}</p> : null}
         <p className="share-url">{url}</p>
       </section>
-      <PhoneWay record={words.record} system={env.mobileOs ?? defaultSystem} />
+      <PhoneWay system={env.mobileOs ?? defaultSystem} />
       <div className="share-actions">
         <Link to="/" className="btn btn-primary">
           <Icon name="upload" />

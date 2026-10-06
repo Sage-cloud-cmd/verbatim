@@ -11,6 +11,8 @@ import { listModels, testProvider } from "./providers/settings";
 import { createRecognizer } from "./recognize";
 import { fetchBilibili, GuestCookie } from "./sources/bilibili";
 import { fetchCover, findCover } from "./sources/covers";
+import { fetchDouyin } from "./sources/douyin";
+import { DouyinGate } from "./sources/douyin-gate";
 import { downloadEphemeral } from "./sources/ephemeral";
 import { fetchPublicMedia } from "./sources/public-media";
 
@@ -19,10 +21,11 @@ export type { PlatformsConfig } from "./config";
 export { checkBaseUrl } from "./net/url-safety";
 
 /**
- * The real `Platforms`: bilibili and public media fetched by the server, douyin/xiaoe audio
- * handed over by the extension, covers re-encoded from the media or the platform's image, 百炼 and
- * OpenAI-compatible speech recognition, and notes from an OpenAI-compatible LLM. Stateless apart
- * from bilibili's guest cookie.
+ * The real `Platforms`: bilibili, public douyin videos and public media fetched by the server,
+ * xiaoe (and douyin) audio handed over by the extension, covers re-encoded from the media or the
+ * platform's image, 百炼 and OpenAI-compatible speech recognition, and notes from an
+ * OpenAI-compatible LLM. Stateless apart from bilibili's guest cookie and the gate that keeps
+ * requests to douyin few and stops them when it refuses.
  */
 export function createPlatforms(options: PlatformsConfig = {}): Platforms {
   const config = resolveConfig(options);
@@ -36,6 +39,7 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
     maxDownloadBytes: config.maxDownloadBytes,
   };
   const cookies = new GuestCookie();
+  const douyinGate = new DouyinGate();
 
   return {
     recognize: createRecognizer(platformHttp),
@@ -68,9 +72,13 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
       if (source.platform === "bilibili") {
         return fetchBilibili(media, cookies, source, workDir, signal, onProgress);
       }
+      if (source.platform === "douyin") {
+        return fetchDouyin(media, douyinGate, source, workDir, signal, onProgress);
+      }
       if (source.platform === "web") {
         return fetchPublicMedia(media, source, workDir, signal, onProgress);
       }
+      // 小鹅通 and YouTube: only the person's own browser can get at them.
       throw new JobFailure("source_unsupported", "该平台的内容需要通过浏览器扩展导入");
     },
 

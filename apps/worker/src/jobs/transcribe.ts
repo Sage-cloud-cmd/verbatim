@@ -37,7 +37,9 @@ import { saveCover } from "../covers";
 
 /**
  * Where the worker reads a video's audio from: the platform itself (Bilibili, public links), else
- * the original file, else the audio kept after an earlier transcription.
+ * the original file, else the audio kept after an earlier transcription. Douyin is the other way
+ * round: what the server already holds first (an extension import, the audio kept last time), and
+ * Douyin itself only without it, so that transcribing again does not ask Douyin again.
  */
 export function mediaInput(
   db: Db,
@@ -46,23 +48,17 @@ export function mediaInput(
   retentionMs: number | null,
   now: number,
 ): MediaInput {
-  if (
-    (video.platform === "bilibili" || video.platform === "web") &&
-    video.sourceUrl &&
-    video.sourceKey
-  ) {
-    return {
-      kind: "source",
-      source: {
-        platform: video.platform,
-        canonicalUrl: video.sourceUrl,
-        sourceKey: video.sourceKey,
-      },
-    };
-  }
+  const { platform, sourceUrl, sourceKey } = video;
+  const fetched = platform === "bilibili" || platform === "web" || platform === "douyin";
+  const source: MediaInput | null =
+    fetched && sourceUrl && sourceKey
+      ? { kind: "source", source: { platform, canonicalUrl: sourceUrl, sourceKey } }
+      : null;
+  if (source && platform !== "douyin") return source;
   const audio = storedAudio(db, paths, video.id, retentionMs, now);
-  if (!audio) throw new JobFailure("source_unavailable", noAudioReason(video.platform));
-  return { kind: "file", ...audio };
+  if (audio) return { kind: "file", ...audio };
+  if (source) return source;
+  throw new JobFailure("source_unavailable", noAudioReason(platform));
 }
 
 /** What the unused `media_files.expires_at` gets while audio is kept for good: 100 years. */

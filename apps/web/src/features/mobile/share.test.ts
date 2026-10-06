@@ -25,18 +25,18 @@ test("nothing shared, or no link in it, gives no link", () => {
   expect(share({ text: "线性代数 特征值" }).url).toBeNull();
 });
 
-test("Douyin, 小鹅通 and YouTube links are told apart from ones the server can fetch", () => {
-  expect(phoneOnlySource("https://v.douyin.com/iRNBho6u/")).toBe("douyin");
-  expect(phoneOnlySource("https://www.iesdouyin.com/share/video/7300000000000000000/")).toBe(
-    "douyin",
-  );
+test("小鹅通 and YouTube links are told apart from ones the server can fetch", () => {
   expect(phoneOnlySource("https://youtu.be/dQw4w9WgXcQ")).toBe("youtube");
   expect(phoneOnlySource("https://m.youtube.com/watch?v=dQw4w9WgXcQ")).toBe("youtube");
   expect(phoneOnlySource("https://appabc.h5.xet.pomoho.com/p/course/video/v_123456")).toBe("xiaoe");
   expect(phoneOnlySource("https://b23.tv/AbC123x")).toBeNull();
   expect(phoneOnlySource("https://example.com/talk.mp3")).toBeNull();
+  // Douyin links go to the server like Bilibili's: it fetches them itself.
+  expect(phoneOnlySource("https://v.douyin.com/iRNBho6u/")).toBeNull();
+  expect(phoneOnlySource("https://www.douyin.com/video/7300000000000000000")).toBeNull();
+  expect(phoneOnlySource("https://www.iesdouyin.com/share/video/7300000000000000000/")).toBeNull();
   // A look-alike host is not the platform.
-  expect(phoneOnlySource("https://notdouyin.com/video/1")).toBeNull();
+  expect(phoneOnlySource("https://notyoutube.com/watch?v=dQw4w9WgXcQ")).toBeNull();
 });
 
 test("every {icon} in the phone wording names an icon that exists", () => {
