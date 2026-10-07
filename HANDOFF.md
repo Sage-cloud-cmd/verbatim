@@ -107,7 +107,7 @@
    - **已验证**：`bun run check` 612 个测试；真实 API（临时数据目录、假平台）+ 内置浏览器 375 宽：MCP 建链接 → `/u` 打开后网址里的码被抹掉 → 无声录屏被拦 → 65 MB 视频只传了 422 KB 的 m4a → 页面显示已交给 Verbatim → `get_upload_link` 返回视频；用过的链接再传 409；码放查询参数 401；数据库文件里查不到码。
    - **未验证**：真机 iPhone / 安卓（相册选大视频、Safari 重载后恢复、微信里打开 `/u#…`）、真实 DeepTutor 对话里模型是否按指引给链接、线上 nginx 下的 `/u` 和大文件。小鹅通 App 在 iPhone 上防录屏（暂停且无声），安卓录出来黑屏但有声音。
    - **决定**：iPad / iPhone 的 Safari 扩展先不做（要苹果开发者年费，TestFlight 每版 90 天）；DeepTutor 开多用户（步骤见 `deploy/deeptutor/README.md`）。
-   - **DeepTutor 多用户**（2026-10-04 已在生产打开登录并重启，备份和回滚见 `deploy/deeptutor/README.md`）：用户在 `/register` 注册成管理员后，用 `deploy/deeptutor/add-friend.sh` 一条命令给朋友开通两边的账号并接好 MCP（`apps/api/src/cli.ts` 新增 `add-member`、`mcp-token`）。未验证：脚本在真实 DeepTutor 上的运行（替身服务测过）；nginx 的公共密码还在，等用户确认登录正常后再撤。
+   - **DeepTutor 多用户**（2026-10-04 已在生产打开登录并重启，备份和回滚见 `deploy/deeptutor/README.md`）：用户在 `/register` 注册成管理员后，用 `deploy/deeptutor/add-friend.sh` 一条命令给朋友开通两边的账号并接好 MCP（`apps/api/src/cli.ts` 新增 `add-member`、`mcp-token`）。未验证：脚本在真实 DeepTutor 上的运行（替身服务测过）；nginx 的公共密码已于 2026-10-07 撤掉（已有管理员注册、注册入口已关；微信内置浏览器不弹密码框，只显示 401），现在只靠 DeepTutor 自己的登录；原站点配置备份在服务器 `/opt/deeptutor/backups/nginx-deeptutor-with-basic-auth-20261007.conf`。
 15. **贴链接后同一轮里等到转完**（2026-10-06，API 与 MCP 版本 0.4.0；0.3.0 从未单独发布）：
    - 用户定的目标：安卓、iPhone、iPad、鸿蒙上都是「把链接扔给 DeepTutor 就能问」，朋友的设备上不装任何东西（「每种手机装一个小工具」的方案被否掉）。缺口在服务器这一侧补，分两步：本条是第一步；第二步是让服务器自己凭链接拿到抖音等平台的视频，见第 16 条（最后没有用 Chrome）。
    - `transcribe_video`、`get_video_status` 自己等转录（每秒读一次库），返回 `next` 和 `eta_seconds`，由服务器替模型决定下一步：`read` 读了回答、`wait` 立刻再调 `get_video_status`、`later` 告诉用户大约多久并停止等、`failed` 说明原因。规则和阈值在 `apps/api/src/mcp/wait.ts`：预计超过 3 分钟、或 20 分钟以上的视频 10 秒内测不出速度，就提前返回 `later`。预计时间只从本次调用里看到的进度变化量出来，量不出就是 null，不按时长估。
