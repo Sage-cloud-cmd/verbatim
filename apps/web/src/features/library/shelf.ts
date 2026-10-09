@@ -1,5 +1,5 @@
-// How the library is cut up on the page: the category chips, the time groups, the hashtags under
-// a title, and the counts with deleted-but-undoable videos taken out. Pure, so it can be tested.
+// How the library is cut up on the page: the category chips, the hashtags under a title, and the
+// counts with deleted-but-undoable videos taken out. Pure, so it can be tested.
 import {
   type LibraryCategories,
   LibraryCategory,
@@ -113,40 +113,4 @@ export function shownTags(
   if (selected !== undefined && unique.includes(selected) && !shown.includes(selected))
     shown = [...unique.slice(0, 2), selected];
   return { shown, rest: unique.filter((t) => !shown.includes(t)) };
-}
-
-// ---------------------------------------------------------------- time groups
-
-export type Group<T> = { key: string; label: string; items: T[] };
-
-/**
- * The list as the page shows it: by added time in local time (今天; 本周, the calendar week from
- * Monday; 更早), or one group 按时长 when sorted by length. Items keep the server's order; oldest
- * first turns the groups around too. Empty groups are left out.
- */
-export function groupByAdded<T extends Pick<VideoSummary, "createdAt">>(
-  items: readonly T[],
-  sort: LibrarySort,
-  now: Date,
-): Group<T>[] {
-  if (sort === "longest") {
-    return items.length > 0 ? [{ key: "longest", label: "按时长", items: [...items] }] : [];
-  }
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const sinceMonday = (now.getDay() + 6) % 7;
-  const week = new Date(now.getFullYear(), now.getMonth(), now.getDate() - sinceMonday).getTime();
-  const groups: Group<T>[] = [
-    { key: "today", label: "今天", items: [] },
-    { key: "week", label: "本周", items: [] },
-    { key: "earlier", label: "更早", items: [] },
-  ];
-  const [todays, weeks, earlier] = groups as [Group<T>, Group<T>, Group<T>];
-  for (const item of items) {
-    const at = Date.parse(item.createdAt);
-    if (at >= today) todays.items.push(item);
-    else if (at >= week) weeks.items.push(item);
-    else earlier.items.push(item);
-  }
-  if (sort === "oldest") groups.reverse();
-  return groups.filter((g) => g.items.length > 0);
 }

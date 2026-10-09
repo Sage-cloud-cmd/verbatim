@@ -1,43 +1,6 @@
 import { expect, test } from "bun:test";
 import type { LibraryCategories, VideoSummary } from "@verbatim/contract";
-import {
-  categoryChips,
-  groupByAdded,
-  parseLibrarySearch,
-  shownTags,
-  withoutDeleted,
-} from "./shelf";
-
-/** Local time, as the page groups by the viewer's own calendar. */
-const at = (day: number, hour = 12, minute = 0) => new Date(2026, 9, day, hour, minute);
-const added = (date: Date) => ({ createdAt: date.toISOString() });
-const labels = (groups: { label: string; items: unknown[] }[]) =>
-  groups.map((g) => `${g.label} ${g.items.length}`);
-
-test("今天 starts at local midnight and 本周 at Monday's", () => {
-  // Sunday 4 October 2026; that week began on Monday 28 September.
-  const now = at(4, 10);
-  const items = [
-    added(at(4, 0, 0)), // today, first minute
-    added(at(3, 23, 59)), // Saturday
-    added(new Date(2026, 8, 28, 0, 0)), // Monday, first minute
-    added(new Date(2026, 8, 27, 23, 59)), // the Sunday before
-  ];
-  expect(labels(groupByAdded(items, "newest", now))).toEqual(["今天 1", "本周 2", "更早 1"]);
-  // On a Monday, 本周 is only today: yesterday is already 更早.
-  expect(labels(groupByAdded([added(at(5, 9)), added(at(4, 22))], "newest", at(5, 10)))).toEqual([
-    "今天 1",
-    "更早 1",
-  ]);
-});
-
-test("oldest first turns the groups around; by length there is one group; empty ones are left out", () => {
-  const now = at(4, 10);
-  const items = [added(new Date(2026, 8, 1)), added(at(4, 9))];
-  expect(labels(groupByAdded(items, "oldest", now))).toEqual(["更早 1", "今天 1"]);
-  expect(labels(groupByAdded(items, "longest", now))).toEqual(["按时长 2"]);
-  expect(groupByAdded([], "longest", now)).toEqual([]);
-});
+import { categoryChips, parseLibrarySearch, shownTags, withoutDeleted } from "./shelf";
 
 const counts: LibraryCategories = {
   total: 6,

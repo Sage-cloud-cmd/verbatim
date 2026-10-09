@@ -240,7 +240,7 @@
   border-bottom: 0;
 }
 
-/* ------------------------------------------------------------------ shelf: category bar, groups, more */
+/* ------------------------------------------------------------------ shelf: category bar, cards, more */
 
 /* 40 below the composer: the page's own gap plus this. */
 .shelf {
@@ -347,55 +347,13 @@
   padding: 0 10px 0 12px;
 }
 
-/* Time groups; a group whose every video was just deleted folds away. */
-.shelf-groups {
-  display: flex;
-  flex-direction: column;
+.shelf-cards {
   transition: opacity 0.2s;
 }
 /* Another category or order loading: the current list stays, dimmed after a beat. */
-.shelf-groups[aria-busy="true"] {
+.shelf-cards[aria-busy="true"] {
   opacity: 0.55;
   transition-delay: 0.12s;
-}
-.shelf-group {
-  display: grid;
-  grid-template-rows: 1fr;
-  transition:
-    grid-template-rows 0.45s cubic-bezier(0.3, 1, 0.5, 1),
-    opacity 0.25s,
-    margin-top 0.45s cubic-bezier(0.3, 1, 0.5, 1);
-}
-.shelf-group[data-gone="true"] {
-  grid-template-rows: 0fr;
-  opacity: 0;
-}
-.shelf-group[data-gone="false"] ~ .shelf-group[data-gone="false"] {
-  margin-top: 48px;
-}
-.shelf-group-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 0 2px;
-  margin-bottom: 16px;
-}
-.shelf-group-head h2 {
-  font-size: 22px;
-  line-height: 1.25;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
-.shelf-group-head span {
-  font-size: 13px;
-  color: var(--mute);
-}
-.row-clip {
-  min-height: 0;
-  overflow: hidden;
-  /* Room inside the fold's clip for a cover's hover lift and its shadow. */
-  padding: 12px 12px 28px;
-  margin: -12px -12px -28px;
 }
 .shelf-empty {
   padding: 40px 0;
@@ -940,15 +898,6 @@
   }
   .menu-sort .menu-item {
     height: 44px;
-  }
-  .shelf-group[data-gone="false"] ~ .shelf-group[data-gone="false"] {
-    margin-top: 30px;
-  }
-  .shelf-group-head {
-    margin-bottom: 12px;
-  }
-  .shelf-group-head h2 {
-    font-size: 18px;
   }
   .shelf > .list-more {
     margin-top: 30px;
