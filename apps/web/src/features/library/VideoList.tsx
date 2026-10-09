@@ -22,7 +22,7 @@ import {
 } from "../../lib/format";
 import { CoverImage } from "./Cover";
 import { scheduleDelete, usePendingDeletes } from "./deleteQueue";
-import { groupByAdded, shownTags } from "./shelf";
+import { shownTags } from "./shelf";
 
 export function useRetry(maxActive: number | undefined) {
   const queryClient = useQueryClient();
@@ -247,8 +247,8 @@ function VideoCard({
 }
 
 /**
- * One category of the library in one order: time groups (今天 / 本周 / 更早, or 按时长), each a
- * list card, then 加载更多 while the server has more.
+ * One category of the library in one order: a single grid of cards (each says when it was added),
+ * then 加载更多 while the server has more.
  */
 export function VideoList({
   maxActive,
@@ -289,8 +289,6 @@ export function VideoList({
   const shown = videos.filter(live).length;
   // The server still counts a deleted video until this list is fetched again without it.
   const total = Math.max(shown, (pages.at(-1)?.total ?? 0) - (videos.length - shown));
-  // While another order loads, the old list stays up in its own grouping.
-  const groups = groupByAdded(videos, pages[0]?.sort ?? sort, new Date());
   const offline = isApiError(list.error, "network");
 
   return (
@@ -319,42 +317,20 @@ export function VideoList({
       {shown === 0 && !list.hasNextPage ? (
         <p className="shelf-empty">这个分类下还没有视频。</p>
       ) : (
-        <div className="shelf-groups" aria-busy={list.isPlaceholderData}>
-          {groups.map((group) => {
-            const count = group.items.filter(live).length;
-            return (
-              <section
-                // Per list: only a delete inside this list should animate a group away.
-                key={`${category ?? ""}/${sort}/${group.key}`}
-                className="shelf-group"
-                data-gone={count === 0}
-                inert={count === 0}
-                aria-label={group.label}
-              >
-                <div className="row-clip">
-                  <div className="shelf-group-head">
-                    <h2>{group.label}</h2>
-                    <span className="tabular">{count} 个</span>
-                  </div>
-                  <div className="card-grid">
-                    {group.items.map((v) => (
-                      <VideoCard
-                        key={v.id}
-                        video={v}
-                        gone={!live(v)}
-                        category={category}
-                        onPickTag={onPickTag}
-                        onRetry={(id) => retry.mutate(id)}
-                        retrying={retry.isPending && retry.variables === v.id}
-                        onGenerate={(id) => generate.mutate(id)}
-                        generating={generate.isPending && generate.variables === v.id}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </section>
-            );
-          })}
+        <div className="card-grid shelf-cards" aria-busy={list.isPlaceholderData}>
+          {videos.map((v) => (
+            <VideoCard
+              key={v.id}
+              video={v}
+              gone={!live(v)}
+              category={category}
+              onPickTag={onPickTag}
+              onRetry={(id) => retry.mutate(id)}
+              retrying={retry.isPending && retry.variables === v.id}
+              onGenerate={(id) => generate.mutate(id)}
+              generating={generate.isPending && generate.variables === v.id}
+            />
+          ))}
         </div>
       )}
       {list.hasNextPage ? (
