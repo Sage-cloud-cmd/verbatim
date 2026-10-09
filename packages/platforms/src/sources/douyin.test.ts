@@ -6,7 +6,13 @@ import type { JobErrorCode } from "@verbatim/contract";
 import { JobFailure } from "@verbatim/core";
 import type { HttpProblem } from "../failures";
 import { createPlatforms } from "../index";
-import { checkDouyinMediaUrl, DOUYIN_USER_AGENT, douyinRefusal, fetchDouyin } from "./douyin";
+import {
+  checkDouyinCoverUrl,
+  checkDouyinMediaUrl,
+  DOUYIN_USER_AGENT,
+  douyinRefusal,
+  fetchDouyin,
+} from "./douyin";
 import { DouyinGate, type GateClock } from "./douyin-gate";
 
 // Douyin is never contacted: every request is answered from a script, and the media is made with
@@ -54,6 +60,30 @@ test("a media address is trusted only on Douyin's CDNs, or on its own play path"
   }
 });
 
+test("a cover address is trusted only on Douyin's picture CDN", () => {
+  for (const address of [
+    "https://p3-pc-sign.douyinpic.com/tos-cn-i-dy/a~tplv-dy-resize:330.jpeg?x-signature=SIG",
+    "https://p9.douyinpic.com/poster.webp",
+    "https://douyinpic.com/cover.jpeg",
+  ]) {
+    expect(checkDouyinCoverUrl(address)?.toString()).toBe(address);
+  }
+  for (const address of [
+    "https://douyinpic.com.evil.example/cover.jpeg",
+    "https://evildouyinpic.com/cover.jpeg",
+    "https://evil.example/p3.douyinpic.com/cover.jpeg",
+    "https://127.0.0.1/cover.jpeg",
+    "http://p3.douyinpic.com/cover.jpeg",
+    "https://p3.douyinpic.com:8443/cover.jpeg",
+    "https://user:secret@p3.douyinpic.com/cover.jpeg",
+    // Where the video is, not its picture.
+    "https://v5.zjcdn.com/video.mp4",
+    "not an address",
+  ]) {
+    expect({ address, trusted: checkDouyinCoverUrl(address) }).toEqual({ address, trusted: null });
+  }
+});
+
 const ID = "7412345678901234567";
 const DETAIL = `https://www.douyin.com/aweme/v1/web/aweme/detail/?aweme_id=${ID}&aid=6383`;
 const source = {
@@ -66,6 +96,9 @@ const source = {
 const cdn = (host: string, name: string) =>
   `https://${host}/${name}/video/tos/cn/?a=6383&x-expires=1790000000&x-signature=SIG${name}`;
 const PLAY = "https://www.douyin.com/aweme/v1/play/?video_id=v0200fg10000&line=0";
+/** A signed cover address like the ones Douyin lists. */
+const pic = (host: string, name: string) =>
+  `https://${host}/tos-cn-i-dy/${name}~tplv-dy-resize:330.jpeg?x-expires=1790000000&x-signature=SIG${name}`;
 
 type Sent = { url: string; headers: Record<string, string>; redirect: string | undefined };
 
@@ -463,6 +496,8 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchDouyin", () => {
   let dir = "";
   let clip = new Uint8Array();
   let track = new Uint8Array();
+  let picture = new Uint8Array();
+  const image = () => new Response(picture, { headers: { "content-type": "image/png" } });
   const video = () =>
     new Response(clip, {
       headers: { "content-type": "video/mp4", "content-length": String(clip.byteLength) },
@@ -482,8 +517,10 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchDouyin", () => {
       ...["-c:v", "mpeg4", "-pix_fmt", "yuv420p", "-c:a", "aac", join(dir, "clip.mp4")],
     );
     make("-f", "lavfi", "-i", "sine=f=440:d=3", "-c:a", "aac", join(dir, "track.m4a"));
+    make("-f", "lavfi", "-i", "testsrc=s=64x48", "-frames:v", "1", join(dir, "picture.png"));
     clip = await Bun.file(join(dir, "clip.mp4")).bytes();
     track = await Bun.file(join(dir, "track.m4a")).bytes();
+    picture = await Bun.file(join(dir, "picture.png")).bytes();
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
@@ -615,9 +652,90 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchDouyin", () => {
     const media = await fetchInto(work);
     expect(urls()).toEqual([DETAIL, audio.main_url, audio.backup_url]);
     expect(Math.abs(media.durationMs - 3_000)).toBeLessThan(150);
-    // Sound alone has no picture to take a cover from.
+    // Sound alone has no picture to take a cover from, and this answer names no cover.
     expect(media.coverPath).toBeNull();
     expect(await kept(work)).toEqual(["audio.mp3"]);
+  });
+
+  /** An answer whose sound is a separate track, as most of Douyin's are. */
+  const soundOnly = (covers: Record<string, unknown>) => {
+    const sound = cdn("v26-web.douyinvod.com", "media-audio-und-mp4a");
+    return {
+      sound,
+      routes: {
+        [DETAIL]: answer({
+          bit_rate_audio: [{ audio_meta: { url_list: [sound] }, audio_quality: 1 }],
+          ...covers,
+        }),
+        [sound]: () => new Response(track, { headers: { "content-type": "video/mp4" } }),
+      },
+    };
+  };
+
+  test("sound that came without a picture gets Douyin's own cover, from its mirror if need be", async () => {
+    const chosen = [
+      pic("p3-pc-sign.douyinpic.com", "chosen"),
+      pic("p9-pc-sign.douyinpic.com", "chosen"),
+    ];
+    const frame = pic("p3-pc-sign.douyinpic.com", "frame");
+    const { sound, routes } = soundOnly({
+      cover: { url_list: chosen },
+      origin_cover: { url_list: [frame] },
+    });
+    const { fetchInto, urls } = scene({
+      ...routes,
+      [chosen[0] as string]: () => new Response("", { status: 403 }),
+      [chosen[1] as string]: image,
+      [frame]: image,
+    });
+    const work = await workDir("audio-cover");
+    const media = await fetchInto(work);
+    expect(urls()).toEqual([DETAIL, sound, ...chosen]);
+    expect(media.coverPath).toBe(join(work, "cover.jpg"));
+    // Signed, so never handed on as an address to keep.
+    expect(media.coverUrl).toBeNull();
+    expect(await kept(work)).toEqual(["audio.mp3", "cover.jpg"]);
+    const made = Bun.spawnSync([ffprobe ?? "ffprobe", "-v", "error", join(work, "cover.jpg")]);
+    expect(made.exitCode).toBe(0);
+  });
+
+  test("a cover that cannot be had leaves the video without one, and the job goes on", async () => {
+    const offCdn = "https://evil.example/cover.jpeg?x-signature=SIGoff";
+    const moved = pic("p3-pc-sign.douyinpic.com", "moved");
+    const page = pic("p9-pc-sign.douyinpic.com", "page");
+    const third = pic("p3-pc-sign.douyinpic.com", "third");
+    const { sound, routes } = soundOnly({
+      // Addresses off Douyin's picture CDN are passed over; two that fail are enough.
+      cover: { url_list: [offCdn, "http://p3.douyinpic.com/plain.jpeg", moved, page] },
+      origin_cover: { url_list: [third] },
+    });
+    const { fetchInto, urls } = scene({
+      ...routes,
+      [offCdn]: image,
+      [moved]: () => new Response("", { status: 302, headers: { location: offCdn } }),
+      [page]: () => new Response("<html>", { headers: { "content-type": "text/html" } }),
+      [third]: image,
+    });
+    const work = await workDir("audio-no-cover");
+    const media = await fetchInto(work);
+    expect(urls()).toEqual([DETAIL, sound, moved, page]);
+    expect(Math.abs(media.durationMs - 3_000)).toBeLessThan(150);
+    expect(media.coverPath).toBeNull();
+    expect(await kept(work)).toEqual(["audio.mp3"]);
+  });
+
+  test("a video with a picture takes its cover from a frame: Douyin's cover is not asked for", async () => {
+    const cover = pic("p3-pc-sign.douyinpic.com", "unused");
+    const muxed = cdn("v5-hl-zenl-ov.zjcdn.com", "default");
+    const { fetchInto, urls } = scene({
+      [DETAIL]: answer({ cover: { url_list: [cover] } }),
+      [muxed]: video,
+      [cover]: image,
+    });
+    const work = await workDir("frame-cover");
+    const media = await fetchInto(work);
+    expect(urls()).toEqual([DETAIL, muxed]);
+    expect(media.coverPath).toBe(join(work, "cover.jpg"));
   });
 
   test("without renditions, the default address; a redirect is followed only onto Douyin's CDN", async () => {

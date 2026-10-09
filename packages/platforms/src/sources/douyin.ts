@@ -2,10 +2,10 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { FetchedMedia, Progress, RecognizedSource } from "@verbatim/core";
 import { JobFailure } from "@verbatim/core";
-import { HttpFailure, type HttpProblem } from "../failures";
-import { coverFromMedia } from "../media/cover";
+import { HttpFailure, type HttpProblem, throwIfAborted } from "../failures";
+import { COVER_FILE, coverFromMedia } from "../media/cover";
 import { prepareAudio, tooLong } from "../media/prepare";
-import { type MediaTools, probeDurationMs } from "../media/tools";
+import { grabFrame, type MediaTools, probeDurationMs } from "../media/tools";
 import { download } from "../net/download";
 import { type CallPolicy, callProvider, type Fetch, isRecord } from "../net/http";
 import { clipTitle } from "../title";
@@ -61,6 +61,13 @@ const CDN_FAMILIES = ["zjcdn.com", "douyinvod.com"];
 const PLAY_HOSTS = new Set(["www.douyin.com", "aweme.snssdk.com"]);
 const PLAY_PATH = "/aweme/v1/play/";
 
+/** Douyin's picture CDN, where a video's cover is. */
+const COVER_FAMILIES = ["douyinpic.com"];
+/** Cover addresses tried for one video: the cover and its mirror. */
+export const DOUYIN_MAX_COVERS = 2;
+/** Covers are a few hundred KB; anything near this is not one. */
+const MAX_COVER_BYTES = 8 * 1024 * 1024;
+
 export type DouyinContext = {
   fetch: Fetch;
   tools: MediaTools;
@@ -77,6 +84,24 @@ type Detail = Record<string, unknown>;
  * else: the answer is not trusted to name where the server connects.
  */
 export function checkDouyinMediaUrl(value: string | URL): URL | null {
+  const address = plainHttps(value);
+  if (address === null) return null;
+  const play = PLAY_HOSTS.has(address.host) && address.url.pathname.startsWith(PLAY_PATH);
+  return within(address.host, CDN_FAMILIES) || play ? address.url : null;
+}
+
+/**
+ * A cover address out of Douyin's answer (or a redirect from one) that the server may download:
+ * https with no credentials and the default port, on `douyinpic.com` or below it. Null for
+ * anything else.
+ */
+export function checkDouyinCoverUrl(value: string | URL): URL | null {
+  const address = plainHttps(value);
+  return address !== null && within(address.host, COVER_FAMILIES) ? address.url : null;
+}
+
+/** An https address with no credentials and the default port, and its host in lower case. */
+function plainHttps(value: string | URL): { url: URL; host: string } | null {
   let url: URL;
   try {
     url = new URL(value);
@@ -86,11 +111,11 @@ export function checkDouyinMediaUrl(value: string | URL): URL | null {
   if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.port !== "") {
     return null;
   }
-  const host = url.hostname.toLowerCase().replace(/\.$/, "");
-  const cdn = CDN_FAMILIES.some((family) => host === family || host.endsWith(`.${family}`));
-  const play = PLAY_HOSTS.has(host) && url.pathname.startsWith(PLAY_PATH);
-  return cdn || play ? url : null;
+  return { url, host: url.hostname.toLowerCase().replace(/\.$/, "") };
 }
+
+const within = (host: string, families: string[]): boolean =>
+  families.some((family) => host === family || host.endsWith(`.${family}`));
 
 function videoId(canonicalUrl: string): string {
   let url: URL | null = null;
@@ -193,11 +218,66 @@ function mediaUrls(video: Detail): URL[] {
   });
 }
 
+/**
+ * Where the video's cover is, best first: the cover the author chose, then the frame Douyin made
+ * one from. Only trusted addresses are kept.
+ */
+function coverUrls(video: Detail): URL[] {
+  return [video.cover, video.origin_cover].flatMap(listed).flatMap((address) => {
+    const url = typeof address === "string" ? checkDouyinCoverUrl(address) : null;
+    return url ? [url] : [];
+  });
+}
+
+/**
+ * Douyin's own cover for the video, as `<workDir>/cover.jpg`: for sound that came without a
+ * picture. Re-encoded, so the bytes that arrived are never served. Never fails the job: only an
+ * abort is rethrown.
+ */
+async function coverFromDouyin(
+  ctx: DouyinContext,
+  urls: URL[],
+  workDir: string,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const original = join(workDir, "douyin-cover.download");
+  const cover = join(workDir, COVER_FILE);
+  for (const url of urls.slice(0, DOUYIN_MAX_COVERS)) {
+    try {
+      await download({
+        fetch: ctx.fetch,
+        url,
+        headers: { ...DOWNLOAD_HEADERS, Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8" },
+        followRedirect: (target) => {
+          const hop = checkDouyinCoverUrl(target);
+          if (hop === null) throw new JobFailure("download_failed", "抖音封面跳转到了不允许的地址");
+          return hop;
+        },
+        maxBytes: MAX_COVER_BYTES,
+        acceptContentType: (type) => type.startsWith("image/"),
+        expected: "图片",
+        onStatus: (status) =>
+          new JobFailure("download_failed", `抖音封面下载失败（HTTP ${status}）`),
+        dest: original,
+        label: "抖音封面",
+        totalMs: 30_000,
+        signal,
+      });
+      if (await grabFrame(ctx.tools, original, cover, { imageOnly: true }, signal)) return cover;
+    } catch {
+      throwIfAborted(signal);
+    } finally {
+      await rm(original, { force: true });
+    }
+  }
+  return null;
+}
+
 /** What the answer says about the video, or the reason it cannot be transcribed. */
 function describeVideo(
   detail: Detail | null,
   id: string,
-): { title: string; durationMs: number; urls: URL[] } {
+): { title: string; durationMs: number; urls: URL[]; covers: URL[] } {
   const status = detail && isRecord(detail.status) ? detail.status : {};
   const hidden = typeof status.private_status === "number" && status.private_status !== 0;
   if (detail === null || status.is_delete === true || hidden) {
@@ -219,6 +299,7 @@ function describeVideo(
     title: caption === "" ? "抖音视频" : caption,
     durationMs: milliseconds(detail.duration) || milliseconds(video.duration),
     urls: mediaUrls(video),
+    covers: coverUrls(video),
   };
 }
 
@@ -227,7 +308,8 @@ function describeVideo(
  * the gate, never retried), then the smallest media file from Douyin's CDN. No account, no
  * signature, nothing answered on a verification page: when Douyin says no, the job fails and the
  * gate keeps the server away for a while; when the request only did not get through, the job
- * fails and that is all. The signed media addresses live only in this call.
+ * fails and that is all. The cover is a frame of the video, or Douyin's own cover when only the
+ * sound was downloaded. The signed media and cover addresses live only in this call.
  */
 export async function fetchDouyin(
   ctx: DouyinContext,
@@ -239,7 +321,7 @@ export async function fetchDouyin(
 ): Promise<FetchedMedia> {
   const id = videoId(source.canonicalUrl);
   const detail = await gate.run(signal, () => requestDetail(ctx, id, signal));
-  const { title, durationMs, urls } = describeVideo(detail, id);
+  const { title, durationMs, urls, covers } = describeVideo(detail, id);
   if (durationMs > ctx.maxDurationMs) throw tooLong(ctx.maxDurationMs);
   if (urls.length === 0) throw new JobFailure("download_failed", "抖音没有返回可用的视频地址");
 
@@ -279,7 +361,9 @@ export async function fetchDouyin(
         continue;
       }
       const audio = await prepareAudio(ctx.tools, dest, workDir, ctx.maxDurationMs, signal);
-      const coverPath = await coverFromMedia(ctx.tools, dest, workDir, audio.durationMs, signal);
+      const coverPath =
+        (await coverFromMedia(ctx.tools, dest, workDir, audio.durationMs, signal)) ??
+        (await coverFromDouyin(ctx, covers, workDir, signal));
       onProgress(100);
       return { title, ...audio, subtitles: null, coverUrl: null, coverPath };
     } finally {
