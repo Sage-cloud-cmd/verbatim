@@ -575,6 +575,35 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     expect(first?.endMs).toBe(second?.startMs as number);
   });
 
+  test("a recording quieter than a pause is sent whole, not taken for silence", async () => {
+    // The same audio 20 dB down: its loudest moment is under the level of an ordinary pause.
+    const made = Bun.spawnSync([
+      tools.ffmpeg,
+      ...["-v", "error", "-y", "-i", join(dir, "in.wav"), "-af", "volume=-20dB"],
+      join(dir, "hushed.wav"),
+    ]);
+    expect(made.exitCode).toBe(0);
+    const work = join(dir, "hushed");
+    await Bun.write(join(work, ".keep"), "");
+    const hushed = await prepareAudio(
+      tools,
+      join(dir, "hushed.wav"),
+      work,
+      60_000,
+      new AbortController().signal,
+    );
+    const { fetch, seen } = fakeFetch(() => Response.json({ text: "你好呀。" }));
+    const result = await transcribe(
+      { fetch, userAgent: "test", tools, concurrency: 4 },
+      { path: hushed.audioPath, durationMs: hushed.durationMs },
+      { provider: "siliconflow", baseUrl: null, model: "FunAudioLLM/SenseVoiceSmall", apiKey: KEY },
+      new AbortController().signal,
+      () => {},
+    );
+    expect(seen).toHaveLength(1);
+    expect(result.segments).toEqual([{ startMs: 0, endMs: hushed.durationMs, text: "你好呀。" }]);
+  });
+
   test("an unsafe typed address fails before any audio is sent", async () => {
     const { fetch, seen } = fakeFetch(() => Response.json({ text: "x" }));
     const run = transcribe(
