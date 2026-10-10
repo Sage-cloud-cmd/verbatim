@@ -12,6 +12,8 @@ Environment=HOME=/var/lib/verbatim BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
 ExecStart=/usr/local/bin/bun apps/api/src/index.ts
 Restart=on-failure
 RestartSec=3
+# On stop the API answers the requests in flight before exiting, for up to 20 s (STOP_GRACE_MS).
+TimeoutStopSec=30
 
 # Only the data directory is writable; code, config and home directories are read-only.
 NoNewPrivileges=true
