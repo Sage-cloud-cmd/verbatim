@@ -1,7 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import { type InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { VideoSummary } from "@verbatim/contract";
-import { keys, type ListPage, loadVideoPage, transcriptQuery, whoIsSignedIn } from "./queries";
+import {
+  keys,
+  type ListPage,
+  loadLibrary,
+  loadVideoPage,
+  transcriptQuery,
+  whoIsSignedIn,
+} from "./queries";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -156,4 +163,34 @@ test("resting on a link fetches ahead only what the browser will keep", async ()
   ]);
   // Nothing known (a search hit outside the loaded pages): only the video itself.
   expect(await pageAsks(newClient(), false)).toEqual(["/"]);
+});
+
+// ---------------------------------------------------------------- getting the library ready
+
+test("the library's list, counts and limits are asked for together, and only what is not held", async () => {
+  const seen = serve(() => json({}, 500));
+  const fresh = newClient();
+  loadLibrary(fresh, "failed", "oldest");
+  await Bun.sleep(0);
+  expect(seen.toSorted()).toEqual([
+    "/api/library/categories",
+    "/api/limits",
+    "/api/videos?limit=24&category=failed&sort=oldest",
+  ]);
+
+  // Coming back to a library that is held: nothing is fetched ahead of the page itself.
+  seen.length = 0;
+  const held = clientHolding(listed);
+  held.setQueryData(keys.categories, { total: 1, active: 0, failed: 0, untagged: 1, tags: [] });
+  held.setQueryData(keys.limits, {
+    maxUploadBytes: 1,
+    maxDurationMs: 1,
+    maxActiveJobsPerUser: 3,
+    mediaRetentionDays: 30,
+  });
+  loadLibrary(held, undefined, "newest");
+  // Another category of the same library: only its list is missing.
+  loadLibrary(held, "active", "newest");
+  await Bun.sleep(0);
+  expect(seen).toEqual(["/api/videos?limit=24&category=active&sort=newest"]);
 });

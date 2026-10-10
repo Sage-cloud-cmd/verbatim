@@ -82,6 +82,13 @@ function LoginPage() {
         if (code === "INVALID_EMAIL") return fail(message, "email");
         return fail(message, null);
       }
+      // Signed in: what was asked for before belongs to nobody now. The page being entered is
+      // got ready while the welcome shows (who this is, its code, its first data), not after.
+      discardEarly();
+      queryClient.clear();
+      // An address rather than a typed route, as `navigate` below takes it.
+      const entering = { href: destination } as Parameters<typeof router.preloadRoute>[0];
+      void router.preloadRoute(entering).catch(() => undefined);
       setPhase({ kind: "done", name: result.data.user.name.trim() || email.trim() });
     } catch {
       fail("网络连接失败，请检查网络后重试。", null);
@@ -99,16 +106,12 @@ function LoginPage() {
     }
     if (phase.kind === "entering") {
       const timer = window.setTimeout(
-        () => {
-          discardEarly();
-          queryClient.clear();
-          void router.navigate({ href: destination, replace: true });
-        },
+        () => void router.navigate({ href: destination, replace: true }),
         reduced ? 0 : ENTER_MS,
       );
       return () => window.clearTimeout(timer);
     }
-  }, [phase, reduced, queryClient, router, destination]);
+  }, [phase, reduced, router, destination]);
 
   function edit(field: Field, value: string) {
     (field === "email" ? setEmail : setPassword)(value);

@@ -5,7 +5,7 @@ import { parseLibrarySearch } from "../features/library/shelf";
 import { createApiClient } from "./client";
 import { takeEarly } from "./early";
 import { type EarlyStore, earlyScript } from "./earlyScript";
-import { categoriesQuery, limitsQuery, loadVideoPage, meQuery, videosQuery } from "./queries";
+import { limitsQuery, loadLibrary, loadVideoPage, meQuery } from "./queries";
 import { PAGE_SIZE, TRANSCRIPT_LIMIT } from "./sizes";
 
 const realFetch = globalThis.fetch;
@@ -48,12 +48,11 @@ async function appAsks(run: (client: QueryClient) => Promise<unknown>[]): Promis
 function libraryAsks(pageUrl: string): Promise<string[]> {
   const { search } = new URL(pageUrl, "https://verbatim.test");
   const { category, sort = "newest" } = parseLibrarySearch(defaultParseSearch(search));
-  return appAsks((client) => [
-    client.fetchQuery(meQuery),
-    client.fetchInfiniteQuery(videosQuery(category, sort)),
-    client.fetchQuery(categoriesQuery),
-    client.fetchQuery(limitsQuery),
-  ]);
+  return appAsks((client) => {
+    // The route's loader, with nothing held yet.
+    loadLibrary(client, category, sort);
+    return [client.fetchQuery(meQuery)];
+  });
 }
 
 test("the early script asks for exactly what the library asks for, in every category and order", async () => {
