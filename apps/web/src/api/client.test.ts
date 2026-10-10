@@ -116,3 +116,89 @@ test("a proxy answering 502/503/504 for an unreachable API counts as a network f
   const error = await call("me").catch((e: unknown) => e);
   expect(error).toMatchObject({ code: "network", status: 502 });
 });
+
+// ---------------------------------------------------------------- nothing waits forever
+
+const me = { id: "u1", email: "a@verbatim.test", name: "A", role: "member" };
+/** Reads get 20 ms to start answering and 40 ms more to finish; writes 200 ms. */
+const patience = { read: { answer: 20, body: 40 }, write: { answer: 200, body: 200 } };
+/** A server that takes `ms` to answer, and whether its request was told to stop. */
+function slowServer(ms: number, answer: () => Response = () => json(me)) {
+  const state = { stopped: false };
+  const call = createApiClient({
+    patience,
+    fetch: (_url, init) =>
+      new Promise<Response>((resolve) => {
+        init.signal?.addEventListener("abort", () => {
+          state.stopped = true;
+        });
+        if (Number.isFinite(ms)) setTimeout(() => resolve(answer()), ms);
+      }),
+  });
+  return { call, state };
+}
+
+test("a read the server never answers is given up on and counts as not reached", async () => {
+  const { call, state } = slowServer(Number.POSITIVE_INFINITY);
+  const started = performance.now();
+  const error = await call("me").catch((e: unknown) => e);
+  expect(error).toMatchObject({ code: "network", status: null, timedOut: true });
+  expect(performance.now() - started).toBeLessThan(150);
+  // The request itself is stopped, not left hanging behind the page's back.
+  expect(state.stopped).toBe(true);
+});
+
+test("an answer in time is not disturbed, and a write is given longer than a read", async () => {
+  expect((await slowServer(5).call("me")).name).toBe("A");
+  // 60 ms is too long for a read…
+  expect(
+    await slowServer(60)
+      .call("me")
+      .catch((e: unknown) => e),
+  ).toMatchObject({ timedOut: true });
+  // …and fine for a write, where the server may be doing real work first.
+  const created = await slowServer(60, () => json({ video, reused: false })).call("createVideo", {
+    body: { kind: "url", url: "https://example.com/a.mp3" },
+  });
+  expect(created.reused).toBe(false);
+});
+
+test("an answer that starts and then stops arriving is given up on too", async () => {
+  const call = createApiClient({
+    patience,
+    // Headers at once, then a body that never ends.
+    fetch: async () => new Response(new ReadableStream({ start() {} })),
+  });
+  const error = await call("me").catch((e: unknown) => e);
+  expect(error).toMatchObject({ code: "network", timedOut: true });
+});
+
+test("an early answer that never comes is limited like any other read", async () => {
+  const call = createApiClient({
+    patience,
+    early: () => new Promise<Response>(() => undefined),
+    fetch: async () => json(me),
+  });
+  expect(await call("me").catch((e: unknown) => e)).toMatchObject({
+    code: "network",
+    timedOut: true,
+  });
+});
+
+test("uploading a file's bytes may take as long as it takes", async () => {
+  // Longer than any limit in force here (writes get 200 ms).
+  const { call } = slowServer(300, () => new Response(null, { status: 204 }));
+  const sent = await call("putUpload", { params: { id: "up1" }, body: new Blob(["bytes"]) });
+  expect(sent).toBeUndefined();
+});
+
+test("the caller giving up is a cancel, not a failure to reach the server", async () => {
+  const { call, state } = slowServer(Number.POSITIVE_INFINITY);
+  const controller = new AbortController();
+  const pending = call("me", {}, { signal: controller.signal }).catch((e: unknown) => e);
+  controller.abort();
+  const error = await pending;
+  expect(error).toBeInstanceOf(DOMException);
+  expect(error).toMatchObject({ name: "AbortError" });
+  expect(state.stopped).toBe(true);
+});

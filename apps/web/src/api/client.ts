@@ -25,9 +25,64 @@ export class ApiError extends Error {
     readonly status: number | null,
     /** `message` is the server's own wording from a contract error body. */
     readonly fromServer = false,
+    /** Given up on after waiting too long (a `network` error): asking again at once is no use. */
+    readonly timedOut = false,
   ) {
     super(message);
   }
+}
+
+/**
+ * How long a request may take before it counts as not having reached the server: `answer` until
+ * the server starts answering, `body` for the rest of the answer to arrive.
+ */
+export type Patience = { answer: number; body: number };
+
+/**
+ * Reads answer within a few round trips or not at all, so ten seconds of silence means the
+ * connection has stalled; the answer itself (a long transcript on a slow line) gets a minute.
+ * Writes may be the server doing real work before it answers (testing a provider's key).
+ */
+const READ: Patience = { answer: 10_000, body: 60_000 };
+const WRITE: Patience = { answer: 60_000, body: 60_000 };
+
+/**
+ * One request's clock: `within` fails the work, and stops the request, once its time is up, or
+ * when the caller gives up (then with the caller's own abort, as `fetch` would).
+ */
+function deadline(outer: AbortSignal | undefined) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let expired = false;
+  let end: (reason: unknown) => void = () => undefined;
+  const over = new Promise<never>((_, reject) => {
+    end = (reason) => {
+      reject(reason);
+      controller.abort(reason);
+    };
+  });
+  // Raced against below; on its own it must not count as an unhandled failure.
+  over.catch(() => undefined);
+  const cancel = () => end(outer?.reason ?? new DOMException("已取消", "AbortError"));
+  if (outer?.aborted) cancel();
+  else outer?.addEventListener("abort", cancel, { once: true });
+  const expire = () => {
+    expired = true;
+    end(new ApiError("network", "等了太久，服务器没有回应", null, false, true));
+  };
+  return {
+    signal: controller.signal,
+    expired: () => expired,
+    within<T>(ms: number | undefined, work: Promise<T>): Promise<T> {
+      clearTimeout(timer);
+      if (ms !== undefined) timer = setTimeout(expire, ms);
+      return Promise.race([work, over]);
+    },
+    done() {
+      clearTimeout(timer);
+      outer?.removeEventListener("abort", cancel);
+    },
+  };
 }
 
 /** Input fields keep the schema's optionality but take the parsed types (no `unknown` from coerce). */
@@ -141,11 +196,14 @@ export function createApiClient({
   baseUrl = "",
   fetch: fetchImpl = (input, init) => globalThis.fetch(input, init),
   early,
+  patience = { read: READ, write: WRITE },
 }: {
   baseUrl?: string;
   fetch?: (input: string, init: RequestInit) => Promise<Response>;
   /** An answer to a GET of exactly this URL that is already on its way (see ./early.ts). */
   early?: (url: string) => Promise<Response> | undefined;
+  /** How long reads (GET) and writes may take; raw uploads take as long as they take. */
+  patience?: { read: Patience; write: Patience };
 } = {}): ApiClient {
   return async function call<N extends RouteName>(
     name: N,
@@ -163,47 +221,69 @@ export function createApiClient({
       body = JSON.stringify(input.body);
     }
 
-    let res: Response;
+    const wait = def.body === "raw" ? undefined : patience[def.method === "GET" ? "read" : "write"];
+    const clock = deadline(init?.signal);
     try {
-      const started = def.method === "GET" ? early?.(url) : undefined;
-      res = await (started ??
-        fetchImpl(url, {
-          method: def.method,
-          headers,
-          body,
-          credentials: "include",
-          signal: init?.signal,
-          keepalive: init?.keepalive,
-        }));
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") throw error;
-      throw new ApiError("network", "网络连接失败", null);
+      let res: Response;
+      try {
+        const started = def.method === "GET" ? early?.(url) : undefined;
+        res = await clock.within(
+          wait?.answer,
+          started ??
+            fetchImpl(url, {
+              method: def.method,
+              headers,
+              body,
+              credentials: "include",
+              signal: clock.signal,
+              keepalive: init?.keepalive,
+            }),
+        );
+      } catch (error) {
+        // Out of time: not reached, like a dropped connection, so the page says so and retries.
+        if (error instanceof ApiError) throw error;
+        if (error instanceof DOMException && error.name === "AbortError") throw error;
+        throw new ApiError("network", "网络连接失败", null);
+      }
+      return await clock.within(wait?.body, read<N>(name, def, res, clock.expired));
+    } finally {
+      clock.done();
     }
-
-    if (!res.ok) throw await errorFromResponse(res);
-
-    const response = def.response;
-    if (response === "empty" || response === "stream") return undefined as Output<N>;
-    if (response === "file") {
-      const file: DownloadedFile = {
-        blob: await res.blob(),
-        filename: filenameFrom(res.headers.get("Content-Disposition")),
-      };
-      return file as Output<N>;
-    }
-    let data: unknown;
-    try {
-      data = await res.json();
-    } catch {
-      throw new ApiError("invalid_response", "服务器返回的不是 JSON", res.status);
-    }
-    const parsed = response.safeParse(data);
-    if (!parsed.success) {
-      console.error(`[api] ${name}: response does not match the contract`, parsed.error.issues);
-      throw new ApiError("invalid_response", "服务器返回的数据格式不对", res.status);
-    }
-    return parsed.data as Output<N>;
   };
+}
+
+/** Turns an answer into the route's result, or into the error it carries. */
+async function read<N extends RouteName>(
+  name: N,
+  def: RouteDef,
+  res: Response,
+  expired: () => boolean,
+): Promise<Output<N>> {
+  if (!res.ok) throw await errorFromResponse(res);
+
+  const response = def.response;
+  if (response === "empty" || response === "stream") return undefined as Output<N>;
+  if (response === "file") {
+    const file: DownloadedFile = {
+      blob: await res.blob(),
+      filename: filenameFrom(res.headers.get("Content-Disposition")),
+    };
+    return file as Output<N>;
+  }
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch {
+    // Cut off because its time was up: the caller is told that, not that the JSON was bad.
+    if (expired()) throw new ApiError("network", "等了太久，服务器没有回应", null, false, true);
+    throw new ApiError("invalid_response", "服务器返回的不是 JSON", res.status);
+  }
+  const parsed = response.safeParse(data);
+  if (!parsed.success) {
+    console.error(`[api] ${name}: response does not match the contract`, parsed.error.issues);
+    throw new ApiError("invalid_response", "服务器返回的数据格式不对", res.status);
+  }
+  return parsed.data as Output<N>;
 }
 
 export const api = createApiClient({ early: takeEarly });

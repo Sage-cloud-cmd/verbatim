@@ -5,6 +5,7 @@ import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiError } from "./api/client";
+import { retryRead } from "./api/errors";
 import { keys } from "./api/queries";
 import { markServerDown, markServerUp, markSessionExpired } from "./components/status";
 import { installDeleteFlush } from "./features/library/deleteQueue";
@@ -35,10 +36,21 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 10_000,
-      // Retry only when there was no answer at all; 4xx/5xx answers will not change by retrying.
-      retry: (count, error) => error instanceof ApiError && error.code === "network" && count < 2,
+      retry: retryRead,
+      // Asked even when the browser says it is offline: the request then fails at once, which
+      // raises the banner, instead of waiting in silence for the connection to come back.
+      networkMode: "always",
     },
+    mutations: { networkMode: "always" },
   },
+});
+
+// The browser noticing the connection is gone is the same news, sooner; when it is back, ask
+// for everything on screen again right away.
+window.addEventListener("offline", markServerDown);
+window.addEventListener("online", () => {
+  markServerUp();
+  void queryClient.refetchQueries({ type: "active" });
 });
 
 const router = createRouter({
