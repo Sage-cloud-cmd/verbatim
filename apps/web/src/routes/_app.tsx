@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Outlet, redirect, useNavigate, useRouter } from "@tanstack/react-router";
-import { authClient } from "../api/auth";
 import { discardEarly } from "../api/early";
 import { describeError } from "../api/errors";
 import { meQuery, whoIsSignedIn } from "../api/queries";
@@ -54,6 +53,9 @@ function AppLayout() {
   async function signOut() {
     await flushDeletes(queryClient);
     try {
+      // The sign-in library is only needed here and on the login page: fetched when asked for,
+      // not with every page.
+      const { authClient } = await import("../api/auth");
       await authClient.signOut();
     } catch {
       toast.error("退出时网络出错，请重试");

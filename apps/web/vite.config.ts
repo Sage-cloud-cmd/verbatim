@@ -47,6 +47,29 @@ export default defineConfig({
     react(),
     earlyRequests(),
   ],
+  build: {
+    rolldownOptions: {
+      // contract and core only define things. A module of theirs that no page uses (the MCP tool
+      // definitions) is left out, and one only a rare page uses (the password rules) goes with
+      // that page, instead of both riding along in the first files because an index names them.
+      treeshake: {
+        moduleSideEffects: [{ test: /\/packages\/(?:contract|core)\/src\//, sideEffects: false }],
+      },
+      output: {
+        codeSplitting: {
+          groups: [
+            // The libraries change only when one is upgraded: in a file of their own, a release
+            // of our own code leaves them in the browser's cache.
+            {
+              name: "vendor",
+              test: /\/node_modules\/(?:react|react-dom|scheduler|@tanstack\/[^/]+|zod|marked)\//,
+              priority: 10,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 5310,
     strictPort: true,
