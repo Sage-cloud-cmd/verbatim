@@ -70,17 +70,40 @@ export const McpVideo = z.object({
 });
 export type McpVideo = z.infer<typeof McpVideo>;
 
+/** Characters a page of transcript holds unless a call asks otherwise (`max_chars`). */
+export const MCP_PAGE_CHARS = 8000;
+
+/**
+ * Where a page of transcript stands, for continuing with get_transcript: what it covered, where
+ * the next one starts (null at the end), the revision to pass as `expected_revision`, and whether
+ * speakers are still being told apart (they then arrive as a new revision).
+ */
+const PageInfo = {
+  returned_range: z.object({ from_seconds: Seconds, to_seconds: Seconds }).nullable(),
+  next_from_seconds: Seconds.nullable(),
+  has_more: z.boolean(),
+  transcript_revision: z.number().int().positive().nullable(),
+  origin: TranscriptOrigin.nullable(),
+  speakers_pending: z.boolean(),
+};
+
 /**
  * A video after the call held on for its transcript. `eta_seconds` is about how long the
  * transcript still needs and `eta_basis` what that rests on; both null when nothing tells (the
  * length is unknown until the audio is fetched). With `later` there is always a number: it is
  * what the user is told to wait before asking again.
+ *
+ * With `read`, the text of the answer carries the first page of the transcript, exactly as
+ * get_transcript would give it, and `transcript` says where that page stands. The words are in
+ * the text only, not repeated here; `transcript` is null when no page is in the text (any other
+ * `next`, or the page could not be read just then: get_transcript reads it).
  */
 const Awaited = {
   video: McpVideo,
   next: McpNext,
   eta_seconds: Seconds.nullable(),
   eta_basis: McpEtaBasis.nullable(),
+  transcript: z.object(PageInfo).nullable(),
 };
 
 const McpParagraph = z.object({
@@ -170,7 +193,7 @@ export const mcpTools = {
   transcribe_video: tool({
     title: "Transcribe video",
     description:
-      "Add a video to the library, start transcribing it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it: the first http(s) link in it is used. Fetches Bilibili and Douyin links and public audio/video URLs; a video already in the library is returned instead. Then follow next. read: the transcript is ready, read it (get_video_context, get_transcript) and answer what the user asked. wait: call get_video_status now, it holds on too; the server decides how long waiting is worth it, do not count calls. later: it needs longer than a chat should wait; tell the user the time the answer gives (eta_seconds) and stop waiting. stalled: the transcription service is not running; tell the user to contact the site owner, do not wait or retry. failed: explain transcript.error; when it is a Douyin video the server could not fetch (private, removed, or Douyin refused the request), offer a link from create_upload_link for the user to upload it after saving it to the phone (分享 → 保存本地). Xiaoe and YouTube cannot be fetched by the server: on a phone or tablet, have the user screen-record it, then give them a link from create_upload_link; on a computer the Verbatim browser extension imports that page directly.",
+      "Add a video to the library, start transcribing it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it: the first http(s) link in it is used. Fetches Bilibili and Douyin links and public audio/video URLs; a video already in the library is returned instead. Then follow next. read: the transcript is ready and the answer carries its first page (the whole text for videos up to about 20 minutes): answer what the user asked from it, and continue with get_transcript only where it says more follows. wait: call get_video_status now, it holds on too; the server decides how long waiting is worth it, do not count calls. later: it needs longer than a chat should wait; tell the user the time the answer gives (eta_seconds) and stop waiting. stalled: the transcription service is not running; tell the user to contact the site owner, do not wait or retry. failed: explain transcript.error; when it is a Douyin video the server could not fetch (private, removed, or Douyin refused the request), offer a link from create_upload_link for the user to upload it after saving it to the phone (分享 → 保存本地). Xiaoe and YouTube cannot be fetched by the server: on a phone or tablet, have the user screen-record it, then give them a link from create_upload_link; on a computer the Verbatim browser extension imports that page directly.",
     input: z.object({ url: z.string().min(1).max(2000), wait_seconds: WaitSeconds.optional() }),
     output: z.object({ ...Awaited, reused: z.boolean() }),
   }),
@@ -178,7 +201,7 @@ export const mcpTools = {
   get_video_status: tool({
     title: "Get video status",
     description:
-      "Transcript and notes progress of one video. While the transcript is still being made the call holds on for it and reports progress, so call it again rather than asking the user to wait. Follow next as in transcribe_video.",
+      "Wait for one video's transcript. While it is still being made the call holds on and reports progress, so call it again rather than asking the user to wait. It answers like transcribe_video: follow next, and with read the answer carries the first page of the transcript. Use it when an answer says so (next: wait) or when the user comes back to a video that was still being transcribed; a video already transcribed is read with get_transcript or get_video_context.",
     input: z.object({ video_id: Id, wait_seconds: WaitSeconds.optional() }),
     output: z.object(Awaited),
   }),
@@ -204,12 +227,12 @@ export const mcpTools = {
   get_transcript: tool({
     title: "Get transcript",
     description:
-      "Read original transcript paragraphs (~45 seconds, broken at speaker changes) to verify notes and facts. origin identifies ASR or platform subtitles; neither guarantees accurate names. Speaker numbers distinguish voices, not identities. Use from_seconds/to_seconds for a range. Pages stop near max_chars (one paragraph may exceed it); continue with next_from_seconds AND expected_revision=transcript_revision. complete means this requested range was fully read, not that all video content fit on the page. A changed revision requires restarting the read. returned_range reports the actual overlapping paragraphs, which may extend beyond requested bounds.",
+      "Read original transcript paragraphs (~45 seconds, broken at speaker changes) to verify notes and facts. origin identifies ASR or platform subtitles; neither guarantees accurate names. Speaker numbers distinguish voices, not identities. Use from_seconds/to_seconds for a range. Pages stop near max_chars (one paragraph may exceed it); continue with next_from_seconds AND expected_revision=transcript_revision. complete means this requested range was fully read, not that all video content fit on the page. A changed revision requires restarting the read. returned_range reports the actual overlapping paragraphs, which may extend beyond requested bounds. speakers_pending: voices are still being told apart; if more than one is found the transcript gets a new revision with speaker numbers a minute or two later.",
     input: z.object({
       video_id: Id,
       from_seconds: Seconds.default(0),
       to_seconds: Seconds.optional(),
-      max_chars: z.number().int().min(1000).max(20_000).default(8000),
+      max_chars: z.number().int().min(1000).max(20_000).default(MCP_PAGE_CHARS),
       expected_revision: z.number().int().positive().optional(),
     }),
     output: z.object({
@@ -225,13 +248,12 @@ export const mcpTools = {
           link: z.string().nullable(),
         }),
       ),
-      /** Null at the end of the transcript (or of `to_seconds`). Always ahead of `from_seconds`. */
-      next_from_seconds: Seconds.nullable(),
-      transcript_revision: z.number().int().positive().nullable(),
-      origin: TranscriptOrigin.nullable(),
-      has_more: z.boolean(),
+      /**
+       * `next_from_seconds` is null at the end of the transcript (or of `to_seconds`) and always
+       * ahead of `from_seconds`.
+       */
+      ...PageInfo,
       complete: z.boolean(),
-      returned_range: z.object({ from_seconds: Seconds, to_seconds: Seconds }).nullable(),
     }),
   }),
 
@@ -255,6 +277,8 @@ export const mcpTools = {
           revision: z.number().int().positive(),
           segment_count: z.number().int().nonnegative(),
           updated_at: IsoDateTime.nullable(),
+          /** Voices are still being told apart; a new revision with speakers may follow. */
+          speakers_pending: z.boolean(),
         })
         .nullable(),
       notes: McpNotes.nullable(),
@@ -314,7 +338,7 @@ export const mcpServer = {
   name: "Verbatim",
   instructions:
     "Verbatim 是用户自己的视频转文字库。先用 search_videos 或 list_videos 找视频；最近转录完成用 sort=recent_transcript 和 transcript_state=ready。找到视频先用 get_video_context 看材料、来源、目录和下一步；指定视频检索用 search_videos(video_id=...)。" +
-    "用户发来视频链接，或从 App 里复制出来的整段分享文字，就原样交给 transcribe_video：它会等转录并报告进度，然后按返回的 next 做。read：转录好了，先读（get_video_context、get_transcript）再回答用户原来的问题；用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。wait：马上再调用 get_video_status，它也会等；值不值得继续等由服务器判断，不用自己数次数。later：把返回里给出的时间告诉用户，请他到时候再来问，这一轮不要再等。stalled：转录服务没有在运行，请用户联系站长，不要再等，也不要重试。failed：说明原因。" +
+    "用户发来视频链接，或从 App 里复制出来的整段分享文字，就原样交给 transcribe_video：它会等转录并报告进度，然后按返回的 next 做。read：转录好了，返回里已经带着原文第一页（约 20 分钟以内的视频就是全文），直接据此回答用户原来的问题，提示还有下一页时再用 get_transcript 接着读；用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。wait：马上再调用 get_video_status，它也会等；值不值得继续等由服务器判断，不用自己数次数。later：把返回里给出的时间告诉用户，请他到时候再来问，这一轮不要再等。stalled：转录服务没有在运行，请用户联系站长，不要再等，也不要重试。failed：说明原因。" +
     "长原文要跟随 next_from_seconds 分页并传 expected_revision=transcript_revision，不要把一页当成全文。仅在用户要求重试或生成笔记时调用 retry_transcription 或 generate_video_notes；遇到失败先解释原因。" +
     "AI 笔记是模型写的概览和目录，用来了解讲了什么、定位在哪一段；原文（get_transcript）才是依据：引用原话、用到事实和数字、判断是谁说的、出题和判对错之前，先按笔记小节标题的时间区间或 search_videos 的命中时刻读那一段原文核对，两者不一致时以原文为准。" +
     "原文是语音识别结果，专名和术语可能有同音错字。有的视频按声音标了说话人 1、说话人 2……，编号不代表身份，要结合开场介绍、谁提问谁回答来判断谁是主持人、谁是嘉宾，拿不准就说「说话人 1」；没有标注的，分不清是谁说的就照实说原文没有标注，不要替原文认定。" +

@@ -10,35 +10,31 @@ import {
   DomainError,
   extractUrl,
   formatTimestamp,
-  groupParagraphs,
   type Library,
-  type Paragraph,
-  speakerLabel,
   type UploadLinks,
 } from "@verbatim/core";
 import type { z } from "zod";
 import { ToolFailure } from "./errors";
-import { readySegments, revisionChanged, videoContext } from "./materials";
+import { revisionChanged, videoContext } from "./materials";
 import { factsReader, type Pipeline } from "./pipeline";
+import { firstPage, pageInfo, readTranscript } from "./reading";
 import { searchVideos } from "./search";
 import {
   cannotFetchHint,
   detailLink,
   extensionOnlyPlatform,
   linkTimestamps,
-  momentLink,
   nextStepText,
+  notesAdvice,
   notesLabel,
   oneLine,
   platformLabel,
   receivedText,
-  stamp,
   toMcpVideo,
   transcriptLabel,
   transcriptStage,
   uploadLinkUrl,
 } from "./text";
-import { transcriptPage } from "./transcript-page";
 import {
   awaitTranscript,
   type Held,
@@ -146,13 +142,29 @@ function holdOn(
   });
 }
 
-/** What the wait decided, in the contract's shape (`Awaited`). */
-function awaited(held: Held) {
+/**
+ * The answer about a video a call held on for (`Awaited` in the contract): `head`, the one thing
+ * to do next, and between them, once the transcript is ready, its first page. The page's words
+ * go into the text only; the structured side says where the page stands.
+ */
+async function heldAnswer(ctx: ToolContext, held: Held, head: string[]) {
+  const reading = held.next === "read" ? await firstPage(ctx, held.video) : null;
+  const page = reading ? pageInfo(reading) : null;
+  const lines = [
+    ...head,
+    "",
+    ...(reading ? [reading.text, ""] : []),
+    nextStepText(held.video, held, page),
+  ];
   return {
-    video: toMcpVideo(held.video),
-    next: held.next,
-    eta_seconds: held.etaSeconds,
-    eta_basis: held.etaBasis,
+    text: lines.join("\n"),
+    structured: {
+      video: toMcpVideo(held.video),
+      next: held.next,
+      eta_seconds: held.etaSeconds,
+      eta_basis: held.etaBasis,
+      transcript: page,
+    },
   };
 }
 
@@ -267,28 +279,25 @@ export const toolHandlers: Handlers = {
       : next === "read"
         ? "已转录完成"
         : "已提交转录";
-    const lines = [
+    const answer = await heldAnswer(ctx, held, [
       `${outcome}：**${oneLine(video.title)}**`,
       `video_id: \`${video.id}\` · 状态：${transcriptLabel(video.transcript)}`,
       `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
-      nextStepText(video, held),
-    ];
-    return { text: lines.join("\n"), structured: { ...awaited(held), reused } };
+      ...(next === "read" ? [`笔记：${notesAdvice(video.notes)}`] : []),
+    ]);
+    return { text: answer.text, structured: { ...answer.structured, reused } };
   },
 
   async get_video_status(ctx, input, call) {
     const held = await holdOn(ctx, input.video_id, waitBudget(ctx, input.wait_seconds), call);
-    const { video } = held;
-    const lines = [
+    const { video, next } = held;
+    return heldAnswer(ctx, held, [
       `**${oneLine(video.title)}**`,
       `- 转录：${transcriptLabel(video.transcript)}`,
-      `- 笔记：${notesLabel(video.notes)}`,
+      `- 笔记：${next === "read" ? notesAdvice(video.notes) : notesLabel(video.notes)}`,
       `- 来源：${videoFacts(video)}`,
       `- 详情页：${detailLink(ctx.publicOrigin, video.id)}`,
-      "",
-      nextStepText(video, held),
-    ];
-    return { text: lines.join("\n"), structured: awaited(held) };
+    ]);
   },
 
   async get_video_notes(ctx, input) {
@@ -303,11 +312,7 @@ export const toolHandlers: Handlers = {
         throw error;
       }
       throw new ToolFailure(
-        [
-          `「${oneLine(video.title)}」还没有 AI 笔记：${notesLabel(video.notes)}。`,
-          "可以先用 get_transcript 读原文。",
-          `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
-        ].join("\n"),
+        `「${oneLine(video.title)}」现在没有可读的 AI 笔记：${notesAdvice(video.notes)}。原文用 get_transcript 读（video_id: \`${video.id}\`）。`,
       );
     }
     const markdown = linkTimestamps(notes.markdown, video);
@@ -355,57 +360,7 @@ export const toolHandlers: Handlers = {
       video.transcriptInfo?.revision !== input.expected_revision
     )
       throw revisionChanged();
-    const all = groupParagraphs(await readySegments(ctx, video));
-    const render = (p: Paragraph) =>
-      `${stamp(video, p.startMs)} ${p.speaker === undefined ? "" : `${speakerLabel(p.speaker)}：`}${p.text}`;
-    const voices = all.some((p) => p.speaker !== undefined)
-      ? `${video.transcriptInfo?.origin === "platform_subtitles" ? "平台字幕原文" : "语音识别原文"}：说话人按声音区分并编号，编号不代表身份，谁是主持人、谁是嘉宾要结合上下文判断；专名和术语可能有同音错字。`
-      : `${video.transcriptInfo?.origin === "platform_subtitles" ? "平台字幕原文" : "语音识别原文"}：没有标注说话人，专名和术语可能有同音错字。`;
-    const header = (startMs: number) =>
-      `# ${oneLine(video.title)} — 原文（从 ${formatTimestamp(startMs)} 起）\n\n${voices}\n\n`;
-    const page = transcriptPage({
-      paragraphs: all,
-      fromMs,
-      toMs,
-      maxChars: input.max_chars,
-      usedChars: header(fromMs).length,
-      render,
-    });
-    const nextFromSeconds = page.nextFromMs === null ? null : page.nextFromMs / 1000;
-    const structured = {
-      video_id: video.id,
-      title: video.title,
-      paragraphs: page.paragraphs.map((p) => ({
-        start_seconds: p.startMs / 1000,
-        end_seconds: p.endMs / 1000,
-        text: p.text,
-        ...(p.speaker === undefined ? {} : { speaker: p.speaker }),
-        link: momentLink(video, p.startMs),
-      })),
-      next_from_seconds: nextFromSeconds,
-      transcript_revision: video.transcriptInfo?.revision ?? null,
-      origin: video.transcriptInfo?.origin ?? null,
-      has_more: nextFromSeconds !== null,
-      complete: nextFromSeconds === null,
-      returned_range: page.paragraphs.length
-        ? {
-            from_seconds: (page.paragraphs[0]?.startMs ?? 0) / 1000,
-            to_seconds: Math.max(...page.paragraphs.map((p) => p.endMs)) / 1000,
-          }
-        : null,
-    };
-    const first = page.paragraphs[0];
-    if (!first) {
-      return { text: `「${oneLine(video.title)}」在这个范围里没有可读的原文。`, structured };
-    }
-    const footer =
-      nextFromSeconds === null
-        ? toMs === undefined
-          ? "（已到结尾）"
-          : "（已到 to_seconds）"
-        : `（未完）下一页：from_seconds=${nextFromSeconds}，expected_revision=${video.transcriptInfo?.revision ?? "当前版本"}`;
-    const text = `${header(first.startMs)}${page.paragraphs.map(render).join("\n\n")}\n\n${footer}`;
-    return { text, structured };
+    return readTranscript(ctx, video, { fromMs, toMs, maxChars: input.max_chars });
   },
   get_video_context: videoContext,
   async retry_transcription(ctx, input) {
@@ -443,7 +398,7 @@ export const toolHandlers: Handlers = {
     const active = detail.notes.state === "queued" || detail.notes.state === "generating";
     const video = active ? detail : await ctx.library.regenerateNotes(ctx.userId, detail.id);
     return {
-      text: `${active ? "复用正在生成的笔记任务" : "已请求生成笔记"}：${oneLine(video.title)}。用 get_video_status 查看进度；完成后用 get_video_context 或 get_video_notes 阅读。`,
+      text: `${active ? "笔记已经在生成，没有重复提交" : "已请求生成笔记"}：${oneLine(video.title)}。过一会儿用 get_video_notes 读，还没好时它会说明；这期间可以照常用 get_transcript 读原文回答。`,
       structured: { video: toMcpVideo(video), reused: active },
     };
   },

@@ -116,16 +116,43 @@ export type Verdict = {
   ageSeconds: number | null;
 };
 
-/** The last line of an answer about a transcript: where it stands and the one thing to do next. */
+/** Where the page of transcript in an answer stands (`PageInfo` in the contract). */
+type Page = {
+  returned_range: { to_seconds: number } | null;
+  next_from_seconds: number | null;
+  has_more: boolean;
+  transcript_revision: number | null;
+};
+
+/**
+ * The last line of an answer about a transcript: where it stands and the one thing to do next.
+ * `page` is the page of transcript the answer carries above this line, when it carries one.
+ */
 export function nextStepText(
-  video: Pick<VideoSummary, "id" | "platform" | "transcript" | "durationMs">,
+  video: Pick<VideoSummary, "id" | "platform" | "transcript" | "durationMs" | "notes">,
   { next, etaSeconds, etaBasis, ageSeconds }: Verdict,
+  page: Page | null = null,
 ): string {
   const label = transcriptLabel(video.transcript);
   const again = `get_video_status（video_id: \`${video.id}\`）`;
   switch (next) {
-    case "read":
-      return "下一步：用 get_video_context 看材料（需要原话再用 get_transcript），然后回答用户的问题；用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。";
+    case "read": {
+      const ask = "用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。";
+      if (!page) {
+        return `下一步：用 get_transcript 读原文（video_id: \`${video.id}\`），然后回答用户的问题；${ask}`;
+      }
+      if (!page.has_more) return `下一步：上面就是完整原文，直接据此回答用户的问题；${ask}`;
+      const end = formatTimestamp((page.returned_range?.to_seconds ?? 0) * 1000);
+      const length = video.durationMs === null ? "" : `，全长 ${formatTimestamp(video.durationMs)}`;
+      const notes = video.notes.state;
+      const overview =
+        notes === "ready"
+          ? "想先看全貌用 get_video_notes；"
+          : notes === "queued" || notes === "generating"
+            ? "笔记生成后可用 get_video_notes 看全貌；"
+            : "";
+      return `下一步：上面只是原文的第一页（到 ${end}${length}），不要把它当成全文。问题涉及后面的内容或整个视频时，用 get_transcript 接着读（video_id: \`${video.id}\`，from_seconds=${page.next_from_seconds}，expected_revision=${page.transcript_revision ?? "当前版本"}）；${overview}找具体内容用 search_videos（带 video_id）。${ask}`;
+    }
     case "wait": {
       const eta = etaSeconds === null ? "" : `，预计还要约 ${etaText(etaSeconds)}`;
       return `还在处理：${label}${eta}。下一步：现在就再调用 ${again}，它会接着等并报告进度。`;
@@ -169,7 +196,7 @@ export function notesLabel(state: NotesState): string {
     case "unconfigured":
       return "没有配置 LLM，不生成笔记";
     case "none":
-      return "还没有笔记，可以在详情页生成";
+      return "还没有笔记";
     case "queued":
       return "笔记排队中";
     case "generating":
@@ -178,6 +205,29 @@ export function notesLabel(state: NotesState): string {
       return `有 AI 笔记${state.edited ? "（人工改过）" : ""}${state.stale ? "（转录更新过，笔记可能过时）" : ""}`;
     case "failed":
       return `笔记生成失败：${jobErrorText(state.error)}`;
+  }
+}
+
+/**
+ * The notes of a video whose transcript is ready, for a model deciding what to read: where they
+ * stand and what to do about them. Notes that are on their way are never a reason to wait, and
+ * never a reason to ask for them again.
+ */
+export function notesAdvice(state: NotesState): string {
+  switch (state.state) {
+    case "waiting":
+      return "等转录完成后生成";
+    case "unconfigured":
+      return "没有配置 LLM，不会生成笔记；直接用原文";
+    case "none":
+      return "还没有；直接用原文，用户要求时才调用 generate_video_notes";
+    case "queued":
+    case "generating":
+      return "正在生成，不用等：现在直接用原文，过一会儿可用 get_video_notes 读；不要调用 generate_video_notes";
+    case "ready":
+      return `已生成${state.edited ? "（人工改过）" : ""}${state.stale ? "（转录更新过，可能过时）" : ""}，可用 get_video_notes 读（概览和时间目录）`;
+    case "failed":
+      return `生成失败：${jobErrorText(state.error)}；不影响读原文，用户要求时才调用 generate_video_notes 重试`;
   }
 }
 

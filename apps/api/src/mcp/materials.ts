@@ -5,6 +5,7 @@ import {
   detailLink,
   linkTimestamps,
   momentLink,
+  notesAdvice,
   notesLabel,
   oneLine,
   stamp,
@@ -116,12 +117,15 @@ export async function videoContext(
             ? "解释转录失败原因；用户要求重试时调用 retry_transcription。"
             : "调用 get_video_status：它会等待转录并报告进度，然后按返回的 next 做。",
         ];
-  if (!notes)
-    nextActions.push(
-      video.notes.state === "unconfigured"
-        ? "尚未配置 LLM；先在 Verbatim 设置中配置，已有原文可直接阅读。"
-        : "用户要求生成笔记时用 generate_video_notes；普通阅读可直接读原文。",
-    );
+  // Notes are only ever written from a ready transcript; what to do about them follows from where
+  // they stand, so that notes on their way are neither waited for nor asked for again.
+  const writing = video.notes.state === "queued" || video.notes.state === "generating";
+  if (video.transcript.state === "ready") {
+    if (!notes) nextActions.push(`笔记：${notesAdvice(video.notes)}。`);
+    else if (writing) {
+      nextActions.push("新版笔记正在生成，下面是上一版；不要调用 generate_video_notes。");
+    }
+  }
   if (notes?.stale) nextActions.push("笔记过时，事实以当前转录原文为准。");
   if (markdown !== preview) nextActions.push("笔记预览被截短，用 get_video_notes 读取完整笔记。");
   const structured = {
@@ -136,6 +140,7 @@ export async function videoContext(
           revision: video.transcriptInfo.revision,
           segment_count: video.transcriptInfo.segmentCount,
           updated_at: video.transcriptInfo.updatedAt ?? null,
+          speakers_pending: video.transcriptInfo.speakersPending === true,
         }
       : null,
     notes: notes
@@ -157,7 +162,7 @@ export async function videoContext(
     `# ${oneLine(video.title)}`,
     `video_id: ${video.id} · ${transcriptLabel(video.transcript)} · ${notesLabel(video.notes)}`,
     `详情：${structured.detail_url}`,
-    `原文来源：${video.transcriptInfo?.origin ?? "尚无转录"}；版本：${video.transcriptInfo?.revision ?? "无"}；语言：${video.language ?? "未知"}`,
+    `原文来源：${video.transcriptInfo?.origin ?? "尚无转录"}；版本：${video.transcriptInfo?.revision ?? "无"}；语言：${video.language ?? "未知"}${video.transcriptInfo?.speakersPending ? "；说话人还在区分，一两分钟内补上，届时版本会变" : ""}`,
     "",
     "AI 笔记仅作概览和目录；事实、数字、说话人身份与引用请核对原文。",
     "",
