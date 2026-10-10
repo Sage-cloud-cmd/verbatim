@@ -10,7 +10,7 @@ import {
 } from "@verbatim/db";
 import { testServer } from "../testing";
 import { fakeTokens } from "./fake-library";
-import { mcpEndpoint } from "./index";
+import { dbPipeline, mcpEndpoint } from "./index";
 import { transcriptPage } from "./transcript-page";
 
 let server: ReturnType<typeof testServer>;
@@ -26,6 +26,7 @@ beforeEach(() => {
     library: server.library,
     tokens: fakeTokens({ a: "alice", b: "bob" }),
     uploadLinks: server.uploadLinks.owner,
+    pipeline: dbPipeline(server.db),
     publicOrigin: "https://v.example.test",
     defaultWaitSeconds: 0,
   });
@@ -360,6 +361,7 @@ test("legal long search and full filter cursors can traverse through the actual 
     library: server.library,
     tokens: fakeTokens({ a: owner }),
     uploadLinks: server.uploadLinks.owner,
+    pipeline: dbPipeline(server.db),
     publicOrigin: "https://v.example.test",
     defaultWaitSeconds: 0,
   });

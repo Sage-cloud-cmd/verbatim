@@ -19,6 +19,7 @@ import {
 import type { z } from "zod";
 import { ToolFailure } from "./errors";
 import { readySegments, revisionChanged, videoContext } from "./materials";
+import { factsReader, type Pipeline } from "./pipeline";
 import { searchVideos } from "./search";
 import {
   cannotFetchHint,
@@ -58,6 +59,8 @@ export type ToolResult<N extends McpToolName> = { text: string; structured: Tool
 export type ToolContext = {
   library: Library;
   uploadLinks: UploadLinks;
+  /** What the waiting tools know about the work behind a video: worker, job clock, past pace. */
+  pipeline: Pipeline;
   userId: string;
   publicOrigin: string;
   /** How long a call holds on for a transcript when it does not say (`wait_seconds` omitted). */
@@ -129,6 +132,7 @@ function holdOn(
 ): Promise<Held> {
   return awaitTranscript({
     read: () => ctx.library.getVideo(ctx.userId, videoId),
+    facts: factsReader(ctx.pipeline, ctx.userId),
     waitSeconds,
     signal: call?.signal,
     clock: ctx.clock,
@@ -136,6 +140,16 @@ function holdOn(
       ? (video) => report(transcriptStage(video.transcript), progressPercent(video.transcript))
       : undefined,
   });
+}
+
+/** What the wait decided, in the contract's shape (`Awaited`). */
+function awaited(held: Held) {
+  return {
+    video: toMcpVideo(held.video),
+    next: held.next,
+    eta_seconds: held.etaSeconds,
+    eta_basis: held.etaBasis,
+  };
 }
 
 export const toolHandlers: Handlers = {
@@ -236,13 +250,14 @@ export const toolHandlers: Handlers = {
     const report = call?.progress ? progressReporter(call.progress) : undefined;
     await report?.(receivedText(response.video), 0);
     const spentSeconds = (clock.now() - started) / 1000;
-    const { video, next, etaSeconds } = await holdOn(
+    const held = await holdOn(
       ctx,
       response.video.id,
       Math.max(0, waitBudget(ctx, input.wait_seconds) - spentSeconds),
       call,
       report,
     );
+    const { video, next } = held;
     const outcome = reused
       ? "这个视频已经在库里，直接复用"
       : next === "read"
@@ -252,21 +267,14 @@ export const toolHandlers: Handlers = {
       `${outcome}：**${oneLine(video.title)}**`,
       `video_id: \`${video.id}\` · 状态：${transcriptLabel(video.transcript)}`,
       `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
-      nextStepText(video, next, etaSeconds),
+      nextStepText(video, held),
     ];
-    return {
-      text: lines.join("\n"),
-      structured: { video: toMcpVideo(video), next, eta_seconds: etaSeconds, reused },
-    };
+    return { text: lines.join("\n"), structured: { ...awaited(held), reused } };
   },
 
   async get_video_status(ctx, input, call) {
-    const { video, next, etaSeconds } = await holdOn(
-      ctx,
-      input.video_id,
-      waitBudget(ctx, input.wait_seconds),
-      call,
-    );
+    const held = await holdOn(ctx, input.video_id, waitBudget(ctx, input.wait_seconds), call);
+    const { video } = held;
     const lines = [
       `**${oneLine(video.title)}**`,
       `- 转录：${transcriptLabel(video.transcript)}`,
@@ -274,12 +282,9 @@ export const toolHandlers: Handlers = {
       `- 来源：${videoFacts(video)}`,
       `- 详情页：${detailLink(ctx.publicOrigin, video.id)}`,
       "",
-      nextStepText(video, next, etaSeconds),
+      nextStepText(video, held),
     ];
-    return {
-      text: lines.join("\n"),
-      structured: { video: toMcpVideo(video), next, eta_seconds: etaSeconds },
-    };
+    return { text: lines.join("\n"), structured: awaited(held) };
   },
 
   async get_video_notes(ctx, input) {

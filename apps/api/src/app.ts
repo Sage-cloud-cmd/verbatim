@@ -6,7 +6,7 @@ import { type Auth, openAuthPaths } from "./auth";
 import { createAuthGate } from "./auth-gate";
 import { type Caller, createMount, errorBody, errorResponse } from "./http/mount";
 import { mountRoutes, type RouteDeps } from "./http/routes";
-import { mcpEndpoint } from "./mcp";
+import { dbPipeline, mcpEndpoint } from "./mcp";
 import type { SignInGuard } from "./sign-in-guard";
 
 export type AppDeps = RouteDeps & {
@@ -54,6 +54,7 @@ export function createApp(deps: AppDeps): Hono {
     library: deps.library,
     tokens: deps.tokens.auth,
     uploadLinks: deps.uploadLinks.owner,
+    pipeline: dbPipeline(deps.db),
     publicOrigin: deps.publicOrigin,
     defaultWaitSeconds: deps.mcpWaitSeconds,
   });
