@@ -52,7 +52,11 @@ export const IMPORT_TIMEOUT_MS = {
   link: 30_000,
   /** Up to 20 000 caption lines going up. */
   subtitles: 90_000,
-  /** A server that still downloads the audio inside the request may take ten minutes over it. */
+  /**
+   * The server answers at once and downloads the audio afterwards. One from before that change
+   * downloads inside the request and may take ten minutes over it; the panel does not wait for
+   * this answer either way (it shows the video as soon as a lookup finds it).
+   */
   media: 615_000,
 } as const satisfies Record<ImportRequest["kind"], number>;
 
@@ -212,8 +216,10 @@ export function createApi(deps: ApiDeps) {
 
   /**
    * Everything a transcript has, in one request for all but the very longest. `revision` is the one
-   * the caller knows of, if any; when the transcript has moved on since, whatever is there now is
-   * read instead, and the answer says which revision that is (null when the server does not say).
+   * the caller knows of: an answer asked for by revision never changes, so the browser keeps it for
+   * good and the next opening costs no round trip. When the transcript has moved on from that
+   * revision the answer is `conflict` — the video's record says which it is now. With `revision`
+   * null, whatever is there is read, and the answer says which revision that was.
    */
   async function readTranscript(
     id: string,
@@ -221,42 +227,34 @@ export function createApi(deps: ApiDeps) {
     signal?: AbortSignal,
   ): Promise<Result<{ segments: Segment[]; revision: number | null }>> {
     let expected = revision;
-    for (let attempt = 0; ; attempt++) {
-      const segments: Segment[] = [];
-      let cursor: string | undefined;
-      let moved = false;
-      while (segments.length < MAX_TRANSCRIPT_SEGMENTS) {
-        const result = await transcriptPageOf(
-          id,
-          { limit: transcriptPage, cursor, expectedRevision: expected ?? undefined },
-          signal,
-        );
-        if (!result.ok) {
-          // A server from before the one-request transcript refuses the large page.
-          if (
-            result.code === "validation_failed" &&
-            cursor === undefined &&
-            transcriptPage !== TRANSCRIPT_PAGE_OLD
-          ) {
-            transcriptPage = TRANSCRIPT_PAGE_OLD;
-            continue;
-          }
-          if (result.code === "conflict" && expected !== null && attempt === 0) {
-            moved = true;
-            break;
-          }
-          return result;
+    const segments: Segment[] = [];
+    let cursor: string | undefined;
+    while (segments.length < MAX_TRANSCRIPT_SEGMENTS) {
+      const result = await transcriptPageOf(
+        id,
+        { limit: transcriptPage, cursor, expectedRevision: expected ?? undefined },
+        signal,
+      );
+      if (!result.ok) {
+        // A server from before the one-request transcript refuses the large page.
+        if (
+          result.code === "validation_failed" &&
+          cursor === undefined &&
+          transcriptPage !== TRANSCRIPT_PAGE_OLD
+        ) {
+          transcriptPage = TRANSCRIPT_PAGE_OLD;
+          continue;
         }
-        // Later pages must come from the same revision as the first.
-        expected ??= result.value.revision ?? null;
-        segments.push(...result.value.segments);
-        const next = result.value.nextCursor;
-        if (!next || next === cursor) break;
-        cursor = next;
+        return result;
       }
-      if (!moved) return { ok: true, value: { segments, revision: expected } };
-      expected = null;
+      // Later pages must come from the same revision as the first.
+      expected ??= result.value.revision ?? null;
+      segments.push(...result.value.segments);
+      const next = result.value.nextCursor;
+      if (!next || next === cursor) break;
+      cursor = next;
     }
+    return { ok: true, value: { segments, revision: expected } };
   }
 
   return {
