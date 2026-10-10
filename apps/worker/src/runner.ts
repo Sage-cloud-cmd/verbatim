@@ -121,24 +121,27 @@ export function createWorker(deps: WorkerDeps) {
       controller.abort(new Error("timed out"));
     }, settings.jobTimeoutMs);
     const workDir = join(deps.paths.work, job.id);
-    mkdirSync(workDir, { recursive: true });
-    const ctx: JobContext = {
-      db,
-      platforms: deps.platforms,
-      paths: deps.paths,
-      box: deps.box,
-      settings,
-      job,
-      signal: controller.signal,
-      workDir,
-      progress: progressReporter(job),
-      now,
-      log,
-      afterwards: (work) => afterwards(`what job ${job.id} left running`, work),
-    };
     const startedAt = performance.now();
     const took = () => seconds(performance.now() - startedAt);
+    // From here on the lease is being renewed: whatever goes wrong, starting the job included (a
+    // full disk refuses the scratch directory), must end in the `finally` below. A job that
+    // slipped past it would be renewed for ever and stay "running" with nobody working on it.
     try {
+      mkdirSync(workDir, { recursive: true });
+      const ctx: JobContext = {
+        db,
+        platforms: deps.platforms,
+        paths: deps.paths,
+        box: deps.box,
+        settings,
+        job,
+        signal: controller.signal,
+        workDir,
+        progress: progressReporter(job),
+        now,
+        log,
+        afterwards: (work) => afterwards(`what job ${job.id} left running`, work),
+      };
       const summary = await (job.kind === "transcribe" ? runTranscribe(ctx) : runNotes(ctx));
       log(`job ${job.id} (${job.kind}) succeeded in ${took()}${summary ? `: ${summary}` : ""}`);
     } catch (error) {
@@ -227,6 +230,8 @@ export function createWorker(deps: WorkerDeps) {
    * Gives covers to videos that have none yet — transcribed before covers existed, imported with
    * subtitles (no fetch), or whose cover failed the first time: the known source, else wherever
    * the platform keeps it. A round at a time; one that gets nothing waits `COVER_RETRY_MS`.
+   * Never rejects: it runs unawaited beside the queue, where a rejection nobody handles would
+   * take the whole worker down. A round that cannot even start (a busy database) is one log line.
    */
   function fillCovers(): Promise<void> {
     filling ??= (async () => {
@@ -250,9 +255,13 @@ export function createWorker(deps: WorkerDeps) {
           rmSync(dir, { recursive: true, force: true });
         }
       }
-    })().finally(() => {
-      filling = null;
-    });
+    })()
+      .catch((error) => {
+        log(`cover round failed: ${(error as Error)?.message ?? error}`);
+      })
+      .finally(() => {
+        filling = null;
+      });
     return filling;
   }
 
