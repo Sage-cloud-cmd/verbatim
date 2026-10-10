@@ -4,6 +4,7 @@ export * from "./domain/covers";
 export * from "./domain/exports";
 export * from "./domain/job-errors";
 export * from "./domain/media";
+export * from "./domain/passwords";
 export * from "./domain/providers";
 export * from "./domain/search";
 export * from "./domain/share-text";

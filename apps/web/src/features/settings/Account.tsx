@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ExtensionRelease } from "@verbatim/contract";
-import { isNewerVersion } from "@verbatim/core";
+import { isNewerVersion, passwordWeakness } from "@verbatim/core";
 import { type FormEvent, useId, useMemo, useState } from "react";
 import { authClient, describeAuthError } from "../../api/auth";
 import { meQuery } from "../../api/queries";
@@ -141,7 +141,15 @@ function ExtensionBlock() {
   );
 }
 
-function PasswordForm({ email, onDone }: { email: string; onDone: (revoked: boolean) => void }) {
+function PasswordForm({
+  email,
+  name,
+  onDone,
+}: {
+  email: string;
+  name: string;
+  onDone: (revoked: boolean) => void;
+}) {
   const id = useId();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -155,6 +163,8 @@ function PasswordForm({ email, onDone }: { email: string; onDone: (revoked: bool
     setError(null);
     if (!current) return setError("请输入当前密码");
     if (next.length < 10) return setError("新密码至少 10 个字符");
+    const weak = passwordWeakness(next, { email, name });
+    if (weak) return setError(`新密码${weak}。换一个更长、没有规律的，比如几个不相关的词连起来。`);
     if (next !== repeat) return setError("两次输入的新密码不一样");
     setBusy(true);
     try {
@@ -310,6 +320,7 @@ export function AccountSection() {
       <Sheet open={editing} title="修改密码" subtitle={me?.email} onClose={() => setEditing(false)}>
         <PasswordForm
           email={me?.email ?? ""}
+          name={me?.name ?? ""}
           onDone={(revoked) => {
             setEditing(false);
             setChanged(true);

@@ -90,7 +90,7 @@ async function createAdmin(email: string, name: string): Promise<void> {
     if (existing) {
       // Also the recovery path: an existing account is promoted, re-enabled and gets this password.
       updateUserRow(db, existing.id, { role: "admin", banned: false });
-      await resetPassword(auth, db, existing.id, password);
+      await resetPassword(auth, db, existing, password);
       console.log(`${email} 已经存在：已设为管理员、启用，并重设了密码。`);
     } else {
       await createAccount(auth, db, { email, name, password, role: "admin" });

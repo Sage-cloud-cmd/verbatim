@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AdminUser, Role } from "@verbatim/contract";
+import { type PasswordOwner, passwordWeakness } from "@verbatim/core";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
@@ -19,6 +20,13 @@ const adminErrors = {
   forbidden: "只有管理员可以操作",
   not_found: "这个用户已经不在了",
 };
+
+/** Why this password cannot be used, in the form's own words; null when it can. */
+function passwordProblem(password: string, owner: PasswordOwner): string | null {
+  if (password.length < 10) return "密码至少 10 个字符";
+  const weak = passwordWeakness(password, owner);
+  return weak ? `这个密码${weak}。换一个，或者点「随机生成」。` : null;
+}
 
 /** A password that is easy to read aloud: no 0/O, 1/l/I. */
 function randomPassword(length = 14): string {
@@ -140,7 +148,8 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
       setError(
         describeError(e, {
           conflict: "这个邮箱已经有账号了",
-          validation_failed: "请检查邮箱格式、名字（1 到 50 字）和密码（至少 10 个字符）",
+          validation_failed:
+            "请检查邮箱格式、名字（1 到 50 字）和密码（至少 10 个字符，不能太容易被猜到）",
         }),
       ),
   });
@@ -149,7 +158,8 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
     setError(null);
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError("请检查邮箱格式");
     if (!name.trim()) return setError("请填写名字（1 到 50 字）");
-    if (password.length < 10) return setError("密码至少 10 个字符");
+    const problem = passwordProblem(password, { email: email.trim(), name: name.trim() });
+    if (problem) return setError(problem);
     create.mutate();
   }
   const edit = (set: (v: string) => void) => (value: string) => {
@@ -217,7 +227,12 @@ function ResetPasswordForm({ user, onDone }: { user: AdminUser; onDone: () => vo
       onDone();
     },
     onError: (e) =>
-      setError(describeError(e, { ...adminErrors, validation_failed: "密码至少 10 个字符" })),
+      setError(
+        describeError(e, {
+          ...adminErrors,
+          validation_failed: "密码至少 10 个字符，不能太容易被猜到",
+        }),
+      ),
   });
   return (
     <form
@@ -225,7 +240,8 @@ function ResetPasswordForm({ user, onDone }: { user: AdminUser; onDone: () => vo
       onSubmit={(e) => {
         e.preventDefault();
         setError(null);
-        if (password.length < 10) return setError("密码至少 10 个字符");
+        const problem = passwordProblem(password, user);
+        if (problem) return setError(problem);
         reset.mutate();
       }}
     >

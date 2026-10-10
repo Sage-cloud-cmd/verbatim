@@ -6,6 +6,7 @@ import { createAuth } from "./auth";
 import type { ApiConfig } from "./config";
 import { createLibrary } from "./library/library";
 import { createProviders } from "./providers";
+import { createSignInGuard } from "./sign-in-guard";
 import { createStorage } from "./storage";
 import { createTokens } from "./tokens";
 import { createUploadLinks } from "./upload-links";
@@ -23,6 +24,7 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
     baseURL: config.publicOrigin,
     trustedOrigins,
   });
+  const signInGuard = createSignInGuard();
   const library = createLibrary({ db, platforms, paths, limits: config.limits });
   const tokens = createTokens(db);
   const uploads = createUploads({ db, paths, limits: config.limits });
@@ -32,12 +34,13 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
     paths,
     limits: config.limits,
     auth,
+    signInGuard,
     library,
     tokens,
     uploads,
     uploadLinks,
     providers: createProviders({ db, box: new SecretBox(secret), platforms }),
-    admin: createAdmin({ db, auth, paths }),
+    admin: createAdmin({ db, auth, paths, signInGuard }),
     storage: createStorage({ db, paths }),
     publicOrigin: config.publicOrigin,
     mcpWaitSeconds: config.mcpWaitSeconds,

@@ -67,7 +67,7 @@ function parse<S extends z.ZodType | undefined>(schema: S, where: string, value:
   return result.data;
 }
 
-async function readJson(request: Request, maxBytes: number): Promise<unknown> {
+export async function readJson(request: Request, maxBytes: number): Promise<unknown> {
   const declared = Number(request.headers.get("content-length"));
   if (declared > maxBytes) throw new DomainError("payload_too_large", "请求内容太大");
   const chunks: Uint8Array[] = [];
