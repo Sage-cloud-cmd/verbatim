@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { SegmentInput } from "@verbatim/contract";
 import type { Credentials } from "@verbatim/core";
+import { sleep } from "../net/http";
 import {
   cleanSegments,
   type NotesPlan,
   notesLength,
+  notesOnly,
   notesPlan,
   notesQualityProblem,
   notesShapeProblems,
@@ -474,6 +476,37 @@ describe("notesQualityProblem", () => {
     expect(notesQualityProblem(notes(["02:00", "03:20", "08:00"]), everyTen)).toBeNull();
     expect(notesQualityProblem(notes(["02:00", "06:40", "08:00"]), transcript(59, 590))).toBeNull();
   });
+
+  test("a range covers what it reaches into: no section has to start in the middle or the back half", () => {
+    const everyTen = transcript(60, 600); // middle third: [03:20, 06:40)
+    const problem = (...stamps: string[]) => notesQualityProblem(notes(stamps), everyTen);
+    expect(problem("00:00 ~ 02:00", "02:00 ~ 08:00", "08:00 ~ 10:00")).toBeNull();
+    // Ending where the middle begins, or starting where it ends, is not reaching into it.
+    expect(problem("00:00 ~ 03:20", "06:40 ~ 10:00")).toBe("没有覆盖视频中段");
+    expect(problem("00:00 ~ 03:30", "06:40 ~ 10:00")).toBeNull();
+    expect(problem("00:00 ~ 03:20", "06:30 ~ 10:00")).toBeNull();
+    // Five minutes: the back half starts at 02:30.
+    const five = transcript(30, 300);
+    expect(notesQualityProblem(notes(["00:00 ~ 02:00", "02:00 ~ 05:00"]), five)).toBeNull();
+    expect(notesQualityProblem(notes(["00:00 ~ 01:00", "01:00 ~ 02:30"]), five)).toBe(
+      "没有覆盖视频后半段",
+    );
+  });
+
+  test("the section that starts last runs to the last line; a cut-off answer stops where the next would begin", () => {
+    const everyTen = transcript(60, 600); // the last line starts at 09:50
+    const problem = (...stamps: string[]) => notesQualityProblem(notes(stamps), everyTen);
+    const short = "最后一节只写到 09:46，没有写到视频结尾";
+    expect(problem("00:00 ~ 02:00", "02:00 ~ 06:00", "06:00 ~ 09:46")).toBe(short);
+    expect(problem("00:00 ~ 02:00", "02:00 ~ 06:00", "06:00 ~ 09:47")).toBeNull();
+    // Whichever section starts last, wherever it stands; a single time says nothing of the end.
+    expect(problem("06:00 ~ 10:00", "00:00 ~ 02:00", "02:00 ~ 06:00")).toBeNull();
+    expect(problem("06:00 ~ 09:46", "00:00 ~ 02:00", "02:00 ~ 06:00")).toBe(short);
+    expect(problem("00:00 ~ 02:00", "02:00 ~ 06:00", "06:00")).toBeNull();
+    // The approved interview notes, cut off before their last section's heading.
+    const cut = SAMPLE_INTERVIEW.slice(0, SAMPLE_INTERVIEW.indexOf("## 回头看"));
+    expect(notesQualityProblem(cut, interview())).toBe("最后一节只写到 03:35，没有写到视频结尾");
+  });
 });
 
 describe("notesShapeProblems", () => {
@@ -728,6 +761,70 @@ describe("length and transcript rendering", () => {
   });
 });
 
+describe("notesOnly", () => {
+  const fenced = (body: string, open = "```markdown", close = "```") =>
+    `${open}\n${body}\n${close}`;
+  /** Notes without a title: the overview stands above the first heading. */
+  const untitled = `${LEAD}\n\n## 决定写成文档 [00:12]\n每个决定写成一页文档。`;
+  const code = "```bash\ngit revert HEAD\n```";
+
+  test("notes as they should come are left exactly as they are", () => {
+    for (const whole of [SAMPLE_INTERVIEW, SAMPLE_TUTORIAL, untitled]) {
+      expect(notesOnly(whole)).toBe(whole);
+    }
+    // Code blocks are part of the notes: as the very last thing, and closed above the first heading.
+    const ending = `${SAMPLE_TUTORIAL}\n\n${code}`;
+    expect(notesOnly(ending)).toBe(ending);
+    const early = untitled.replace("\n\n## ", `\n\n${code}\n\n## `);
+    expect(notesOnly(`${early}\n\n\`\`\``)).toBe(`${early}\n\n\`\`\``);
+  });
+
+  test("a fence around the whole answer goes, whatever it is called; fences inside stay", () => {
+    const wrappers = [
+      ["```markdown", "```"],
+      ["```", "```"],
+      ["```md", "```"],
+      ["~~~Markdown", "~~~"],
+      ["````markdown", "````"],
+    ];
+    for (const [open, close] of wrappers) {
+      expect(notesOnly(fenced(SAMPLE_INTERVIEW, open, close))).toBe(SAMPLE_INTERVIEW);
+    }
+    expect(notesOnly(fenced(untitled))).toBe(untitled);
+    const inside = SAMPLE_TUTORIAL.replace("## 分支与合并", `${code}\n\n## 分支与合并`);
+    expect(inside).not.toBe(SAMPLE_TUTORIAL);
+    expect(notesOnly(fenced(inside))).toBe(inside);
+    // A wrapper never closed: the last fence belongs to the notes' own code block.
+    const ending = `${SAMPLE_TUTORIAL}\n\n${code}`;
+    expect(notesOnly(`\`\`\`markdown\n${ending}`)).toBe(ending);
+    // A fence in another language is not a wrapper.
+    expect(notesOnly(fenced(untitled, "```text"))).toBe(fenced(untitled, "```text"));
+  });
+
+  test("whatever comes before the notes title goes, a fence opened there too", () => {
+    const leadIn = "好的，以下是根据转录整理的笔记：\n\n";
+    expect(notesOnly(leadIn + SAMPLE_INTERVIEW)).toBe(SAMPLE_INTERVIEW);
+    expect(notesOnly(leadIn + fenced(SAMPLE_INTERVIEW))).toBe(SAMPLE_INTERVIEW);
+  });
+
+  test("an answer without a heading is not notes yet", () => {
+    expect(notesOnly("好的，以下是笔记：")).toBeNull();
+    expect(notesOnly("```markdown\n#")).toBeNull();
+  });
+
+  test("an answer still arriving shows only notes, growing: never the lead-in or the fence", () => {
+    const answer = `好的，以下是笔记：\n\n${fenced(SAMPLE_INTERVIEW)}`;
+    const drafts = Array.from({ length: answer.length + 1 }, (_, length) =>
+      notesOnly(answer.slice(0, length).trim()),
+    );
+    const started = drafts.findIndex((draft) => draft !== null);
+    expect(answer.slice(0, started)).toEndWith("# 补");
+    const shown = drafts.slice(started);
+    expect(shown.every((draft) => draft !== null && SAMPLE_INTERVIEW.startsWith(draft))).toBe(true);
+    expect(shown.at(-1)).toBe(SAMPLE_INTERVIEW);
+  });
+});
+
 describe("writeNotes", () => {
   // transcript(50, 600): 1250 units over 10 minutes, so 3~5 sections and 600~1000 characters.
   const good = notes(["02:00", "04:00", "08:00"]);
@@ -751,8 +848,11 @@ describe("writeNotes", () => {
     apiKey: "sk-test",
   };
 
-  /** An answer from a reasoning model: `reasoning_content` first, then the notes. */
-  type Thought = { thinking: string; notes: string };
+  /**
+   * An answer from a reasoning model: `reasoning_content` first, then the notes. `end` is how the
+   * stream finishes when not the usual way: it just closes, or the output limit cuts it.
+   */
+  type Thought = { thinking: string; notes: string; end?: "closed" | "length" };
   const pieces = (text: string) => text.match(/[\s\S]{1,7}/g) ?? [];
 
   /**
@@ -760,7 +860,7 @@ describe("writeNotes", () => {
    * answers with that HTTP status instead, a function picks the answer from the prompt.
    */
   function chat(
-    ...answers: (string | number | Thought | ((prompt: string) => string | Thought))[]
+    ...answers: (string | number | Thought | ((prompt: string) => string | number | Thought))[]
   ) {
     const prompts: string[] = [];
     const systems: string[] = [];
@@ -774,15 +874,17 @@ describe("writeNotes", () => {
       const answer =
         typeof scripted === "function" ? scripted(body.messages.at(-1).content) : scripted;
       if (typeof answer === "number") return new Response("{}", { status: answer });
-      const { thinking, notes } =
+      const { thinking, notes, end }: Thought =
         typeof answer === "string" ? { thinking: "", notes: answer } : answer;
       const deltas = [
         ...pieces(thinking).map((piece) => ({ reasoning_content: piece })),
         ...pieces(notes).map((piece) => ({ content: piece })),
       ];
+      const cut = { choices: [{ delta: {}, finish_reason: "length" }] };
       const events = [
         ...deltas.map((delta) => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`),
-        "data: [DONE]\n\n",
+        ...(end === "length" ? [`data: ${JSON.stringify(cut)}\n\n`] : []),
+        ...(end === "closed" ? [] : ["data: [DONE]\n\n"]),
       ];
       const stream = new ReadableStream({
         start(controller) {
@@ -804,10 +906,12 @@ describe("writeNotes", () => {
       onProgress = (_percent: number) => {},
       onDraft = undefined as ((draft: string) => void) | undefined,
       onThinking = undefined as ((thinking: string) => void) | undefined,
+      concurrency = 2,
     } = {},
   ) =>
     writeNotes(
-      { fetch, userAgent: "test", concurrency: 2 },
+      // Pauses between attempts are not waited for, but still end when the job is cancelled.
+      { fetch, userAgent: "test", concurrency, pause: (_ms, at) => sleep(0, at) },
       { title, platform: "upload", sourceUrl: null, segments },
       credentials,
       signal,
@@ -867,16 +971,21 @@ describe("writeNotes", () => {
     );
   });
 
-  test("notes written with the transcript's [HH:MM:SS] are saved with the hour dropped", async () => {
+  test("notes written with the transcript's [HH:MM:SS] are saved with the hour dropped, and watched that way", async () => {
     const withHours = SAMPLE_INTERVIEW.replace(
       /\[(\d{2}:\d{2}) ~ (\d{2}:\d{2})\]/g,
       "[00:$1 ~ 00:$2]",
     );
     expect(withHours).not.toBe(SAMPLE_INTERVIEW);
+    const seen = watch();
     const { fetch } = chat(withHours);
-    expect((await run(fetch, { segments: interview(), title: TITLE })).markdown).toBe(
+    expect((await run(fetch, { segments: interview(), title: TITLE, ...seen })).markdown).toBe(
       SAMPLE_INTERVIEW,
     );
+    // Every draft is the start of what is saved: a time shows up whole and short, or not yet.
+    expect(seen.drafts.length).toBeGreaterThan(100);
+    expect(seen.drafts.every((draft) => SAMPLE_INTERVIEW.startsWith(draft))).toBe(true);
+    expect(seen.drafts.at(-1)).toBe(SAMPLE_INTERVIEW);
   });
 
   test("a section range that stops short of the next section is saved reaching it", async () => {
@@ -908,6 +1017,26 @@ describe("writeNotes", () => {
     });
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("上次结果不合格（小节标题缺少时间）");
+  });
+
+  test("a write-up the provider did not finish is never saved, however whole it looks", async () => {
+    // Cut inside the last section: every heading is there, so the gate has nothing to object to.
+    const cut = SAMPLE_INTERVIEW.slice(0, SAMPLE_INTERVIEW.indexOf("- **从掌控到平等**"));
+    expect(notesQualityProblem(cut, interview())).toBeNull();
+    const closed = chat({ thinking: "", notes: cut, end: "closed" });
+    await expect(run(closed.fetch, { segments: interview(), title: TITLE })).rejects.toMatchObject({
+      code: "llm_failed",
+      detail: "接口的回答没写完，连接就断了",
+    });
+    expect(closed.prompts).toHaveLength(2);
+    const limited = chat({ thinking: "", notes: cut, end: "length" });
+    await expect(run(limited.fetch, { segments: interview(), title: TITLE })).rejects.toMatchObject(
+      {
+        code: "llm_failed",
+        detail: "接口的模型达到了输出长度上限，内容没有写完（length）",
+      },
+    );
+    expect(limited.prompts).toHaveLength(1);
   });
 
   test("notes failing twice are never returned", async () => {
@@ -991,6 +1120,21 @@ describe("writeNotes", () => {
     expect(seen.drafts.at(-1)).toBe(good);
   });
 
+  test("an answer in a fence, after a lead-in, is checked, shown and saved as the notes alone", async () => {
+    const answer = `好的，以下是笔记：\n\n\`\`\`markdown\n${crowded}\n\`\`\``;
+    const seen = watch();
+    const { fetch, prompts } = chat(answer, `\`\`\`\n${good}\n\`\`\``);
+    expect(await run(fetch, seen)).toEqual({ markdown: good, model: "deepseek-chat" });
+    // Too many sections: sent back as the notes alone, and the revision is unwrapped as well.
+    expect(prompts[1]).toContain(`<notes>\n${crowded}\n</notes>`);
+    expect(seen.drafts.length).toBeGreaterThan(10);
+    expect(seen.drafts.every((draft) => crowded.startsWith(draft))).toBe(true);
+    expect(seen.drafts.at(-1)).toBe(crowded);
+    // A rewrite after the gate comes wrapped as readily as a first answer.
+    const rewritten = chat("## 概览\n太短", `\`\`\`markdown\n${good}\n\`\`\``);
+    expect((await run(rewritten.fetch)).markdown).toBe(good);
+  });
+
   test("a rewrite after the gate starts the draft over", async () => {
     const short = "## 概览\n太短";
     const seen = watch();
@@ -1027,28 +1171,176 @@ describe("writeNotes", () => {
     expect(seen.progress.at(-1)).toBe(100);
     const writing = seen.progress.slice(1, -1);
     expect(writing.length).toBe(seen.drafts.length);
-    // A half-written timestamp counts as digits until it closes, so single steps may dip a little;
-    // the platform adapter only passes on rises. 914 of the plan's 1200 at most: about 3/4 of 85.
+    // One report for each time the draft moves. 914 of the plan's 1200 at most: about 3/4 of 85.
     expect(writing.every((percent) => percent >= 5 && percent < 90)).toBe(true);
     expect((writing.at(-1) ?? 0) - (writing[0] ?? 0)).toBeGreaterThan(50);
   });
 
+  /** An outline the way the chunk prompt asks: the chunk's first and last times, over 100 characters. */
+  const outline = (prompt: string) => {
+    const stamps = [...prompt.matchAll(/\[(\d{2}:\d{2}:\d{2})\]/g)].map((m) => m[1]);
+    const [first, last] = [stamps[0], stamps.at(-1)];
+    return `- 先讲背景和方法 [${first}]\n- 结尾的结论 [${last}]\n${"补充说明".repeat(20)}`;
+  };
+  const isOutline = (prompt: string) => prompt.startsWith("视频标题");
+  /**
+   * Two hours, a line every 3 s: about 100 000 characters rendered, far past what is written up
+   * in one request. `LONG_NOTES` are notes for it — and for its first 45 minutes or more.
+   */
+  const long = () => transcript(2400, 7200);
+  const LONG_NOTES = notes(["00:20:00", "00:40:00", "01:10:00"]);
+
+  test("a transcript of up to 45 000 characters rendered is written up in one request; a longer one is outlined first", async () => {
+    // About 51 minutes, with room left in the last line to make it 45 000 to the character.
+    const lines = long().slice(0, 1020);
+    const room = 45_000 - renderTranscript(lines).length;
+    expect(room).toBeGreaterThan(0);
+    const padded = (extra: number) =>
+      lines.map((line, i) =>
+        i < lines.length - 1 ? line : { ...line, text: line.text + "字".repeat(room + extra) },
+      );
+    const writeUp = notes(["00:20:00", "00:40:00"]);
+    for (const [extra, outlined] of [
+      [0, false],
+      [1, true],
+    ] as const) {
+      const { fetch, prompts } = chat((prompt) => (isOutline(prompt) ? outline(prompt) : writeUp));
+      await run(fetch, { segments: padded(extra) });
+      expect({
+        rendered: renderTranscript(padded(extra)).length,
+        outlined: isOutline(prompts[0] ?? ""),
+        requests: prompts.length > 1,
+      }).toEqual({ rendered: 45_000 + extra, outlined, requests: outlined });
+    }
+  });
+
+  test("a long transcript is condensed in as few chunks as keep each to about 10 000 characters, all about the same size", async () => {
+    const segments = long();
+    const { fetch, prompts } = chat((prompt) => (isOutline(prompt) ? outline(prompt) : LONG_NOTES));
+    await run(fetch, { segments });
+    const chunks = prompts.filter(isOutline).map((prompt) => {
+      const [, numbering = ""] = /这是第 (\d+\/\d+) 段/.exec(prompt) ?? [];
+      return { numbering, chars: prompt.slice(prompt.indexOf("原始转录：\n")).length };
+    });
+    const count = Math.ceil(renderTranscript(segments).length / 10_000);
+    expect(chunks.map(({ numbering }) => numbering).sort()).toEqual(
+      Array.from({ length: count }, (_, i) => `${i + 1}/${count}`).sort(),
+    );
+    const sizes = chunks.map(({ chars }) => chars);
+    expect(Math.max(...sizes)).toBeLessThan(10_100);
+    // No chunk is more than a couple of lines away from any other: no tail of a few lines.
+    expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThan(100);
+  });
+
+  test("a transcript past 18 000 characters that the provider refuses as a bad request is condensed after all, once", async () => {
+    // About 30 000 characters: written up in one request, unless the model cannot take it.
+    const segments = transcript(720, 2160);
+    const writeUp = notes(["00:15:00", "00:24:00"]);
+    const seen = watch();
+    const refused = chat(400, (prompt) => (isOutline(prompt) ? outline(prompt) : writeUp));
+    expect((await run(refused.fetch, { segments, ...seen })).markdown).toBe(
+      withShortTimes(writeUp),
+    );
+    // The whole transcript first; refused, the same in chunks; then the write-up from the outlines.
+    const kinds = refused.prompts.map((prompt) => (isOutline(prompt) ? "outline" : "write-up"));
+    const chunks = Math.ceil(renderTranscript(segments).length / 10_000);
+    expect(kinds).toEqual(["write-up", ...Array(chunks).fill("outline"), "write-up"]);
+    expect(refused.prompts[0]).toContain("<transcript>\n[00:00:00] 第0句");
+    expect(refused.prompts.at(-1)).toContain("<transcript>\n转录较长，以下是逐段证据提纲");
+    // Nothing was shown of the refused request; the outlines take progress to 60 as usual.
+    const firstDraft = seen.events.findIndex((event) => "draft" in event);
+    expect(seen.events.slice(0, firstDraft)).toContainEqual({ progress: 60 });
+    // Refused again with the outlines: that is the answer.
+    const twice = chat((prompt) => (isOutline(prompt) ? outline(prompt) : 400));
+    await expect(run(twice.fetch, { segments })).rejects.toMatchObject({
+      code: "llm_failed",
+      detail: "接口返回 HTTP 400",
+    });
+    expect(twice.prompts.filter((prompt) => !isOutline(prompt))).toHaveLength(2);
+    // So it is for a transcript outlined from the start: its chunks are not read a second time.
+    const outlinedFirst = chat((prompt) => (isOutline(prompt) ? outline(prompt) : 400));
+    await expect(run(outlinedFirst.fetch, { segments: long() })).rejects.toMatchObject({
+      detail: "接口返回 HTTP 400",
+    });
+    expect(outlinedFirst.prompts.filter(isOutline)).toHaveLength(
+      Math.ceil(renderTranscript(long()).length / 10_000),
+    );
+    // Providers that answer "too large" with 413 or 422 are understood as well.
+    for (const status of [413, 422]) {
+      const tooLarge = chat(status, (prompt) => (isOutline(prompt) ? outline(prompt) : writeUp));
+      expect((await run(tooLarge.fetch, { segments })).markdown).toBe(withShortTimes(writeUp));
+    }
+    // Any other failure, or a transcript every model takes, fails as it is.
+    const denied = chat(401);
+    await expect(run(denied.fetch, { segments })).rejects.toMatchObject({
+      code: "llm_auth_failed",
+    });
+    expect(denied.prompts).toHaveLength(1);
+    const short = chat(400);
+    await expect(run(short.fetch)).rejects.toMatchObject({ detail: "接口返回 HTTP 400" });
+    expect(short.prompts).toHaveLength(1);
+  });
+
+  describe("outlines side by side", () => {
+    /**
+     * A provider that takes a moment over each request and notes how many were in flight when it
+     * came in. `refuse` answers the n-th request (from 0) with that status instead.
+     */
+    function busy(refuse: Record<number, number> = {}) {
+      const widths: number[] = [];
+      let inFlight = 0;
+      const answers = chat((prompt) => (isOutline(prompt) ? outline(prompt) : LONG_NOTES));
+      const fetch = (async (input: string | URL, init?: RequestInit) => {
+        const status = refuse[widths.length];
+        widths.push(++inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 3));
+        inFlight--;
+        return status === undefined ? answers.fetch(input, init) : new Response("{}", { status });
+      }) as unknown as typeof globalThis.fetch;
+      return { fetch, widths };
+    }
+    /** The widest the outlines ran once the first burst and its retries were over. */
+    const later = (widths: readonly number[]) => Math.max(...widths.slice(6, -1));
+
+    test("as many as allowed at a time", async () => {
+      const { fetch, widths } = busy();
+      await run(fetch, { segments: long(), concurrency: 4 });
+      expect(Math.max(...widths)).toBe(4);
+    });
+
+    test("after a server error: back to full width once requests go through again", async () => {
+      const { fetch, widths } = busy({ 0: 503 });
+      await run(fetch, { segments: long(), concurrency: 4 });
+      expect(later(widths)).toBe(4);
+    });
+
+    test("after a rate limit: back to half the width, however many were refused together", async () => {
+      const refusals: Record<number, number>[] = [{ 0: 429 }, { 0: 429, 1: 429 }];
+      for (const refuse of refusals) {
+        const { fetch, widths } = busy(refuse);
+        await run(fetch, { segments: long(), concurrency: 4 });
+        expect(later(widths)).toBe(2);
+      }
+    });
+
+    test("after a second rate limit at half the width: one at a time for the rest", async () => {
+      const { fetch, widths } = busy({ 0: 429, 7: 429 });
+      await run(fetch, { segments: long(), concurrency: 4 });
+      expect(Math.max(...widths.slice(-4, -1))).toBe(1);
+    });
+  });
+
   test("a long transcript: outlines take progress to 60 unseen, the write-up goes on from there", async () => {
-    // 600 lines over an hour: about 24 000 characters rendered, so it is read in chunks first.
-    const segments = transcript(600, 3600);
-    const outline = (prompt: string) => {
-      const stamps = [...prompt.matchAll(/\[(\d{2}:\d{2}:\d{2})\]/g)].map((m) => m[1]);
-      const [first, last] = [stamps[0], stamps.at(-1)];
-      return `- 先讲背景和方法 [${first}]\n- 结尾的结论 [${last}]\n${"补充说明".repeat(20)}`;
-    };
-    const writeUp = notes(["00:30:00", "00:45:00"]);
+    // Two hours of talk: about 100 000 characters rendered, so it is read in chunks first.
+    const segments = long();
+    const writeUp = LONG_NOTES;
     const seen = watch();
     const { fetch, prompts } = chat((prompt) =>
       prompt.startsWith("视频标题")
         ? { thinking: "这一段讲了什么", notes: outline(prompt) }
         : { thinking: "把各段提纲串起来", notes: writeUp },
     );
-    // Saved with the zero hour dropped: [00:30:00] → [30:00].
+    // Saved with the zero hour dropped: [00:20:00] → [20:00].
     expect(await run(fetch, { segments, ...seen })).toEqual({
       markdown: withShortTimes(writeUp),
       model: "deepseek-chat",
@@ -1061,7 +1353,8 @@ describe("writeNotes", () => {
       true,
     );
     expect(seen.events.findIndex((event) => "draft" in event)).toBeGreaterThan(outlines);
-    expect(seen.drafts.every((draft) => writeUp.startsWith(draft))).toBe(true);
+    // The draft shows the times as they are saved.
+    expect(seen.drafts.every((draft) => withShortTimes(writeUp).startsWith(draft))).toBe(true);
     // Only the write-up's thinking is shown, and it holds progress where the outlines left it.
     expect(seen.thoughts.at(-1)).toBe("把各段提纲串起来");
     expect(seen.thoughts.every((thinking) => "把各段提纲串起来".startsWith(thinking))).toBe(true);
