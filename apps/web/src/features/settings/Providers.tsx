@@ -13,7 +13,7 @@ import { describeError, describeTestFailure, isApiError } from "../../api/errors
 import { keys, providersQuery } from "../../api/queries";
 import { ErrorNote, LongText } from "../../components/common";
 import { Icon, type IconName } from "../../components/Icon";
-import { Field, Sheet } from "../../components/Sheet";
+import { Field, Sheet, useSheetGuard } from "../../components/Sheet";
 import { toast } from "../../components/toast";
 import { formatRelative } from "../../lib/format";
 
@@ -118,6 +118,8 @@ function SlotEditor({
   const queryClient = useQueryClient();
   const id = useId();
   const [form, setForm] = useState<Form>(() => formFrom(slot, saved));
+  // A long key pasted in is a chore to fetch again: Esc and the close button ask first.
+  useSheetGuard(form.apiKey !== "" ? "刚填的 Key 还没有保存。" : null);
   const [busy, setBusy] = useState<Busy>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const [models, setModels] = useState<string[]>([]);
