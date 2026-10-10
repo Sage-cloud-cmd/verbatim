@@ -262,21 +262,19 @@ export function Composer({
 
       {u ? <UploadCard state={u} onCancel={upload.cancel} /> : null}
 
-      {upload.stalled ? (
+      {/* A file that can go up again as it is: nothing to pick (or cut) a second time. */}
+      {upload.held ? (
         <div className="note note-warn" role="alert">
           <Icon name="warning" />
           <span className="note-text">
-            「{truncate(upload.stalled.name, 40)}」已经传完，但还没能加入转录：
-            {upload.stalled.reason}
+            「{truncate(upload.held.name, 40)}」
+            {upload.held.sent ? "已经传完，但还没能加入转录：" : "没传上去："}
+            {upload.held.reason}
           </span>
-          <button
-            type="button"
-            className="btn btn-card btn-sm"
-            onClick={() => void upload.retryStalled()}
-          >
-            再试一次
+          <button type="button" className="btn btn-card btn-sm" onClick={() => void upload.retry()}>
+            {upload.held.sent ? "再试一次" : "重试"}
           </button>
-          <button type="button" className="btn btn-card btn-sm" onClick={upload.dismissStalled}>
+          <button type="button" className="btn btn-card btn-sm" onClick={upload.dismiss}>
             放弃
           </button>
         </div>
