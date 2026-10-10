@@ -971,16 +971,21 @@ describe("writeNotes", () => {
     );
   });
 
-  test("notes written with the transcript's [HH:MM:SS] are saved with the hour dropped", async () => {
+  test("notes written with the transcript's [HH:MM:SS] are saved with the hour dropped, and watched that way", async () => {
     const withHours = SAMPLE_INTERVIEW.replace(
       /\[(\d{2}:\d{2}) ~ (\d{2}:\d{2})\]/g,
       "[00:$1 ~ 00:$2]",
     );
     expect(withHours).not.toBe(SAMPLE_INTERVIEW);
+    const seen = watch();
     const { fetch } = chat(withHours);
-    expect((await run(fetch, { segments: interview(), title: TITLE })).markdown).toBe(
+    expect((await run(fetch, { segments: interview(), title: TITLE, ...seen })).markdown).toBe(
       SAMPLE_INTERVIEW,
     );
+    // Every draft is the start of what is saved: a time shows up whole and short, or not yet.
+    expect(seen.drafts.length).toBeGreaterThan(100);
+    expect(seen.drafts.every((draft) => SAMPLE_INTERVIEW.startsWith(draft))).toBe(true);
+    expect(seen.drafts.at(-1)).toBe(SAMPLE_INTERVIEW);
   });
 
   test("a section range that stops short of the next section is saved reaching it", async () => {
@@ -1166,8 +1171,7 @@ describe("writeNotes", () => {
     expect(seen.progress.at(-1)).toBe(100);
     const writing = seen.progress.slice(1, -1);
     expect(writing.length).toBe(seen.drafts.length);
-    // A half-written timestamp counts as digits until it closes, so single steps may dip a little;
-    // the platform adapter only passes on rises. 914 of the plan's 1200 at most: about 3/4 of 85.
+    // One report for each time the draft moves. 914 of the plan's 1200 at most: about 3/4 of 85.
     expect(writing.every((percent) => percent >= 5 && percent < 90)).toBe(true);
     expect((writing.at(-1) ?? 0) - (writing[0] ?? 0)).toBeGreaterThan(50);
   });
@@ -1349,7 +1353,8 @@ describe("writeNotes", () => {
       true,
     );
     expect(seen.events.findIndex((event) => "draft" in event)).toBeGreaterThan(outlines);
-    expect(seen.drafts.every((draft) => writeUp.startsWith(draft))).toBe(true);
+    // The draft shows the times as they are saved.
+    expect(seen.drafts.every((draft) => withShortTimes(writeUp).startsWith(draft))).toBe(true);
     // Only the write-up's thinking is shown, and it holds progress where the outlines left it.
     expect(seen.thoughts.at(-1)).toBe("把各段提纲串起来");
     expect(seen.thoughts.every((thinking) => "把各段提纲串起来".startsWith(thinking))).toBe(true);
