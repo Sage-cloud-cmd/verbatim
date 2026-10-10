@@ -1,7 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { formatTimestamp } from "@verbatim/core";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { keys } from "../../api/queries";
@@ -19,7 +19,10 @@ function useDebounced<T>(value: T, ms: number): T {
   return debounced;
 }
 
-/** Titles and transcripts at once; `typing` while the debounce has not caught up. */
+/**
+ * Titles and transcripts at once. `typing` while the debounce has not caught up; `behind` while
+ * the hits on hand are not for the term asked for (they stay up, dimmed, until its own arrive).
+ */
 export function useLibrarySearch(term: string) {
   const q = useDebounced(term.trim(), 300);
   const search = useQuery({
@@ -27,8 +30,12 @@ export function useLibrarySearch(term: string) {
     queryFn: ({ signal }) => api("search", { query: { q, limit: 30 } }, { signal }),
     enabled: q.length > 0,
     staleTime: 30_000,
+    // Coming back from a result finds the hits still there.
+    gcTime: 30 * 60_000,
+    placeholderData: keepPreviousData,
   });
-  return { q, typing: term.trim() !== q, search };
+  const typing = term.trim() !== q;
+  return { q, typing, behind: typing || search.isPlaceholderData || search.isPending, search };
 }
 export type LibrarySearch = ReturnType<typeof useLibrarySearch>;
 
@@ -70,9 +77,28 @@ function HitTitle({ title, term }: { title: string; term: string }) {
   );
 }
 
+/**
+ * `value` is the term in the URL; `onChange` puts a new one there. What is being typed is the
+ * box's own: letters of an unfinished composition (pinyin on its way to characters) stay here and
+ * are not searched for.
+ */
 export function SearchBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  const composing = useRef(false);
+  // The URL's term changed by other means (back, forward, a link): the box follows.
+  const [seen, setSeen] = useState(value);
+  if (value !== seen) {
+    setSeen(value);
+    if (value !== text.trim()) setText(value);
+  }
+
+  function clear() {
+    setText("");
+    onChange("");
+  }
+
   return (
-    <div className="search" data-active={value.trim() !== ""}>
+    <div className="search" data-active={text.trim() !== ""}>
       <Icon name="search" />
       <label className="sr-only" htmlFor="library-search">
         搜索标题和转录
@@ -81,17 +107,30 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (v: st
         id="library-search"
         type="search"
         placeholder="搜索标题和转录内容"
-        value={value}
+        value={text}
         maxLength={200}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          // Browsers differ in whether the last input of a composition comes before its end.
+          const unfinished = composing.current || (e.nativeEvent as InputEvent).isComposing;
+          if (!unfinished) onChange(e.target.value);
+        }}
+        onCompositionStart={() => {
+          composing.current = true;
+        }}
+        onCompositionEnd={(e) => {
+          composing.current = false;
+          setText(e.currentTarget.value);
+          onChange(e.currentTarget.value);
+        }}
       />
-      {value ? (
+      {text ? (
         <button
           type="button"
           className="search-clear"
           aria-label="清除"
           title="清除"
-          onClick={() => onChange("")}
+          onClick={clear}
         >
           <Icon name="close" />
         </button>
@@ -100,15 +139,20 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (v: st
   );
 }
 
-export function SearchResults({ search: { q, typing, search } }: { search: LibrarySearch }) {
-  const hits = typing ? undefined : search.data?.hits;
+export function SearchResults({
+  search: { q, typing, behind, search },
+}: {
+  search: LibrarySearch;
+}) {
+  // The last hits stay on screen, dimmed, until those for the term now asked for arrive.
+  const hits = search.data?.hits;
   return (
-    <section className="list hits" aria-label="搜索结果" aria-busy={typing || search.isFetching}>
+    <section className="list hits" aria-label="搜索结果" aria-busy={behind}>
       {search.isError && !typing ? (
         <div className="list-line">
           <ErrorNote message={describeError(search.error)} onRetry={() => void search.refetch()} />
         </div>
-      ) : !hits ? (
+      ) : !hits || (hits.length === 0 && behind) ? (
         <p className="list-line loading">搜索中…</p>
       ) : hits.length === 0 ? (
         <p className="list-line list-quiet">没有找到「{q}」。</p>

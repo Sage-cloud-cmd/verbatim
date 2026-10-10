@@ -711,6 +711,16 @@
 .hits .list-line {
   padding: 24px 20px;
 }
+/* Hits for the term before this one stay up, dimmed after a beat, until the new ones are in. */
+.hits > .hit {
+  transition:
+    opacity 0.2s,
+    background-color 0.2s;
+}
+.hits[aria-busy="true"] > .hit {
+  opacity: 0.55;
+  transition-delay: 0.12s;
+}
 
 /* ------------------------------------------------------------------ empty: three fading blank covers */
 
