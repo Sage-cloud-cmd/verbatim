@@ -99,6 +99,44 @@ export function withContiguousRanges(markdown: string): string {
   return lines.join("\n");
 }
 
+/** A fence line some models wrap their whole answer in: bare, or marked as Markdown. */
+const WRAPPER_OPEN = /^\s*(`{3,}|~{3,})\s*(?:markdown|md)?\s*$/i;
+
+/**
+ * The notes in a model's answer, without what some models put around them: a code fence wrapping
+ * the whole answer (saved as it is, the notes render as one grey block) and whatever comes before
+ * the notes title (「好的，以下是笔记：」). Nothing else is touched: fences inside the notes are
+ * code. Null while there is no heading — the text so far may still be such a lead-in.
+ *
+ * It reads an answer still arriving as well as a finished one, so a draft shows neither the fence
+ * nor the lead-in. Notes without a title (a 概览 paragraph, then `##` sections) keep what stands
+ * above their first heading: that is their overview.
+ */
+export function notesOnly(answer: string): string | null {
+  const lines = answer.split("\n");
+  const head = lines.findIndex((line) => HEADING.test(line));
+  if (head < 0) return null;
+  // A fence still open where the first heading stands is the wrapper; the notes start after it.
+  const fences = lines
+    .slice(0, head)
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => CODE_FENCE.test(line));
+  const opener = fences.length % 2 === 1 ? fences.at(-1) : undefined;
+  const fence = WRAPPER_OPEN.exec(opener?.line ?? "")?.[1]?.[0];
+  const titled = H1.test(lines[head] ?? "");
+  const body = lines.slice(titled ? head : fence === undefined ? 0 : (opener?.index ?? 0) + 1);
+  if (fence !== undefined) {
+    // The wrapper's own closing fence goes when nothing follows it: the last of an odd number of
+    // fences after the opener (the others pair up as code blocks), or one still arriving.
+    const last = body.findLastIndex((line) => line.trim() !== "");
+    const end = (body[last] ?? "").trim();
+    const marks = end !== "" && end.replaceAll(fence, "") === "" ? end.length : 0;
+    const paired = body.filter((line) => CODE_FENCE.test(line)).length % 2 === 0;
+    if (marks > 0 && (marks < 3 || !paired)) body.length = last;
+  }
+  return body.join("\n").trim();
+}
+
 /**
  * Length of notes (or of one line) in `textUnits`, the measure the plan's length is set in:
  * timestamps dropped; Markdown marks, punctuation and spaces count nothing; an English term or

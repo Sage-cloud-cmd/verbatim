@@ -7,6 +7,7 @@ import { openAiBase, providerLabel } from "../providers/endpoints";
 import { type ChatContext, type ChatMessage, notesChat, type SoFar } from "./chat";
 import {
   notesLength,
+  notesOnly,
   notesQualityProblem,
   notesShapeProblems,
   notesTimestamps,
@@ -17,6 +18,7 @@ import { type NotesPlan, notesPlan, textUnits } from "./notes-plan";
 
 export {
   notesLength,
+  notesOnly,
   notesQualityProblem,
   notesShapeProblems,
   notesTimestamps,
@@ -420,27 +422,33 @@ export async function writeNotes(
       { role: "user", content },
     ];
 
-    // What was last passed on, so a rewrite's first report can empty what it has not reached.
+    // What was last passed on, so a rewrite's first report can empty what it has not reached. The
+    // draft is the notes in the answer so far (`notesOnly`): nothing while it may still be a
+    // lead-in, and never the fence some models wrap everything in.
     const shown: SoFar = { thinking: "", answer: "" };
     const writing = ({ thinking, answer }: SoFar) => {
+      const draft = notesOnly(answer) ?? "";
       if (thinking !== shown.thinking) {
         shown.thinking = thinking;
         live?.onThinking?.(thinking);
       }
-      if (answer !== shown.answer) {
-        shown.answer = answer;
-        live?.onDraft?.(answer);
+      if (draft !== shown.answer) {
+        shown.answer = draft;
+        live?.onDraft?.(draft);
       }
-      if (answer !== "") onProgress(writingProgress(answer, plan, writeFrom, PROGRESS.written));
+      if (draft !== "") onProgress(writingProgress(draft, plan, writeFrom, PROGRESS.written));
       else if (writeFrom === PROGRESS.direct) onProgress(thinkingProgress(thinking));
     };
-    let markdown = await ask(request(user), signal, writing);
+    // What is checked and saved is the notes in the answer; one with no heading at all stays as
+    // it is, for the gate to name what is wrong with it.
+    const notesIn = (answer: string) => notesOnly(answer) ?? answer;
+    let markdown = notesIn(await ask(request(user), signal, writing));
     let problem = notesQualityProblem(markdown, clean);
     if (problem !== null) {
       const retry =
         `\n\n上次结果不合格（${problem}）。` +
         "请重新生成完整笔记，必须综合提炼而不是逐句复述，并严格满足全部输出要求。";
-      markdown = await ask(request(user + retry), signal, writing);
+      markdown = notesIn(await ask(request(user + retry), signal, writing));
       problem = notesQualityProblem(markdown, clean);
     }
     if (problem !== null) throw new JobFailure("llm_failed", `AI 返回的笔记质量未达标：${problem}`);
@@ -453,14 +461,12 @@ export async function writeNotes(
       onProgress(PROGRESS.written);
       const revising = ({ answer }: SoFar) =>
         onProgress(writingProgress(answer, plan, PROGRESS.written, PROGRESS.revised));
-      const revised = await ask(
-        request(revisePrompt(markdown, plan, found)),
-        signal,
-        revising,
-      ).catch((error: unknown) => {
-        if (signal.aborted) throw error;
-        return null;
-      });
+      const revised = await ask(request(revisePrompt(markdown, plan, found)), signal, revising)
+        .then(notesIn)
+        .catch((error: unknown) => {
+          if (signal.aborted) throw error;
+          return null;
+        });
       if (revised !== null) {
         const left = notesShapeProblems(revised, plan, input.title);
         const better =
