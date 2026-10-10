@@ -42,7 +42,9 @@ export async function download(options: DownloadOptions): Promise<{ bytes: numbe
         options.fetch,
         current,
         { headers: options.headers },
-        { headersMs: 20_000, idleMs: 60_000, deadline },
+        // A connection that has sent nothing for 20 s is dead: give up on it rather than wait
+        // a minute, so the next address (or the next attempt) gets its turn.
+        { headersMs: 20_000, idleMs: 20_000, deadline },
         options.signal,
       );
       try {

@@ -1,15 +1,16 @@
 import type { SegmentInput } from "@verbatim/contract";
 import type { Credentials, Progress, Recognized, SpeakersLater } from "@verbatim/core";
-import { classifyProblem, HttpFailure, providerFailure, throwIfAborted } from "../failures";
+import { providerFailure, throwIfAborted } from "../failures";
 import { type PlannedChunk, planChunks } from "../media/chunks";
 import { detectSilences, extractMp3, extractPcm, type MediaTools } from "../media/tools";
 import { wavFromPcm } from "../media/wav";
-import { type CallPolicy, type Fetch, sleep, TRANSCRIBE_POLICY } from "../net/http";
+import { type CallPolicy, type Fetch, TRANSCRIBE_POLICY } from "../net/http";
 import { Gate, runPool } from "../pool";
 import { openAiBase, providerLabel } from "../providers/endpoints";
 import { type ChunkWords, DASHSCOPE_MAX_CHUNK_MS, transcribeDashscopeChunk } from "./dashscope";
 import { DIARIZE_MAX_MS, diarizeDashscope, diarizeFailureReason } from "./diarize";
 import { OPENAI_MAX_CHUNK_MS, OPENAI_MAX_LANES, transcribeWav } from "./openai";
+import { withPatience } from "./patience";
 import { sentencesFromWords, splitTimedText, type Word } from "./sentences";
 import { assignSpeakers, type Turn } from "./speakers";
 
@@ -23,7 +24,7 @@ export type TranscribeContext = {
   diarizeTimeScale?: number;
   /**
    * Multiplies the pauses between attempts at a chunk: the short ones after a failed request and
-   * the long ones after "too many requests". Tests shrink it.
+   * the long ones between whole rounds (see `withPatience`). Tests shrink it.
    */
   retryTimeScale?: number;
 };
@@ -168,18 +169,6 @@ function speakersLater(beside: Beside, words: readonly Word[], signal: AbortSign
   };
 }
 
-/** Pauses before a chunk is tried again after the provider said "too many requests". */
-const THROTTLE_WAITS_MS: readonly number[] = [10_000, 20_000, 40_000];
-
-/** 429 that is about pace, not about money (`classifyProblem` tells an empty balance apart). */
-function isThrottled(error: unknown): boolean {
-  if (!(error instanceof HttpFailure)) return false;
-  const problem = error.problem;
-  return (
-    problem.kind === "status" && problem.status === 429 && classifyProblem(problem) === "transient"
-  );
-}
-
 /**
  * One log line when chunks came back without words (intro music, applause, a long pause): how
  * many, of how many. Nothing about the audio or its text.
@@ -193,8 +182,8 @@ function noteEmptyChunks(label: string, found: readonly (readonly unknown[])[]):
 /**
  * Cuts the normalised audio at silences, recognises the chunks side by side and returns sentences
  * in order. Only chunks that are dead silence throughout are never sent: what is merely quiet may
- * be speech (see `Silences`). A provider that says "too many requests" is given time and half the
- * lanes instead of failing the transcript: the chunks already recognised were paid for.
+ * be speech (see `Silences`). A provider that is having a bad moment (too many requests, a 5xx, a
+ * dropped connection) is given time instead of failing the transcript (see `withPatience`).
  *
  * A chunk the recognizer finds no words in is an empty chunk, not a failure: sound is not always
  * speech. Only when no chunk has words is there no transcript: no segments come back (the worker
@@ -228,8 +217,8 @@ export async function transcribe(
   onProgress(0);
   let done = 0;
   const width = Math.max(1, engine.lanes);
-  // Every request goes through the gate, the retries too: once the provider has said "too many",
-  // half as many are in flight, whichever chunks they belong to.
+  // Every request goes through the gate, the retries too: once the provider has said "too many"
+  // (or answered 5xx), half as many are in flight, whichever chunks they belong to.
   const gate = new Gate(width);
   const runAll = <R>(run: (chunk: PlannedChunk, signal: AbortSignal) => Promise<R>) =>
     runPool(
@@ -237,24 +226,12 @@ export async function transcribe(
       () => width,
       signal,
       async (chunk, _, chunkSignal) => {
-        for (let attempt = 0; ; attempt++) {
-          let wait: number;
-          await gate.enter(chunkSignal);
-          try {
-            const found = await run(chunk, chunkSignal);
-            done++;
-            onProgress(Math.min(99, Math.floor((done * 100) / chunks.length)));
-            return found;
-          } catch (error) {
-            const next = THROTTLE_WAITS_MS[attempt];
-            if (next === undefined || !isThrottled(error)) throw error;
-            gate.limit = Math.max(1, Math.floor(gate.limit / 2));
-            wait = next;
-          } finally {
-            gate.leave();
-          }
-          await sleep(wait * (ctx.retryTimeScale ?? 1), chunkSignal);
-        }
+        const found = await withPatience(gate, chunkSignal, ctx.retryTimeScale ?? 1, () =>
+          run(chunk, chunkSignal),
+        );
+        done++;
+        onProgress(Math.min(99, Math.floor((done * 100) / chunks.length)));
+        return found;
       },
     );
   const beside =

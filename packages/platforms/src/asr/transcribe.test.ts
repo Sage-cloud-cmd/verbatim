@@ -473,6 +473,28 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       expect(generations(seen)).toBe(7);
     });
 
+    test.each([
+      ["answers 503", () => new Response("busy", { status: 503 })],
+      [
+        "drops the connection",
+        () => {
+          throw new TypeError("socket closed");
+        },
+      ],
+    ] as [string, () => Response][])(
+      "a provider that %s for a while is waited for in the same way",
+      async (_, failing) => {
+        let failures = 6;
+        const route = bailian();
+        const { fetch, seen } = fakeFetch((request) =>
+          request.url === GENERATION && failures-- > 0 ? failing() : route(request),
+        );
+        const result = await run(fetch).done;
+        expect(result.segments.map((s) => s.text)).toEqual(["你好。", "再见。"]);
+        expect(generations(seen)).toBe(7);
+      },
+    );
+
     test("patience runs out: after the waits the transcript fails as a provider failure", async () => {
       const { fetch, seen } = fakeFetch(bailian({ generation: throttled }));
       await expect(run(fetch).done).rejects.toMatchObject({ code: "asr_failed" });
