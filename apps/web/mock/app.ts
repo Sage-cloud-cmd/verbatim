@@ -44,6 +44,7 @@ import {
   audioBytesFor,
   chatModels,
   coverSvg,
+  interviewLines,
   isoAgo,
   LONG_PROVIDER_MESSAGE,
   linesFor,
@@ -60,6 +61,7 @@ import {
   seedUsers,
   seedVideos,
   speechModels,
+  withoutSpeakers,
 } from "./fixtures";
 import { mockSystemStatus } from "./system";
 
@@ -92,8 +94,10 @@ type Ctx<N extends RouteName> = {
 };
 type Routes = typeof routes;
 
+// A JSON route may also answer with a Response of its own, to set headers; it then checks the
+// body against the contract itself.
 type Result<N extends RouteName> = Routes[N]["response"] extends z.ZodType
-  ? z.input<Routes[N]["response"]>
+  ? z.input<Routes[N]["response"]> | Response
   : Response | undefined;
 
 type Handler<N extends RouteName> = (ctx: Ctx<N>) => Result<N> | Promise<Result<N>>;
@@ -142,6 +146,8 @@ const SERVER_FETCHED = new Set<Platform>(["bilibili", "douyin", "web"]);
  * The simulated model reads for a tick, thinks over a few more (its thinking grows), writes its
  * notes over a few more, then tidies up.
  */
+/** How many ticks after a video is first looked at its pending speakers arrive (about 12 s). */
+const SPEAKER_TICKS = 8;
 const READ_TICKS = 1;
 const THINK_TICKS = 4;
 const WRITE_TICKS = 8;
@@ -259,6 +265,11 @@ export function createMockApp(options: MockOptions = {}) {
     return { state: "queued" };
   }
 
+  // The previous transcript is still there to read while it is transcribed again.
+  const hasTranscript = (v: MockVideo) => v.transcript.phase === "ready" || v.segments.length > 0;
+  const revisionOf = (v: MockVideo) =>
+    hasTranscript(v) ? Math.max(1, v.transcriptRevision) : null;
+
   function summary(v: MockVideo): VideoSummary {
     return {
       id: v.id,
@@ -267,6 +278,7 @@ export function createMockApp(options: MockOptions = {}) {
       sourceUrl: v.sourceUrl,
       durationMs: v.durationMs,
       createdAt: v.createdAt,
+      transcriptRevision: revisionOf(v),
       transcript: transcriptState(v),
       notes: notesState(v),
       coverUrl: coverUrl(v),
@@ -355,21 +367,22 @@ export function createMockApp(options: MockOptions = {}) {
     SERVER_FETCHED.has(v.platform) || v.original || mediaAvailable(v);
 
   function detail(v: MockVideo): VideoDetail {
-    // The previous transcript is still described while it is transcribed again.
-    const hasTranscript = v.transcript.phase === "ready" || v.segments.length > 0;
+    const revision = revisionOf(v);
     const media = mediaAvailable(v);
     const expiry = mediaExpiry(v);
     return {
       ...summary(v),
       language: v.language,
-      transcriptInfo: hasTranscript
-        ? {
-            origin: v.origin,
-            engine: v.origin === "asr" ? "dashscope/qwen-audio-3.0-asr-flash" : null,
-            segmentCount: v.segments.length,
-            revision: Math.max(1, v.transcriptRevision),
-          }
-        : null,
+      transcriptInfo:
+        revision === null
+          ? null
+          : {
+              origin: v.origin,
+              engine: v.origin === "asr" ? "dashscope/qwen-audio-3.0-asr-flash" : null,
+              segmentCount: v.segments.length,
+              revision,
+              ...(v.speakersPending ? { speakersPending: true } : {}),
+            },
       media: {
         available: media,
         expiresAt: media && expiry !== null ? new Date(expiry).toISOString() : null,
@@ -470,6 +483,20 @@ export function createMockApp(options: MockOptions = {}) {
         }
       }
     }
+    // Voices told apart a while after the text: the segments again, each with its speaker, as a
+    // new revision, and the notes rewritten from it (kept, and marked stale, when edited by hand).
+    for (const v of videos) {
+      const pending = v.speakersPending;
+      if (!pending?.seen) continue;
+      pending.ticks += 1;
+      if (pending.ticks < SPEAKER_TICKS) continue;
+      delete v.speakersPending;
+      if (v.transcript.phase !== "ready") continue;
+      v.segments = makeSegments(v.durationMs ?? 6 * 60_000, v.script ?? interviewLines);
+      v.transcriptRevision += 1;
+      if (v.notes?.edited) v.notes.stale = true;
+      else if (hasLlm(v.ownerId)) v.notesJob = { phase: "queued", queuedAt: Date.now() };
+    }
     let free = WORKER_SLOTS - running.length;
     const waiting = [
       ...queuedTranscripts().map((v) => ({ v, at: queuedAt(v), kind: "transcript" as const })),
@@ -492,7 +519,14 @@ export function createMockApp(options: MockOptions = {}) {
   function finishTranscript(v: MockVideo) {
     const duration = v.durationMs ?? 6 * 60_000;
     v.language ??= v.platform === "youtube" ? "en" : "zh";
-    v.segments = makeSegments(duration, v.script ?? linesFor(v.platform, v.language));
+    const lines = v.script ?? linesFor(v.platform, v.language);
+    // A source named "…speakers…" plays 百炼: the text first, its speakers a few ticks later.
+    const speakersLater = v.sourceKey.toLowerCase().includes("speakers");
+    if (speakersLater) {
+      v.script ??= interviewLines;
+      v.speakersPending = { seen: true, ticks: 0 };
+    }
+    v.segments = makeSegments(duration, speakersLater ? withoutSpeakers(v.script ?? lines) : lines);
     v.transcript = { phase: "ready" };
     v.transcriptRevision += 1;
     // Transcribed: the original goes, the audio is kept (counted from now).
@@ -915,7 +949,12 @@ export function createMockApp(options: MockOptions = {}) {
       const { video, reused } = videoFromUpload(me, body.uploadId, body.title);
       return { video: summary(video), reused };
     },
-    getVideo: ({ me, params }) => detail(ownVideo(me, params.id)),
+    getVideo: ({ me, params }) => {
+      const v = ownVideo(me, params.id);
+      // Speakers still pending arrive a few ticks after the video is first looked at.
+      if (v.speakersPending) v.speakersPending.seen = true;
+      return detail(v);
+    },
     patchVideo: ({ me, params, body }) => {
       const v = ownVideo(me, params.id);
       v.title = body.title;
@@ -939,8 +978,13 @@ export function createMockApp(options: MockOptions = {}) {
       enqueueTranscript(v);
       return summary(v);
     },
+    // Like the server: a request that names its revision fails with `conflict` once the
+    // transcript has moved on, and its answer may be kept by the browser for good.
     getTranscript: ({ me, params, query }) => {
       const v = ownVideo(me, params.id);
+      const revision = revisionOf(v);
+      if (query.expectedRevision !== undefined && query.expectedRevision !== revision)
+        fail("conflict", "转录已经更新");
       const inRange = v.segments.filter(
         (s) =>
           (query.fromMs === undefined || s.endMs > query.fromMs) &&
@@ -949,7 +993,18 @@ export function createMockApp(options: MockOptions = {}) {
       const start = query.cursor ? Number(query.cursor) : 0;
       const segments = inRange.slice(start, start + query.limit);
       const next = start + query.limit < inRange.length ? String(start + query.limit) : null;
-      return { segments, totalSegments: v.segments.length, nextCursor: next };
+      const page = routes.getTranscript.response.parse({
+        segments,
+        totalSegments: v.segments.length,
+        revision,
+        nextCursor: next,
+      });
+      return json(
+        page,
+        query.expectedRevision === undefined
+          ? {}
+          : { headers: { "Cache-Control": "private, max-age=31536000, immutable" } },
+      );
     },
     exportVideo: ({ me, params, query }) => {
       const v = ownVideo(me, params.id);

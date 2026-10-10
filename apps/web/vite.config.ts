@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 // Both without imports of their own, so the config loads them as they are.
 import { earlyScript } from "./src/api/earlyScript.ts";
-import { PAGE_SIZE } from "./src/api/sizes.ts";
+import { PAGE_SIZE, TRANSCRIPT_LIMIT } from "./src/api/sizes.ts";
 
 // `/api` and `/mcp` go to the mock API by default; point VERBATIM_API at apps/api once it runs.
 // `/downloads` (the extension zip and extension.json) is static in production; the mock serves it.
@@ -26,7 +26,8 @@ function earlyRequests(): Plugin {
       order: "pre",
       handler(html) {
         if (!html.includes(EARLY_MARK)) throw new Error(`index.html lost its ${EARLY_MARK} mark`);
-        return html.replace(EARLY_MARK, `<script>${earlyScript(PAGE_SIZE)}</script>`);
+        const script = earlyScript(PAGE_SIZE, TRANSCRIPT_LIMIT);
+        return html.replace(EARLY_MARK, `<script>${script}</script>`);
       },
     },
   };

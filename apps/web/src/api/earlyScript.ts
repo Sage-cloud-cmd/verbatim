@@ -15,11 +15,11 @@ declare global {
 }
 
 /**
- * Runs in the page as text: it may use nothing but its argument and the browser. The library asks
+ * Runs in the page as text: it may use nothing but its arguments and the browser. The library asks
  * for who is signed in, the list in the URL's category and order, the category counts and the
- * limits; a video page for the video and its notes.
+ * limits; a video page for the video, its notes and its whole transcript.
  */
-export function startEarly(pageSize: number): void {
+export function startEarly(pageSize: number, transcriptLimit: number): void {
   const urls = ["/api/me"];
   const path = location.pathname;
   const video = /^\/videos\/([^/]+)\/?$/.exec(path);
@@ -38,7 +38,13 @@ export function startEarly(pageSize: number): void {
     } catch {
       id = "";
     }
-    if (id !== "") urls.push(`/api/videos/${id}`, `/api/videos/${id}/notes`, "/api/limits");
+    if (id !== "")
+      urls.push(
+        `/api/videos/${id}`,
+        `/api/videos/${id}/notes`,
+        `/api/videos/${id}/transcript?limit=${transcriptLimit}`,
+        "/api/limits",
+      );
   }
   const requests: EarlyStore["requests"] = {};
   for (const url of urls) {
@@ -50,7 +56,7 @@ export function startEarly(pageSize: number): void {
   window.__verbatimEarly = { at: Date.now(), requests };
 }
 
-/** `startEarly` for lists of `pageSize` cards, as the text of an inline script. */
-export function earlyScript(pageSize: number): string {
-  return `(${startEarly.toString()})(${pageSize});`;
+/** `startEarly` with the sizes the app asks in (./sizes.ts), as the text of an inline script. */
+export function earlyScript(pageSize: number, transcriptLimit: number): string {
+  return `(${startEarly.toString()})(${pageSize},${transcriptLimit});`;
 }
