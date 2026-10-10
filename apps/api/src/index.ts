@@ -1,6 +1,7 @@
 import { apiConfig } from "./config";
 import { loadPlatforms } from "./platforms";
 import { createServer } from "./server";
+import { STOP_GRACE_MS, shutDown } from "./shutdown";
 
 export { createServer } from "./server";
 
@@ -13,16 +14,33 @@ if (import.meta.main) {
     fetch: server.app.fetch,
     // Uploads stream up to the upload limit; JSON routes cap their own bodies.
     maxRequestBodySize: config.limits.maxUploadBytes + 1024 * 1024,
-    // Imports download audio inside the request; don't cut them off while idle-waiting.
+    // An MCP call may hold on for a transcript for minutes without a byte going either way.
     idleTimeout: 255,
   });
   console.log(
     `Verbatim API listening on http://${config.host}:${http.port} (public ${config.publicOrigin})`,
   );
+  let stopping = false;
   const stop = () => {
-    http.stop();
-    server.close();
-    process.exit(0);
+    // Asked a second time: stop waiting for what is in flight.
+    if (stopping) process.exit(0);
+    stopping = true;
+    shutDown({
+      stopAccepting: () => http.stop(),
+      background: server.downloads,
+      closeConnections: () => http.stop(true),
+      close: server.close,
+      graceMs: STOP_GRACE_MS,
+    }).then(
+      ({ answered }) => {
+        if (!answered) console.warn("stopped with requests still in flight: they were cut off");
+        process.exit(0);
+      },
+      (error) => {
+        console.error("stopping failed:", error);
+        process.exit(1);
+      },
+    );
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);

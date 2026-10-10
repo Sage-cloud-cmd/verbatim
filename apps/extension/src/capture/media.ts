@@ -11,6 +11,13 @@ export type MediaCapture = {
   mediaUrl: string;
 };
 
+/**
+ * What one of the page's own detail responses says about a video: its audio address, or — with
+ * `capture` null — that it names none the extension can use. Telling the two apart from "not seen
+ * yet" is what lets the person be told at once instead of after a wait.
+ */
+export type MediaSighting = { videoId: string; capture: MediaCapture | null };
+
 function secureUrl(value: unknown): URL | null {
   if (typeof value !== "string" || value.length === 0 || value.length > 12_000) return null;
   try {
@@ -66,9 +73,9 @@ function urlList(container: Loose): unknown[] {
 
 /**
  * Reads a `/aweme/v1/web/aweme/detail/` response: the first trusted audio address among
- * `bit_rate_audio[].audio_meta | play_addr`. With `pageVideoId`, only for that video.
+ * `bit_rate_audio[].audio_meta | play_addr`. Null when it is not the details of one video.
  */
-export function douyinCapture(payload: unknown, pageVideoId: string | null): MediaCapture | null {
+export function douyinSighting(payload: unknown): MediaSighting | null {
   const root = obj(payload);
   const detail =
     obj(root?.aweme_detail) ??
@@ -76,7 +83,7 @@ export function douyinCapture(payload: unknown, pageVideoId: string | null): Med
     obj(obj(root?.data)?.aweme_detail);
   if (!detail) return null;
   const videoId = String(detail.aweme_id ?? detail.group_id ?? "").trim();
-  if (!/^\d{8,32}$/.test(videoId) || (pageVideoId !== null && videoId !== pageVideoId)) return null;
+  if (!/^\d{8,32}$/.test(videoId)) return null;
   const video = obj(detail.video);
   const tracks = Array.isArray(video?.bit_rate_audio) ? video.bit_rate_audio.slice(0, 50) : [];
   let mediaUrl: string | undefined;
@@ -86,32 +93,30 @@ export function douyinCapture(payload: unknown, pageVideoId: string | null): Med
       mediaUrl ??= urlList(container).find(isDouyinAudioUrl);
     }
   }
-  if (!mediaUrl) return null;
+  if (!mediaUrl) return { videoId, capture: null };
   const capture: MediaCapture = { videoId, title: cleanTitle(detail.desc, "抖音视频"), mediaUrl };
   const durationMs = positiveMs(detail.duration ?? video?.duration, 1);
   if (durationMs !== undefined) capture.durationMs = durationMs;
-  return capture;
+  return { videoId, capture };
 }
 
-/** Reads an `xe.course.business_go.video.detail_info.get` response. With `pageVideoId`, only for that lesson. */
-export function xiaoeCapture(payload: unknown, pageVideoId: string | null): MediaCapture | null {
+/**
+ * Reads an `xe.course.business_go.video.detail_info.get` response. Null when it is not the details
+ * of one lesson; a lesson that only has an encrypted video stream comes back without a capture.
+ */
+export function xiaoeSighting(payload: unknown): MediaSighting | null {
   const info = obj(obj(obj(payload)?.data)?.video_info);
   if (!info) return null;
   const videoId = String(info.resource_id ?? "").trim();
-  if (
-    !/^v_[0-9A-Za-z_-]{6,80}$/.test(videoId) ||
-    (pageVideoId !== null && videoId !== pageVideoId)
-  ) {
-    return null;
-  }
+  if (!/^v_[0-9A-Za-z_-]{6,80}$/.test(videoId)) return null;
   const mediaUrl = typeof info.video_audio_url === "string" ? info.video_audio_url.trim() : "";
-  if (!isXiaoeAudioUrl(mediaUrl)) return null;
+  if (!isXiaoeAudioUrl(mediaUrl)) return { videoId, capture: null };
   const capture: MediaCapture = { videoId, title: cleanTitle(info.title, "小鹅通课程"), mediaUrl };
   // `video_length` has been seen in both seconds and milliseconds; lessons are far under 10 000 s.
   const raw = Number(info.video_length);
   const durationMs = positiveMs(raw, raw > 10_000 ? 1 : 1000);
   if (durationMs !== undefined) capture.durationMs = durationMs;
-  return capture;
+  return { videoId, capture };
 }
 
 /** Re-checks a capture that crossed from the page's main world, which the page itself can forge. */

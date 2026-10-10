@@ -1,20 +1,19 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   ProviderDraft,
-  ProviderKind,
   ProviderRefusal,
   ProviderSetting,
   ProviderSlot,
   ProviderTestResult,
 } from "@verbatim/contract";
+import { type Vendor, type VendorUse, vendorOf, vendorsFor } from "@verbatim/core";
 import { type FormEvent, useId, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeTestFailure, isApiError } from "../../api/errors";
 import { keys, providersQuery } from "../../api/queries";
 import { ErrorNote, LongText } from "../../components/common";
 import { Icon, type IconName } from "../../components/Icon";
-import { Segmented } from "../../components/Segmented";
-import { Field, Sheet } from "../../components/Sheet";
+import { Field, Sheet, useSheetGuard } from "../../components/Sheet";
 import { toast } from "../../components/toast";
 import { formatRelative } from "../../lib/format";
 
@@ -30,17 +29,33 @@ const slotInfo: Record<ProviderSlot, { title: string; hint: string; icon: IconNa
   llm: { title: "LLM（写笔记）", hint: "不配就只转录，不生成笔记。", icon: "edit_note" },
 };
 
-const providerLabels: Record<ProviderKind, string> = {
-  dashscope: "阿里云百炼",
-  siliconflow: "硅基流动",
-  openai_compatible: "OpenAI 兼容",
-};
-const providerOptions = (Object.keys(providerLabels) as ProviderKind[]).map((value) => ({
-  value,
-  label: providerLabels[value],
-}));
+const purposeOf = (slot: ProviderSlot): VendorUse => (slot === "llm" ? "llm" : "asr");
 
-type Form = { provider: ProviderKind; baseUrl: string; model: string; apiKey: string };
+/** The menu's last choice: an address the person types, for anyone not listed. */
+const OTHER = "other";
+
+/**
+ * The listed vendor a stored setting shows as in this slot's menu, or null when it is a typed
+ * address (or a vendor this slot does not offer, which is edited as a typed address too).
+ */
+function listedVendor(slot: ProviderSlot, setting: ProviderSetting): Vendor | null {
+  const vendor = vendorOf(setting);
+  return vendor?.uses.includes(purposeOf(slot)) ? vendor : null;
+}
+
+/** Who a stored setting is with, for the list: the vendor's name, or the typed address's host. */
+function settingName(setting: ProviderSetting): string {
+  const vendor = vendorOf(setting);
+  if (vendor) return vendor.name;
+  try {
+    return new URL(setting.baseUrl ?? "").host;
+  } catch {
+    return "其他接口";
+  }
+}
+
+/** `vendor`: a listed vendor's id, or `OTHER` with the typed `baseUrl`. */
+type Form = { vendor: string; baseUrl: string; model: string; apiKey: string };
 /** `save-test`: the test 保存 runs first; `save`: the write itself. */
 type Busy = "test" | "models" | "save-test" | "save" | "delete" | null;
 /**
@@ -49,16 +64,29 @@ type Busy = "test" | "models" | "save-test" | "save" | "delete" | null;
  */
 type Message = { tone: "ok" | "warn" | "error"; text: string; forceFor?: Form };
 
-const formFrom = (s: ProviderSetting | undefined): Form =>
-  s
-    ? { provider: s.provider, baseUrl: s.baseUrl ?? "", model: s.model, apiKey: "" }
-    : { provider: "dashscope", baseUrl: "", model: "", apiKey: "" };
+/**
+ * The form for `vendorId` in a slot: what is stored when that is the stored vendor, otherwise
+ * empty except for the model a vendor has exactly one sensible answer for.
+ */
+function formFor(slot: ProviderSlot, saved: ProviderSetting | undefined, vendorId: string): Form {
+  const blank = { vendor: vendorId, baseUrl: "", apiKey: "" };
+  if (saved) {
+    const stored = listedVendor(slot, saved);
+    if ((stored?.id ?? OTHER) === vendorId) {
+      return { ...blank, baseUrl: stored ? "" : (saved.baseUrl ?? ""), model: saved.model };
+    }
+  }
+  const vendor = vendorsFor(purposeOf(slot)).find((v) => v.id === vendorId);
+  return { ...blank, model: vendor?.model?.[purposeOf(slot)] ?? "" };
+}
+
+function formFrom(slot: ProviderSlot, saved: ProviderSetting | undefined): Form {
+  const first = vendorsFor(purposeOf(slot))[0]?.id ?? OTHER;
+  return formFor(slot, saved, saved ? (listedVendor(slot, saved)?.id ?? OTHER) : first);
+}
 
 const sameForm = (a: Form, b: Form) =>
-  a.provider === b.provider &&
-  a.baseUrl === b.baseUrl &&
-  a.model === b.model &&
-  a.apiKey === b.apiKey;
+  a.vendor === b.vendor && a.baseUrl === b.baseUrl && a.model === b.model && a.apiKey === b.apiKey;
 
 const tooMany = "操作太频繁：每分钟最多测试或获取模型列表 10 次，请稍后再试";
 const messageIcon = { ok: "check_circle", warn: "warning", error: "error" } as const;
@@ -89,19 +117,24 @@ function SlotEditor({
 }) {
   const queryClient = useQueryClient();
   const id = useId();
-  const [form, setForm] = useState<Form>(() => formFrom(saved));
+  const [form, setForm] = useState<Form>(() => formFrom(slot, saved));
+  // A long key pasted in is a chore to fetch again: Esc and the close button ask first.
+  useSheetGuard(form.apiKey !== "" ? "刚填的 Key 还没有保存。" : null);
   const [busy, setBusy] = useState<Busy>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const info = slotInfo[slot];
 
-  const needsBaseUrl = form.provider === "openai_compatible";
+  const vendors = vendorsFor(purposeOf(slot));
+  const vendor = vendors.find((v) => v.id === form.vendor) ?? null;
+  const provider = vendor?.provider ?? "openai_compatible";
+  // Only an address the person typed is shown and checked; a listed vendor's is fixed.
+  const needsBaseUrl = vendor === null;
+  const baseUrl = vendor ? vendor.baseUrl : form.baseUrl.trim();
   // A stored key is reused only while provider and base URL are unchanged.
   const keyReusable =
-    saved !== undefined &&
-    saved.provider === form.provider &&
-    (saved.baseUrl ?? "") === (needsBaseUrl ? form.baseUrl.trim() : "");
+    saved !== undefined && saved.provider === provider && (saved.baseUrl ?? "") === (baseUrl ?? "");
   const forced = message?.forceFor !== undefined && sameForm(message.forceFor, form);
 
   /**
@@ -110,10 +143,9 @@ function SlotEditor({
    */
   function draft(requireModel = true): ProviderDraft | string {
     const model = form.model.trim();
-    const baseUrl = form.baseUrl.trim();
     if (needsBaseUrl) {
       try {
-        new URL(baseUrl);
+        new URL(baseUrl ?? "");
       } catch {
         return "请填写完整的接口地址，例如 https://api.example.com/v1";
       }
@@ -123,8 +155,8 @@ function SlotEditor({
     if (!form.apiKey && !keyReusable)
       return saved ? "换了服务商或接口地址，需要重新填写 Key" : "请填写 Key";
     return {
-      provider: form.provider,
-      baseUrl: needsBaseUrl ? baseUrl : null,
+      provider,
+      baseUrl: provider === "openai_compatible" ? baseUrl : null,
       model,
       ...(form.apiKey ? { apiKey: form.apiKey } : {}),
     };
@@ -298,31 +330,56 @@ function SlotEditor({
   return (
     <form className="sheet-form" onSubmit={save}>
       <fieldset disabled={busy !== null}>
-        <Field label="服务商">
-          <Segmented
-            options={providerOptions}
-            value={form.provider}
-            onChange={(provider) => {
-              setForm({ ...form, provider });
-              setModels([]);
-              setMessage(null);
-            }}
-            label="服务商"
-            variant="field"
-          />
+        <Field label="服务商" htmlFor={`${id}-vendor`}>
+          <div className="select">
+            <select
+              id={`${id}-vendor`}
+              className="input"
+              value={form.vendor}
+              onChange={(e) => {
+                // The key stays: it may have been pasted before the vendor was picked.
+                setForm({ ...formFor(slot, saved, e.target.value), apiKey: form.apiKey });
+                setModels([]);
+                setMessage(null);
+              }}
+            >
+              {vendors.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+              <option value={OTHER}>其他（自己填接口地址）</option>
+            </select>
+            <Icon name="expand_more" />
+          </div>
         </Field>
         {needsBaseUrl ? (
-          <Field label="接口地址" htmlFor={`${id}-url`}>
+          <Field label="接口地址（OpenAI 兼容）" htmlFor={`${id}-url`}>
             <input
               id={`${id}-url`}
               className="input"
               type="url"
               placeholder="https://api.example.com/v1"
+              autoComplete="off"
+              spellCheck={false}
               value={form.baseUrl}
               onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
             />
           </Field>
         ) : null}
+        <Field label="Key" htmlFor={`${id}-key`}>
+          <input
+            id={`${id}-key`}
+            className="input"
+            type="password"
+            autoComplete="off"
+            value={form.apiKey}
+            placeholder={
+              saved?.keyHint && keyReusable ? `已保存 ····${saved.keyHint}，留空则沿用` : "API Key"
+            }
+            onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
+          />
+        </Field>
         <Field label="模型" htmlFor={`${id}-model`}>
           <div className="field-row">
             <input
@@ -358,19 +415,6 @@ function SlotEditor({
               ))}
             </div>
           ) : null}
-        </Field>
-        <Field label="Key" htmlFor={`${id}-key`}>
-          <input
-            id={`${id}-key`}
-            className="input"
-            type="password"
-            autoComplete="off"
-            value={form.apiKey}
-            placeholder={
-              saved?.keyHint && keyReusable ? `已保存 ····${saved.keyHint}，留空则沿用` : "API Key"
-            }
-            onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
-          />
         </Field>
 
         {message ? (
@@ -472,7 +516,7 @@ export function ProvidersSection() {
                 <b>{info.title}</b>
                 {s ? (
                   <span title={s.baseUrl ? `${s.model}\n${s.baseUrl}` : s.model}>
-                    {`${providerLabels[s.provider]} · ${s.model}${s.keyHint ? ` · ····${s.keyHint}` : ""}`}
+                    {`${settingName(s)} · ${s.model}${s.keyHint ? ` · ····${s.keyHint}` : ""}`}
                   </span>
                 ) : (
                   <span>{info.hint}</span>

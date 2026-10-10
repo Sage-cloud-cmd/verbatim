@@ -1,12 +1,13 @@
 import type { SegmentInput } from "@verbatim/contract";
 import type { Credentials, NotesInput, Progress } from "@verbatim/core";
 import { JobFailure, speakerLabel } from "@verbatim/core";
-import { providerFailure } from "../failures";
+import { HttpFailure, providerFailure } from "../failures";
 import { runPool } from "../pool";
 import { openAiBase, providerLabel } from "../providers/endpoints";
 import { type ChatContext, type ChatMessage, notesChat, type SoFar } from "./chat";
 import {
   notesLength,
+  notesOnly,
   notesQualityProblem,
   notesShapeProblems,
   notesTimestamps,
@@ -17,6 +18,7 @@ import { type NotesPlan, notesPlan, textUnits } from "./notes-plan";
 
 export {
   notesLength,
+  notesOnly,
   notesQualityProblem,
   notesShapeProblems,
   notesTimestamps,
@@ -25,11 +27,21 @@ export {
 } from "./notes-gate";
 export { type NotesPlan, notesPlan, textUnits } from "./notes-plan";
 
+// 10-10：能一次写完就一次写完。线上 35.5 分钟的视频（渲染后约 3.4 万字）按旧的 18 000 上限先分 8 段提炼，
+// 4 轮共 73.5 秒里页面只有进度条，然后才用 65 秒写；直接写的话约 3 秒出第一个字、65 秒写完，输入和输出
+// 的计费也更少。45 000 字约等于带说话人的 45 分钟、三四万 token，主流模型的上下文都装得下。
 /** A transcript up to this long (rendered) is written up in one request. */
-const DIRECT_MAX_CHARS = 18_000;
-/** Longer ones are condensed chunk by chunk first; a chunk holds at most this much. */
+const DIRECT_MAX_CHARS = 45_000;
+/**
+ * Up to this long a transcript fits any model that writes notes at all. Past it, a provider that
+ * refuses the request as a bad one may be refusing its length — each words "input too long" its
+ * own way — so the transcript is condensed first after all.
+ */
+const DIRECT_SURE_CHARS = 18_000;
+/** Longer ones are condensed chunk by chunk first; a chunk holds about this much, rendered. */
 const CHUNK_MAX_CHARS = 10_000;
-const CHUNK_MAX_SEGMENTS = 160;
+/** This many requests in a row going through bring the outlines back up after congestion. */
+const RECOVER_AFTER = 3;
 
 // 只有一个骨架：标题和概览 → 按视频先后排的小节，时间区间只写在小节标题上 → 可选的总结。上一版「一句话总结 +
 // 要点 + 经过」读着累：要点和经过把同一件事讲了两三遍；每条 12、35、50 字的上限把句子切成碎片；每行
@@ -219,25 +231,35 @@ export function renderTranscript(segments: readonly SegmentInput[]): string {
     .join("\n");
 }
 
+/**
+ * The transcript in stretches for the outlines: as few as keep each to about `CHUNK_MAX_CHARS`
+ * rendered characters, and all about the same size, so none is a tail of a few lines held to the
+ * same bar as a full one. (A cap of 160 lines used to cut every chunk at half that size.)
+ */
 function transcriptChunks(clean: readonly SegmentInput[]): SegmentInput[][] {
+  const sizes = clean.map((segment) => renderTranscript([segment]).length + 1);
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  const count = Math.max(1, Math.ceil(total / CHUNK_MAX_CHARS));
   const chunks: SegmentInput[][] = [];
   let current: SegmentInput[] = [];
-  let chars = 0;
-  for (const segment of clean) {
-    const lineChars = segment.text.length + 14;
-    if (
-      current.length >= CHUNK_MAX_SEGMENTS ||
-      (current.length > 0 && chars + lineChars > CHUNK_MAX_CHARS)
-    ) {
+  let read = 0;
+  for (const [i, segment] of clean.entries()) {
+    current.push(segment);
+    read += sizes[i] ?? 0;
+    // Cut once this chunk's share of the whole has been read; the last one takes what is left.
+    if (chunks.length < count - 1 && read * count >= total * (chunks.length + 1)) {
       chunks.push(current);
       current = [];
-      chars = 0;
     }
-    current.push(segment);
-    chars += lineChars;
   }
   if (current.length > 0) chunks.push(current);
   return chunks;
+}
+
+/** Refused as a bad request (or too large a one): past `DIRECT_SURE_CHARS`, maybe for its length. */
+function refusedAsBadRequest(error: unknown): boolean {
+  if (!(error instanceof HttpFailure) || error.problem.kind !== "status") return false;
+  return [400, 413, 422].includes(error.problem.status);
 }
 
 type Ask = (
@@ -321,6 +343,24 @@ function revisePrompt(markdown: string, plan: NotesPlan, problems: readonly stri
 
 export type NotesContext = ChatContext & { concurrency: number };
 
+/** A time still arriving at the end of a text: `[00:1`, or a range as far as `[00:09 ~ 00:3`. */
+const HALF_TIME = /\[[\d:\s~～\-–—至到]*$/;
+
+/**
+ * The draft people watch while the notes are written: the notes in the answer so far (`notesOnly`
+ * — nothing while it may still be a lead-in, never the fence some models wrap everything in), with
+ * the times as they will be saved (`withShortTimes`). A time still arriving at the end is held
+ * back until it is whole: shown as it comes and shortened afterwards, the text would change under
+ * the reader, where every draft should only add to the one before.
+ *
+ * `withContiguousRanges`, the other tidy-up made when notes are saved, is left for then: it moves
+ * the end of a heading written long before, as soon as the next heading shows a gap, and a draft
+ * that rewrites what was already read starts over on the page.
+ */
+function notesDraft(answer: string): string {
+  return withShortTimes((notesOnly(answer) ?? "").replace(HALF_TIME, ""));
+}
+
 /**
  * Where progress stands while notes are written: long transcripts spend 0–60 on the chunk
  * outlines; a short one spends 0–4 on the model's thinking; the write-up runs to 90 (from 5, or
@@ -351,9 +391,13 @@ function writingProgress(text: string, plan: NotesPlan, from: number, to: number
 
 /**
  * AI notes from a transcript: an overview, sections in video order with the start time on each
- * heading, and a conclusion when there is one to draw. Short transcripts go in whole; long ones
- * are condensed chunk by chunk (2 at a time, one at a time after a 429/5xx) and the outlines are
- * written up together. Notes that fail the quality gate are retried once with the problem named,
+ * heading, and a conclusion when there is one to draw. A transcript goes in whole whenever it
+ * plausibly fits the model (`DIRECT_MAX_CHARS`, about 45 minutes of talk): the first character is
+ * on the page seconds after the job starts. Longer ones — and one past `DIRECT_SURE_CHARS` that
+ * the provider refused as a bad request, perhaps for its length — are condensed chunk by chunk
+ * first (`ctx.concurrency` at a time; one at a time after a 429/5xx, and back up once requests go
+ * through again) and the outlines are written up together.
+ * Notes that fail the quality gate are retried once with the problem named,
  * then rejected. Notes that pass but stray from the plan are sent back once to be revised — the
  * notes alone, with what was measured — and the result replaces them only if it still passes the
  * gate and has fewer problems, or as many and is shorter; a revision that fails (network, 5xx,
@@ -374,21 +418,34 @@ export async function writeNotes(
   const base = openAiBase(credentials, "llm");
   const clean = cleanSegments(input.segments);
   if (clean.length === 0) throw new JobFailure("llm_failed", "转录为空，无法生成笔记");
-  let limit = ctx.concurrency;
+  // How many outline requests run side by side: `ctx.concurrency` until the provider pushes back,
+  // then one, and up again once `RECOVER_AFTER` requests in a row have gone through — all the way
+  // after a 5xx (a blip), to half of where it was after a rate limit: the width that set it off
+  // would set it off again.
+  let ceiling = ctx.concurrency;
+  let limit = ceiling;
+  let streak = 0;
   const chat = notesChat(ctx, base, credentials);
-  const ask: Ask = (messages, askSignal, onSoFar) =>
-    chat(messages, askSignal, {
-      onCongestion: () => {
+  const ask: Ask = async (messages, askSignal, onSoFar) => {
+    const answer = await chat(messages, askSignal, {
+      onCongestion: (rateLimited) => {
+        // Requests refused together count once: only the first finds more than one lane open.
+        if (rateLimited && limit > 1) ceiling = Math.max(1, Math.floor(limit / 2));
         limit = 1;
+        streak = 0;
       },
       onSoFar,
     });
+    if (++streak >= RECOVER_AFTER) limit = ceiling;
+    return answer;
+  };
   try {
     onProgress(0);
     const plan = notesPlan(clean);
-    let evidence = renderTranscript(clean);
+    const rendered = renderTranscript(clean);
     let writeFrom: number = PROGRESS.direct;
-    if (evidence.length > DIRECT_MAX_CHARS) {
+    /** The transcript condensed chunk by chunk, for the write-up to work from. */
+    const outlined = async (): Promise<string> => {
       writeFrom = PROGRESS.outlines;
       const chunks = transcriptChunks(clean);
       let done = 0;
@@ -410,37 +467,55 @@ export async function writeNotes(
           return outline;
         },
       );
-      evidence =
+      return (
         "转录较长，以下是逐段证据提纲（时间戳均来自原始转录；【新话题】标出了话题切换处，可作为小节起点）：" +
-        `\n\n${outlines.map((outline, i) => `### 第 ${i + 1} 段证据\n${outline}`).join("\n\n")}`;
-    }
-    const user = writeUpPrompt(input.title, plan, evidence);
+        `\n\n${outlines.map((outline, i) => `### 第 ${i + 1} 段证据\n${outline}`).join("\n\n")}`
+      );
+    };
+    const direct = rendered.length <= DIRECT_MAX_CHARS;
+    let user = writeUpPrompt(input.title, plan, direct ? rendered : await outlined());
     const request = (content: string): ChatMessage[] => [
       { role: "system", content: NOTES_SYSTEM },
       { role: "user", content },
     ];
 
-    // What was last passed on, so a rewrite's first report can empty what it has not reached.
+    // What was last passed on, so a rewrite's first report can empty what it has not reached. The
+    // draft is the notes in the answer so far (`notesDraft`); progress moves when it does.
     const shown: SoFar = { thinking: "", answer: "" };
     const writing = ({ thinking, answer }: SoFar) => {
+      const draft = notesDraft(answer);
       if (thinking !== shown.thinking) {
         shown.thinking = thinking;
         live?.onThinking?.(thinking);
       }
-      if (answer !== shown.answer) {
-        shown.answer = answer;
-        live?.onDraft?.(answer);
+      const moved = draft !== shown.answer;
+      if (moved) {
+        shown.answer = draft;
+        live?.onDraft?.(draft);
       }
-      if (answer !== "") onProgress(writingProgress(answer, plan, writeFrom, PROGRESS.written));
-      else if (writeFrom === PROGRESS.direct) onProgress(thinkingProgress(thinking));
+      if (draft === "") {
+        if (writeFrom === PROGRESS.direct) onProgress(thinkingProgress(thinking));
+      } else if (moved) onProgress(writingProgress(draft, plan, writeFrom, PROGRESS.written));
     };
-    let markdown = await ask(request(user), signal, writing);
+    // What is checked and saved is the notes in the answer; one with no heading at all stays as
+    // it is, for the gate to name what is wrong with it.
+    const notesIn = (answer: string) => notesOnly(answer) ?? answer;
+    const first = await ask(request(user), signal, writing).catch(async (error: unknown) => {
+      // Nothing is billed for a refused request, and nothing of it was shown: condense, and ask
+      // once more with the outlines. Whatever else went wrong, or a refusal of a transcript every
+      // model takes, fails the job as it is.
+      const mayBeLength = direct && rendered.length > DIRECT_SURE_CHARS;
+      if (!mayBeLength || !refusedAsBadRequest(error)) throw error;
+      user = writeUpPrompt(input.title, plan, await outlined());
+      return ask(request(user), signal, writing);
+    });
+    let markdown = notesIn(first);
     let problem = notesQualityProblem(markdown, clean);
     if (problem !== null) {
       const retry =
         `\n\n上次结果不合格（${problem}）。` +
         "请重新生成完整笔记，必须综合提炼而不是逐句复述，并严格满足全部输出要求。";
-      markdown = await ask(request(user + retry), signal, writing);
+      markdown = notesIn(await ask(request(user + retry), signal, writing));
       problem = notesQualityProblem(markdown, clean);
     }
     if (problem !== null) throw new JobFailure("llm_failed", `AI 返回的笔记质量未达标：${problem}`);
@@ -453,14 +528,12 @@ export async function writeNotes(
       onProgress(PROGRESS.written);
       const revising = ({ answer }: SoFar) =>
         onProgress(writingProgress(answer, plan, PROGRESS.written, PROGRESS.revised));
-      const revised = await ask(
-        request(revisePrompt(markdown, plan, found)),
-        signal,
-        revising,
-      ).catch((error: unknown) => {
-        if (signal.aborted) throw error;
-        return null;
-      });
+      const revised = await ask(request(revisePrompt(markdown, plan, found)), signal, revising)
+        .then(notesIn)
+        .catch((error: unknown) => {
+          if (signal.aborted) throw error;
+          return null;
+        });
       if (revised !== null) {
         const left = notesShapeProblems(revised, plan, input.title);
         const better =

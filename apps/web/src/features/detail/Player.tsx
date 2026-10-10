@@ -69,15 +69,37 @@ function MediaSurface({
   );
 }
 
+/** How long a jump may stay unanswered before the same timestamp loads it again. */
+const BILI_LOAD_MS = 5_000;
+
 function BiliSurface({ id, initialMs, onControl }: SurfaceProps & { id: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const [initialSrc] = useState(() => biliEmbedUrl(id, (initialMs ?? 0) / 1000, false));
+  // What the frame element is created with; it changes only when the element has to be swapped.
+  const [src, setSrc] = useState(() => biliEmbedUrl(id, (initialMs ?? 0) / 1000, false));
+  /** The jump the frame is loading right now. */
+  const loading = useRef<{ url: string; since: number } | null>(null);
   useEffect(() => {
     onControl({
       kind: "bilibili",
       seek: (ms) => {
-        // No JS API: reload the embed at the new time.
-        if (frame.current) frame.current.src = biliEmbedUrl(id, ms / 1000, true);
+        // No JS API: the embed is loaded again at the new time. The same timestamp clicked again
+        // while that is still loading would only start the load over.
+        const url = biliEmbedUrl(id, ms / 1000, true);
+        const now = performance.now();
+        const jump = loading.current;
+        if (jump?.url === url && now - jump.since < BILI_LOAD_MS) return "done";
+        loading.current = { url, since: now };
+        // Not `frame.src = url`: on a frame that has loaded, that adds a history entry, and Back
+        // would step through every jump before leaving the page. Replacing the frame's location
+        // (allowed across origins) does not; neither does a new frame element's first load,
+        // which is the way out if the location cannot be reached.
+        try {
+          const page = frame.current?.contentWindow;
+          if (!page) throw new Error("the frame has no window yet");
+          page.location.replace(url);
+        } catch {
+          setSrc(url);
+        }
         return "done";
       },
     });
@@ -85,7 +107,16 @@ function BiliSurface({ id, initialMs, onControl }: SurfaceProps & { id: string }
   }, [id, onControl]);
   return (
     <div className="frame-box">
-      <iframe ref={frame} src={initialSrc} title="B 站播放器" allow="autoplay; fullscreen" />
+      <iframe
+        key={src}
+        ref={frame}
+        src={src}
+        title="B 站播放器"
+        allow="autoplay; fullscreen"
+        onLoad={() => {
+          loading.current = null;
+        }}
+      />
     </div>
   );
 }
@@ -101,13 +132,31 @@ function YouTubeSurface({
   const initial = useRef(initialMs);
   const callbacks = useRef({ onPosition, onFail });
   callbacks.current = { onPosition, onFail };
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const container = mount.current;
     if (!container) return;
     let disposed = false;
     let player: YouTubePlayer | null = null;
+    /** The player once it answers; until then a jump waits in `wanted`. */
+    let playing: YouTubePlayer | null = null;
+    let wanted: number | null = null;
     let timer = 0;
+    const go = (to: YouTubePlayer, ms: number) => {
+      to.seekTo(ms / 1000, true);
+      to.playVideo();
+    };
+    // The player takes jumps from the start: a timestamp clicked while it loads is where it
+    // begins, rather than something the page has to explain away.
+    onControl({
+      kind: "youtube",
+      seek: (ms) => {
+        if (playing) go(playing, ms);
+        else wanted = ms;
+        return "done";
+      },
+    });
     void loadYouTubeApi().then((api) => {
       if (disposed) return;
       if (!api) {
@@ -117,7 +166,6 @@ function YouTubeSurface({
       // YT.Player replaces the element it is given; hand it one React does not own.
       const seat = document.createElement("div");
       container.append(seat);
-      let ready = false;
       player = new api.Player(seat, {
         videoId: id,
         width: "100%",
@@ -130,16 +178,10 @@ function YouTubeSurface({
         events: {
           onReady: () => {
             if (disposed || !player) return;
-            ready = true;
             const current = player;
-            onControl({
-              kind: "youtube",
-              seek: (ms) => {
-                current.seekTo(ms / 1000, true);
-                current.playVideo();
-                return "done";
-              },
-            });
+            playing = current;
+            setReady(true);
+            if (wanted !== null) go(current, wanted);
             timer = window.setInterval(
               () => callbacks.current.onPosition((Number(current.getCurrentTime()) || 0) * 1000),
               500,
@@ -147,7 +189,8 @@ function YouTubeSurface({
           },
           onError: (event) => {
             // 100/101/150: the video cannot be embedded at all.
-            if (!ready || [100, 101, 150].includes(Number(event.data))) callbacks.current.onFail();
+            if (!playing || [100, 101, 150].includes(Number(event.data)))
+              callbacks.current.onFail();
           },
         },
       });
@@ -165,7 +208,17 @@ function YouTubeSurface({
     };
   }, [id, onControl]);
 
-  return <div ref={mount} className="frame-box" />;
+  return (
+    <div className="frame-box">
+      {ready ? null : (
+        <p className="frame-note" role="status">
+          <span className="spinner small" aria-hidden="true" />
+          正在载入 YouTube 播放器…
+        </p>
+      )}
+      <div ref={mount} />
+    </div>
+  );
 }
 
 function DouyinSurface({ id, onControl }: SurfaceProps & { id: string }) {

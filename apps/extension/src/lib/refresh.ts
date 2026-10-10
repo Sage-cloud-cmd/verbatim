@@ -36,16 +36,36 @@ export function nextRefreshDelay(video: Progress | null, visible: boolean): numb
 }
 
 /**
+ * How long to wait before asking again after a request got no usable answer, by how many have
+ * failed in a row: at the busy rhythm at first, since most stalls on a long link pass in seconds,
+ * then less and less often against a server that stays away, and never slower than idle.
+ */
+export function retryDelay(failures: number): number {
+  return Math.min(IDLE_MS, BUSY_MS * 2 ** Math.max(0, failures - 2));
+}
+
+/**
+ * The revision of the transcript there is to read, as far as this record says: null for none, or
+ * for not known yet (a summary from a server that does not say). A video's detail and a later
+ * summary of it may disagree; revisions only go up, so the higher one is the newer.
+ */
+export function transcriptRevision(
+  video: Pick<VideoDetail, "transcriptInfo" | "transcriptRevision">,
+): number | null {
+  return Math.max(video.transcriptInfo?.revision ?? 0, video.transcriptRevision ?? 0) || null;
+}
+
+/**
  * Whether the transcript must be read (again): there is one to read and it is not the revision on
  * screen. While a video is transcribed again the previous transcript stays readable, and a new
  * revision (say, with speakers told apart) replaces it as soon as it lands.
  */
 export function transcriptDue(
-  video: Pick<VideoDetail, "transcript" | "transcriptInfo">,
+  video: Pick<VideoDetail, "transcriptInfo" | "transcriptRevision">,
   shownRevision: number | null,
 ): boolean {
-  const readable = video.transcript.state === "ready" || video.transcriptInfo !== null;
-  return readable && (video.transcriptInfo?.revision ?? 0) !== shownRevision;
+  const revision = transcriptRevision(video);
+  return revision !== null && revision !== shownRevision;
 }
 
 /**
@@ -73,21 +93,61 @@ export type Clock = {
 };
 
 /**
- * Runs `refresh` one at a time: again after the delay it returns, right away on `now()`, and on
- * `soon()` no sooner than `MIN_GAP_MS` after the last start. A request while one is running runs
- * once more afterwards, so nothing asked for is lost.
+ * Runs `refresh` one at a time: again after the delay it returns, right away on `now()`, on
+ * `soon()` no sooner than `MIN_GAP_MS` after the last start, and on `within(ms)` no later than
+ * that. A request while one is running runs once more afterwards, so nothing asked for is lost.
+ * `restart()` is for when what is being refreshed has changed (the page moved to another video):
+ * the run under way is abandoned — whatever it returns is ignored — and a new one starts at once
+ * instead of queueing behind it. `running()` says whether a run is under way.
  */
 export function createRefresher(refresh: () => Promise<number | null>, clock: Clock) {
   let timer: unknown;
+  /** When the timer fires; infinity while none is set. */
+  let due = Number.POSITIVE_INFINITY;
+  /** The latest moment asked for by `within` while a run was under way. */
+  let wanted = Number.POSITIVE_INFINITY;
   let running = false;
   let again = false;
   let stopped = false;
   let lastStart = Number.NEGATIVE_INFINITY;
+  let run = 0;
+
+  const unschedule = () => {
+    clock.clearTimeout(timer);
+    due = Number.POSITIVE_INFINITY;
+  };
 
   const schedule = (ms: number) => {
-    clock.clearTimeout(timer);
+    unschedule();
+    due = clock.now() + ms;
     timer = clock.setTimeout(() => void now(), ms);
   };
+
+  async function start(): Promise<void> {
+    unschedule();
+    running = true;
+    again = false;
+    wanted = Number.POSITIVE_INFINITY;
+    lastStart = clock.now();
+    const mine = ++run;
+    let delay: number | null = null;
+    try {
+      delay = await refresh();
+    } catch {
+      delay = null;
+    }
+    // Abandoned by `restart()`: the run that replaced it owns the state now.
+    if (mine !== run) return;
+    running = false;
+    if (stopped) return;
+    if (again) {
+      void start();
+      return;
+    }
+    const sooner = wanted - clock.now();
+    const wait = delay === null ? sooner : Math.min(delay, sooner);
+    if (Number.isFinite(wait)) schedule(Math.max(0, wait));
+  }
 
   async function now(): Promise<void> {
     if (stopped) return;
@@ -95,24 +155,7 @@ export function createRefresher(refresh: () => Promise<number | null>, clock: Cl
       again = true;
       return;
     }
-    clock.clearTimeout(timer);
-    running = true;
-    lastStart = clock.now();
-    let delay: number | null = null;
-    try {
-      delay = await refresh();
-    } catch {
-      delay = null;
-    } finally {
-      running = false;
-    }
-    if (stopped) return;
-    if (again) {
-      again = false;
-      void now();
-    } else if (delay !== null) {
-      schedule(delay);
-    }
+    await start();
   }
 
   function soon(): void {
@@ -122,14 +165,26 @@ export function createRefresher(refresh: () => Promise<number | null>, clock: Cl
       return;
     }
     const wait = lastStart + MIN_GAP_MS - clock.now();
-    if (wait <= 0) void now();
-    else schedule(wait);
+    if (wait <= 0) void start();
+    else if (due > clock.now() + wait) schedule(wait);
+  }
+
+  function within(ms: number): void {
+    if (stopped) return;
+    const at = clock.now() + ms;
+    if (running) wanted = Math.min(wanted, at);
+    else if (due > at) schedule(ms);
+  }
+
+  function restart(): void {
+    if (stopped) return;
+    void start();
   }
 
   function stop(): void {
     stopped = true;
-    clock.clearTimeout(timer);
+    unschedule();
   }
 
-  return { now, soon, stop };
+  return { now, soon, within, restart, stop, running: () => running };
 }

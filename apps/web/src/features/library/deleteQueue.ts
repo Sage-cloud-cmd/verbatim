@@ -1,18 +1,25 @@
 // Deleting a video waits a few seconds so it can be undone. Pending ids are hidden from lists
 // right away; the DELETE is sent when the window closes, or immediately if the page is left.
+// Deletes made one after another share one toast and one window, which starts over with each:
+// 「已删除 3 个视频 · 撤销」 brings all of them back, however many there were.
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { keys } from "../../api/queries";
-import { dismissToast, showToast, toast } from "../../components/toast";
+import { dismissToast, showToast, toast, updateToast } from "../../components/toast";
 import { shortTitle } from "../../lib/format";
 
 const UNDO_MS = 6_000;
 
-/** `deletedAt`: when the server confirmed the delete; null while it can still be undone. */
-type Pending = { timer: number; toastId: number; deletedAt: number | null };
+/**
+ * `sending`: the DELETE, once it is on its way; from then on there is no undoing it.
+ * `deletedAt`: when the server confirmed the delete; null until then.
+ */
+type Pending = { title: string; sending: Promise<void> | null; deletedAt: number | null };
 const pending = new Map<string, Pending>();
+/** The toast and the timer that every delete still undoable shares. */
+let undo: { toastId: number; timer: number; client: QueryClient } | null = null;
 let snapshot: PendingDeletes = new Map();
 const listeners = new Set<() => void>();
 
@@ -28,10 +35,17 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
-async function commit(client: QueryClient, id: string, keepalive = false) {
+const undoable = () => [...pending].filter(([, entry]) => entry.sending === null);
+
+/** Sends the delete, once; asked again it returns the request already under way. */
+function commit(client: QueryClient, id: string, keepalive: boolean): Promise<void> {
   const entry = pending.get(id);
-  if (!entry) return;
-  window.clearTimeout(entry.timer);
+  if (!entry) return Promise.resolve();
+  entry.sending ??= send(client, id, entry, keepalive);
+  return entry.sending;
+}
+
+async function send(client: QueryClient, id: string, entry: Pending, keepalive: boolean) {
   try {
     await api("deleteVideo", { params: { id } }, { keepalive });
     entry.deletedAt = Date.now();
@@ -47,30 +61,58 @@ async function commit(client: QueryClient, id: string, keepalive = false) {
   }
 }
 
+/** Puts what can still be undone on the one undo toast and starts its window over. */
+function announce(client: QueryClient) {
+  if (undo) window.clearTimeout(undo.timer);
+  const waiting = undoable();
+  const first = waiting[0];
+  if (!first) {
+    if (undo) dismissToast(undo.toastId);
+    undo = null;
+    return;
+  }
+  const text =
+    waiting.length === 1
+      ? `已删除「${shortTitle(first[1].title)}」`
+      : `已删除 ${waiting.length} 个视频`;
+  const toastId =
+    undo && updateToast(undo.toastId, text)
+      ? undo.toastId
+      : showToast(text, {
+          tone: "undo",
+          durationMs: UNDO_MS,
+          action: { label: "撤销", onClick: undoAll },
+        });
+  const timer = window.setTimeout(() => void flushDeletes(client), UNDO_MS);
+  undo = { toastId, timer, client };
+}
+
 export function scheduleDelete(client: QueryClient, id: string, title: string) {
   if (pending.has(id)) return;
-  const toastId = showToast(`已删除「${shortTitle(title)}」`, {
-    tone: "undo",
-    durationMs: UNDO_MS,
-    action: { label: "撤销", onClick: () => undoDelete(id) },
-  });
-  const timer = window.setTimeout(() => void commit(client, id), UNDO_MS);
-  pending.set(id, { timer, toastId, deletedAt: null });
+  pending.set(id, { title, sending: null, deletedAt: null });
   emit();
+  announce(client);
 }
 
+/** Brings one video back, if its delete has not been sent yet. */
 export function undoDelete(id: string) {
-  const entry = pending.get(id);
-  if (!entry) return;
-  window.clearTimeout(entry.timer);
-  dismissToast(entry.toastId);
+  if (pending.get(id)?.sending !== null) return;
   pending.delete(id);
   emit();
+  if (undo) announce(undo.client);
 }
 
-/** Sends every pending delete now (sign-out, page close). */
+function undoAll() {
+  for (const [id] of undoable()) pending.delete(id);
+  emit();
+  if (undo) announce(undo.client);
+}
+
+/** Sends every pending delete now (the window closed, sign-out, page close). */
 export function flushDeletes(client: QueryClient, keepalive = false): Promise<unknown> {
-  return Promise.all([...pending.keys()].map((id) => commit(client, id, keepalive)));
+  const sent = Promise.all([...pending.keys()].map((id) => commit(client, id, keepalive)));
+  announce(client);
+  return sent;
 }
 
 export function installDeleteFlush(client: QueryClient) {
