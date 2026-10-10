@@ -58,6 +58,7 @@ const box = new SecretBox(randomBytes(32));
 const settings: WorkerSettings = {
   workerId: "test-worker",
   concurrency: 2,
+  notesConcurrency: 2,
   jobTimeoutMs: 5_000,
   maxDurationMs: 3 * 3_600_000,
   leaseMs: 60_000,
@@ -1137,4 +1138,87 @@ test("speakers a job leaves behind while the worker drains are called off only a
   await stopped;
   expect(findJob(db, slowJob)?.state).toBe("succeeded");
   expect(later.handle.cancelled).toBe(0);
+});
+
+// ---------------------------------------------------------------- slots per kind
+
+test("a video's notes are written while another video is still being transcribed", async () => {
+  configure("asr_primary", "good");
+  configure("llm", "good");
+  queueVideo("a", Date.now() - 2_000);
+  const second = queueVideo("b", Date.now() - 1_000);
+  const held = hold();
+  const base = fakePlatforms();
+  // One transcription at a time: the second video takes the slot the first one leaves, and
+  // stays in it.
+  const { worker } = makeWorker(
+    {
+      ...base,
+      async transcribe(audio, credentials, signal, onProgress) {
+        if (audio.path.includes(second)) await held.wait(signal);
+        return base.transcribe(audio, credentials, signal, onProgress);
+      },
+    },
+    { concurrency: 1, notesConcurrency: 1, pollEveryMs: 60_000 },
+  );
+  worker.start();
+  try {
+    await until(
+      () => latestJobs(db, ["a"], "notes").get("a")?.state === "succeeded",
+      "the first video's notes are written",
+    );
+    expect(findJob(db, second)?.state).toBe("running");
+    expect(held.state.waiting).toBe(1);
+  } finally {
+    held.release();
+    await worker.stop();
+  }
+});
+
+test("each kind of job keeps to its own number of slots", async () => {
+  configure("asr_primary", "good");
+  configure("llm", "good");
+  // Three transcriptions for two slots, two notes jobs for one.
+  const transcriptions = ["t1", "t2", "t3"].map((id, i) => queueVideo(id, Date.now() - 3_000 + i));
+  const noted = ["n1", "n2"];
+  for (const id of noted) {
+    addVideo(id);
+    const segments = [{ startMs: 0, endMs: 1_000, text: "一" }];
+    recordTranscript(
+      db,
+      { id, userId: "u" },
+      { origin: "asr", engine: null, language: null, segments },
+    );
+  }
+  const held = hold();
+  const base = fakePlatforms();
+  const { worker } = makeWorker(
+    {
+      ...base,
+      async transcribe(audio, credentials, signal, onProgress) {
+        await held.wait(signal);
+        return base.transcribe(audio, credentials, signal, onProgress);
+      },
+      async writeNotes(input, credentials, signal, onProgress) {
+        await held.wait(signal);
+        return base.writeNotes(input, credentials, signal, onProgress);
+      },
+    },
+    { concurrency: 2, notesConcurrency: 1 },
+  );
+  try {
+    expect(worker.tick()).toBe(3);
+    await until(() => held.state.waiting === 3, "two transcriptions and one notes job are at work");
+    expect(transcriptions.map((id) => findJob(db, id)?.state)).toEqual([
+      "running",
+      "running",
+      "queued",
+    ]);
+    const notesStates = noted.map((id) => latestJobs(db, [id], "notes").get(id)?.state);
+    expect(notesStates.sort()).toEqual(["queued", "running"]);
+    // Nothing more fits, however often the queue is looked at.
+    expect(worker.tick()).toBe(0);
+  } finally {
+    await worker.stop();
+  }
 });

@@ -16,8 +16,9 @@ if (import.meta.main) {
     settings: config.settings,
   });
   worker.start();
+  const { workerId, concurrency, notesConcurrency } = config.settings;
   console.log(
-    `Verbatim worker ${config.settings.workerId} started (concurrency ${config.settings.concurrency})`,
+    `Verbatim worker ${workerId} started (${concurrency} transcriptions and ${notesConcurrency} notes at a time)`,
   );
   // The first signal lets running jobs finish (see `stop`); a second one stops waiting for them.
   const stop = async () => {
