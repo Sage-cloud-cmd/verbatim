@@ -1,0 +1,142 @@
+import { expect, test } from "bun:test";
+import type { CreateVideoResponse, ImportRequest, VideoSummary } from "@verbatim/contract";
+import { recognizePage, type VideoPage } from "../capture/pages";
+import type { Result } from "../lib/api";
+import { runImport } from "./import";
+
+const DOUYIN = "https://www.douyin.com/video/7400000000000000001";
+const XIAOE = "https://shop1.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5";
+const YOUTUBE = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+const page = (url: string) => recognizePage(url) as VideoPage;
+
+const video = (over: Partial<VideoSummary> = {}): VideoSummary => ({
+  id: "v1",
+  title: "视频",
+  platform: "douyin",
+  sourceUrl: DOUYIN,
+  durationMs: null,
+  createdAt: "2026-10-01T08:00:00.000Z",
+  transcriptRevision: null,
+  transcript: { state: "queued", position: 1 },
+  notes: { state: "waiting" },
+  coverUrl: null,
+  ...over,
+});
+
+const media = (pageUrl: string): ImportRequest => ({
+  kind: "media",
+  pageUrl,
+  title: "视频",
+  mediaUrl: "https://v26-web.douyinvod.com/abc/media-audio-und-mp4a/?sign=old",
+});
+
+const expired: Result<CreateVideoResponse> = {
+  ok: false,
+  message: "音频地址已失效，请刷新视频页面后再试",
+  code: "unsupported_source",
+};
+
+/** Runs an import whose page offers `offer` and whose server answers `answers` in turn. */
+async function run(
+  url: string,
+  offer: Result<ImportRequest>,
+  answers: Result<CreateVideoResponse>[],
+) {
+  const log: string[] = [];
+  const submitted: ImportRequest[] = [];
+  const result = await runImport(page(url), false, {
+    capture: async () => {
+      log.push("capture");
+      return offer;
+    },
+    submit: async (request) => {
+      log.push(`submit:${request.kind}`);
+      submitted.push(request);
+      return answers.shift() ?? { ok: false, message: "no more answers" };
+    },
+    refused: () => void log.push("refused"),
+    stage: (stage) => void log.push(`stage:${stage}`),
+  });
+  return { result, log, submitted };
+}
+
+test("each step is reported as it starts: reading the page before anything is sent", async () => {
+  const { log } = await run(DOUYIN, { ok: true, value: media(DOUYIN) }, [
+    { ok: true, value: { video: video(), reused: false } },
+  ]);
+  expect(log).toEqual(["stage:reading", "capture", "stage:sent", "submit:media"]);
+});
+
+test("a Douyin address the server calls unusable is dropped, and the link goes in its place", async () => {
+  const queued = { ok: true as const, value: { video: video(), reused: false } };
+  const { result, log, submitted } = await run(DOUYIN, { ok: true, value: media(DOUYIN) }, [
+    expired,
+    queued,
+  ]);
+  expect(result).toEqual(queued);
+  expect(log.slice(3)).toEqual(["submit:media", "refused", "submit:link"]);
+  expect(submitted[1]).toEqual({ kind: "link", pageUrl: DOUYIN });
+});
+
+test("a 小鹅通 address the server calls unusable is dropped too, and the server's reason shown", async () => {
+  const { result, log } = await run(XIAOE, { ok: true, value: media(XIAOE) }, [expired]);
+  expect(result).toEqual(expired);
+  // Nothing else can be sent for a lesson: no second request.
+  expect(log.slice(3)).toEqual(["submit:media", "refused"]);
+});
+
+test("a refusal that says nothing about the address leaves it usable for the next try", async () => {
+  const busy: Result<CreateVideoResponse> = {
+    ok: false,
+    message: "同时最多 3 个转录任务，请等前面的完成",
+    code: "limit_reached",
+  };
+  const { result, log } = await run(DOUYIN, { ok: true, value: media(DOUYIN) }, [busy]);
+  expect(result).toEqual(busy);
+  expect(log).not.toContain("refused");
+  expect(log.filter((entry) => entry.startsWith("submit"))).toHaveLength(1);
+});
+
+test("what the page offers for another address than the tab's is not sent", async () => {
+  const { result, submitted } = await run(DOUYIN, { ok: true, value: media(XIAOE) }, []);
+  expect(result.ok).toBe(false);
+  expect(submitted).toEqual([]);
+});
+
+test("captions just sent come back as the transcript the server stored, only when it stored them", async () => {
+  const captions: ImportRequest = {
+    kind: "subtitles",
+    pageUrl: YOUTUBE,
+    title: "Lecture",
+    language: "en",
+    segments: [
+      { startMs: 4_000, endMs: 4_000, text: "  second   line " },
+      { startMs: 0, endMs: 2_000, text: "first", speaker: 1 },
+      { startMs: 2_000, endMs: 3_000, text: "   " },
+    ],
+  };
+  const ready = video({
+    platform: "youtube",
+    transcript: { state: "ready" },
+    transcriptRevision: 1,
+  });
+  const stored = await run(YOUTUBE, { ok: true, value: captions }, [
+    { ok: true, value: { video: ready, reused: false } },
+  ]);
+  // Sorted, blank lines dropped, whitespace collapsed, ends repaired, numbered: as the server does.
+  expect(stored.result.ok && stored.result.value.segments).toEqual([
+    { index: 0, startMs: 0, endMs: 2_000, text: "first", speaker: 1 },
+    { index: 1, startMs: 4_000, endMs: 8_000, text: "second line" },
+  ]);
+  // Already in the library: the server kept its own transcript, which may be another one.
+  const kept = await run(YOUTUBE, { ok: true, value: captions }, [
+    { ok: true, value: { video: ready, reused: true } },
+  ]);
+  expect(kept.result.ok && "segments" in kept.result.value).toBe(false);
+  // A server that does not say which revision it stored: read it back rather than guess.
+  const { transcriptRevision: _, ...unnumbered } = ready;
+  const old = await run(YOUTUBE, { ok: true, value: captions }, [
+    { ok: true, value: { video: unnumbered, reused: false } },
+  ]);
+  expect(old.result.ok && "segments" in old.result.value).toBe(false);
+});

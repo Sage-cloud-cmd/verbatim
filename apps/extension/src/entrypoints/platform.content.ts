@@ -3,7 +3,7 @@ import { defineContentScript } from "wxt/utils/define-content-script";
 import { recognizePage } from "../capture/pages";
 import { ALL_PLATFORM_MATCHES } from "../config";
 import { pageCover } from "../content/cover";
-import { createMediaRelay } from "../content/media-relay";
+import { createMediaRelay, listenToPage, mediaImport } from "../content/media-relay";
 import { createPageUi } from "../content/panel";
 import { captureYoutube } from "../content/youtube";
 import type { CaptureResponse, ContentRequest } from "../lib/messages";
@@ -37,6 +37,7 @@ export default defineContentScript({
       : host.endsWith(".xet.pomoho.com")
         ? createMediaRelay("xiaoe")
         : null;
+    if (relay) listenToPage(relay);
     const ui = createPageUi();
 
     async function capture(
@@ -46,25 +47,12 @@ export default defineContentScript({
       if (!page) return { ok: false, message: "这个页面不是支持的视频页面。" };
       if (page.platform === "youtube") return captureYoutube(page, message.youtube);
       if ((page.platform === "douyin" || page.platform === "xiaoe") && relay) {
-        const found = await relay(page.videoId);
-        if (!found) {
-          return {
-            ok: false,
-            message: "没有从页面读到音频地址：请刷新这个页面，等视频开始播放后再点一次。",
-          };
+        const outcome = await relay.captureFor(page.videoId, message.fresh === true);
+        // The page may have moved to another video while its address was being read.
+        if (recognizePage(location.href)?.pageUrl !== page.pageUrl) {
+          return { ok: false, message: "页面已经换到别的视频了，请在这个视频上再点一次。" };
         }
-        const cover = pageCover();
-        return {
-          ok: true,
-          value: {
-            kind: "media",
-            pageUrl: page.pageUrl,
-            title: found.title,
-            ...(found.durationMs === undefined ? {} : { durationMs: found.durationMs }),
-            mediaUrl: found.mediaUrl,
-            ...(cover === undefined ? {} : { coverUrl: cover }),
-          },
-        };
+        return mediaImport(page, outcome, pageCover());
       }
       return { ok: false, message: "这个页面由扩展后台读取。" };
     }
@@ -95,6 +83,14 @@ export default defineContentScript({
         case "url_changed":
           ui.navigated();
           break;
+        case "capture_refused": {
+          // The server turned down the address this page gave: it is not offered a second time.
+          const page = recognizePage(location.href);
+          if (page && (page.platform === "douyin" || page.platform === "xiaoe")) {
+            relay?.refuse(page.videoId);
+          }
+          break;
+        }
         case "import_stage":
           ui.importStage(message.pageUrl, message.progress);
           break;
