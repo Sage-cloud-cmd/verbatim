@@ -75,24 +75,57 @@ async function run(
   }
 }
 
+/**
+ * What ffprobe makes of a file: its duration from the container and whether it already is what
+ * `normalizeAudio` writes, going by its contents, never its name: an MP3 file holding nothing but
+ * one 16 kHz mono stream at a constant 64 kbps. (A variable-bitrate file averages some other
+ * figure, and its chunks could not be cut without re-encoding: seeking in one is approximate.)
+ */
+export type MediaProbe = { durationMs: number; normalized: boolean };
+
+const PROBE_ENTRIES =
+  "format=format_name,duration:stream=codec_type,codec_name,sample_rate,channels,bit_rate";
+
+/** Null when ffprobe cannot read the file as media. */
+export async function probeMedia(
+  tools: MediaTools,
+  path: string,
+  signal: AbortSignal,
+): Promise<MediaProbe | null> {
+  try {
+    const { stdout } = await run(
+      [tools.ffprobe, "-v", "error", "-show_entries", PROBE_ENTRIES, "-of", "json", path],
+      { timeoutMs: 60_000, signal, maxStdout: 256 * 1024 },
+    );
+    const parsed = JSON.parse(new TextDecoder().decode(stdout)) as {
+      format?: { format_name?: unknown; duration?: unknown };
+      streams?: Record<string, unknown>[];
+    };
+    const seconds = Number(parsed.format?.duration);
+    if (!Number.isFinite(seconds) || seconds <= 0) return null;
+    const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
+    const only = streams.length === 1 ? streams[0] : undefined;
+    const normalized =
+      parsed.format?.format_name === "mp3" &&
+      only?.codec_type === "audio" &&
+      only.codec_name === "mp3" &&
+      Number(only.sample_rate) === 16_000 &&
+      only.channels === 1 &&
+      Number(only.bit_rate) === 64_000;
+    return { durationMs: Math.round(seconds * 1000), normalized };
+  } catch (error) {
+    if (error instanceof JobFailure) throw error;
+    return null;
+  }
+}
+
 /** Duration from the container, or null when ffprobe cannot read the file as media. */
 export async function probeDurationMs(
   tools: MediaTools,
   path: string,
   signal: AbortSignal,
 ): Promise<number | null> {
-  try {
-    const { stdout } = await run(
-      [tools.ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", path],
-      { timeoutMs: 60_000, signal, maxStdout: 64 * 1024 },
-    );
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(stdout));
-    const seconds = Number((parsed as { format?: { duration?: unknown } }).format?.duration);
-    return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : null;
-  } catch (error) {
-    if (error instanceof JobFailure) throw error;
-    return null;
-  }
+  return (await probeMedia(tools, path, signal))?.durationMs ?? null;
 }
 
 /**

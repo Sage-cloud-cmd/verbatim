@@ -21,6 +21,8 @@ import {
   type DataPaths,
   type Db,
   dataPaths,
+  deleteProviderRow,
+  deleteVideo,
   editNotes,
   enqueueJob,
   findJob,
@@ -152,10 +154,19 @@ test("ASR falls back to the backup slot, then notes are written from the stored 
   expect(latestJobs(db, ["v"], "notes").get("v")?.state).toBe("succeeded");
 });
 
-test("without any ASR slot the job fails as asr_not_configured; a leaked key is redacted", async () => {
+test("without any ASR slot the job fails as asr_not_configured before fetching anything; a leaked key is redacted", async () => {
   const jobId = queueVideo();
-  await runAll(fakePlatforms());
+  let fetches = 0;
+  const platforms = fakePlatforms();
+  await runAll({
+    ...platforms,
+    fetchMedia(...args) {
+      fetches++;
+      return platforms.fetchMedia(...args);
+    },
+  });
   expect(findJob(db, jobId)).toMatchObject({ state: "failed", errorCode: "asr_not_configured" });
+  expect(fetches).toBe(0);
 
   configure("asr_primary", "sk-LEAKY-0123456789");
   const second = queueVideo("v2");
@@ -294,7 +305,7 @@ test("uploads and Douyin videos are transcribed again from the audio kept the fi
   }
 });
 
-test("Douyin is asked only when the server holds no audio of the video; Bilibili is fetched every time", async () => {
+test("a platform is asked only when the server holds no audio of the video", async () => {
   configure("asr_primary", "good");
   const at = new Date();
   const add = (id: string, platform: "douyin" | "bilibili", sourceUrl: string) =>
@@ -338,12 +349,117 @@ test("Douyin is asked only when the server holds no audio of the video; Bilibili
   expect(await transcribe("pasted")).toBe(kept("pasted"));
   expect(await transcribe("imported")).toBe(join(paths.sources, "imported", "download.m4a"));
   expect(await transcribe("imported")).toBe(kept("imported"));
+  // Bilibili too: transcribing again downloads nothing, and still works once the video is gone
+  // from Bilibili.
   expect(await transcribe("bili")).toBe("source bilibili:bili");
-  expect(await transcribe("bili")).toBe("source bilibili:bili");
+  expect(await transcribe("bili")).toBe(kept("bili"));
 
-  // Deleted (or past its retention): there is nothing left but Douyin itself.
-  clearAudio(db, paths, { userId: "u", videoId: "pasted" });
+  // Deleted (or past its retention): there is nothing left but the platform itself.
+  for (const id of ["pasted", "bili"]) clearAudio(db, paths, { userId: "u", videoId: id });
   expect(await transcribe("pasted")).toBe("source douyin:pasted");
+  expect(await transcribe("bili")).toBe("source bilibili:bili");
+});
+
+test("audio fetched for a transcription that then fails is kept: the next attempt does not fetch again", async () => {
+  configure("asr_primary", "good");
+  const platforms = fakePlatforms();
+  const read: string[] = [];
+  const attempt = async (transcribe: Platforms["transcribe"]) => {
+    const jobId = enqueueJob(db, { videoId: "v", userId: "u", kind: "transcribe" });
+    await runAll({
+      ...platforms,
+      fetchMedia(input, workDir, signal, onProgress) {
+        read.push(input.kind === "source" ? `source ${input.source.sourceKey}` : input.path);
+        return platforms.fetchMedia(input, workDir, signal, onProgress);
+      },
+      transcribe,
+    });
+    return findJob(db, jobId);
+  };
+  addVideo();
+  const waiting = join(paths.sources, "v", "audio.mp3");
+
+  // The provider has a bad day: the audio is not thrown away with the job's scratch space.
+  const failed = await attempt(async () => {
+    throw new JobFailure("asr_failed", "百炼返回 HTTP 503");
+  });
+  expect(failed).toMatchObject({ state: "failed", errorCode: "asr_failed" });
+  expect(existsSync(waiting)).toBe(true);
+  expect(readdirSync(paths.work)).toEqual([]);
+
+  // Again: read from where it waited, then kept like any transcribed audio.
+  expect((await attempt(platforms.transcribe))?.state).toBe("succeeded");
+  expect(read).toEqual(["source bilibili:v", waiting]);
+  expect(existsSync(join(paths.sources, "v"))).toBe(false);
+  expect(readdirSync(join(paths.media, "v"))).toEqual(["audio.mp3"]);
+});
+
+test("a job handed back at shutdown leaves its fetched audio for whoever takes it next", async () => {
+  configure("asr_primary", "good");
+  const jobId = queueVideo();
+  const held = hold();
+  const { worker } = makeWorker(recognisingWhen(held));
+  worker.tick();
+  await until(() => held.state.waiting === 1, "the job is recognising");
+  await worker.stop();
+  expect(findJob(db, jobId)?.state).toBe("queued");
+  expect(readdirSync(join(paths.sources, "v"))).toEqual(["audio.mp3"]);
+});
+
+test("an upload whose transcription fails keeps its original, and nothing beside it", async () => {
+  configure("asr_primary", "good");
+  const at = new Date();
+  db.insert(videos)
+    .values({
+      id: "up",
+      userId: "u",
+      platform: "upload",
+      title: "up",
+      createdAt: at,
+      updatedAt: at,
+    })
+    .run();
+  mkdirSync(join(paths.sources, "up"), { recursive: true });
+  writeFileSync(join(paths.sources, "up", "talk.mp4"), "original");
+  enqueueJob(db, { videoId: "up", userId: "u", kind: "transcribe" });
+  await runAll(
+    fakePlatforms({
+      async transcribe() {
+        throw new JobFailure("asr_failed", "百炼返回 HTTP 503");
+      },
+    }),
+  );
+  expect(latestJobs(db, ["up"], "transcribe").get("up")?.state).toBe("failed");
+  expect(readdirSync(join(paths.sources, "up"))).toEqual(["talk.mp4"]);
+});
+
+test("recognition settings removed while the media was being fetched: the job says so", async () => {
+  configure("asr_primary", "good");
+  const jobId = queueVideo();
+  const platforms = fakePlatforms();
+  await runAll({
+    ...platforms,
+    fetchMedia(...args) {
+      deleteProviderRow(db, "u", "asr_primary");
+      return platforms.fetchMedia(...args);
+    },
+  });
+  expect(findJob(db, jobId)).toMatchObject({ state: "failed", errorCode: "asr_not_configured" });
+});
+
+test("a video deleted while its transcription fails keeps no audio behind", async () => {
+  configure("asr_primary", "good");
+  queueVideo();
+  await runAll(
+    fakePlatforms({
+      async transcribe() {
+        deleteVideo(db, "u", "v");
+        throw new JobFailure("asr_failed", "百炼返回 HTTP 503");
+      },
+    }),
+  );
+  expect(videoById(db, "v")).toBeUndefined();
+  expect(existsSync(join(paths.sources, "v"))).toBe(false);
 });
 
 test("an upload is transcribed again from kept audio only while the site keeps it; else the job says why", async () => {
