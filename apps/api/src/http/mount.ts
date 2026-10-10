@@ -11,6 +11,17 @@ export type Caller =
 /** A download: sent with `Content-Disposition: attachment`. */
 export type FileReply = { body: string | Blob; contentType: string; filename: string };
 
+/**
+ * A JSON answer that says more than its body: the response headers to send with it, such as how
+ * long a browser may keep it. Handlers of JSON routes return this or the body alone.
+ */
+export class JsonReply<T> {
+  constructor(
+    readonly body: T,
+    readonly headers: Readonly<Record<string, string>>,
+  ) {}
+}
+
 type Output<S> = S extends z.ZodType ? z.output<S> : Record<string, never>;
 
 export type RouteInput<R extends RouteDef> = {
@@ -32,7 +43,7 @@ export type RouteOutput<R extends RouteDef> = R["response"] extends "empty"
     : R["response"] extends "stream"
       ? Response
       : R["response"] extends z.ZodType
-        ? z.input<R["response"]>
+        ? z.input<R["response"]> | JsonReply<z.input<R["response"]>>
         : never;
 
 export type Handler<R extends RouteDef> = (input: RouteInput<R>) => Promise<RouteOutput<R>>;
@@ -122,8 +133,9 @@ export function createMount(app: Hono, options: MountOptions) {
       if (route.response === "empty") return c.body(null, 204);
       if (route.response === "file") return attachment(result as FileReply);
       if (route.response === "stream") return result as Response;
+      const reply = result instanceof JsonReply ? result : new JsonReply(result, {});
       if (options.checkResponses) {
-        const checked = route.response.safeParse(result);
+        const checked = route.response.safeParse(reply.body);
         if (!checked.success) {
           console.error(
             `response of ${route.method} ${route.path} breaks the contract`,
@@ -132,7 +144,7 @@ export function createMount(app: Hono, options: MountOptions) {
           throw new Error("response failed contract validation");
         }
       }
-      return c.json(result as object);
+      return c.json(reply.body as object, 200, { ...reply.headers });
     });
   }
 
