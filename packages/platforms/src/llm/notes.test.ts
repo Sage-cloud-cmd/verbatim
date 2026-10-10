@@ -6,6 +6,7 @@ import {
   cleanSegments,
   type NotesPlan,
   notesLength,
+  notesOnly,
   notesPlan,
   notesQualityProblem,
   notesShapeProblems,
@@ -729,6 +730,70 @@ describe("length and transcript rendering", () => {
   });
 });
 
+describe("notesOnly", () => {
+  const fenced = (body: string, open = "```markdown", close = "```") =>
+    `${open}\n${body}\n${close}`;
+  /** Notes without a title: the overview stands above the first heading. */
+  const untitled = `${LEAD}\n\n## 决定写成文档 [00:12]\n每个决定写成一页文档。`;
+  const code = "```bash\ngit revert HEAD\n```";
+
+  test("notes as they should come are left exactly as they are", () => {
+    for (const whole of [SAMPLE_INTERVIEW, SAMPLE_TUTORIAL, untitled]) {
+      expect(notesOnly(whole)).toBe(whole);
+    }
+    // Code blocks are part of the notes: as the very last thing, and closed above the first heading.
+    const ending = `${SAMPLE_TUTORIAL}\n\n${code}`;
+    expect(notesOnly(ending)).toBe(ending);
+    const early = untitled.replace("\n\n## ", `\n\n${code}\n\n## `);
+    expect(notesOnly(`${early}\n\n\`\`\``)).toBe(`${early}\n\n\`\`\``);
+  });
+
+  test("a fence around the whole answer goes, whatever it is called; fences inside stay", () => {
+    const wrappers = [
+      ["```markdown", "```"],
+      ["```", "```"],
+      ["```md", "```"],
+      ["~~~Markdown", "~~~"],
+      ["````markdown", "````"],
+    ];
+    for (const [open, close] of wrappers) {
+      expect(notesOnly(fenced(SAMPLE_INTERVIEW, open, close))).toBe(SAMPLE_INTERVIEW);
+    }
+    expect(notesOnly(fenced(untitled))).toBe(untitled);
+    const inside = SAMPLE_TUTORIAL.replace("## 分支与合并", `${code}\n\n## 分支与合并`);
+    expect(inside).not.toBe(SAMPLE_TUTORIAL);
+    expect(notesOnly(fenced(inside))).toBe(inside);
+    // A wrapper never closed: the last fence belongs to the notes' own code block.
+    const ending = `${SAMPLE_TUTORIAL}\n\n${code}`;
+    expect(notesOnly(`\`\`\`markdown\n${ending}`)).toBe(ending);
+    // A fence in another language is not a wrapper.
+    expect(notesOnly(fenced(untitled, "```text"))).toBe(fenced(untitled, "```text"));
+  });
+
+  test("whatever comes before the notes title goes, a fence opened there too", () => {
+    const leadIn = "好的，以下是根据转录整理的笔记：\n\n";
+    expect(notesOnly(leadIn + SAMPLE_INTERVIEW)).toBe(SAMPLE_INTERVIEW);
+    expect(notesOnly(leadIn + fenced(SAMPLE_INTERVIEW))).toBe(SAMPLE_INTERVIEW);
+  });
+
+  test("an answer without a heading is not notes yet", () => {
+    expect(notesOnly("好的，以下是笔记：")).toBeNull();
+    expect(notesOnly("```markdown\n#")).toBeNull();
+  });
+
+  test("an answer still arriving shows only notes, growing: never the lead-in or the fence", () => {
+    const answer = `好的，以下是笔记：\n\n${fenced(SAMPLE_INTERVIEW)}`;
+    const drafts = Array.from({ length: answer.length + 1 }, (_, length) =>
+      notesOnly(answer.slice(0, length).trim()),
+    );
+    const started = drafts.findIndex((draft) => draft !== null);
+    expect(answer.slice(0, started)).toEndWith("# 补");
+    const shown = drafts.slice(started);
+    expect(shown.every((draft) => draft !== null && SAMPLE_INTERVIEW.startsWith(draft))).toBe(true);
+    expect(shown.at(-1)).toBe(SAMPLE_INTERVIEW);
+  });
+});
+
 describe("writeNotes", () => {
   // transcript(50, 600): 1250 units over 10 minutes, so 3~5 sections and 600~1000 characters.
   const good = notes(["02:00", "04:00", "08:00"]);
@@ -1016,6 +1081,21 @@ describe("writeNotes", () => {
     expect(seen.drafts.length).toBeGreaterThan(10);
     expect(growing(seen.drafts)).toBe(true);
     expect(seen.drafts.at(-1)).toBe(good);
+  });
+
+  test("an answer in a fence, after a lead-in, is checked, shown and saved as the notes alone", async () => {
+    const answer = `好的，以下是笔记：\n\n\`\`\`markdown\n${crowded}\n\`\`\``;
+    const seen = watch();
+    const { fetch, prompts } = chat(answer, `\`\`\`\n${good}\n\`\`\``);
+    expect(await run(fetch, seen)).toEqual({ markdown: good, model: "deepseek-chat" });
+    // Too many sections: sent back as the notes alone, and the revision is unwrapped as well.
+    expect(prompts[1]).toContain(`<notes>\n${crowded}\n</notes>`);
+    expect(seen.drafts.length).toBeGreaterThan(10);
+    expect(seen.drafts.every((draft) => crowded.startsWith(draft))).toBe(true);
+    expect(seen.drafts.at(-1)).toBe(crowded);
+    // A rewrite after the gate comes wrapped as readily as a first answer.
+    const rewritten = chat("## 概览\n太短", `\`\`\`markdown\n${good}\n\`\`\``);
+    expect((await run(rewritten.fetch)).markdown).toBe(good);
   });
 
   test("a rewrite after the gate starts the draft over", async () => {
