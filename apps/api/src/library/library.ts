@@ -493,23 +493,29 @@ export function createLibrary(deps: LibraryDeps): Library {
       if (!Number.isSafeInteger(fromIdx) || fromIdx < 0) {
         throw new DomainError("validation_failed", "cursor 无效");
       }
-      const transcript = findTranscript(db, video.id);
-      if (query.expectedRevision !== undefined && transcript?.revision !== query.expectedRevision)
-        throw new DomainError("conflict");
-      if (!transcript) return { segments: [], totalSegments: 0, nextCursor: null, revision: null };
-      const rows = readSegments(db, video.id, {
-        fromIdx,
-        fromMs: query.fromMs,
-        toMs: query.toMs,
-        limit: query.limit + 1,
+      // The revision and its segments are read as of one moment: the worker may replace the
+      // transcript between two reads, and an answer under a revision is kept by browsers for good.
+      return db.transaction((tx) => {
+        const transcript = findTranscript(tx, video.id);
+        if (query.expectedRevision !== undefined && transcript?.revision !== query.expectedRevision)
+          throw new DomainError("conflict");
+        if (!transcript) {
+          return { segments: [], totalSegments: 0, nextCursor: null, revision: null };
+        }
+        const rows = readSegments(tx, video.id, {
+          fromIdx,
+          fromMs: query.fromMs,
+          toMs: query.toMs,
+          limit: query.limit + 1,
+        });
+        const next = rows.length > query.limit ? rows[query.limit] : undefined;
+        return {
+          segments: rows.slice(0, query.limit),
+          totalSegments: transcript.segmentCount,
+          revision: transcript.revision,
+          nextCursor: next ? String(next.index) : null,
+        };
       });
-      const next = rows.length > query.limit ? rows[query.limit] : undefined;
-      return {
-        segments: rows.slice(0, query.limit),
-        totalSegments: transcript.segmentCount,
-        revision: transcript.revision,
-        nextCursor: next ? String(next.index) : null,
-      };
     },
 
     async notes(userId, id) {

@@ -6,11 +6,12 @@ import {
   CreateUploadResponse,
   CreateVideoResponse,
   routes,
+  TranscriptPage,
   VideoPage,
   VideoSummary,
 } from "@verbatim/contract";
 import { JobFailure } from "@verbatim/core";
-import { coverFile, session, videos } from "@verbatim/db";
+import { coverFile, recordTranscript, session, videos } from "@verbatim/db";
 import { FAKE_JPEG, fakePlatforms } from "@verbatim/db/testing";
 import { parseRange } from "./media";
 import { testServer } from "./testing";
@@ -119,9 +120,77 @@ test("a session renewed by use reaches the browser on whatever answers; a fresh 
   const cover = await ask("/api/videos/v/cover");
   expect(sent(cover)).toEqual({ status: 200, cookies: [person.cookie] });
   expect(new Uint8Array(await cover.arrayBuffer())).toEqual(FAKE_JPEG);
+  // A cover is kept by the browser for good, but not the copy that carries a cookie.
+  expect(cover.headers.get("cache-control")).toBe("no-store");
 
   // A request without a session is handed nobody's cookie.
   expect(sent(await server.request("/api/me"))).toEqual({ status: 401, cookies: [] });
+});
+
+test("a transcript asked for by revision comes whole and may be kept for good; nothing else may", async () => {
+  server = testServer();
+  const owner = await server.signedIn();
+  const other = await server.signedIn();
+  const at = new Date(1_790_000_000_000);
+  server.db
+    .insert(videos)
+    .values({
+      id: "long",
+      userId: owner.id,
+      platform: "upload",
+      title: "三小时的课",
+      createdAt: at,
+      updatedAt: at,
+    })
+    .run();
+  const segments = Array.from({ length: 5_000 }, (_, i) => ({
+    startMs: i * 2_000,
+    endMs: i * 2_000 + 1_900,
+    text: `第 ${i} 句`,
+  }));
+  recordTranscript(
+    server.db,
+    { id: "long", userId: owner.id },
+    { origin: "asr", engine: null, language: null, segments },
+  );
+  const read = (query: string, cookie = owner.cookie, id = "long") =>
+    server?.request(`/api/videos/${id}/transcript?${query}`, { cookie }) as Promise<Response>;
+  /** What a response says about being kept, and for whom. */
+  const kept = (response: Response) => ({
+    status: response.status,
+    cache: response.headers.get("cache-control"),
+    vary: (response.headers.get("vary") ?? "")
+      .toLowerCase()
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean)
+      .sort(),
+  });
+  const forGood = {
+    status: 200,
+    cache: "private, max-age=31536000, immutable",
+    vary: ["authorization", "cookie"],
+  };
+  const notKept = (status: number) => ({ status, cache: null, vary: [] });
+
+  // One request reads all of it.
+  const whole = await read("limit=10000&expectedRevision=1");
+  expect(kept(whole)).toEqual(forGood);
+  const page = TranscriptPage.parse(await whole.json());
+  expect(page.segments.map((s) => s.index)).toEqual(segments.map((_, i) => i));
+  expect(page.nextCursor).toBeNull();
+
+  // Without a revision the answer is whatever the transcript is now; a wrong one is refused.
+  expect(kept(await read("limit=10000"))).toEqual(notKept(200));
+  expect(kept(await read("expectedRevision=2"))).toEqual(notKept(409));
+
+  // Someone else's video is a missing one, whatever revision is named.
+  const missing = await read("expectedRevision=1", other.cookie, "no-such-video");
+  const body = await missing.text();
+  for (const revision of [1, 2]) {
+    const foreign = await read(`expectedRevision=${revision}`, other.cookie);
+    expect({ ...kept(foreign), body: await foreign.text() }).toEqual({ ...notKept(404), body });
+  }
 });
 
 test("disabling an account signs it out and revokes its tokens", async () => {

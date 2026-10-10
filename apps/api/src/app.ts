@@ -45,13 +45,15 @@ export function createApp(deps: AppDeps): Hono {
   // Checking a session may renew it: once it is a day old Better Auth extends it and issues its
   // cookie again with a new lifetime. That cookie leaves on whatever answers the request, an
   // error included; dropped, the browser's copy runs out a week after sign-in however often the
-  // site is used.
+  // site is used. An answer that carries a cookie is for this one exchange: no cache keeps it,
+  // whatever the route said about keeping it (a cover or a transcript is simply asked for again).
   const renewedCookies = new WeakMap<Request, string[]>();
   app.use("/api/*", async (c, next) => {
     await next();
-    for (const cookie of renewedCookies.get(c.req.raw) ?? []) {
-      c.res.headers.append("Set-Cookie", cookie);
-    }
+    const cookies = renewedCookies.get(c.req.raw) ?? [];
+    if (cookies.length === 0) return;
+    for (const cookie of cookies) c.res.headers.append("Set-Cookie", cookie);
+    c.res.headers.set("Cache-Control", "no-store");
   });
 
   // Better Auth serves sign-in, sign-out, session and password change; everything else it

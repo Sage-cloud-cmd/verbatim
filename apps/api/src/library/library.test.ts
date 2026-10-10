@@ -7,6 +7,7 @@ import {
   claimNextJob,
   enqueueJob,
   finishJob,
+  openDatabase,
   providerSettings,
   recordTranscript,
   reportLive,
@@ -17,6 +18,7 @@ import {
 } from "@verbatim/db";
 import { fakePlatforms } from "@verbatim/db/testing";
 import { testServer } from "../testing";
+import { createLibrary } from "./library";
 
 let server: ReturnType<typeof testServer>;
 let library: Library;
@@ -392,6 +394,62 @@ test("an extension media import downloads once and never stores the signed URL",
   expect(await library.importFromExtension("alice", request)).toMatchObject({ reused: true });
   expect(claimNextJob(server.db, "w", 60_000)?.videoId).toBe(video.id);
   expect(claimNextJob(server.db, "w", 60_000)).toBeNull();
+});
+
+test("a transcript page is the transcript at one moment, even when it is replaced mid-read", async () => {
+  // Two connections to one database file, as the API and the worker have.
+  const file = join(server.paths.root, "two-processes.db");
+  const api = openDatabase(file);
+  const worker = openDatabase(file);
+  try {
+    const at = new Date();
+    api.insert(user).values({ id: "carol", name: "c", email: "c@example.test" }).run();
+    api
+      .insert(videos)
+      .values({
+        id: "v",
+        userId: "carol",
+        platform: "upload",
+        title: "v",
+        createdAt: at,
+        updatedAt: at,
+      })
+      .run();
+    const row = { id: "v", userId: "carol" };
+    const saying = (text: string) => ({
+      origin: "asr" as const,
+      engine: null,
+      language: null,
+      segments: [{ startMs: 0, endMs: 1_000, text }],
+    });
+    recordTranscript(api, row, saying("第一版"));
+    const reader = createLibrary({
+      db: api,
+      platforms: fakePlatforms(),
+      paths: server.paths,
+      limits: server.config.limits,
+    });
+    // The worker stores a new transcript just as the API goes on to read the segments.
+    const prepare = api.$client.prepare.bind(api.$client);
+    let replaced = false;
+    api.$client.prepare = ((sql: string, ...rest: []) => {
+      if (!replaced && sql.includes('from "segments"')) {
+        replaced = true;
+        recordTranscript(worker, row, saying("第二版"));
+      }
+      return prepare(sql, ...rest);
+    }) as typeof api.$client.prepare;
+
+    const page = await reader.transcript("carol", "v", { limit: 10 });
+    expect({ replaced, revision: page.revision, text: page.segments.map((s) => s.text) }).toEqual({
+      replaced: true,
+      revision: 1,
+      text: ["第一版"],
+    });
+  } finally {
+    api.$client.close();
+    worker.$client.close();
+  }
 });
 
 /** A video of `platform` whose transcription ran (and failed or succeeded); no files on disk. */
