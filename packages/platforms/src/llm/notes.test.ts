@@ -476,6 +476,37 @@ describe("notesQualityProblem", () => {
     expect(notesQualityProblem(notes(["02:00", "03:20", "08:00"]), everyTen)).toBeNull();
     expect(notesQualityProblem(notes(["02:00", "06:40", "08:00"]), transcript(59, 590))).toBeNull();
   });
+
+  test("a range covers what it reaches into: no section has to start in the middle or the back half", () => {
+    const everyTen = transcript(60, 600); // middle third: [03:20, 06:40)
+    const problem = (...stamps: string[]) => notesQualityProblem(notes(stamps), everyTen);
+    expect(problem("00:00 ~ 02:00", "02:00 ~ 08:00", "08:00 ~ 10:00")).toBeNull();
+    // Ending where the middle begins, or starting where it ends, is not reaching into it.
+    expect(problem("00:00 ~ 03:20", "06:40 ~ 10:00")).toBe("没有覆盖视频中段");
+    expect(problem("00:00 ~ 03:30", "06:40 ~ 10:00")).toBeNull();
+    expect(problem("00:00 ~ 03:20", "06:30 ~ 10:00")).toBeNull();
+    // Five minutes: the back half starts at 02:30.
+    const five = transcript(30, 300);
+    expect(notesQualityProblem(notes(["00:00 ~ 02:00", "02:00 ~ 05:00"]), five)).toBeNull();
+    expect(notesQualityProblem(notes(["00:00 ~ 01:00", "01:00 ~ 02:30"]), five)).toBe(
+      "没有覆盖视频后半段",
+    );
+  });
+
+  test("the section that starts last runs to the last line; a cut-off answer stops where the next would begin", () => {
+    const everyTen = transcript(60, 600); // the last line starts at 09:50
+    const problem = (...stamps: string[]) => notesQualityProblem(notes(stamps), everyTen);
+    const short = "最后一节只写到 09:46，没有写到视频结尾";
+    expect(problem("00:00 ~ 02:00", "02:00 ~ 06:00", "06:00 ~ 09:46")).toBe(short);
+    expect(problem("00:00 ~ 02:00", "02:00 ~ 06:00", "06:00 ~ 09:47")).toBeNull();
+    // Whichever section starts last, wherever it stands; a single time says nothing of the end.
+    expect(problem("06:00 ~ 10:00", "00:00 ~ 02:00", "02:00 ~ 06:00")).toBeNull();
+    expect(problem("06:00 ~ 09:46", "00:00 ~ 02:00", "02:00 ~ 06:00")).toBe(short);
+    expect(problem("00:00 ~ 02:00", "02:00 ~ 06:00", "06:00")).toBeNull();
+    // The approved interview notes, cut off before their last section's heading.
+    const cut = SAMPLE_INTERVIEW.slice(0, SAMPLE_INTERVIEW.indexOf("## 回头看"));
+    expect(notesQualityProblem(cut, interview())).toBe("最后一节只写到 03:35，没有写到视频结尾");
+  });
 });
 
 describe("notesShapeProblems", () => {

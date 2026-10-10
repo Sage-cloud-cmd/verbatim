@@ -1,4 +1,5 @@
 import type { SegmentInput } from "@verbatim/contract";
+import { findTimeMarks, type TimeMark as TimeMarkWritten } from "@verbatim/core";
 import { type NotesPlan, notesPlan, textUnits } from "./notes-plan";
 
 /** A time in any form the notes write it, with or without brackets. */
@@ -239,15 +240,40 @@ function sectionHeadings(lines: readonly string[]): string[] {
 }
 
 /**
+ * The section whose time starts latest, as its heading carries it (read like the page, the export
+ * and MCP read it: `findTimeMarks`): where it ends in seconds and as written, null for a single
+ * time. Null when no section heading has a time.
+ */
+function lastSection(lines: readonly string[]): { end: number | null; written: string } | null {
+  const marks = sectionHeadings(lines).flatMap((line) => findTimeMarks(line).slice(0, 1));
+  const last = marks.reduce<TimeMarkWritten | null>(
+    (latest, mark) => (latest === null || mark.startMs >= latest.startMs ? mark : latest),
+    null,
+  );
+  if (last === null) return null;
+  return { end: last.end === null ? null : seconds(last.end), written: last.end ?? last.start };
+}
+
+/**
  * Why these notes must not be saved, or null when they pass: too short, no structure, no 概览, a
  * copy of the transcript, section headings without times, a time the transcript does not have,
- * or the middle or the end of the video left out. Each of these needs the transcript to fix, so
- * the notes are written again rather than revised.
+ * the middle or the back half of the video left out, or sections that stop before the video does.
+ * Each of these needs the transcript to fix, so the notes are written again rather than revised.
  *
  * Times belong on the section headings only, so only those count as the notes' structure: notes in
- * the old shape (a time after every bullet under 要点/经过) fail here. The end of the video counts
- * as covered from half way, not two thirds as when every bullet had a time: a section starts
- * where its topic does, and the last one of the 5:35 interview the user approved starts at 64 %.
+ * the old shape (a time after every bullet under 要点/经过) fail here.
+ *
+ * A part of the video is covered by a range `[起 ~ 止]` that reaches into it, or by a single time
+ * that lies in it — no section has to start there (one running 03:40 ~ 08:19 of twelve minutes
+ * covers the whole middle third). For single times the back half counts from half way, not two
+ * thirds as when every bullet had a time: a section starts where its topic does, and the last one
+ * of the 5:35 interview the user approved starts at 64 %.
+ *
+ * The section that starts last must run to the end: to the last transcript line (within 3 s of
+ * where it starts, as for any time — the line starts and the duration are all the model is shown).
+ * An answer cut off after an earlier heading stops where the next section would have begun; this
+ * is the second look at that, after the chat client's own. A last heading with a single time is
+ * not judged.
  */
 export function notesQualityProblem(
   markdown: string,
@@ -264,14 +290,22 @@ export function notesQualityProblem(
   if (stamped < (plan.sections.min >= 2 ? 2 : 1)) return "小节标题缺少时间";
   const stray = strayTimestamp(markdown, clean);
   if (stray !== null) return `时间戳对不上转录（如 ${stray}）`;
-  const stamps = linkStamps(markdown);
+  const marks = timeMarks(markdown);
   const endMs = clean.at(-1)?.endMs ?? 0;
   const endSeconds = Math.floor(endMs / 1000);
-  if (endSeconds >= 180 && Math.max(0, ...stamps) < Math.floor(endSeconds * 0.5)) {
-    return "没有覆盖视频后半段";
+  const half = Math.floor(endSeconds * 0.5);
+  const pastHalf = ({ start, end }: TimeMark) => (end === null ? start >= half : end > half);
+  if (endSeconds >= 180 && !marks.some(pastHalf)) return "没有覆盖视频后半段";
+  const inMiddle = ({ start, end }: TimeMark) =>
+    end === null
+      ? start * 3000 >= endMs && start * 3000 < endMs * 2
+      : start * 3000 < endMs * 2 && end * 3000 > endMs;
+  if (endMs >= 600_000 && !marks.some(inMiddle)) return "没有覆盖视频中段";
+  const last = lastSection(lines);
+  const lastLine = Math.floor((clean.at(-1)?.startMs ?? 0) / 1000);
+  if (last !== null && last.end !== null && last.end < lastLine - 3) {
+    return `最后一节只写到 ${last.written}，没有写到视频结尾`;
   }
-  const inMiddle = (seconds: number) => seconds * 3000 >= endMs && seconds * 3000 < endMs * 2;
-  if (endMs >= 600_000 && !stamps.some(inMiddle)) return "没有覆盖视频中段";
   return null;
 }
 
