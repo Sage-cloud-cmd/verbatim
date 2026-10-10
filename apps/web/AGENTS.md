@@ -3,7 +3,7 @@
 React 单页应用，独立部署为静态文件。
 
 - 所有接口调用经过一个从 `@verbatim/contract` 的 `routes` 推导类型的客户端；登录、登出、改密码用 Better Auth 的客户端。页面里不手写 URL 和响应类型。
-- 唯一的例外是 `src/api/earlyScript.ts`：它被 `vite.config.ts` 写进 `index.html`，HTML 一到就发出这一页最先要的请求（脚本还在下载时），客户端按完全相同的 URL 领走应答（`src/api/early.ts`，每个只领一次，过期或没人要的作废）。改了首屏查询的 URL 或参数，`early.test.ts` 会红，两边一起改。壳、视频库、视频详情三页的代码不拆包（`vite.config.ts` 的 `FIRST_WAVE_ROUTES`），其余页面按需加载。
+- 唯一的例外是 `src/api/earlyScript.ts`：它被 `vite.config.ts` 写进 `index.html`，HTML 一到就发出这一页最先要的请求（脚本还在下载时），客户端按完全相同的 URL 领走应答（`src/api/early.ts`，每个只领一次，过期或没人要的作废）。改了首屏查询的 URL 或参数，`early.test.ts` 会红，两边一起改。壳、视频库、视频详情三页的代码不拆包（`vite.config.ts` 的 `FIRST_WAVE_ROUTES`），其余页面按需加载。第一批文件里不该有只给少数页面用的东西：改了首屏的依赖后打包到临时目录看一眼 `index.html` 点名的文件（React、TanStack、zod、marked 在 `vendor-*.js`，升级依赖才变名；登录用的 better-auth 只在登录页和点「退出」时加载）。
 - 时间戳格式、跳转链接、段落分组用 `@verbatim/core` 的纯函数，和 MCP、导出保持一致。
 - 视觉以用户在 Claude Design 的定稿为准：颜色、材质、动效在 `src/styles/tokens.css`，共用组件样式在 `src/styles/ui.css`，各页自己的样式和页面放在一起。改外观先改变量和共用组件，不在页面里写死颜色。
 - 涉及页面、播放器和响应式的改动，在真实浏览器里走一遍主要流程，并分别列出已验证和未验证。
