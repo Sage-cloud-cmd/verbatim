@@ -155,7 +155,12 @@ export async function startUpload(file: File, context: UploadContext): Promise<v
     const prepared = await prepareUpload(file, {
       signal: abort.signal,
       onExtracting: (percent) => set({ progress: { phase: "extracting", name, percent } }),
-    });
+    }).catch(() => null);
+    // Only a cancel fails here: prepareUpload keeps the original file on anything else.
+    if (prepared === null) {
+      set({ progress: null, error: null });
+      return;
+    }
     if (prepared.kind === "silent") {
       set({ progress: null, error: SILENT_VIDEO });
       return;
@@ -169,9 +174,6 @@ export async function startUpload(file: File, context: UploadContext): Promise<v
       return;
     }
     await send({ name, body, from, uploadId: null }, context, abort.signal);
-  } catch {
-    // Only a cancel gets here: prepareUpload keeps the original file on anything else.
-    set({ progress: null, error: null });
   } finally {
     controller = null;
   }

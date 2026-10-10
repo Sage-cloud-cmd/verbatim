@@ -78,7 +78,9 @@ beforeEach(() => {
   answers = {};
   globals.XMLHttpRequest = FakeXhr;
   globals.window = {
-    setTimeout: (run: () => void, ms: number) => setTimeout(run, ms),
+    // The toast a failure raises asks for a timer to go away by; nothing here outlives a test.
+    setTimeout: () => 0,
+    clearTimeout: () => undefined,
     addEventListener: (type: string) => {
       if (type === "beforeunload") unloadGuards += 1;
     },
