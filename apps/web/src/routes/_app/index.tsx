@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import type { LibraryCategory, LibrarySort } from "@verbatim/contract";
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { limitsQuery, videosQuery } from "../../api/queries";
 import { CategoryBar, useLibraryCounts } from "../../features/library/Categories";
 import { Composer } from "../../features/library/Composer";
@@ -13,18 +13,18 @@ import { useMediaQuery, useReducedMotion } from "../../lib/useMediaQuery";
 import "../../features/library/library.css";
 
 export const Route = createFileRoute("/_app/")({
-  // The category and order live in the URL, so a reload or going back keeps them.
+  // The category, the order and the search term live in the URL, so a reload or going back
+  // keeps them.
   validateSearch: parseLibrarySearch,
   component: LibraryPage,
 });
 
 function LibraryPage() {
-  const { category, sort = "newest" } = Route.useSearch();
+  const { category, sort = "newest", q: term = "" } = Route.useSearch();
   const navigate = Route.useNavigate();
   const limits = useQuery(limitsQuery).data;
   const counts = useLibraryCounts();
   const list = useInfiniteQuery(videosQuery(category, sort));
-  const [term, setTerm] = useState("");
   const search = useLibrarySearch(term);
   const phone = useMediaQuery("(max-width: 719px)");
   const reduced = useReducedMotion();
@@ -35,8 +35,21 @@ function LibraryPage() {
     .flatMap((p) => p.items)
     .filter((v) => ["queued", "fetching", "transcribing"].includes(v.transcript.state)).length;
   const empty = counts?.total === 0;
-  const searching = term.trim() !== "";
-  const hits = search.typing ? undefined : search.search.data?.hits.length;
+  const searching = term !== "";
+  const hits = search.behind ? undefined : search.search.data?.hits.length;
+
+  // Like the filters, typing replaces the history entry: going back leaves the library, and
+  // coming back to it from a result finds the term and its hits again.
+  function setTerm(next: string) {
+    const q = next.trim();
+    if (q === term) return;
+    void navigate({
+      to: "/",
+      search: (prev) => ({ ...prev, q: q === "" ? undefined : q }),
+      replace: true,
+      resetScroll: false,
+    });
+  }
 
   // Filters replace the history entry: going back leaves the library instead of undoing a chip.
   function pick(next: LibraryCategory | undefined) {

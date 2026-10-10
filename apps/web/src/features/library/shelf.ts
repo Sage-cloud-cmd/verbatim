@@ -11,17 +11,27 @@ import type { IconName } from "../../components/icons.gen";
 
 // ---------------------------------------------------------------- the URL
 
-/** The library's place in the URL. Absent means 全部 and 最近添加, so the plain URL stays clean. */
+/**
+ * The library's place in the URL. Absent means 全部, 最近添加 and no search, so the plain URL stays
+ * clean. `q` is what is being searched for: opening a result and coming back finds it still there.
+ */
 export type LibrarySearch = {
   category?: LibraryCategory;
   sort?: Exclude<LibrarySort, "newest">;
+  q?: string;
 };
+
+/** As long as the search route takes (`SearchQuery.q`). */
+const MAX_TERM = 200;
 
 export function parseLibrarySearch(raw: Record<string, unknown>): LibrarySearch {
   const search: LibrarySearch = {};
   const category = LibraryCategory.safeParse(raw.category);
   if (category.success) search.category = category.data;
   if (raw.sort === "oldest" || raw.sort === "longest") search.sort = raw.sort;
+  // A term typed into the address by hand may arrive as a number ("2026").
+  const q = typeof raw.q === "string" || typeof raw.q === "number" ? String(raw.q).trim() : "";
+  if (q !== "") search.q = q.slice(0, MAX_TERM);
   return search;
 }
 
