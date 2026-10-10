@@ -1,10 +1,36 @@
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+// Both without imports of their own, so the config loads them as they are.
+import { earlyScript } from "./src/api/earlyScript.ts";
+import { PAGE_SIZE } from "./src/api/sizes.ts";
 
 // `/api` and `/mcp` go to the mock API by default; point VERBATIM_API at apps/api once it runs.
 // `/downloads` (the extension zip and extension.json) is static in production; the mock serves it.
 const api = process.env.VERBATIM_API ?? "http://127.0.0.1:5311";
+
+/**
+ * The pages nearly every visit shows: the shell, the library and a video. Their code comes with
+ * the first files instead of being asked for after the page has started; the rest (settings,
+ * admin, the guides, login, upload links) is fetched when opened.
+ */
+const FIRST_WAVE_ROUTES = new Set(["__root__", "/_app", "/_app/", "/_app/videos/$id"]);
+
+const EARLY_MARK = "<!--early-requests-->";
+
+/** Puts the script that starts the page's first API requests where index.html marks it. */
+function earlyRequests(): Plugin {
+  return {
+    name: "verbatim:early-requests",
+    transformIndexHtml: {
+      order: "pre",
+      handler(html) {
+        if (!html.includes(EARLY_MARK)) throw new Error(`index.html lost its ${EARLY_MARK} mark`);
+        return html.replace(EARLY_MARK, `<script>${earlyScript(PAGE_SIZE)}</script>`);
+      },
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
@@ -13,8 +39,12 @@ export default defineConfig({
       autoCodeSplitting: true,
       quoteStyle: "double",
       semicolons: true,
+      codeSplittingOptions: {
+        splitBehavior: ({ routeId }) => (FIRST_WAVE_ROUTES.has(routeId) ? [] : undefined),
+      },
     }),
     react(),
+    earlyRequests(),
   ],
   server: {
     port: 5310,

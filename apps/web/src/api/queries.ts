@@ -10,6 +10,7 @@ import {
 import type {
   LibraryCategory,
   LibrarySort,
+  Me,
   VideoDetail,
   VideoPage,
   VideoSummary,
@@ -17,11 +18,12 @@ import type {
 import { isInProgress } from "../lib/format";
 import { api } from "./client";
 import { isApiError } from "./errors";
+import { PAGE_SIZE } from "./sizes";
 
 export const POLL_MS = 3_000;
 /** While notes are being written the page shows the draft, so it follows more closely. */
 export const DRAFT_POLL_MS = 1_000;
-export const PAGE_SIZE = 24;
+export { PAGE_SIZE };
 
 export const keys = {
   me: ["me"] as const,
@@ -50,6 +52,30 @@ export const meQuery = queryOptions({
   queryFn: ({ signal }) => api("me", {}, { signal }),
   staleTime: 5 * 60_000,
 });
+
+/** How long "nobody is signed in" is taken as still true without asking again. */
+const SIGNED_OUT_MS = 10_000;
+
+/**
+ * Who is signed in, or null when nobody is; anything else that goes wrong is thrown. Asked once:
+ * the answer "nobody" is remembered for a moment, so being sent to the login page does not ask
+ * a second time on arrival.
+ */
+export async function whoIsSignedIn(client: QueryClient): Promise<Me | null> {
+  const state = client.getQueryState(keys.me);
+  if (
+    state?.status === "error" &&
+    isApiError(state.error, "unauthorized") &&
+    Date.now() - state.errorUpdatedAt < SIGNED_OUT_MS
+  )
+    return null;
+  try {
+    return await client.ensureQueryData(meQuery);
+  } catch (error) {
+    if (isApiError(error, "unauthorized")) return null;
+    throw error;
+  }
+}
 
 export const limitsQuery = queryOptions({
   queryKey: keys.limits,

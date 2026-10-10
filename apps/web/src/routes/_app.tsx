@@ -1,9 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Outlet, redirect, useNavigate, useRouter } from "@tanstack/react-router";
 import { authClient } from "../api/auth";
-import { ApiError } from "../api/client";
+import { discardEarly } from "../api/early";
 import { describeError } from "../api/errors";
-import { meQuery } from "../api/queries";
+import { meQuery, whoIsSignedIn } from "../api/queries";
 import { ErrorNote } from "../components/common";
 import { Icon } from "../components/Icon";
 import {
@@ -19,15 +19,9 @@ import { flushDeletes } from "../features/library/deleteQueue";
 // Everything under here needs a signed-in person; the login page is outside.
 export const Route = createFileRoute("/_app")({
   beforeLoad: async ({ context, location }) => {
-    try {
-      const me = await context.queryClient.ensureQueryData(meQuery);
-      return { me };
-    } catch (error) {
-      if (error instanceof ApiError && error.code === "unauthorized") {
-        throw redirect({ to: "/login", search: { redirect: location.href } });
-      }
-      throw error;
-    }
+    const me = await whoIsSignedIn(context.queryClient);
+    if (!me) throw redirect({ to: "/login", search: { redirect: location.href } });
+    return { me };
   },
   component: AppLayout,
   errorComponent: ({ error, reset }) => {
@@ -65,6 +59,7 @@ function AppLayout() {
       toast.error("退出时网络出错，请重试");
       return;
     }
+    discardEarly();
     queryClient.clear();
     await navigate({ to: "/login", search: {} });
   }
@@ -72,6 +67,7 @@ function AppLayout() {
   function signInAgain() {
     const here = router.state.location.href;
     clearSessionExpired();
+    discardEarly();
     queryClient.clear();
     void navigate({ to: "/login", search: { redirect: here, expired: true } });
   }
