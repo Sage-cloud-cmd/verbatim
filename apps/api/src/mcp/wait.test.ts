@@ -163,7 +163,7 @@ describe("holding on for the transcript", () => {
       state: "ready",
       sleeps: [1000, 1000],
     });
-    expect(result.lastLine).toContain("get_video_context");
+    expect(result.lastLine).toStartWith("下一步：");
   });
 
   // A 35-minute video took 75 seconds the last time: 28 seconds of audio a second.
