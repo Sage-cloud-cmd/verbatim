@@ -83,9 +83,27 @@ function isXiaoeHost(host: string): boolean {
   return tenant !== "" && !tenant.includes(".");
 }
 
+/**
+ * A bangumi page (anime, documentaries, films, series): one episode (`ep`), or a whole work
+ * (`ss`). Whether a work is a single film or many episodes, only fetching can tell.
+ */
+function bangumi(url: URL): Classified {
+  const match = /^\/bangumi\/play\/(ep|ss)([1-9][0-9]{0,14})\/?$/i.exec(url.pathname);
+  if (!match?.[1] || !match[2]) return null;
+  const id = `${match[1].toLowerCase()}${match[2]}`;
+  return {
+    kind: "source",
+    source: {
+      platform: "bilibili",
+      canonicalUrl: `https://www.bilibili.com/bangumi/play/${id}`,
+      sourceKey: `bilibili:${id}`,
+    },
+  };
+}
+
 function bilibili(url: URL): Classified {
   const match = /\/video\/(BV[0-9A-Za-z]{10}|av[0-9]+)(?:\/|$)/i.exec(url.pathname);
-  if (!match?.[1]) return null;
+  if (!match?.[1]) return bangumi(url);
   const raw = match[1];
   const id = /^bv/i.test(raw) ? `BV${raw.slice(2)}` : raw.toLowerCase();
   const page = Number.parseInt(url.searchParams.get("p") ?? "1", 10);
