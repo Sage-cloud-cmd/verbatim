@@ -65,6 +65,23 @@ describe("planChunks", () => {
     );
   });
 
+  test("a pause a few seconds in does not end the chunk while a later cut point would do", () => {
+    const none = { silent: [], quiet: [], soft: [] };
+    const pause = [{ startMs: 3_000, endMs: 3_400 }];
+    const firstEnd = (silences: Silences) => planChunks(60_000, silences, 20_000)[0]?.endMs;
+    // The only real pause comes 3 s in; a soft moment sits in the chunk's second half.
+    const later = [{ startMs: 15_000, endMs: 15_150 }];
+    expect(firstEnd({ ...none, silent: pause, soft: later })).toBe(15_075);
+    // With nothing in the second half the chunk does end early: in the pause, not in the soft
+    // moment after it.
+    const sooner = [{ startMs: 8_000, endMs: 8_150 }];
+    const early = firstEnd({ ...none, silent: pause, soft: sooner }) ?? 0;
+    expect(early).toBeGreaterThanOrEqual(3_000);
+    expect(early).toBeLessThanOrEqual(3_400);
+    // A long quiet stretch that reaches into the second half is cut there, not at its middle.
+    expect(firstEnd({ ...none, quiet: [{ startMs: 2_000, endMs: 14_000 }] })).toBe(12_000);
+  });
+
   test("continuous sound is cut at the maximum length", () => {
     const none = { silent: [], quiet: [], soft: [] };
     const chunks = planChunks(50_000, none, 20_000);

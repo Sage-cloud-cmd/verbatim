@@ -160,12 +160,13 @@ async function recognize(
 
 /**
  * Words from one chunk's response, moved to absolute time. Word times (ms, relative to the chunk)
- * must never go backwards; ends up to `END_SLACK_MS` past the chunk are clamped to it. A chunk
- * with more than 5 s of speech, or with text, must come with words.
+ * must never go backwards; ends up to `END_SLACK_MS` past the chunk are clamped to it. No words
+ * and no text is a chunk nobody speaks in (music, applause, room tone), however long it is; text
+ * without words is a broken response.
  */
 export function wordsFromResponse(
   payload: unknown,
-  chunk: { startMs: number; endMs: number; speechMs: number },
+  chunk: { startMs: number; endMs: number },
 ): Word[] {
   const output = isRecord(payload) && isRecord(payload.output) ? payload.output : null;
   const sentence = output && isRecord(output.sentence) ? output.sentence : null;
@@ -173,9 +174,7 @@ export function wordsFromResponse(
   if (output === null || typeof output.text !== "string" || !Array.isArray(words)) {
     throw invalidResponse();
   }
-  if (words.length === 0 && (chunk.speechMs > 5_000 || output.text.trim() !== "")) {
-    throw invalidResponse();
-  }
+  if (words.length === 0 && output.text.trim() !== "") throw invalidResponse();
   const durationMs = chunk.endMs - chunk.startMs;
   const result: Word[] = [];
   let previous = 0;
@@ -199,18 +198,41 @@ export function wordsFromResponse(
   return result;
 }
 
+/**
+ * 百炼's answer to audio it hears no voice in (a second of silence, for one): `400 CLIENT_ERROR`.
+ * It says the same to a request it will not take for another reason, so one such answer means
+ * "nobody speaks here" only next to other chunks of the same audio that did come with words.
+ */
+function heardNoVoice(error: unknown): error is HttpFailure {
+  const problem = error instanceof HttpFailure ? error.problem : null;
+  return problem?.kind === "status" && problem.status === 400 && problem.code === "CLIENT_ERROR";
+}
+
+/**
+ * What one chunk came to: its words, or none. `refused` is 百炼's `400 CLIENT_ERROR` when that
+ * is why there are none (see `heardNoVoice`), kept for the caller to fail with if no chunk of the
+ * audio has words.
+ */
+export type ChunkWords = { words: Word[]; refused: HttpFailure | null };
+
 /** One chunk of MP3 through upload and recognition. */
 export async function transcribeDashscopeChunk(
   ctx: DashscopeContext,
   credentials: Credentials,
   mp3: Uint8Array,
-  chunk: { startMs: number; endMs: number; speechMs: number },
+  chunk: { startMs: number; endMs: number },
   policy: CallPolicy,
   signal: AbortSignal,
-): Promise<Word[]> {
+): Promise<ChunkWords> {
   const resource = await upload(ctx, credentials, credentials.model, mp3, "mp3", policy, signal);
-  const payload = await recognize(ctx, credentials, resource, "mp3", policy, signal);
-  return wordsFromResponse(payload, chunk);
+  let payload: unknown;
+  try {
+    payload = await recognize(ctx, credentials, resource, "mp3", policy, signal);
+  } catch (error) {
+    if (heardNoVoice(error)) return { words: [], refused: error };
+    throw error;
+  }
+  return { words: wordsFromResponse(payload, chunk), refused: null };
 }
 
 /**
@@ -236,9 +258,6 @@ export async function probeDashscope(
   try {
     await recognize(ctx, credentials, resource, "wav", policy, signal);
   } catch (error) {
-    const problem = error instanceof HttpFailure ? error.problem : null;
-    const clientError =
-      problem?.kind === "status" && problem.status === 400 && problem.code === "CLIENT_ERROR";
-    if (!clientError) throw error;
+    if (!heardNoVoice(error)) throw error;
   }
 }
