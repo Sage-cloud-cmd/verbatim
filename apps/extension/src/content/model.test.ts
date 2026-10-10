@@ -34,9 +34,10 @@ test("otherwise on the transcript once there is one, or its failure to act on", 
   expect(defaultTab(video({ state: "fetching" }, { state: "waiting" }, info), false)).toBe(
     "transcript",
   );
-  // Nothing to read yet: the notes tab says they come after the transcript.
+  // Nothing to read yet: the transcript is what arrives first, and the tab no longer moves by
+  // itself once it does.
   expect(defaultTab(video({ state: "queued", position: 1 }, { state: "waiting" }), false)).toBe(
-    "notes",
+    "transcript",
   );
 });
 

@@ -3,7 +3,8 @@ import { h, logoMark } from "./dom";
 
 /**
  * The small glass button docked at the right edge of a video page while the panel is closed. Its
- * label says where the video stands ("转文字", "转录 45%", "笔记"…); a click opens the panel.
+ * label says where the video stands ("转文字", "转录 45%", "笔记"…); a click opens the panel and,
+ * on a page that is not in Verbatim yet, hands it over (`Session.launch`).
  */
 export function createLauncher(onOpen: () => void) {
   const label = h("span", { class: "label" });

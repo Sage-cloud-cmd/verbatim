@@ -8,7 +8,7 @@ import type {
 } from "@verbatim/contract";
 import type { VideoPage } from "../capture/pages";
 import type { CaptionTrack } from "../capture/youtube";
-import type { Result } from "./api";
+import type { Failure, Result } from "./api";
 import type { Prefs } from "./prefs";
 import type { UpdateStatus } from "./update";
 
@@ -21,9 +21,17 @@ export type VideoAction = "retry" | "regenerate_notes";
 export type PageTarget = "detail" | "settings" | "connect" | "library" | "options";
 
 /**
- * Popup, options page and content scripts → background. `page_*` and `panel_*` come from the
- * top-frame content script of a video tab and act on that tab; `tab_state`, `open_panel`,
- * `verify_connection` and `update_*` come from the extension's own pages.
+ * How far handing a page over has got: `reading` the captions or the audio address from the page,
+ * then `sent` to the server, whose answer is awaited. `startedAt` is when it began (epoch ms).
+ */
+export type ImportStage = "reading" | "sent";
+export type ImportProgress = { stage: ImportStage; startedAt: number };
+
+/**
+ * Popup, options page and content scripts → background. `page_*`, `import_join` and `panel_*` come
+ * from the top-frame content script of a video tab and act on that tab; `tab_state`, `open_panel`,
+ * `verify_connection` and `update_*` come from the extension's own pages. A request that carries a
+ * `requestId` can be dropped with `cancel` while it is on its way to the server.
  */
 export type BackgroundRequest =
   | { type: "tab_state"; tabId: number }
@@ -33,31 +41,45 @@ export type BackgroundRequest =
   | { type: "update_check" }
   | { type: "bridge_status" }
   | { type: "bridge_pair"; token: string }
-  | { type: "page_state" }
-  | { type: "page_import" }
+  | { type: "page_state"; requestId?: string }
+  /** `fresh`: over a video that failed — audio addresses the page offered before are not reused. */
+  | { type: "page_import"; fresh?: boolean }
+  /** The import already under way for this page, if any. Never starts one. */
+  | { type: "import_join" }
+  | { type: "cancel"; requestIds: string[] }
   | { type: "video_action"; videoId: string; action: VideoAction }
   | { type: "open_page"; target: PageTarget; videoId?: string }
   | { type: "prefs_get" }
   | { type: "prefs_set"; prefs: Partial<Prefs> }
-  | { type: "panel_video"; videoId: string }
-  | { type: "panel_transcript"; videoId: string }
-  | { type: "panel_notes"; videoId: string };
+  | { type: "panel_video"; videoId: string; requestId?: string }
+  /** `revision`: the one the panel knows of, so the answer can be kept by the browser; or null. */
+  | { type: "panel_transcript"; videoId: string; revision: number | null; requestId?: string }
+  | { type: "panel_notes"; videoId: string; requestId?: string };
 
 export type TabState = {
   serverOrigin: string;
   paired: boolean;
   page: VideoPage | null;
-  importing: boolean;
+  /** A page that plays one video on a supported site, of a kind the extension cannot take yet. */
+  unsupported: VideoPage["platform"] | null;
+  /** The import under way for this page, if any. */
+  importing: ImportProgress | null;
   video: VideoSummary | null;
   /** Set when the lookup itself failed (server unreachable, token revoked…). */
   problem: string | null;
   /** Why, when the server said: `unauthorized` asks for connecting again. */
   problemCode: ApiErrorCode | null;
+  /** The lookup got no answer to trust and is worth making again. */
+  problemTransient: Failure["transient"] | null;
   /** A newer extension version the server offers, from the last update check. */
   newVersion: string | null;
 };
 
-export type Imported = Result<{ video: VideoSummary; reused: boolean }>;
+/**
+ * `segments`: after a captions import, the transcript exactly as the server stored it — the
+ * extension has just sent it, so the panel shows it without reading it back.
+ */
+export type Imported = Result<{ video: VideoSummary; reused: boolean; segments?: Segment[] }>;
 
 export type BackgroundResponse = {
   tab_state: TabState;
@@ -69,18 +91,29 @@ export type BackgroundResponse = {
   bridge_pair: { ok: boolean };
   page_state: TabState;
   page_import: Imported;
+  import_join: Imported | null;
+  cancel: null;
   video_action: Result<VideoSummary>;
   open_page: Result<null>;
   prefs_get: Prefs;
   prefs_set: Prefs;
   panel_video: Result<VideoDetail>;
-  panel_transcript: Result<Segment[]>;
+  panel_transcript: Result<{ segments: Segment[]; revision: number | null }>;
   panel_notes: Result<Notes | null>;
 };
 
-/** Background → the platform content script in a tab. `toggle_panel` and `open_panel` answer `Result<null>`. */
+/**
+ * Background → the platform content script in a tab. `toggle_panel` and `open_panel` answer
+ * `Result<null>`, `capture` a `CaptureResponse`; the rest are notices without an answer.
+ */
 export type ContentRequest =
-  | { type: "capture"; youtube?: YoutubePlayer | null }
+  /** `fresh`: do not offer an audio address this page has offered before. */
+  | { type: "capture"; youtube?: YoutubePlayer | null; fresh?: boolean }
+  /** The server turned down the audio address this page gave: it must not be offered again. */
+  | { type: "capture_refused" }
+  | { type: "import_stage"; pageUrl: string; progress: ImportProgress }
+  /** The tab's address changed without a reload. */
+  | { type: "url_changed" }
   | { type: "toggle_panel" }
   | { type: "open_panel" }
   | { type: "prefs_changed"; prefs: Prefs }

@@ -9,7 +9,9 @@ import {
   MIN_GAP_MS,
   nextRefreshDelay,
   notesDue,
+  retryDelay,
   transcriptDue,
+  transcriptRevision,
 } from "./refresh";
 
 const ready: TranscriptState = { state: "ready" };
@@ -64,17 +66,33 @@ describe("refresh policy", () => {
       segmentCount: 3,
       revision,
     });
-    expect(transcriptDue({ transcript: ready, transcriptInfo: info(1) }, null)).toBe(true);
-    expect(transcriptDue({ transcript: ready, transcriptInfo: info(1) }, 1)).toBe(false);
+    expect(transcriptDue({ transcriptInfo: info(1) }, null)).toBe(true);
+    expect(transcriptDue({ transcriptInfo: info(1) }, 1)).toBe(false);
     // Transcribed again on the website (speakers added): a new revision replaces the old text.
-    expect(transcriptDue({ transcript: ready, transcriptInfo: info(2) }, 1)).toBe(true);
-    // While transcribing again, the previous transcript stays readable.
-    expect(
-      transcriptDue({ transcript: { state: "fetching" }, transcriptInfo: info(1) }, null),
-    ).toBe(true);
-    expect(transcriptDue({ transcript: { state: "fetching" }, transcriptInfo: null }, null)).toBe(
-      false,
-    );
+    expect(transcriptDue({ transcriptInfo: info(2) }, 1)).toBe(true);
+    // No transcript yet: nothing to read.
+    expect(transcriptDue({ transcriptInfo: null }, null)).toBe(false);
+    expect(transcriptDue({ transcriptInfo: null, transcriptRevision: null }, null)).toBe(false);
+  });
+
+  test("the lookup's summary is enough to start reading: no need to wait for the full record", () => {
+    // Opening the panel: only the launcher's lookup is known, and it names the revision.
+    expect(transcriptRevision({ transcriptInfo: null, transcriptRevision: 4 })).toBe(4);
+    expect(transcriptDue({ transcriptInfo: null, transcriptRevision: 4 }, null)).toBe(true);
+    // A summary newer than the record on hand (the answer to 「重新转录」) wins: revisions only go up.
+    const info = { origin: "asr" as const, engine: null, segmentCount: 3, revision: 4 };
+    expect(transcriptRevision({ transcriptInfo: info, transcriptRevision: 5 })).toBe(5);
+    expect(transcriptRevision({ transcriptInfo: info, transcriptRevision: 3 })).toBe(4);
+  });
+
+  test("after a request without an answer: again at the busy rhythm, then less and less often", () => {
+    // The reported wait: one stalled poll, and nothing for the next 30 seconds.
+    expect(retryDelay(1)).toBe(BUSY_MS);
+    expect(retryDelay(2)).toBe(BUSY_MS);
+    const later = [3, 4, 5, 6, 20].map(retryDelay);
+    expect(later).toEqual([...later].sort((a, b) => a - b));
+    expect(later[0]).toBeGreaterThan(BUSY_MS);
+    expect(later.at(-1)).toBe(IDLE_MS);
   });
 
   test("ready notes are read on every refresh; old notes under a new run only once", () => {
@@ -154,6 +172,66 @@ describe("refresher", () => {
     release();
     await first;
     await Promise.resolve();
+    expect(runs).toBe(2);
+  });
+
+  test("a restart does not queue behind the run under way, whose answer no longer counts", async () => {
+    // The page moved to another video while the old one was still being read.
+    const { clock, advance } = manualClock();
+    const releases: ((delay: number | null) => void)[] = [];
+    const refresher = createRefresher(
+      () => new Promise<number | null>((resolve) => releases.push(resolve)),
+      clock,
+    );
+    void refresher.now();
+    expect(releases).toHaveLength(1);
+    refresher.restart();
+    expect(releases).toHaveLength(2);
+    // The abandoned run asks for another run right away; the current one for none.
+    releases[0]?.(0);
+    await advance(0);
+    expect(releases).toHaveLength(2);
+    releases[1]?.(null);
+    await advance(IDLE_MS);
+    expect(releases).toHaveLength(2);
+  });
+
+  test("a refresh wanted within a few seconds is not left to the idle timer", async () => {
+    // A transcript read failed: it is tried again soon, whatever the status poll's own rhythm.
+    const { clock, advance } = manualClock();
+    let runs = 0;
+    const refresher = createRefresher(async () => {
+      runs++;
+      return IDLE_MS;
+    }, clock);
+    await refresher.now();
+    refresher.within(BUSY_MS);
+    await advance(BUSY_MS);
+    expect(runs).toBe(2);
+    // Asked for while a run is under way: honoured when that run ends, even if it wants no timer.
+    let release: () => void = () => undefined;
+    const waiting = createRefresher(async () => {
+      runs++;
+      await new Promise<void>((resolve) => (release = resolve));
+      return null;
+    }, clock);
+    runs = 0;
+    void waiting.now();
+    waiting.within(BUSY_MS);
+    release();
+    await advance(0);
+    expect(runs).toBe(1);
+    await advance(BUSY_MS);
+    expect(runs).toBe(2);
+    // An earlier timer is never pushed back by a later wish.
+    const eager = createRefresher(async () => {
+      runs++;
+      return 1_000;
+    }, clock);
+    runs = 0;
+    await eager.now();
+    eager.within(BUSY_MS);
+    await advance(1_000);
     expect(runs).toBe(2);
   });
 });
