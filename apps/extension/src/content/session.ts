@@ -131,6 +131,8 @@ export function createSession(deps: SessionDeps) {
   let notesReadOnce = false;
   /** The notes were asked for in this round of status; ready notes are read once per round. */
   let notesAsked = false;
+  /** A revision the server says the transcript has moved on from; the record names the next. */
+  let goneRevision: number | null = null;
 
   const refresher = createRefresher(tick, deps.clock);
 
@@ -153,6 +155,7 @@ export function createSession(deps: SessionDeps) {
     notesLoad = idleLoad();
     notesReadOnce = false;
     notesAsked = false;
+    goneRevision = null;
     failures = 0;
     wantImport = false;
   }
@@ -279,11 +282,15 @@ export function createSession(deps: SessionDeps) {
 
   const ready = (load: Load) => !load.inflight && load.notBefore <= deps.clock.now();
 
-  /** A read failed: again within a few seconds, then less often, whatever the status rhythm is. */
-  function failed(load: Load): void {
+  /**
+   * A read failed: again within a few seconds, then less often, whatever the status rhythm is.
+   * `rereadVideo` also reads the video's record again right now.
+   */
+  function failed(load: Load, rereadVideo = false): void {
     load.failures++;
     const wait = retryDelay(load.failures);
     load.notBefore = deps.clock.now() + wait;
+    if (rereadVideo) refresher.restart();
     refresher.within(wait);
   }
 
@@ -296,8 +303,15 @@ export function createSession(deps: SessionDeps) {
     const video = s.video;
     if (!s.open || s.stale || video === null) return;
     s.tabChoice ??= defaultTab(video, s.notes !== null);
-    if (transcriptDue(video, s.shownRevision) && ready(transcriptLoad)) {
-      readTranscript(video.id, transcriptRevision(video));
+    const revision = transcriptRevision(video);
+    // After a revision turned out gone, the next one the record names is read without delay.
+    const next = goneRevision !== null && revision !== goneRevision;
+    if (
+      transcriptDue(video, s.shownRevision) &&
+      !transcriptLoad.inflight &&
+      (next || ready(transcriptLoad))
+    ) {
+      readTranscript(video.id, revision);
     }
     const state = video.notes.state;
     if (state === "waiting" || state === "unconfigured" || state === "none") {
@@ -320,7 +334,14 @@ export function createSession(deps: SessionDeps) {
         load.inflight = false;
         if (answer.ok) {
           load.failures = 0;
+          goneRevision = null;
           showTranscript(answer.value.segments, answer.value.revision ?? revision ?? 0);
+        } else if (answer.code === "conflict" && revision !== null) {
+          // The transcript has moved on from the revision asked for (speakers arrived, it was
+          // transcribed again). Nothing is wrong: the video's record is read again right now,
+          // and the revision it names is asked for as soon as it is known.
+          goneRevision = revision;
+          failed(load, true);
         } else {
           s.transcriptProblem = problemOf(answer);
           failed(load);

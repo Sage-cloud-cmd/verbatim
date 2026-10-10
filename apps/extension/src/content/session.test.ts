@@ -198,6 +198,49 @@ describe("opening the panel", () => {
     expect(p.waiting("panel_transcript")).toHaveLength(0);
   });
 
+  test("a transcript that has moved on from the revision asked for: the video is read again, then the new revision", async () => {
+    const p = page();
+    await p.started({ video: summary() });
+    p.session.setOpen(true);
+    await p.answer("panel_notes", { ok: true, value: notes("# 笔记") });
+    await p.answer("panel_video", { ok: true, value: detail() });
+    // The server: revision 2 is no longer the transcript's (409).
+    await p.answer("panel_transcript", { ok: false, message: "x", code: "conflict" });
+    // Not an error to show, and not the same stale revision asked for again.
+    expect(p.s.transcriptProblem).toBeNull();
+    expect(p.waiting("panel_transcript")).toHaveLength(0);
+    // The record is read again at once, not at the next idle poll.
+    expect(p.waiting("panel_video")).toHaveLength(1);
+    const info = { origin: "asr" as const, engine: null, segmentCount: 1, revision: 3 };
+    await p.answer("panel_video", {
+      ok: true,
+      value: detail({ transcriptRevision: 3, transcriptInfo: info }),
+    });
+    // …and the revision it names is asked for straight away.
+    expect(p.waiting("panel_transcript").map((request) => request.message)).toEqual([
+      { type: "panel_transcript", videoId: "a", revision: 3 },
+    ]);
+    await p.answer("panel_transcript", {
+      ok: true,
+      value: { segments: segments("新"), revision: 3 },
+    });
+    expect(p.s.paragraphs?.map((paragraph) => paragraph.text)).toEqual(["新"]);
+  });
+
+  test("a record that still names the revision the server refused is not asked for in a tight loop", async () => {
+    const p = page();
+    await p.started({ video: summary() });
+    p.session.setOpen(true);
+    await p.answer("panel_notes", { ok: true, value: notes("# 笔记") });
+    await p.answer("panel_video", { ok: true, value: detail() });
+    await p.answer("panel_transcript", { ok: false, message: "x", code: "conflict" });
+    await p.answer("panel_video", { ok: true, value: detail() });
+    expect(p.waiting("panel_transcript")).toHaveLength(0);
+    // Tried again a few seconds later all the same: it must not stay unread for good.
+    await p.advance(BUSY_MS);
+    expect(p.waiting("panel_transcript")).toHaveLength(1);
+  });
+
   test("a server that names no revision in its lookup is read once the record says which", async () => {
     const p = page();
     const { transcriptRevision: _, ...old } = summary();

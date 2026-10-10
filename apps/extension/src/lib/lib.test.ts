@@ -268,12 +268,17 @@ describe("reading a transcript", () => {
     expect(requests).toEqual(["limit=10000&expectedRevision=3"]);
   });
 
-  test("when the transcript has moved on, what is there now is read and its revision reported", async () => {
+  test("when the transcript has moved on from the revision asked for, the caller is told so", async () => {
+    // Not papered over with a read that names no revision: the panel reads the video's record
+    // again and asks by the revision it names, which is the answer a browser may keep.
     const { api, requests } = server(10, 4);
     const result = await api.readTranscript("v1", 3);
-    expect(result.ok && result.value.revision).toBe(4);
-    expect(result.ok && result.value.segments).toHaveLength(10);
-    expect(requests).toEqual(["limit=10000&expectedRevision=3", "limit=10000"]);
+    expect(result).toMatchObject({ ok: false, code: "conflict" });
+    expect(requests).toEqual(["limit=10000&expectedRevision=3"]);
+    // Without a revision to ask by, whatever is there is read, and its revision reported.
+    const any = await api.readTranscript("v1", null);
+    expect(any.ok && any.value.revision).toBe(4);
+    expect(any.ok && any.value.segments).toHaveLength(10);
   });
 
   test("a transcript longer than one page is read to its end, every page from the same revision", async () => {
