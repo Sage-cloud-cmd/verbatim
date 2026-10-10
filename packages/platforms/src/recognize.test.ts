@@ -45,6 +45,17 @@ describe("recognize", () => {
       "bilibili:bv1gj411x7h7:p2",
       "https://www.bilibili.com/video/BV1GJ411x7h7?p=2",
     ],
+    // Bangumi pages: an episode, or a whole work (which fetching resolves or refuses).
+    [
+      "https://www.bilibili.com/bangumi/play/ep4292440?trackid=web_pegasus_0.router&spm_id_from=333.1007&t=30",
+      "bilibili:ep4292440",
+      "https://www.bilibili.com/bangumi/play/ep4292440",
+    ],
+    [
+      "http://m.bilibili.com/bangumi/play/SS12548/",
+      "bilibili:ss12548",
+      "https://www.bilibili.com/bangumi/play/ss12548",
+    ],
     [
       "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=x",
       "youtube:dQw4w9WgXcQ",
@@ -142,7 +153,9 @@ describe("recognize", () => {
     "https://user:pass@www.bilibili.com/video/BV1GJ411x7h7",
     "https://www.bilibili.com:8443/video/BV1GJ411x7h7",
     "http://www.bilibili.com:443/video/BV1GJ411x7h7",
-    "https://www.bilibili.com/bangumi/play/ep123",
+    "https://www.bilibili.com/bangumi/play/ep0123",
+    "https://www.bilibili.com/bangumi/play/ep123x",
+    "https://www.bilibili.com/x/bangumi/play/ep123",
     "https://evilbilibili.com/video/BV1GJ411x7h7",
     "https://www.youtube.com/@channel",
     "https://www.youtube.com/watch?v=bad!",
@@ -197,6 +210,15 @@ describe("recognize", () => {
       canonicalUrl: "https://www.bilibili.com/video/BV1GJ411x7h7?p=2",
       sourceKey: "bilibili:bv1gj411x7h7:p2",
     });
+  });
+
+  test("a b23.tv link to a bangumi episode is that episode", async () => {
+    const fetch = redirects({
+      "https://b23.tv/ep321808": "https://www.bilibili.com/bangumi/play/ep321808?share=1",
+    });
+    expect((await recognize("https://b23.tv/ep321808", fetch))?.sourceKey).toBe(
+      "bilibili:ep321808",
+    );
   });
 
   test.each([

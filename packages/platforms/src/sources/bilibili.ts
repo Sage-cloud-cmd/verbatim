@@ -22,6 +22,9 @@ const API_POLICY: CallPolicy = {
   maxBytes: 2 * 1024 * 1024,
 };
 
+/** `season` lists every episode of a work: a long-running series answers with well over 1 MB. */
+const SEASON_POLICY: CallPolicy = { ...API_POLICY, maxBytes: 16 * 1024 * 1024 };
+
 const VIEW_ERRORS: Record<number, string> = {
   [-404]: "视频不存在或已被删除",
   [-403]: "没有权限访问该视频",
@@ -74,13 +77,14 @@ async function request(
   path: string,
   cookie: string,
   signal: AbortSignal,
+  policy: CallPolicy = API_POLICY,
 ): Promise<Record<string, unknown>> {
   try {
     const body = await callProvider({
       fetch: ctx.fetch,
       url: `${API}${path}`,
       init: { headers: headers(ctx, cookie) },
-      policy: API_POLICY,
+      policy,
       signal,
       secret: "",
     });
@@ -104,9 +108,19 @@ function apiCode(payload: Record<string, unknown>): number {
   return typeof payload.code === "number" ? payload.code : Number.NaN;
 }
 
+function records(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? value.filter(isRecord) : [];
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
 type Part = {
   aid: number;
   cid: number;
+  /** Set for a bangumi episode, whose audio comes from the episode's own request. */
+  epId: number | null;
   title: string;
   durationMs: number;
   coverUrl: string | null;
@@ -175,15 +189,66 @@ async function view(
   return {
     aid: data.aid,
     cid: part.cid,
+    epId: null,
     title: clipTitle(pages.length > 1 && partName !== "" ? `${title} · ${partName}` : title),
     durationMs: Number.isFinite(seconds) ? Math.round(seconds * 1000) : 0,
     coverUrl: bilibiliCover(data.pic),
   };
 }
 
-/** The lowest-bitrate DASH audio stream: its main address first, then the backups. */
+/**
+ * The episode a bangumi link names, from its work's list: the main episodes, then trailers and
+ * extras. A link to a whole work stands for its episode only when there is just one, as for a
+ * film; which of several the person meant, nobody can tell. Titles become "作品名 · 第 N 话 …".
+ */
+async function episode(
+  ctx: BilibiliHttp,
+  target: { kind: "episode" | "season"; id: number },
+  cookie: string,
+  signal: AbortSignal,
+): Promise<Part> {
+  const query = target.kind === "episode" ? `ep_id=${target.id}` : `season_id=${target.id}`;
+  const path = `/pgc/view/web/season?${query}`;
+  const payload = await request(ctx, path, cookie, signal, SEASON_POLICY);
+  const code = apiCode(payload);
+  if (code !== 0) {
+    const detail = code === -404 ? "B 站上找不到这部作品，可能已下架" : `B 站返回错误（${code}）`;
+    throw new JobFailure("source_unavailable", detail);
+  }
+  const work = isRecord(payload.result) ? payload.result : {};
+  const main = records(work.episodes);
+  if (target.kind === "season" && main.length > 1) {
+    throw new JobFailure(
+      "source_unsupported",
+      `这个链接是整部作品（共 ${main.length} 集），请打开要转的那一集，再复制它的链接`,
+    );
+  }
+  const extras = records(work.section).flatMap((section) => records(section.episodes));
+  const found =
+    target.kind === "season"
+      ? main[0]
+      : [...main, ...extras].find((item) => (item.ep_id ?? item.id) === target.id);
+  if (!found) throw new JobFailure("source_unavailable", "B 站上找不到这一集，可能已下架");
+  const epId = found.ep_id ?? found.id;
+  if (typeof found.aid !== "number" || typeof found.cid !== "number" || typeof epId !== "number") {
+    throw new JobFailure("download_failed", "B 站视频信息无法识别");
+  }
+  const names = [
+    text(work.season_title) || text(work.title),
+    text(found.show_title) || text(found.long_title),
+  ];
+  return {
+    aid: found.aid,
+    cid: found.cid,
+    epId,
+    title: clipTitle(names.filter((name) => name !== "").join(" · ") || "B 站视频"),
+    durationMs: typeof found.duration === "number" ? Math.round(found.duration) : 0,
+    coverUrl: bilibiliCover(found.cover),
+  };
+}
+
 async function audioUrls(
-  ctx: BilibiliContext,
+  ctx: BilibiliHttp,
   part: Part,
   cookie: string,
   signal: AbortSignal,
@@ -193,8 +258,45 @@ async function audioUrls(
   const code = apiCode(payload);
   if (code !== 0) throw new JobFailure("source_unavailable", `B 站音频流获取失败（${code}）`);
   const data = isRecord(payload.data) ? payload.data : {};
-  const dash = isRecord(data.dash) ? data.dash : {};
-  const streams = (Array.isArray(dash.audio) ? dash.audio : []).filter(isRecord);
+  return cheapestAudio(data.dash);
+}
+
+/**
+ * A bangumi episode's audio, from the request its own page makes. Bilibili says so when it will
+ * not play the whole episode to a visitor who is not logged in: it refuses (region, members
+ * only), or marks what it hands over as a preview, which is never taken for the episode.
+ */
+async function episodeAudioUrls(
+  ctx: BilibiliHttp,
+  epId: number,
+  cookie: string,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const path = `/pgc/player/web/v2/playurl?ep_id=${epId}&fnval=16`;
+  const payload = await request(ctx, path, cookie, signal);
+  const code = apiCode(payload);
+  if (code === -10403) {
+    throw new JobFailure(
+      "source_unavailable",
+      "B 站不让服务器播放这一集（地区限制或大会员专享），无法转录",
+    );
+  }
+  if (code !== 0) throw new JobFailure("source_unavailable", `B 站音频流获取失败（${code}）`);
+  const result = isRecord(payload.result) ? payload.result : {};
+  const info = isRecord(result.video_info) ? result.video_info : {};
+  if (info.is_preview === 1) {
+    throw new JobFailure(
+      "source_unavailable",
+      "这一集需要大会员或付费，服务器不登录只能试看，无法转录",
+    );
+  }
+  return cheapestAudio(info.dash);
+}
+
+/** The lowest-bitrate DASH audio stream: its main address first, then the backups. */
+function cheapestAudio(value: unknown): string[] {
+  const dash = isRecord(value) ? value : {};
+  const streams = records(dash.audio);
   const bandwidth = (s: Record<string, unknown>) =>
     typeof s.bandwidth === "number" ? s.bandwidth : Number.POSITIVE_INFINITY;
   const stream = streams.sort((a, b) => bandwidth(a) - bandwidth(b))[0];
@@ -207,20 +309,29 @@ async function audioUrls(
   );
 }
 
-function parseCanonical(canonicalUrl: string): { id: string; page: number } {
+/** What a canonical link names: one part of a video, a bangumi episode, or a whole work. */
+type Target =
+  | { kind: "video"; id: string; page: number }
+  | { kind: "episode" | "season"; id: number };
+
+function parseCanonical(canonicalUrl: string): Target {
   let url: URL | null = null;
   try {
     url = new URL(canonicalUrl);
   } catch {}
   const id = url && /^\/video\/(BV[0-9A-Za-z]{10}|av[0-9]+)$/.exec(url.pathname)?.[1];
-  if (!url || !id) throw new JobFailure("source_unsupported", "无法识别的 B 站视频地址");
-  return { id, page: Math.max(1, Number(url.searchParams.get("p") ?? "1") || 1) };
+  if (url && id) {
+    return { kind: "video", id, page: Math.max(1, Number(url.searchParams.get("p") ?? "1") || 1) };
+  }
+  const show = url && /^\/bangumi\/play\/(ep|ss)([1-9][0-9]{0,14})$/.exec(url.pathname);
+  if (show?.[2]) return { kind: show[1] === "ep" ? "episode" : "season", id: Number(show[2]) };
+  throw new JobFailure("source_unsupported", "无法识别的 B 站视频地址");
 }
 
 /**
- * The cover (`pic`, the same for every part) of the video a stored canonical link names. Null
- * when the link is not one or Bilibili says the video is gone; other failures throw, so the caller
- * can try again later.
+ * The cover of the video (`pic`, the same for every part) or bangumi episode a stored canonical
+ * link names. Null when the link is not one or Bilibili says the video is gone; other failures
+ * throw, so the caller can try again later.
  */
 export async function findBilibiliCover(
   ctx: BilibiliHttp,
@@ -229,9 +340,10 @@ export async function findBilibiliCover(
   signal: AbortSignal,
 ): Promise<string | null> {
   try {
-    const { id } = parseCanonical(canonicalUrl);
+    const target = parseCanonical(canonicalUrl);
     const cookie = await cookies.get(ctx, signal);
-    return bilibiliCover((await videoInfo(ctx, id, cookie, signal)).pic);
+    if (target.kind !== "video") return (await episode(ctx, target, cookie, signal)).coverUrl;
+    return bilibiliCover((await videoInfo(ctx, target.id, cookie, signal)).pic);
   } catch (error) {
     const gone =
       error instanceof JobFailure &&
@@ -242,8 +354,9 @@ export async function findBilibiliCover(
 }
 
 /**
- * Bilibili audio without login: metadata, then the cheapest DASH audio stream. Mirrors sometimes
- * answer 200 with junk, so every download is checked with ffprobe before it is accepted.
+ * Bilibili audio without login: metadata, then the cheapest DASH audio stream, for a video or a
+ * bangumi episode alike. Mirrors sometimes answer 200 with junk, so every download is checked
+ * with ffprobe before it is accepted.
  */
 export async function fetchBilibili(
   ctx: BilibiliContext,
@@ -253,11 +366,17 @@ export async function fetchBilibili(
   signal: AbortSignal,
   onProgress: Progress,
 ): Promise<FetchedMedia> {
-  const { id, page } = parseCanonical(source.canonicalUrl);
+  const target = parseCanonical(source.canonicalUrl);
   const cookie = await cookies.get(ctx, signal);
-  const part = await view(ctx, id, page, cookie, signal);
+  const part =
+    target.kind === "video"
+      ? await view(ctx, target.id, target.page, cookie, signal)
+      : await episode(ctx, target, cookie, signal);
   if (part.durationMs > ctx.maxDurationMs) throw tooLong(ctx.maxDurationMs);
-  const urls = await audioUrls(ctx, part, cookie, signal);
+  const urls =
+    part.epId === null
+      ? await audioUrls(ctx, part, cookie, signal)
+      : await episodeAudioUrls(ctx, part.epId, cookie, signal);
   const dest = join(workDir, "bilibili-audio.m4a");
   let lastFailure = new JobFailure("download_failed", "B 站音频下载失败，请稍后重试");
   for (const raw of urls) {

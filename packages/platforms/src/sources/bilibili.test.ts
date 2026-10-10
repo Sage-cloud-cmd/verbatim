@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { JobFailure } from "@verbatim/core";
 import { bilibiliCover, fetchBilibili, GuestCookie } from "./bilibili";
 
 test("a cover is kept only as https on Bilibili's image host", () => {
@@ -47,11 +48,53 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchBilibili", () => {
   });
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  test("takes the requested part's cheapest audio, skipping a mirror that returns junk", async () => {
+  const API = "https://api.bilibili.com";
+  const tone = () => new Response(audio, { headers: { "content-type": "video/mp4" } });
+  const playable = (address: string, extra: Record<string, unknown> = {}) =>
+    Response.json({
+      code: 0,
+      result: {
+        video_info: { ...extra, dash: { audio: [{ bandwidth: 64_000, baseUrl: address }] } },
+      },
+    });
+
+  /** Runs `fetchBilibili` on a canonical link against scripted answers, in a fresh work folder. */
+  function run(canonicalUrl: string, routes: Record<string, () => Response>) {
     const requested: string[] = [];
-    const routes: Record<string, () => Response> = {
-      "https://api.bilibili.com/x/frontend/finger/spi": () =>
-        Response.json({ code: 0, data: { b_3: "guest3", b_4: "guest4" } }),
+    const fetch = (async (input: string | URL) => {
+      const url = String(input);
+      requested.push(url);
+      if (url === `${API}/x/frontend/finger/spi`) {
+        return Response.json({ code: 0, data: { b_3: "guest3", b_4: "guest4" } });
+      }
+      return routes[url]?.() ?? new Response("missing", { status: 404 });
+    }) as unknown as typeof globalThis.fetch;
+    const work = join(dir, crypto.randomUUID());
+    const media = Bun.write(join(work, ".keep"), "").then(() =>
+      fetchBilibili(
+        {
+          fetch,
+          userAgent: "Verbatim/test",
+          tools: { ffmpeg: ffmpeg ?? "ffmpeg", ffprobe: ffprobe ?? "ffprobe" },
+          maxDurationMs: 60_000,
+          maxDownloadBytes: 10_000_000,
+        },
+        new GuestCookie(),
+        { platform: "bilibili", canonicalUrl, sourceKey: "bilibili:test" },
+        work,
+        new AbortController().signal,
+        () => {},
+      ),
+    );
+    return { media, requested, work };
+  }
+
+  test("takes the requested part's cheapest audio, skipping a mirror that returns junk", async () => {
+    const {
+      media: fetched,
+      requested,
+      work,
+    } = run("https://www.bilibili.com/video/BV1GJ411x7h7?p=2", {
       "https://api.bilibili.com/x/web-interface/view?bvid=BV1GJ411x7h7": () =>
         Response.json({
           code: 0,
@@ -84,34 +127,9 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchBilibili", () => {
         }),
       "https://junk.example.com/a.m4s": () =>
         new Response("<html>请求被拦截</html>", { headers: { "content-type": "video/mp4" } }),
-      "https://good.example.com:4483/a.m4s": () =>
-        new Response(audio, { headers: { "content-type": "video/mp4" } }),
-    };
-    const fetch = (async (input: string | URL) => {
-      const url = String(input);
-      requested.push(url);
-      return routes[url]?.() ?? new Response("missing", { status: 404 });
-    }) as unknown as typeof globalThis.fetch;
-    const work = join(dir, "job");
-    await Bun.write(join(work, ".keep"), "");
-    const media = await fetchBilibili(
-      {
-        fetch,
-        userAgent: "Verbatim/test",
-        tools: { ffmpeg: ffmpeg ?? "ffmpeg", ffprobe: ffprobe ?? "ffprobe" },
-        maxDurationMs: 60_000,
-        maxDownloadBytes: 10_000_000,
-      },
-      new GuestCookie(),
-      {
-        platform: "bilibili",
-        canonicalUrl: "https://www.bilibili.com/video/BV1GJ411x7h7?p=2",
-        sourceKey: "bilibili:bv1gj411x7h7:p2",
-      },
-      work,
-      new AbortController().signal,
-      () => {},
-    );
+      "https://good.example.com:4483/a.m4s": tone,
+    });
+    const media = await fetched;
     expect(media.title).toBe("合集标题 · 第二集");
     expect(Math.abs(media.durationMs - 2_000)).toBeLessThan(150);
     expect(media.subtitles).toBeNull();
@@ -119,5 +137,81 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchBilibili", () => {
     expect(requested).toContain("https://junk.example.com/a.m4s");
     expect(requested).not.toContain("https://hifi.example.com/a.m4s");
     expect((await readdir(work)).filter((name) => name !== ".keep")).toEqual(["audio.mp3"]);
+  });
+
+  test("a bangumi episode, here a trailer among the extras, is fetched through its own request", async () => {
+    const { media: fetched } = run("https://www.bilibili.com/bangumi/play/ep4292440", {
+      [`${API}/pgc/view/web/season?ep_id=4292440`]: () =>
+        Response.json({
+          code: 0,
+          result: {
+            season_title: "凡人修仙传",
+            episodes: [{ id: 733316, ep_id: 733316, aid: 1, cid: 2, show_title: "第1话 风起天南" }],
+            section: [
+              {
+                title: "预告",
+                episodes: [
+                  {
+                    id: 4292440,
+                    ep_id: 4292440,
+                    aid: 9001,
+                    cid: 9002,
+                    show_title: "慕兰之战第20集预告",
+                    duration: 2_000,
+                    cover: "http://i0.hdslb.com/bfs/archive/ep.jpg",
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+      [`${API}/pgc/player/web/v2/playurl?ep_id=4292440&fnval=16`]: () =>
+        playable("https://good.example.com/ep.m4s", { is_preview: 0 }),
+      "https://good.example.com/ep.m4s": tone,
+    });
+    const media = await fetched;
+    expect(media.title).toBe("凡人修仙传 · 慕兰之战第20集预告");
+    expect(media.coverUrl).toBe("https://i0.hdslb.com/bfs/archive/ep.jpg");
+    expect(Math.abs(media.durationMs - 2_000)).toBeLessThan(150);
+  });
+
+  test("a members-only episode's preview is refused, never transcribed as the episode", async () => {
+    const { media, requested } = run("https://www.bilibili.com/bangumi/play/ep785516", {
+      [`${API}/pgc/view/web/season?ep_id=785516`]: () =>
+        Response.json({
+          code: 0,
+          result: { episodes: [{ id: 785516, aid: 1, cid: 2, duration: 2_000 }] },
+        }),
+      [`${API}/pgc/player/web/v2/playurl?ep_id=785516&fnval=16`]: () =>
+        playable("https://good.example.com/preview.m4s", { is_preview: 1 }),
+      "https://good.example.com/preview.m4s": tone,
+    });
+    const failure = await media.catch((error) => error);
+    expect(failure).toBeInstanceOf(JobFailure);
+    expect(failure.code).toBe("source_unavailable");
+    expect(requested).not.toContain("https://good.example.com/preview.m4s");
+  });
+
+  test("a link to a whole work is its only episode, and nothing when there are several", async () => {
+    const film = { id: 199612, aid: 1, cid: 2, show_title: "正片", duration: 2_000 };
+    const dub = { id: 328482, aid: 3, cid: 4, show_title: "四川话", duration: 2_000 };
+    const work = (episodes: unknown[]) => () =>
+      Response.json({ code: 0, result: { season_title: "让子弹飞", episodes } });
+    const routes = {
+      [`${API}/pgc/player/web/v2/playurl?ep_id=199612&fnval=16`]: () =>
+        playable("https://good.example.com/film.m4s"),
+      "https://good.example.com/film.m4s": tone,
+    };
+    const link = "https://www.bilibili.com/bangumi/play/ss12548";
+    const season = `${API}/pgc/view/web/season?season_id=12548`;
+
+    const one = await run(link, { ...routes, [season]: work([film]) }).media;
+    expect(one.title).toBe("让子弹飞 · 正片");
+
+    const several = run(link, { ...routes, [season]: work([film, dub]) });
+    const failure = await several.media.catch((error) => error);
+    expect(failure).toBeInstanceOf(JobFailure);
+    expect(failure.code).toBe("source_unsupported");
+    expect(several.requested.some((url) => url.includes("playurl"))).toBe(false);
   });
 });
