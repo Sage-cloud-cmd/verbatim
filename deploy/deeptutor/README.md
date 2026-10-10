@@ -73,3 +73,86 @@ sudo docker restart deeptutor
 ```
 
 关掉后回到单用户：管理员的数据还在，朋友各自的数据留在 `data/users/<id>/` 下，不再可见。
+
+# 登录限速：nginx 按来源地址限制 DeepTutor 的登录
+
+DeepTutor 1.6.12 自己的登录（`/app/deeptutor/api/routers/auth.py` 的 `/login`、`/device-login`）没有任何试错上限。2026-10-10 起在它前面的 nginx 加了限速，不改 DeepTutor：
+
+- 同一个来源地址提交登录，可以连着试 10 次；之后每 62.5 秒恢复 1 次，约 10 分钟恢复满。每个地址一天最多约 1,400 次。
+- 超出的由 nginx 直接回 429，不转给 DeepTutor；登录页会把回应里的 `detail` 显示出来（「尝试次数太多，请稍等一两分钟再试。」）。
+- 只限速，不封禁：不动防火墙；被挡住时继续点不会延长等待；已经登录着的（一次管 30 天）、看页面、对话都不受影响。
+- 共用一个出口地址的人（同一个宿舍网络、同一个代理节点）共用这 10 次。很多个地址轮流试，这个办法挡不住，密码本身仍要够强。
+- `add-friend.sh` 在容器里直接连后端，不经过 nginx，不受影响。
+
+## 配置
+
+只在 `/etc/nginx/sites-available/deeptutor.0798520.xyz` 里（这个文件不归 Verbatim 的发布脚本管，但每次发布都会对整套配置跑 `nginx -t`，它坏了发布会停在那一步）。文件开头，`server` 之外：
+
+```nginx
+map $uri $dt_login_path {
+    default 0;
+    "~*/api/auth/(device-)?login" 1;
+}
+map "$request_method:$dt_login_path" $dt_login_limit_key {
+    default "";
+    "POST:1" $binary_remote_addr;
+}
+limit_req_zone $dt_login_limit_key zone=dt_login:1m rate=1r/m;
+```
+
+443 的 `server` 里，`location /` 开头加三行，再加一个 `location`：
+
+```nginx
+    location / {
+        limit_req zone=dt_login burst=9 nodelay;
+        limit_req_status 429;
+        error_page 429 = @dt_login_limited;
+        # 原有的 proxy_pass 等不变
+    }
+    location @dt_login_limited {
+        default_type application/json;
+        add_header Retry-After 63 always;
+        add_header Cache-Control "no-store" always;
+        return 429 '{"detail":"尝试次数太多，请稍等一两分钟再试。"}';
+    }
+```
+
+两点不要改回去：
+
+- **不要换成精确匹配 `/api/auth/login`。** 浏览器发的是 `POST /api/auth/login`（nginx → 3782 上的 Next.js 前端 → 容器内 8001 的后端），但前端还会把 `/api/auth/login.rsc`、`/_next/data/<任意>/api/auth/login.json` 当成同一个接口转给后端，精确匹配会被这些写法绕过。现在按「POST，且解码后的路径不分大小写包含 `/api/auth/login` 或 `/api/auth/device-login`」来认；`$uri` 是 nginx 解码并化简过的路径，百分号编码、`./`、`../`、连续斜杠都已经处理掉。
+- **不要让 fail2ban 去数这里的 429 或 `limiting requests`。** 旧 VT 在 2026-09-16 踩过：限速的拒绝喂给封禁规则，被限速的人继续重试就把自己升级成防火墙封禁。nginx 已经把请求挡下了，再封禁没有增量收益。
+
+计数在 nginx 内存里：`reload` 不清零，`restart` 清零（会打断正在进行的上传和对话，一般等一两分钟即可）。
+
+## 验证
+
+只发不带账号密码的空请求；DeepTutor 对它回 422（缺用户名），回 422 就说明请求到了登录处理函数。在服务器上测，来源是 `127.0.0.1`，不占用任何人的次数：
+
+```sh
+for i in $(seq 1 12); do
+  curl -s -o /dev/null -w '%{http_code} ' --resolve deeptutor.0798520.xyz:443:127.0.0.1 \
+    -X POST -H 'Content-Type: application/json' -d '{}' https://deeptutor.0798520.xyz/api/auth/login
+done; echo
+```
+
+期望十个 422，之后是 429。谁被限过：`sudo grep 'zone "dt_login"' /var/log/nginx/error.log`。
+
+升级 DeepTutor 之后重查一遍哪些写法能到登录处理函数（直接问 3782，不经过 nginx，也不计数）：
+
+```sh
+for p in /api/auth/login /api/auth/device-login /api/auth/login.rsc /_next/data/x/api/auth/login.json; do
+  curl -s -o /dev/null -w "%{http_code} ${p}\n" -X POST -H 'Host: deeptutor.0798520.xyz' \
+    -H 'Content-Type: application/json' -d '{}' --request-target "${p}" http://127.0.0.1:3782/
+done
+```
+
+回 422 的写法都必须包含 `/api/auth/login` 或 `/api/auth/device-login`；出现不包含的新写法，或者登录接口换了地址，就要改第一个 `map`。
+
+## 撤回
+
+原文件在 `/opt/deeptutor/backups/nginx-deeptutor-before-login-limit-20261010.conf`。复制回去并平滑重载，限速立刻消失，不打断连接：
+
+```sh
+sudo cp -p /opt/deeptutor/backups/nginx-deeptutor-before-login-limit-20261010.conf /etc/nginx/sites-available/deeptutor.0798520.xyz
+sudo nginx -t && sudo systemctl reload nginx
+```
