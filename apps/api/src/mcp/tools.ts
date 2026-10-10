@@ -113,9 +113,13 @@ function notReady(ctx: ToolContext, video: VideoDetail): ToolFailure {
   return new ToolFailure(lines.join("\n"));
 }
 
-/** Seconds a call may take in all: what it asked for (`wait_seconds`), or the server's default. */
+/**
+ * Seconds a call may take in all: the server's configured wait, which `wait_seconds` can shorten
+ * but not stretch. The configured wait is what fits under the clients' tool timeouts; a model
+ * that asks for more would only have its call cut off before the answer.
+ */
 function waitBudget(ctx: ToolContext, asked: number | undefined): number {
-  return asked ?? ctx.defaultWaitSeconds;
+  return Math.min(asked ?? ctx.defaultWaitSeconds, ctx.defaultWaitSeconds);
 }
 
 /**

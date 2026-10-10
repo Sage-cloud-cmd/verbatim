@@ -20,7 +20,10 @@ import {
 
 const Seconds = z.number().nonnegative();
 
-/** The longest one call may hold on for a transcript; the server's own default is shorter. */
+/**
+ * The longest a server may be configured to hold one call on for a transcript. What a call asks
+ * for (`wait_seconds`) can only shorten the configured wait, never stretch it.
+ */
 export const MCP_MAX_WAIT_SECONDS = 240;
 
 /**
@@ -51,7 +54,7 @@ const WaitSeconds = z
   .min(0)
   .max(MCP_MAX_WAIT_SECONDS)
   .describe(
-    "How long this call may hold on for the transcript. Omit it and the server picks; 0 answers at once.",
+    "Usually omit: the server holds on for as long as its clients allow. A smaller number shortens that, a larger one is cut to it; 0 answers at once.",
   );
 
 export const McpVideo = z.object({

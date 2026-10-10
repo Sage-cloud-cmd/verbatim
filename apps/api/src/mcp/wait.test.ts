@@ -414,6 +414,19 @@ describe("holding on for the transcript", () => {
     expect((await scene(stuck(), { wait: 7 }).status(3)).waited).toBe(3);
   });
 
+  test("wait_seconds can shorten the configured wait but not stretch it", async () => {
+    // The configured wait is what fits under the client's tool timeout; 240 would overrun it.
+    const stuck = () => [scripted([transcribing(40)])];
+    expect((await scene(stuck(), { wait: 7 }).status(240)).waited).toBe(7);
+
+    const { ctx, sleeps } = scene([], { wait: 7 });
+    await toolHandlers.transcribe_video(ctx, {
+      url: "https://www.bilibili.com/video/BV1zzzzzzzzz",
+      wait_seconds: 240,
+    });
+    expect(sleeps).toHaveLength(7);
+  });
+
   test("a cancelled call stops reading within one interval", async () => {
     const controller = new AbortController();
     const video = scripted([transcribing(40)]);
