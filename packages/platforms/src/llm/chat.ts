@@ -29,16 +29,32 @@ export type ChatMessage = { role: "system" | "user"; content: string };
 
 /**
  * Notes are long answers: streamed, so a slow model keeps the connection alive; two minutes of
- * silence or ten minutes in total ends the attempt.
+ * silence or ten minutes in total ends the attempt. When a request is sent again is decided in
+ * `notesChat`, by what went wrong.
  */
 const NOTES_POLICY: CallPolicy = {
-  attempts: 2,
-  delaysMs: [2_000],
+  attempts: 1,
+  delaysMs: [],
   headersMs: 120_000,
   idleMs: 120_000,
   deadline: () => Date.now() + 600_000,
   maxBytes: 8 * 1024 * 1024,
 };
+
+/** The pause before a request that met passing trouble (5xx, a dropped connection) is sent once more. */
+const SHORT_RETRY_MS = 2_000;
+/**
+ * Pauses before a rate-limited request is sent again, when the provider names none: a per-minute
+ * limit does not clear in two seconds, and a minute after the first refusal it has.
+ */
+const RATE_LIMIT_WAITS_MS: readonly number[] = [20_000, 40_000];
+/**
+ * The longest single wait a provider may ask for with `Retry-After`. One that asks for more is not
+ * talking about pace (an hourly or daily allowance is gone): the request fails at once.
+ */
+const RATE_LIMIT_WAIT_MAX_MS = 60_000;
+/** All the waiting for rate limits one job does; with it spent, the next 429 fails the job. */
+const RATE_LIMIT_BUDGET_MS = 120_000;
 
 /** Rate limits and server errors: the moment to stop running chunks side by side. */
 export function isCongestion(problem: HttpProblem): boolean {
@@ -47,6 +63,19 @@ export function isCongestion(problem: HttpProblem): boolean {
     (problem.status === 429 || problem.status >= 500) &&
     classifyProblem(problem) === "transient"
   );
+}
+
+/** A 429 that is about pace, not about money (`classifyProblem` tells an empty balance apart). */
+function isRateLimit(problem: HttpProblem): boolean {
+  return isCongestion(problem) && problem.kind === "status" && problem.status === 429;
+}
+
+/** A `Retry-After` header as milliseconds from `now`: seconds, or an HTTP date; null when unreadable. */
+function retryAfterMs(header: string | null, now: number): number | null {
+  const value = header?.trim() ?? "";
+  if (/^\d+(\.\d+)?$/.test(value)) return Number(value) * 1000;
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? null : Math.max(0, at - now);
 }
 
 /**
@@ -62,7 +91,7 @@ class CutShort extends HttpFailure {
 
 /**
  * A timed-out request may already have been billed, so only refusals, resets and a provider that
- * gave up half way (an error event that is not about money or the key) are retried.
+ * gave up half way (an error event that is not about money or the key) are sent again.
  */
 function retryable(problem: HttpProblem): boolean {
   if (problem.kind === "stream_error") return classifyProblem(problem) === "transient";
@@ -305,7 +334,8 @@ export type NotesHooks = {
   onCongestion?: () => void;
   /**
    * The thinking and the answer so far, both in full, each time either grows. A request that is
-   * retried starts over: its first report carries only what the new attempt has said.
+   * sent again starts over, and says so: both are reported empty as soon as the failed attempt is
+   * given up, before the pause, and after that only what the new attempt has said.
    */
   onSoFar?: (soFar: SoFar) => void;
 };
@@ -326,12 +356,42 @@ export type NotesChat = (
  * reported beside the answer, never returned as part of it.
  *
  * What comes back is always a whole answer (`wholeAnswer`): one the provider did not finish is a
- * failure, sent once more only when the reason may pass (`retryable`).
+ * failure. A request is sent again only for trouble that may pass:
+ * - a rate limit (429 that is not about money): after the provider's `Retry-After`, or 20 s and
+ *   then 40 s when it names none; twice at most. The limit is on the key, so everything this chat
+ *   sends waits it out together, and all that waiting is capped for the chat as a whole
+ *   (`RATE_LIMIT_BUDGET_MS`): one job never waits more than two minutes for rate limits;
+ * - 5xx, a dropped connection, an answer cut short, an error event that is not about money or the
+ *   key (`retryable`): once, two seconds later.
  */
 export function notesChat(ctx: ChatContext, base: string, credentials: Credentials): NotesChat {
   let switchThinkingOff = hasThinkingSwitch(credentials, base);
   const label = providerLabel(credentials);
   const pause = ctx.pause ?? sleep;
+  let quiet: Promise<void> | null = null;
+  let waitedMs = 0;
+  /**
+   * Waits out a rate limit for `ms`, or joins the wait already under way (requests refused
+   * together wait once, not once each). False when the chat has no waiting left for it.
+   */
+  const waitOut = async (ms: number, signal: AbortSignal): Promise<boolean> => {
+    if (quiet !== null) {
+      await quiet;
+      return true;
+    }
+    if (waitedMs + ms > RATE_LIMIT_BUDGET_MS) return false;
+    waitedMs += ms;
+    const waiting = pause(ms, signal);
+    // The others wait for the pause to be over, however it ends; a cancelled job ends it here.
+    const period: Promise<void> = waiting
+      .catch(() => {})
+      .finally(() => {
+        if (quiet === period) quiet = null;
+      });
+    quiet = period;
+    await waiting;
+    return true;
+  };
   const once = async (
     messages: ChatMessage[],
     signal: AbortSignal,
@@ -345,8 +405,16 @@ export function notesChat(ctx: ChatContext, base: string, credentials: Credentia
       ...(thinkingOff ? { enable_thinking: false } : {}),
       messages,
     });
+    // `openProvider` keeps a refusal's headers to itself; the one that says when to come back is
+    // read on the way through.
+    let retryAfter: string | null = null;
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await ctx.fetch(input, init);
+      retryAfter = response.headers.get("retry-after");
+      return response;
+    }) as unknown as Fetch;
     const request = {
-      fetch: ctx.fetch,
+      fetch,
       url: `${base}/chat/completions`,
       init: { method: "POST", body, headers: headers(ctx, credentials) },
       policy: NOTES_POLICY,
@@ -386,17 +454,38 @@ export function notesChat(ctx: ChatContext, base: string, credentials: Credentia
         exchange.close();
       }
     };
-    for (let n = 1; ; n++) {
+    /** What the failed attempt had shown is void: say so now, not when the next one starts. */
+    const startOver = () => {
+      if (shown.thinking === "" && shown.answer === "") return;
+      shown = { thinking: "", answer: "" };
+      hooks.onSoFar?.(shown);
+    };
+    let refusals = 0;
+    let retried = false;
+    for (;;) {
+      while (quiet !== null) await quiet;
       try {
         return await attempt();
       } catch (error) {
         if (!(error instanceof HttpFailure)) throw error;
-        if (isCongestion(error.problem)) hooks.onCongestion?.();
-        if (n >= NOTES_POLICY.attempts || !retryable(error.problem)) {
+        const { problem } = error;
+        if (isCongestion(problem)) hooks.onCongestion?.();
+        if (isRateLimit(problem)) {
+          const asked = retryAfterMs(retryAfter, Date.now());
+          const ms = asked === null ? RATE_LIMIT_WAITS_MS[refusals] : Math.max(1_000, asked);
+          refusals++;
+          if (refusals > RATE_LIMIT_WAITS_MS.length) throw error;
+          if (ms === undefined || ms > RATE_LIMIT_WAIT_MAX_MS) throw error;
+          if (!(await waitOut(ms, signal))) throw error;
+          continue;
+        }
+        if (retried || !retryable(problem)) {
           if (!(error instanceof CutShort)) throw error;
           throw new JobFailure("llm_failed", `${label}的回答没写完，连接就断了`);
         }
-        await pause(NOTES_POLICY.delaysMs[n - 1] ?? 0, signal);
+        retried = true;
+        startOver();
+        await pause(SHORT_RETRY_MS, signal);
       }
     }
   };
