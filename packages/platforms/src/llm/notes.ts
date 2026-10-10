@@ -343,6 +343,24 @@ function revisePrompt(markdown: string, plan: NotesPlan, problems: readonly stri
 
 export type NotesContext = ChatContext & { concurrency: number };
 
+/** A time still arriving at the end of a text: `[00:1`, or a range as far as `[00:09 ~ 00:3`. */
+const HALF_TIME = /\[[\d:\s~～\-–—至到]*$/;
+
+/**
+ * The draft people watch while the notes are written: the notes in the answer so far (`notesOnly`
+ * — nothing while it may still be a lead-in, never the fence some models wrap everything in), with
+ * the times as they will be saved (`withShortTimes`). A time still arriving at the end is held
+ * back until it is whole: shown as it comes and shortened afterwards, the text would change under
+ * the reader, where every draft should only add to the one before.
+ *
+ * `withContiguousRanges`, the other tidy-up made when notes are saved, is left for then: it moves
+ * the end of a heading written long before, as soon as the next heading shows a gap, and a draft
+ * that rewrites what was already read starts over on the page.
+ */
+function notesDraft(answer: string): string {
+  return withShortTimes((notesOnly(answer) ?? "").replace(HALF_TIME, ""));
+}
+
 /**
  * Where progress stands while notes are written: long transcripts spend 0–60 on the chunk
  * outlines; a short one spends 0–4 on the model's thinking; the write-up runs to 90 (from 5, or
@@ -462,21 +480,22 @@ export async function writeNotes(
     ];
 
     // What was last passed on, so a rewrite's first report can empty what it has not reached. The
-    // draft is the notes in the answer so far (`notesOnly`): nothing while it may still be a
-    // lead-in, and never the fence some models wrap everything in.
+    // draft is the notes in the answer so far (`notesDraft`); progress moves when it does.
     const shown: SoFar = { thinking: "", answer: "" };
     const writing = ({ thinking, answer }: SoFar) => {
-      const draft = notesOnly(answer) ?? "";
+      const draft = notesDraft(answer);
       if (thinking !== shown.thinking) {
         shown.thinking = thinking;
         live?.onThinking?.(thinking);
       }
-      if (draft !== shown.answer) {
+      const moved = draft !== shown.answer;
+      if (moved) {
         shown.answer = draft;
         live?.onDraft?.(draft);
       }
-      if (draft !== "") onProgress(writingProgress(draft, plan, writeFrom, PROGRESS.written));
-      else if (writeFrom === PROGRESS.direct) onProgress(thinkingProgress(thinking));
+      if (draft === "") {
+        if (writeFrom === PROGRESS.direct) onProgress(thinkingProgress(thinking));
+      } else if (moved) onProgress(writingProgress(draft, plan, writeFrom, PROGRESS.written));
     };
     // What is checked and saved is the notes in the answer; one with no heading at all stays as
     // it is, for the gate to name what is wrong with it.
