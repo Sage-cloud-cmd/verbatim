@@ -238,6 +238,29 @@ describe("opening the panel", () => {
     expect(p.waiting("panel_transcript")).toHaveLength(0);
   });
 
+  test("while speakers are still to come, the video is watched at the busy rhythm", async () => {
+    const p = page();
+    await p.started({ video: summary({ notes: { state: "none" } }) });
+    p.session.setOpen(true);
+    const pending = { origin: "asr" as const, engine: null, segmentCount: 1, revision: 2 };
+    await p.answer("panel_video", {
+      ok: true,
+      value: detail({
+        notes: { state: "none" },
+        transcriptInfo: { ...pending, speakersPending: true },
+      }),
+    });
+    await p.advance(BUSY_MS);
+    expect(p.waiting("panel_video")).toHaveLength(1);
+    // Settled: back to the idle rhythm.
+    await p.answer("panel_video", {
+      ok: true,
+      value: detail({ notes: { state: "none" }, transcriptInfo: pending }),
+    });
+    await p.advance(BUSY_MS);
+    expect(p.waiting("panel_video")).toHaveLength(0);
+  });
+
   test("the tab is chosen once per opening and then left to the person", async () => {
     const p = page();
     const waiting = summary({
@@ -287,6 +310,15 @@ describe("the launcher's one click", () => {
     await known.answer("page_state", known.lookup({ video: summary() }));
     expect(known.waiting("page_import")).toHaveLength(0);
     expect(known.s.video?.id).toBe("a");
+    // The lookup that was out carries on into reading the video: one round, not two.
+    await known.answer("panel_notes", { ok: true, value: notes("# 笔记") });
+    await known.answer("panel_transcript", {
+      ok: true,
+      value: { segments: segments("你好"), revision: 2 },
+    });
+    await known.answer("panel_video", { ok: true, value: detail() });
+    expect(known.waiting("panel_video")).toHaveLength(0);
+    expect(known.waiting("panel_notes")).toHaveLength(0);
 
     const unpaired = page();
     unpaired.session.start();

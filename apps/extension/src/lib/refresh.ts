@@ -98,7 +98,7 @@ export type Clock = {
  * that. A request while one is running runs once more afterwards, so nothing asked for is lost.
  * `restart()` is for when what is being refreshed has changed (the page moved to another video):
  * the run under way is abandoned — whatever it returns is ignored — and a new one starts at once
- * instead of queueing behind it.
+ * instead of queueing behind it. `running()` says whether a run is under way.
  */
 export function createRefresher(refresh: () => Promise<number | null>, clock: Clock) {
   let timer: unknown;
@@ -186,5 +186,5 @@ export function createRefresher(refresh: () => Promise<number | null>, clock: Cl
     unschedule();
   }
 
-  return { now, soon, within, restart, stop };
+  return { now, soon, within, restart, stop, running: () => running };
 }

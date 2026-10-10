@@ -228,13 +228,16 @@ export function createSession(deps: SessionDeps) {
       startReads();
       notesAsked = false;
       deps.changed();
-      return nextRefreshDelay(answer.value, true);
+      const delay = nextRefreshDelay(answer.value, true);
+      // Speakers are on their way: the text is about to change once more, so keep a close watch.
+      const soon = answer.value.transcriptInfo?.speakersPending === true;
+      return soon && delay !== null ? Math.min(BUSY_MS, delay) : delay;
     } catch (error) {
       if (error instanceof StaleExtension) {
         goStale();
         return null;
       }
-      if (mine !== generation) return null;
+      if (mine !== generation || s.stale) return null;
       // The worker gave no answer at all: it starts again with the next request.
       fail({ message: NO_ANSWER, code: null, transient: "slow" });
       deps.changed();
@@ -508,7 +511,8 @@ export function createSession(deps: SessionDeps) {
       s.tabChoice = null;
       startReads();
       deps.changed();
-      void refresher.now();
+      // A lookup that is out goes on to read the video now that the panel is open: no second round.
+      if (!refresher.running()) void refresher.now();
     } else {
       wantImport = false;
       deps.changed();
