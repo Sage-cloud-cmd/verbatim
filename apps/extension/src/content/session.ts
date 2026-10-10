@@ -133,6 +133,12 @@ export function createSession(deps: SessionDeps) {
   let notesAsked = false;
   /** A revision the server says the transcript has moved on from; the record names the next. */
   let goneRevision: number | null = null;
+  /**
+   * A video this panel handed over by the audio address its page had loaded. The server answers
+   * before it has tried that address; should it turn out no good and the server be able to get the
+   * audio by itself (Douyin's public videos), it is asked to — once, without another click.
+   */
+  let serverFetchFor: string | null = null;
 
   const refresher = createRefresher(tick, deps.clock);
 
@@ -156,6 +162,7 @@ export function createSession(deps: SessionDeps) {
     notesReadOnce = false;
     notesAsked = false;
     goneRevision = null;
+    serverFetchFor = null;
     failures = 0;
     wantImport = false;
   }
@@ -230,6 +237,7 @@ export function createSession(deps: SessionDeps) {
       if (s.tab) s.tab = { ...s.tab, video: answer.value };
       startReads();
       notesAsked = false;
+      fetchByServer(answer.value);
       deps.changed();
       const delay = nextRefreshDelay(answer.value, true);
       // Speakers are on their way: the text is about to change once more, so keep a close watch.
@@ -434,6 +442,8 @@ export function createSession(deps: SessionDeps) {
     writes++;
     s.busy = null;
     s.importing = null;
+    // Whatever the last lookup said about an import under way, it is over now.
+    if (s.tab?.importing) s.tab = { ...s.tab, importing: null };
     startReads();
     deps.changed();
     // Not behind a status request that is still out: its answer is already out of date.
@@ -448,9 +458,10 @@ export function createSession(deps: SessionDeps) {
       }
       return;
     }
-    const { video, segments } = result.value;
+    const { video, segments, sent } = result.value;
     adoptVideo(video);
     if (s.tab) s.tab = { ...s.tab, video };
+    serverFetchFor = sent === "media" ? video.id : null;
     const revision = video.transcriptRevision ?? null;
     if (segments && revision !== null && s.shownRevision !== revision) {
       showTranscript(segments, revision);
@@ -460,8 +471,11 @@ export function createSession(deps: SessionDeps) {
   async function importPage(): Promise<void> {
     if (s.busy !== null || !s.page || s.stale) return;
     const mine = generation;
-    // Over a video that failed: an audio address the page gave before is not to be trusted again.
-    const fresh = s.video !== null;
+    // Over a video that failed because the server found the page's audio address no good (expired,
+    // typically): the page must come up with another one. After any other failure — the server
+    // restarted mid-download, say — the address it has may well still do.
+    const why = s.video?.transcript.state === "failed" ? s.video.transcript.error.code : null;
+    const fresh = why === "source_unavailable" || why === "source_unsupported";
     s.busy = "import";
     s.actionError = null;
     s.importing = { stage: "reading", startedAt: deps.clock.now() };
@@ -476,6 +490,28 @@ export function createSession(deps: SessionDeps) {
       else if (mine === generation) imported({ ok: false, message: NO_ANSWER });
     } finally {
       settle(mine);
+    }
+  }
+
+  /**
+   * The other half of Douyin's fallback: the address this panel handed over failed on the server
+   * (which answers imports before trying the address), and the server says it can get the audio
+   * again by itself (`transcribeAgain`) — so it is asked to, which is what 「重新转录」 does. A
+   * 小鹅通 lesson has no such second way: its failure waits for 「重新交给 Verbatim」.
+   */
+  function fetchByServer(video: VideoDetail): void {
+    if (serverFetchFor !== video.id) return;
+    const transcript = video.transcript;
+    if (transcript.state === "queued" || transcript.state === "fetching") return;
+    serverFetchFor = null;
+    if (transcript.state !== "failed" || !video.transcribeAgain || s.busy !== null) return;
+    const code = transcript.error.code;
+    if (
+      code === "source_unavailable" ||
+      code === "source_unsupported" ||
+      code === "download_failed"
+    ) {
+      void runAction("retry");
     }
   }
 

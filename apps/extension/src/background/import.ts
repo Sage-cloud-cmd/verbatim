@@ -28,9 +28,11 @@ function storedSegments(request: Extract<ImportRequest, { kind: "subtitles" }>):
 }
 
 /**
- * Hands one page over: read what the page offers, send it, and report each step as it starts. A
- * signed audio address the server calls unusable (expired, typically) is never offered again; for
- * Douyin, whose public videos the server can fetch by itself, the link is sent in its place.
+ * Hands one page over: read what the page offers, send it, and report each step as it starts. The
+ * answer says the video exists, not that its audio has arrived: for Douyin and 小鹅通 the server
+ * downloads after answering. A signed audio address the server calls unusable (expired,
+ * typically) is never offered again; for Douyin, whose public videos the server can fetch by
+ * itself, the link is sent in its place.
  */
 export async function runImport(
   page: VideoPage,
@@ -46,10 +48,15 @@ export async function runImport(
   }
   const request = parsed.data;
   deps.stage("sent");
+  let sent = request.kind;
   let result = await deps.submit(request);
+  // Only a server from before imports were answered at once judges the address in this request;
+  // the current one answers with the video in `fetching` and reports a bad address as the
+  // video's failure, which the panel deals with.
   if (!result.ok && request.kind === "media" && result.code === "unsupported_source") {
     deps.refused();
     if (page.platform === "douyin") {
+      sent = "link";
       result = await deps.submit({ kind: "link", pageUrl: page.pageUrl });
     }
   }
@@ -62,7 +69,7 @@ export async function runImport(
     video.transcript.state === "ready" &&
     typeof video.transcriptRevision === "number"
   ) {
-    return { ok: true, value: { video, reused, segments: storedSegments(request) } };
+    return { ok: true, value: { video, reused, sent, segments: storedSegments(request) } };
   }
-  return { ok: true, value: { video, reused } };
+  return { ok: true, value: { video, reused, sent } };
 }
