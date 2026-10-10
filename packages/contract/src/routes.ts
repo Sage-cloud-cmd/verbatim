@@ -283,6 +283,11 @@ export const routes = {
     response: UploadLinkInfo,
   }),
 
+  /**
+   * Answers as soon as the video exists, whatever was handed over: audio the server still has to
+   * download (`media`) comes back as a video in `fetching`, never as a request that waits for it.
+   * A page already in the library comes back as it is (`reused`), unless its transcript failed.
+   */
   createImport: route({
     method: "POST",
     path: "/api/imports",

@@ -83,6 +83,8 @@ export function testServer(
     request,
     signedIn,
     cleanup() {
+      // Downloads still under way are settled now, while there is a database to record it in.
+      void server.downloads.stop();
       server.close();
       rmSync(dir, { recursive: true, force: true });
     },

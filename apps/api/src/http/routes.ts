@@ -19,7 +19,7 @@ import type { Tokens } from "../tokens";
 import type { LinkCaller, UploadLinkService } from "../upload-links";
 import type { Uploads } from "../uploads";
 import { VERSION } from "../version";
-import type { Caller, Mount } from "./mount";
+import { type Caller, JsonReply, type Mount } from "./mount";
 
 export type RouteDeps = {
   db: Db;
@@ -36,6 +36,16 @@ export type RouteDeps = {
 
 /** The worker writes a heartbeat every 15 s; three missed beats means it is down. */
 const WORKER_ALIVE_MS = 60_000;
+
+/**
+ * For an answer that can never change: the browser keeps it for good and does not ask again.
+ * `private` keeps it out of shared caches; `Vary` ties the kept copy to the session cookie or
+ * token it was asked with, so another account on the same browser asks the server itself.
+ */
+const KEPT_FOR_GOOD = {
+  "Cache-Control": "private, max-age=31536000, immutable",
+  Vary: "Cookie, Authorization",
+};
 
 function uid(caller: Caller | null): string {
   if (!caller) throw new DomainError("unauthorized", "请先登录");
@@ -87,9 +97,12 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
     return undefined;
   });
   mount(routes.retryVideo, async ({ caller, params }) => library.retry(uid(caller), params.id));
-  mount(routes.getTranscript, async ({ caller, params, query }) =>
-    library.transcript(uid(caller), params.id, query),
-  );
+  mount(routes.getTranscript, async ({ caller, params, query }) => {
+    const page = await library.transcript(uid(caller), params.id, query);
+    // A request that names its revision is answered from that revision or not at all
+    // (`conflict`), and a revision's segments never change.
+    return query.expectedRevision === undefined ? page : new JsonReply(page, KEPT_FOR_GOOD);
+  });
   mount(routes.exportVideo, async ({ caller, params, query }) =>
     exportVideo(db, uid(caller), params.id, query.format),
   );
