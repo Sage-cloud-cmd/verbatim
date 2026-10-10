@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Credentials } from "@verbatim/core";
 import { HttpFailure } from "../failures";
+import { sleep } from "../net/http";
 import { notesChat, type SoFar } from "./chat";
 
 const encoder = new TextEncoder();
@@ -45,7 +46,7 @@ const ask = (
   fetch: typeof globalThis.fetch,
   provider: Credentials["provider"] = "dashscope",
   base = "https://llm.example.com/v1",
-  pause?: (ms: number) => Promise<void>,
+  pause?: (ms: number, signal: AbortSignal) => Promise<void>,
 ) => notesChat({ fetch, userAgent: "test", pause }, base, credentials(provider));
 
 /** A 400 the way OpenAI-style APIs word it. */
@@ -151,45 +152,50 @@ test("an inline <think> block is thinking, open or closed, and never the answer"
   expect(seen.every((soFar) => notes.startsWith(soFar.answer))).toBe(true);
 });
 
-describe("an answer the provider did not finish", () => {
-  const TEXT =
-    "# 远程团队怎么协作\n决定都写成文档。\n\n## 决定写成文档 [00:01 ~ 00:09]\n在评论区讨论。";
-  const HALF = TEXT.slice(0, 24);
+const TEXT =
+  "# 远程团队怎么协作\n决定都写成文档。\n\n## 决定写成文档 [00:01 ~ 00:09]\n在评论区讨论。";
+const HALF = TEXT.slice(0, 24);
 
-  /** One event the way providers send text, with the choice's `finish_reason` when given. */
-  const say = (content: string, finish: string | null = null) => ({
-    choices: [{ delta: { content }, finish_reason: finish }],
+/** One event the way providers send text, with the choice's `finish_reason` when given. */
+const say = (content: string, finish: string | null = null) => ({
+  choices: [{ delta: { content }, finish_reason: finish }],
+});
+
+/** These events and nothing else: no `[DONE]` unless asked for, or a dropped connection. */
+function stream(events: unknown[], end: "closed" | "done" | "dropped" = "closed"): Response {
+  const lines = events.map((event) => `data: ${JSON.stringify(event)}\n\n`);
+  if (end === "done") lines.push("data: [DONE]\n\n");
+  let sent = 0;
+  const body = new ReadableStream({
+    pull(controller) {
+      const line = lines[sent++];
+      if (line !== undefined) controller.enqueue(encoder.encode(line));
+      else if (end === "dropped") controller.error(new Error("ECONNRESET"));
+      else controller.close();
+    },
   });
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}
 
-  /** These events and nothing else: no `[DONE]` unless asked for, or a dropped connection. */
-  function stream(events: unknown[], end: "closed" | "done" | "dropped" = "closed"): Response {
-    const lines = events.map((event) => `data: ${JSON.stringify(event)}\n\n`);
-    if (end === "done") lines.push("data: [DONE]\n\n");
-    let sent = 0;
-    const body = new ReadableStream({
-      pull(controller) {
-        const line = lines[sent++];
-        if (line !== undefined) controller.enqueue(encoder.encode(line));
-        else if (end === "dropped") controller.error(new Error("ECONNRESET"));
-        else controller.close();
-      },
-    });
-    return new Response(body, { headers: { "content-type": "text/event-stream" } });
-  }
+const finished = () => stream([say(TEXT)], "done");
 
-  /** Runs one request against the scripted answers; pauses are recorded, not waited for. */
-  async function outcome(...responses: (() => Response)[]) {
-    const { fetch, bodies } = scripted(...responses);
-    const waits: number[] = [];
-    const pause = async (ms: number) => void waits.push(ms);
-    const chat = ask(fetch, "dashscope", undefined, pause);
-    const result: { answer?: string; error?: unknown } = await chat(messages, signal()).then(
-      (answer) => ({ answer }),
-      (error: unknown) => ({ error }),
-    );
-    return { ...result, requests: bodies.length, waits };
-  }
+type Outcome = { answer?: string; error?: unknown };
+const settled = (asked: Promise<string>): Promise<Outcome> =>
+  asked.then(
+    (answer) => ({ answer }),
+    (error: unknown) => ({ error }),
+  );
 
+/** Runs one request against the scripted answers; pauses are recorded, not waited for. */
+async function outcome(...responses: (() => Response)[]) {
+  const { fetch, bodies } = scripted(...responses);
+  const waits: number[] = [];
+  const pause = async (ms: number) => void waits.push(ms);
+  const result = await settled(ask(fetch, "dashscope", undefined, pause)(messages, signal()));
+  return { ...result, requests: bodies.length, waits };
+}
+
+describe("an answer the provider did not finish", () => {
   test("whole: a finish reason that is not a cut, the terminator alone, or one JSON body", async () => {
     const whole = {
       "stop, no terminator": () => stream([say(HALF), say(TEXT.slice(HALF.length), "stop")]),
@@ -293,5 +299,123 @@ describe("an answer the provider did not finish", () => {
   test("thinking that never closes is no answer", async () => {
     const { error } = await outcome(() => stream([say("<think>想了一半")], "done"));
     expect(error).toMatchObject({ problem: { kind: "invalid" } });
+  });
+});
+
+describe("a request that met trouble that may pass", () => {
+  /** A 429 the way OpenAI-style APIs send it, with `Retry-After` when given. */
+  const slowDown =
+    (retryAfter?: string, code = "rate_limit_exceeded") =>
+    () =>
+      Response.json(
+        { error: { code } },
+        { status: 429, headers: retryAfter === undefined ? {} : { "retry-after": retryAfter } },
+      );
+  const refused = { problem: { kind: "status", status: 429 } };
+  /** Long enough for what was just asked to get as far as it can without a pause ending. */
+  const moment = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  test("a rate limit: sent again after 20 s, then 40 s, not a fourth time; one about money, not at all", async () => {
+    expect(await outcome(slowDown(), slowDown(), finished)).toEqual({
+      answer: TEXT,
+      requests: 3,
+      waits: [20_000, 40_000],
+    });
+    expect(await outcome(slowDown())).toMatchObject({
+      error: refused,
+      requests: 3,
+      waits: [20_000, 40_000],
+    });
+    expect(await outcome(slowDown(undefined, "insufficient_quota"), finished)).toMatchObject({
+      error: refused,
+      requests: 1,
+      waits: [],
+    });
+  });
+
+  test("Retry-After is waited for as asked, in seconds or as a date; more than a minute is not waited for", async () => {
+    const waits = async (retryAfter: string) =>
+      (await outcome(slowDown(retryAfter), finished)).waits;
+    expect(await waits("7")).toEqual([7_000]);
+    expect(await waits("60")).toEqual([60_000]);
+    // Not a hot loop when a provider says "now"; the usual pause when it says nothing readable.
+    expect(await waits("0")).toEqual([1_000]);
+    expect(await waits("soon")).toEqual([20_000]);
+    // An HTTP date has no milliseconds: up to a second less than the 30 s asked for.
+    const [dated = 0] = await waits(new Date(Date.now() + 30_000).toUTCString());
+    expect(dated).toBeGreaterThan(28_000);
+    expect(dated).toBeLessThanOrEqual(30_000);
+    expect(await outcome(slowDown("61"), finished)).toMatchObject({
+      error: refused,
+      requests: 1,
+      waits: [],
+    });
+  });
+
+  test("one chat waits two minutes for rate limits in all; the next 429 fails at once", async () => {
+    const twice = [slowDown(), slowDown(), finished];
+    const { fetch, bodies } = scripted(...twice, ...twice, slowDown());
+    const waits: number[] = [];
+    const chat = ask(fetch, "dashscope", undefined, async (ms) => void waits.push(ms));
+    expect(await chat(messages, signal())).toBe(TEXT);
+    expect(await chat(messages, signal())).toBe(TEXT);
+    expect(waits).toEqual([20_000, 40_000, 20_000, 40_000]);
+    expect(await settled(chat(messages, signal()))).toMatchObject({ error: refused });
+    expect(bodies).toHaveLength(7);
+    expect(waits).toHaveLength(4);
+  });
+
+  test("requests of one chat wait out a rate limit together, and wait once", async () => {
+    const waits: number[] = [];
+    let release = () => {};
+    const pause = (ms: number) => {
+      waits.push(ms);
+      return new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    };
+    const { fetch, bodies } = scripted(slowDown(), slowDown(), finished);
+    const chat = ask(fetch, "dashscope", undefined, pause);
+    // Two are refused together; a third comes while they wait and is held back too.
+    const asked = [chat(messages, signal()), chat(messages, signal())];
+    await moment();
+    asked.push(chat(messages, signal()));
+    await moment();
+    expect({ sent: bodies.length, waits }).toEqual({ sent: 2, waits: [20_000] });
+    release();
+    expect(await Promise.all(asked)).toEqual([TEXT, TEXT, TEXT]);
+    expect({ sent: bodies.length, waits }).toEqual({ sent: 5, waits: [20_000] });
+  });
+
+  test("a job cancelled while it waits for a rate limit stops there", async () => {
+    const controller = new AbortController();
+    const { fetch, bodies } = scripted(slowDown(), finished);
+    // The real pause: over when the time is up, or when the job is cancelled.
+    const chat = ask(fetch, "dashscope", undefined, (_ms, at) => sleep(60_000, at));
+    const asked = settled(chat(messages, controller.signal));
+    await moment();
+    controller.abort();
+    expect(await asked).toMatchObject({ error: { code: "canceled" } });
+    expect(bodies).toHaveLength(1);
+  });
+
+  test("5xx: once more after two seconds, not a third time, whatever came before", async () => {
+    const down = () => new Response("{}", { status: 503 });
+    expect(await outcome(down, finished)).toEqual({ answer: TEXT, requests: 2, waits: [2_000] });
+    const still = { error: { problem: { kind: "status", status: 503 } } };
+    expect(await outcome(down)).toMatchObject({ ...still, requests: 2, waits: [2_000] });
+    expect(await outcome(slowDown(), down, down, finished)).toMatchObject({
+      ...still,
+      requests: 3,
+      waits: [20_000, 2_000],
+    });
+  });
+
+  test("a request sent again starts over out loud, before the pause", async () => {
+    const events: string[] = [];
+    const { fetch } = scripted(() => stream([say(HALF)], "dropped"), finished);
+    const chat = ask(fetch, "dashscope", undefined, async () => void events.push("(pause)"));
+    await chat(messages, signal(), { onSoFar: ({ answer }) => events.push(answer) });
+    expect(events).toEqual([HALF.trim(), "", "(pause)", TEXT]);
   });
 });
