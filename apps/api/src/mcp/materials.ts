@@ -3,6 +3,7 @@ import { DomainError, findTimeMarks } from "@verbatim/core";
 import { ToolFailure } from "./errors";
 import {
   detailLink,
+  failedAdvice,
   linkTimestamps,
   momentLink,
   notesAdvice,
@@ -114,7 +115,7 @@ export async function videoContext(
         ]
       : [
           video.transcript.state === "failed"
-            ? "解释转录失败原因；用户要求重试时调用 retry_transcription。"
+            ? failedAdvice(video).replace(/^下一步：/, "")
             : "调用 get_video_status：它会等待转录并报告进度，然后按返回的 next 做。",
         ];
   // Notes are only ever written from a ready transcript; what to do about them follows from where

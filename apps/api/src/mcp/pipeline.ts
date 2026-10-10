@@ -6,6 +6,7 @@ import {
   recentTranscriptionRuns,
   type TranscriptionRun,
   transcribeJobClock,
+  transcribeRequeuedMs,
 } from "@verbatim/db";
 import { type Facts, MAX_STRETCH, type Pace, paceFrom, RECENT_RUNS } from "./wait";
 
@@ -18,6 +19,8 @@ export type Pipeline = {
   workerAlive(): boolean;
   /** How long the video's transcribe job has been queued and running; null when none is going. */
   jobClock(userId: string, videoId: string): JobClock | null;
+  /** How long ago the video was queued for transcription again; null when its job is its first. */
+  requeuedMs(userId: string, videoId: string): number | null;
   /** The latest finished speech recognitions of at least this length; everyone's for a null user. */
   recentRuns(query: {
     userId: string | null;
@@ -36,6 +39,7 @@ export function dbPipeline(db: Db, now: () => number = Date.now): Pipeline {
       return lastSeen !== null && now() - lastSeen.getTime() < WORKER_ALIVE_MS;
     },
     jobClock: (userId, videoId) => transcribeJobClock(db, userId, videoId, now()),
+    requeuedMs: (userId, videoId) => transcribeRequeuedMs(db, userId, videoId, now()),
     recentRuns: (query) => recentTranscriptionRuns(db, query),
   };
 }

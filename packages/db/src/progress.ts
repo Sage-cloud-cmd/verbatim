@@ -38,6 +38,26 @@ export function transcribeJobClock(
   };
 }
 
+/**
+ * How long ago the video's latest transcribe job was queued, when it is not the video's first:
+ * a retry, or a failed video whose link was submitted again. Null for a first job, or none.
+ */
+export function transcribeRequeuedMs(
+  conn: Conn,
+  userId: string,
+  videoId: string,
+  now = Date.now(),
+): number | null {
+  const [latest, earlier] = conn
+    .select({ createdAt: jobs.createdAt })
+    .from(jobs)
+    .where(and(eq(jobs.videoId, videoId), eq(jobs.userId, userId), eq(jobs.kind, "transcribe")))
+    .orderBy(desc(jobs.createdAt), desc(jobs.id))
+    .limit(2)
+    .all();
+  return latest && earlier ? Math.max(0, now - latest.createdAt.getTime()) : null;
+}
+
 /** One finished speech recognition: how long the audio was, and how long the job ran for it. */
 export type TranscriptionRun = { durationMs: number; elapsedMs: number };
 

@@ -129,7 +129,9 @@ type Page = {
  * `page` is the page of transcript the answer carries above this line, when it carries one.
  */
 export function nextStepText(
-  video: Pick<VideoSummary, "id" | "platform" | "transcript" | "durationMs" | "notes">,
+  video: Pick<VideoSummary, "id" | "platform" | "transcript" | "durationMs" | "notes"> & {
+    transcribeAgain?: boolean;
+  },
   { next, etaSeconds, etaBasis, ageSeconds }: Verdict,
   page: Page | null = null,
 ): string {
@@ -176,16 +178,59 @@ export function nextStepText(
     }
     case "stalled":
       return `转录服务现在没有在运行，这个视频（${label}）不会被处理；它留在队列里，服务恢复后会自动转录，不用重新提交。下一步：告诉用户转录服务暂时停了，请他联系站长；这一轮不要再等，也不要重试。`;
-    case "failed": {
-      const state = video.transcript;
-      const upload =
-        video.platform === "douyin" &&
-        state.state === "failed" &&
-        DOUYIN_NOT_FETCHED.has(state.error.code);
-      return upload
-        ? `${label}。下一步：向用户说明原因，并提出可以把视频保存到手机（抖音里点「分享」→「保存本地」；作者关了下载就录屏），再调用 create_upload_link 给他一个上传链接；用户要求重试时才调用 retry_transcription。`
-        : `${label}。下一步：向用户说明原因；用户要求重试时才调用 retry_transcription。`;
-    }
+    case "failed":
+      return `${label}。${failedAdvice(video)}`;
+  }
+}
+
+/**
+ * Whether asking for the same transcription again can get anywhere, by why it failed. This only
+ * words the advice: what the library accepts for a retry is the library's business, unchanged.
+ * `needs_fix`: not until the person's speech-recognition service is put right. `no_use`: the
+ * source itself is the obstacle.
+ */
+const retryOutlook: Record<JobErrorCode, "may_help" | "needs_fix" | "no_use"> = {
+  source_unavailable: "no_use",
+  source_unsupported: "no_use",
+  media_too_long: "no_use",
+  media_too_large: "no_use",
+  download_failed: "may_help",
+  asr_not_configured: "needs_fix",
+  asr_auth_failed: "needs_fix",
+  asr_quota_exceeded: "needs_fix",
+  asr_failed: "may_help",
+  llm_not_configured: "may_help",
+  llm_auth_failed: "may_help",
+  llm_quota_exceeded: "may_help",
+  llm_failed: "may_help",
+  timed_out: "may_help",
+  canceled: "may_help",
+  internal: "may_help",
+};
+
+/**
+ * What to do about a transcription that failed: always explain why, and say plainly whether a
+ * retry is worth asking for. `transcribeAgain` (known for a video read in full) is whether the
+ * server can get the audio again at all.
+ */
+export function failedAdvice(
+  video: Pick<VideoSummary, "platform" | "transcript"> & { transcribeAgain?: boolean },
+): string {
+  const state = video.transcript;
+  if (state.state !== "failed") return "下一步：向用户说明情况。";
+  const code = state.error.code;
+  if (video.platform === "douyin" && DOUYIN_NOT_FETCHED.has(code)) {
+    return "下一步：向用户说明原因，并提出可以把视频保存到手机（抖音里点「分享」→「保存本地」；作者关了下载就录屏），再调用 create_upload_link 给他一个上传链接；用户要求重试时才调用 retry_transcription。";
+  }
+  switch (retryOutlook[code]) {
+    case "no_use":
+      return "下一步：向用户说明原因。原样重试不会成功，不要调用 retry_transcription。";
+    case "needs_fix":
+      return "下一步：向用户说明原因。解决之前重试还会失败，不要调用 retry_transcription：要先在 Verbatim 的设置里把语音识别服务配好（Key 有效、额度够），自己处理不了就联系站长。";
+    case "may_help":
+      return video.transcribeAgain === false
+        ? "下一步：向用户说明原因。服务器上已经没有这个视频的音频，也抓不到它的来源，不能直接重试：请用户重新发链接，或用 create_upload_link 重新上传。"
+        : "下一步：向用户说明原因；这类失败再试一次可能成功，但只在用户要求时才调用 retry_transcription，不要自己反复重试。";
   }
 }
 
@@ -295,6 +340,38 @@ export function extensionOnlyPlatform(url: string): "xiaoe" | "youtube" | null {
   if (under("xet.pomoho.com") || under("xiaoe-tech.com") || under("xiaoeknow.com")) return "xiaoe";
   if (under("youtube.com") || host === "youtu.be") return "youtube";
   return null;
+}
+
+/** b23.tv and v.douyin.com: links that name no video until they are followed over the network. */
+export function isShortLink(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "b23.tv" || host === "www.b23.tv" || host === "v.douyin.com";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A short link that led to no video. Mostly the server could not follow it just then; it is not
+ * a source the server cannot fetch, so nobody is sent to record their screen over it.
+ */
+export const SHORT_LINK_HINT =
+  "这个短链接刚才没能解析出视频：多半是服务器一时没连上（短链接要先联网跳转），也可能它指向的不是单个视频。下一步：现在再调用一次 transcribe_video 试试；还是不行，就请用户在 App 或浏览器里打开这个视频，把完整的视频链接复制发来。不用让用户录屏或上传。";
+
+/**
+ * The per-person limit on transcriptions going at once was reached: which limit, and what is
+ * taking the places, so the model can tell the user instead of a bare "try later".
+ */
+export function activeLimitText(active: readonly VideoSummary[]): string {
+  if (active.length === 0) {
+    return '同时转录的视频到了上限（每人排队和正在转的加在一起有上限），这个视频没有提交。下一步：用 list_videos（category: "active"）看还有哪些在转，等其中一个转完再提交；不要现在重试。';
+  }
+  return [
+    `同时转录的视频到了上限（每人排队和正在转的加在一起有上限，现在有 ${active.length} 个），这个视频没有提交。正在占着名额的：`,
+    ...active.map((video) => `- 《${oneLine(video.title)}》${transcriptLabel(video.transcript)}`),
+    '下一步：告诉用户上面这些还在转，等其中一个转完再把链接发来；之后想看进度用 list_videos（category: "active"）。不要现在重试。',
+  ].join("\n");
 }
 
 /** What to do with a link the server cannot fetch, when the library does not have it yet. */
