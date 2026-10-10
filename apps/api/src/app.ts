@@ -3,12 +3,15 @@ import { DomainError, type Library } from "@verbatim/core";
 import { Hono } from "hono";
 import { roleOf } from "./admin";
 import { type Auth, openAuthPaths } from "./auth";
+import { createAuthGate } from "./auth-gate";
 import { type Caller, createMount, errorBody, errorResponse } from "./http/mount";
 import { mountRoutes, type RouteDeps } from "./http/routes";
 import { mcpEndpoint } from "./mcp";
+import type { SignInGuard } from "./sign-in-guard";
 
 export type AppDeps = RouteDeps & {
   auth: Auth;
+  signInGuard: SignInGuard;
   library: Library;
   publicOrigin: string;
   /** How long an MCP call holds on for a transcript by default, in seconds. */
@@ -41,9 +44,10 @@ export function createApp(deps: AppDeps): Hono {
 
   // Better Auth serves sign-in, sign-out, session and password change; everything else it
   // would expose (sign-up, the admin plugin's endpoints) stays closed.
+  const authGate = createAuthGate({ auth: deps.auth, guard: deps.signInGuard });
   app.all("/api/auth/*", async (c): Promise<Response> => {
     if (!openAuthPaths.has(c.req.path)) return c.json(errorBody("not_found", "没有这个接口"), 404);
-    return deps.auth.handler(c.req.raw);
+    return authGate(c.req.raw, c.req.path);
   });
 
   const mcp = mcpEndpoint({

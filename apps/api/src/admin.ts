@@ -1,5 +1,5 @@
 import type { AdminUser, Role } from "@verbatim/contract";
-import { assertAccountChangeAllowed, DomainError } from "@verbatim/core";
+import { assertAccountChangeAllowed, DomainError, passwordWeakness } from "@verbatim/core";
 import {
   countEnabledAdmins,
   type DataPaths,
@@ -15,6 +15,7 @@ import {
 } from "@verbatim/db";
 import type { Auth } from "./auth";
 import { removeVideoFiles } from "./library/library";
+import type { SignInGuard } from "./sign-in-guard";
 
 export function roleOf(row: { role?: string | null }): Role {
   return row.role === "admin" ? "admin" : "member";
@@ -31,6 +32,12 @@ function toAdminUser(row: UserRow): AdminUser {
   };
 }
 
+/** Every way a password gets set for someone ends here; changing one's own goes through auth-gate. */
+function assertHardToGuess(password: string, owner: { email: string; name: string }): void {
+  const weak = passwordWeakness(password, owner);
+  if (weak) throw new DomainError("validation_failed", `密码${weak}`);
+}
+
 /** Creates an account with a password. Used by the admin page and the `create-admin` command. */
 export async function createAccount(
   auth: Auth,
@@ -38,6 +45,7 @@ export async function createAccount(
   input: { email: string; name: string; password: string; role: Role },
 ): Promise<UserRow> {
   if (findUserByEmail(db, input.email)) throw new DomainError("conflict", "这个邮箱已经有账号了");
+  assertHardToGuess(input.password, input);
   // No headers: a trusted server-side call, which the admin plugin allows without a session.
   const { user } = await auth.api.createUser({
     body: { email: input.email, name: input.name, password: input.password, role: input.role },
@@ -48,18 +56,29 @@ export async function createAccount(
 }
 
 /** Replaces a password and signs the person out everywhere. */
-export async function resetPassword(auth: Auth, db: Db, userId: string, password: string) {
+export async function resetPassword(
+  auth: Auth,
+  db: Db,
+  user: Pick<UserRow, "id" | "email" | "name">,
+  password: string,
+) {
+  assertHardToGuess(password, user);
   const ctx = await auth.$context;
-  await ctx.internalAdapter.updatePassword(userId, await ctx.password.hash(password));
-  deleteSessions(db, userId);
+  await ctx.internalAdapter.updatePassword(user.id, await ctx.password.hash(password));
+  deleteSessions(db, user.id);
 }
 
 /**
  * Account management for admins. Guards live in core (`assertAccountChangeAllowed`); this layer
  * adds the side effects: disabling signs a person out, deleting removes their files.
  */
-export function createAdmin(deps: { db: Db; auth: Auth; paths: DataPaths }) {
-  const { db, auth, paths } = deps;
+export function createAdmin(deps: {
+  db: Db;
+  auth: Auth;
+  paths: DataPaths;
+  signInGuard: SignInGuard;
+}) {
+  const { db, auth, paths, signInGuard } = deps;
 
   function target(id: string): UserRow {
     const row = findUserRow(db, id);
@@ -106,8 +125,10 @@ export function createAdmin(deps: { db: Db; auth: Auth; paths: DataPaths }) {
     },
 
     async setPassword(id: string, password: string): Promise<void> {
-      target(id);
-      await resetPassword(auth, db, id, password);
+      const row = target(id);
+      await resetPassword(auth, db, row, password);
+      // Usually the person locked themself out trying the password they forgot.
+      signInGuard.clear(row.email);
     },
 
     remove(actorId: string, id: string): void {

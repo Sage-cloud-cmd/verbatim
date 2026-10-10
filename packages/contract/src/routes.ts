@@ -55,7 +55,10 @@ import {
  * `upload_link`: an open upload link's code in `UPLOAD_LINK_HEADER`; acts as the link's owner for
  *   the upload-link routes only, and never for more than the one video the link may make.
  * Sign-in, sign-out and password change are Better Auth's own endpoints under `/api/auth/*`
- * and are not listed here.
+ * and are not listed here. They fail as `{ code, message }`; two codes are ours, with a Chinese
+ * `message` to show as it is: `TOO_MANY_ATTEMPTS` (429, with `Retry-After`) while sign-in is
+ * paused for an account after repeated failures, and `PASSWORD_TOO_WEAK` (400) for a new
+ * password that is too easy to guess.
  */
 export type Access =
   | "public"
@@ -355,7 +358,10 @@ export const routes = {
     access: "admin",
     response: AdminUserList,
   }),
-  /** `conflict` when the email already has an account. */
+  /**
+   * `conflict` when the email already has an account; `validation_failed` when the password is
+   * too easy to guess (core's `passwordWeakness`), as for `setUserPassword`.
+   */
   createUser: route({
     method: "POST",
     path: "/api/admin/users",

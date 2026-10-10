@@ -22,6 +22,10 @@ export function describeAuthError(error: AuthErrorLike, fallback: string): strin
       return "新密码太长";
     case "INVALID_EMAIL":
       return "邮箱格式不对";
+    // These two are worded by our own server (apps/api auth-gate), in Chinese already.
+    case "TOO_MANY_ATTEMPTS":
+    case "PASSWORD_TOO_WEAK":
+      return error.message ?? fallback;
   }
   if (error.status === 429) return "尝试太频繁，请稍后再试";
   if (error.status === 401) return "登录已过期，请重新登录";
