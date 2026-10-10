@@ -132,6 +132,17 @@ const tool = <I extends z.ZodObject, O extends z.ZodObject>(t: {
 }) => t;
 
 export const mcpTools = {
+  // Listed first on purpose: it is where a conversation about a new video starts, and a client
+  // that shows the model the server's `instructions` on one tool only (the DeepTutor patch in
+  // deploy/deeptutor) puts them on the first tool listed.
+  transcribe_video: tool({
+    title: "Transcribe video",
+    description:
+      "Add a video to the library, transcribe it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it (the first http(s) link in it is used). The server fetches Bilibili and Douyin links and public audio/video URLs itself; a video already in the library is returned instead of being transcribed again. The answer ends with the one thing to do next (next). read: the transcript is ready and its first page is in the answer (the whole text for videos up to about 20 minutes), so answer what the user asked from it. wait: call get_video_status now, it holds on too; the server decides how long waiting is worth it, do not count calls. later: tell the user the time the answer gives and stop waiting. stalled: the transcription service is down; send the user to the site owner, do not wait or retry. failed: explain the reason the answer gives. For links the server cannot fetch (Xiaoe, YouTube) and Douyin videos it could not get, the answer says how the user can hand the video over (create_upload_link, or the browser extension on a computer).",
+    input: z.object({ url: z.string().min(1).max(2000), wait_seconds: WaitSeconds.optional() }),
+    output: z.object({ ...Awaited, reused: z.boolean() }),
+  }),
+
   list_videos: tool({
     title: "List videos",
     description:
@@ -190,18 +201,10 @@ export const mcpTools = {
     }),
   }),
 
-  transcribe_video: tool({
-    title: "Transcribe video",
-    description:
-      "Add a video to the library, start transcribing it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it: the first http(s) link in it is used. Fetches Bilibili and Douyin links and public audio/video URLs; a video already in the library is returned instead. Then follow next. read: the transcript is ready and the answer carries its first page (the whole text for videos up to about 20 minutes): answer what the user asked from it, and continue with get_transcript only where it says more follows. wait: call get_video_status now, it holds on too; the server decides how long waiting is worth it, do not count calls. later: it needs longer than a chat should wait; tell the user the time the answer gives (eta_seconds) and stop waiting. stalled: the transcription service is not running; tell the user to contact the site owner, do not wait or retry. failed: explain transcript.error; when it is a Douyin video the server could not fetch (private, removed, or Douyin refused the request), offer a link from create_upload_link for the user to upload it after saving it to the phone (分享 → 保存本地). Xiaoe and YouTube cannot be fetched by the server: on a phone or tablet, have the user screen-record it, then give them a link from create_upload_link; on a computer the Verbatim browser extension imports that page directly.",
-    input: z.object({ url: z.string().min(1).max(2000), wait_seconds: WaitSeconds.optional() }),
-    output: z.object({ ...Awaited, reused: z.boolean() }),
-  }),
-
   get_video_status: tool({
     title: "Get video status",
     description:
-      "Wait for one video's transcript. While it is still being made the call holds on and reports progress, so call it again rather than asking the user to wait. It answers like transcribe_video: follow next, and with read the answer carries the first page of the transcript. Use it when an answer says so (next: wait) or when the user comes back to a video that was still being transcribed; a video already transcribed is read with get_transcript or get_video_context.",
+      "Wait for one video's transcript: the call holds on while it is being made and reports progress, then answers like transcribe_video (follow next; with read the first page of the transcript is in the answer). Call it when an answer says so (next: wait) or when the user comes back to a video that was still being transcribed. A video already transcribed is read with get_transcript or get_video_context.",
     input: z.object({ video_id: Id, wait_seconds: WaitSeconds.optional() }),
     output: z.object(Awaited),
   }),
@@ -227,7 +230,7 @@ export const mcpTools = {
   get_transcript: tool({
     title: "Get transcript",
     description:
-      "Read original transcript paragraphs (~45 seconds, broken at speaker changes) to verify notes and facts. origin identifies ASR or platform subtitles; neither guarantees accurate names. Speaker numbers distinguish voices, not identities. Use from_seconds/to_seconds for a range. Pages stop near max_chars (one paragraph may exceed it); continue with next_from_seconds AND expected_revision=transcript_revision. complete means this requested range was fully read, not that all video content fit on the page. A changed revision requires restarting the read. returned_range reports the actual overlapping paragraphs, which may extend beyond requested bounds. speakers_pending: voices are still being told apart; if more than one is found the transcript gets a new revision with speaker numbers a minute or two later.",
+      "Read original transcript paragraphs (~45 seconds, broken at speaker changes) to verify notes and facts. origin identifies ASR or platform subtitles; neither guarantees accurate names. Speaker numbers distinguish voices, not identities. Use from_seconds/to_seconds for a range. Pages stop near max_chars (one paragraph may exceed it); continue with next_from_seconds AND expected_revision=transcript_revision. complete means this requested range was fully read, not that all video content fit on the page. A changed revision requires restarting the read. returned_range reports the actual overlapping paragraphs, which may extend beyond requested bounds. speakers_pending: voices are still being told apart; a new revision with speaker numbers may follow within a minute or two.",
     input: z.object({
       video_id: Id,
       from_seconds: Seconds.default(0),
@@ -306,7 +309,7 @@ export const mcpTools = {
   generate_video_notes: tool({
     title: "Generate video notes",
     description:
-      "Generate or regenerate notes only when the user asks. Requires a ready transcript and configured LLM; may incur LLM charges. Reuses an active notes task. Regeneration replaces existing notes, including prior manual edits; tell the user this when they request regeneration of edited notes. Reading context or notes never requires running this tool.",
+      "Generate or regenerate notes only when the user asks. Notes are written automatically after each transcription when an LLM is configured, so a video just transcribed does not need this. Requires a ready transcript and configured LLM; may incur LLM charges. Reuses an active notes task. Regeneration replaces existing notes, including prior manual edits; tell the user this when they request regeneration of edited notes.",
     input: z.object({ video_id: Id }),
     output: z.object({ video: McpVideo, reused: z.boolean() }),
   }),
@@ -333,14 +336,17 @@ export const mcpTools = {
 
 export type McpToolName = keyof typeof mcpTools;
 
-/** Sent in the MCP `initialize` result. Tool text output is written in Chinese for the same readers. */
+/**
+ * Sent in the MCP `initialize` result; tool text is written in Chinese for the same readers.
+ * Only what holds across tools belongs here. What one tool does is in its description, and what
+ * to do after a call is in the text that call returns: a client may show the model this once, on
+ * every request, or (an unpatched DeepTutor) not at all.
+ */
 export const mcpServer = {
   name: "Verbatim",
   instructions:
-    "Verbatim 是用户自己的视频转文字库。先用 search_videos 或 list_videos 找视频；最近转录完成用 sort=recent_transcript 和 transcript_state=ready。找到视频先用 get_video_context 看材料、来源、目录和下一步；指定视频检索用 search_videos(video_id=...)。" +
-    "用户发来视频链接，或从 App 里复制出来的整段分享文字，就原样交给 transcribe_video：它会等转录并报告进度，然后按返回的 next 做。read：转录好了，返回里已经带着原文第一页（约 20 分钟以内的视频就是全文），直接据此回答用户原来的问题，提示还有下一页时再用 get_transcript 接着读；用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。wait：马上再调用 get_video_status，它也会等；值不值得继续等由服务器判断，不用自己数次数。later：把返回里给出的时间告诉用户，请他到时候再来问，这一轮不要再等。stalled：转录服务没有在运行，请用户联系站长，不要再等，也不要重试。failed：说明原因。" +
-    "长原文要跟随 next_from_seconds 分页并传 expected_revision=transcript_revision，不要把一页当成全文。仅在用户要求重试或生成笔记时调用 retry_transcription 或 generate_video_notes；遇到失败先解释原因。" +
-    "AI 笔记是模型写的概览和目录，用来了解讲了什么、定位在哪一段；原文（get_transcript）才是依据：引用原话、用到事实和数字、判断是谁说的、出题和判对错之前，先按笔记小节标题的时间区间或 search_videos 的命中时刻读那一段原文核对，两者不一致时以原文为准。" +
-    "原文是语音识别结果，专名和术语可能有同音错字。有的视频按声音标了说话人 1、说话人 2……，编号不代表身份，要结合开场介绍、谁提问谁回答来判断谁是主持人、谁是嘉宾，拿不准就说「说话人 1」；没有标注的，分不清是谁说的就照实说原文没有标注，不要替原文认定。" +
-    "抖音链接和 B 站一样直接交给 transcribe_video，服务器会自己取；取不到时（视频不公开、已删除，或抖音暂时拒绝了请求）说明原因，请用户把视频保存到手机（分享 → 保存本地）后用 create_upload_link 上传。小鹅通、YouTube 服务器抓不到：用户在手机或平板上，就请他录屏，再用 create_upload_link 给他一个上传链接，传好后用 get_upload_link 找到视频；用户手机里已有要转录的视频或录音时也这样做。用户在电脑上，也可以在那个页面用 Verbatim 浏览器扩展。引用内容时保留 [mm:ss](链接) 时间戳，方便用户跳回原视频。",
+    "Verbatim 是用户自己的视频转文字库。用户发来视频链接，或从 App 里复制出来的整段分享文字，就原样交给 transcribe_video；工具返回的文字里凡是写了「下一步」的，照它做。" +
+    "原文才是依据：转录完成时随回答给出的那一页和 get_transcript 读到的都是原文，AI 笔记是模型写的概览和目录。引用原话、用到事实和数字、判断是谁说的、出题和判对错之前，先读那一段原文核对，两者不一致时以原文为准。" +
+    "说话人编号只区分声音，不代表身份：谁是主持人、谁是嘉宾要结合开场介绍、谁提问谁回答来判断，拿不准就说「说话人 1」；没有标注说话人时照实说，不要替原文认定。" +
+    "引用内容时保留 [mm:ss](链接) 时间戳，方便用户跳回原视频。",
 } as const;

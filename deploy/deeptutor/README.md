@@ -1,18 +1,28 @@
 # DeepTutor MCP result patch
 
-Verbatim 的原文、笔记仍以 MCP 可读文本返回。DeepTutor 1.6.12 原适配器丢弃 `isError`、`structuredContent` 和初始化说明；本补丁将失败映射为 `ToolResult.success=false`，保留完整结构化结果到 metadata，并把分页、版本、来源和截短标记附加到模型可见文本，避免重复复制原文与笔记。初始化说明作为工具使用提示，不覆盖用户和平台指令。
+Verbatim 的原文、笔记仍以 MCP 可读文本返回。DeepTutor 1.6.12 原适配器丢弃 `isError`、`structuredContent` 和初始化说明；本补丁将失败映射为 `ToolResult.success=false`，保留完整结构化结果到 metadata，并把分页、版本、来源和截短标记附加到模型可见文本，避免重复复制原文与笔记。初始化说明（服务的使用指引）只交给模型一次：附在这个服务列出的第一个工具的说明后面（Verbatim 把 `transcribe_video` 排在第一个），并写明它适用于这个服务的所有工具；不覆盖用户和平台指令。
+
+补丁第一版（V1，2026-10-03 上线）把这段指引附在**每一个**工具后面：Verbatim 有 11 个工具，1,193 字的指引就重复 11 遍，每次模型请求多出约 9,000 token。现在是 V2：指引只出现一次，Verbatim 这边也把它删到只剩跨工具的规则（约 320 字）。按同样的估算，工具定义从约 12,000 token 降到约 3,100。
 
 `MCPConnectionManager.call_tool` 继续返回字符串，新增 `call_tool_result` 供 adapter 使用；连接恢复、超时、进度与取消路径保留。普通异常只回传异常类型，不回传内部错误细节。
 
 ## 安装
 
-将 `mcp-results.py`、`test_mcp_results.py` 复制到服务器 `/opt/deeptutor/patches/`。在已有 `apply-patches.sh` 的 Responses 补丁之后、`exec "$@"` 之前添加：
+将 `mcp-results.py`、`test_mcp_results.py` 复制到服务器 `/opt/deeptutor/patches/`。在已有 `apply-patches.sh` 的 Responses 补丁之后、`exec "$@"` 之前添加（已经装过 V1 的不用再加）：
 
 ```sh
 python /opt/deeptutor-patches/mcp-results.py
 ```
 
 该目录已通过容器卷挂载。脚本启动时检查已知源码位置，全部匹配后一次写入；重复运行不改文件。上游变更导致匹配失败时打印 WARNING 并保留原文件，不应用一半补丁。升级镜像后检查容器日志里的 `[local-patch]`。
+
+**从 V1 升到 V2**：容器里的 manager 已经是 V1 改过的（`docker restart` 不会还原它）。V2 的脚本认得 V1 的标记，启动时原地升级，不需要先恢复原文件。把两个文件换成新的，再 `sudo docker restart deeptutor`，然后确认：
+
+```sh
+sudo docker logs deeptutor 2>&1 | grep '\[local-patch\]' | tail -3          # 应有 "MCP rich results and usage guidance ready"，没有 WARNING
+sudo docker exec deeptutor grep -c 'VERBATIM_MCP_RESULTS_V2' /app/deeptutor/services/mcp/manager.py   # 1
+sudo docker exec deeptutor grep -c '_mcp_usage' /app/deeptutor/services/mcp/manager.py                # 0
+```
 
 ## 验证
 
@@ -22,9 +32,13 @@ sudo docker exec -i deeptutor python - < /opt/deeptutor/patches/test_mcp_results
 
 候选文件验证可给容器设置 `DT_MCP_MANAGER_PATH=/tmp/manager-candidate.py`，不修改运行中的源码。测试只用内存会话，不读取 MCP 配置、令牌、生产视频或服务商 Key。
 
+不进容器也能跑的一半：`python3 deploy/deeptutor/test_mcp_patch.py`。它把补丁打在一个只保留了补丁所找的那些行的替身文件上，检查补丁脚本自己（指引只到一个工具、V1 升级后和全新打出来的一样、重复运行不变、对不上的源码整个拒绝）；它不能说明 DeepTutor 的真文件还对得上，那要靠上面容器里的测试。
+
 ## 回滚
 
 安装前保留原始 manager 源码和 apply-patches.sh。移除启动脚本中的本补丁调用，将原始 manager 复制回 `/app/deeptutor/services/mcp/manager.py`，然后重启容器；保留原有 Tavily 和 Responses 补丁。也可以重建容器恢复镜像原文件。
+
+只想从 V2 退回 V1：先把旧版 `mcp-results.py`（`git show 8004da1:deploy/deeptutor/mcp-results.py`）放回 `/opt/deeptutor/patches/`，再只执行下面三条命令里 `docker cp … manager.original.py …` 和 `docker restart` 这两条（不要恢复旧的 `apply-patches.sh`，那会把补丁调用一起去掉）。必须先复制回原始 manager：V1 的脚本不认识 V2 改过的文件，只会打印 WARNING 并原样留着。
 
 2026-10-03 生产环境的备份在 `/opt/deeptutor/patches/rollback-learning-mcp-20261003/`，恢复本轮 DeepTutor 补丁的命令：
 
