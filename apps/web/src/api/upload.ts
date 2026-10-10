@@ -5,7 +5,8 @@ import { ApiError, type ErrorCode, errorFromBody } from "./client";
 
 /**
  * Failures worth trying again with the same file, without picking (or cutting) it anew: the
- * network, or the server busy or briefly broken.
+ * network, or the server busy or briefly broken. The upload-link page keeps the same list of its
+ * own (features/uploadLink/useLinkUpload.ts).
  */
 export const RETRYABLE_UPLOAD: ReadonlySet<ErrorCode> = new Set([
   "network",
