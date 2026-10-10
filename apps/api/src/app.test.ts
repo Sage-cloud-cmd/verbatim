@@ -10,7 +10,7 @@ import {
   VideoSummary,
 } from "@verbatim/contract";
 import { JobFailure } from "@verbatim/core";
-import { coverFile, videos } from "@verbatim/db";
+import { coverFile, session, videos } from "@verbatim/db";
 import { FAKE_JPEG, fakePlatforms } from "@verbatim/db/testing";
 import { parseRange } from "./media";
 import { testServer } from "./testing";
@@ -58,6 +58,70 @@ test("members are kept out of admin routes and Better Auth's extra endpoints are
     json: { role: "member" },
   });
   expect(demote.status).toBe(409);
+});
+
+test("a session renewed by use reaches the browser on whatever answers; a fresh one sets nothing", async () => {
+  server = testServer();
+  const person = await server.signedIn();
+  const ask = (path: string) =>
+    server?.request(path, { cookie: person.cookie }) as Promise<Response>;
+  const row = () => server?.db.select().from(session).all()[0];
+  /** As if the session was last renewed 25 hours ago: it lasts a week from each renewal. */
+  const age = () => {
+    const signedInFor = (row()?.expiresAt.getTime() ?? 0) - Date.now();
+    server?.db
+      .update(session)
+      .set({ expiresAt: new Date(Date.now() + signedInFor - 25 * 3_600_000) })
+      .run();
+  };
+
+  /** The status and the cookies (`name=value`) an answer sets. */
+  const sent = (response: Response) => ({
+    status: response.status,
+    cookies: response.headers.getSetCookie().map((c) => c.split(";")[0]),
+  });
+
+  expect(sent(await ask("/api/me"))).toEqual({ status: 200, cookies: [] });
+
+  age();
+  const renewed = await ask("/api/me");
+  // The same session, for as long as the server now keeps it.
+  expect(sent(renewed)).toEqual({ status: 200, cookies: [person.cookie] });
+  const lifetime = Number(/Max-Age=(\d+)/i.exec(renewed.headers.getSetCookie()[0] ?? "")?.[1]);
+  const kept = (row()?.expiresAt.getTime() ?? 0) - Date.now();
+  expect(Math.abs(lifetime * 1000 - kept)).toBeLessThan(5_000);
+  // Renewed once: the requests of the next day add nothing.
+  expect(sent(await ask("/api/me"))).toEqual({ status: 200, cookies: [] });
+
+  // An error answers the request that renews it.
+  age();
+  expect(sent(await ask("/api/videos/no-such-video"))).toEqual({
+    status: 404,
+    cookies: [person.cookie],
+  });
+
+  // So does a file, which arrives whole.
+  const at = new Date(1_790_000_000_000);
+  server.db
+    .insert(videos)
+    .values({
+      id: "v",
+      userId: person.id,
+      platform: "upload",
+      title: "v",
+      coverAt: at,
+      createdAt: at,
+      updatedAt: at,
+    })
+    .run();
+  writeFileSync(coverFile(server.paths, "v"), FAKE_JPEG);
+  age();
+  const cover = await ask("/api/videos/v/cover");
+  expect(sent(cover)).toEqual({ status: 200, cookies: [person.cookie] });
+  expect(new Uint8Array(await cover.arrayBuffer())).toEqual(FAKE_JPEG);
+
+  // A request without a session is handed nobody's cookie.
+  expect(sent(await server.request("/api/me"))).toEqual({ status: 401, cookies: [] });
 });
 
 test("disabling an account signs it out and revokes its tokens", async () => {
