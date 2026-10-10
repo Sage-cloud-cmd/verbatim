@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProviderSlot, SegmentInput } from "@verbatim/contract";
@@ -392,6 +400,57 @@ test("a job past its wall-clock limit is aborted and fails as timed_out", async 
     { jobTimeoutMs: 50 },
   );
   expect(findJob(db, jobId)).toMatchObject({ state: "failed", errorCode: "timed_out" });
+});
+
+// Root ignores directory permissions, so there is no way to make the scratch directory fail.
+test.skipIf(process.getuid?.() === 0)(
+  "a job whose scratch directory cannot be made fails, and nothing keeps renewing its lease",
+  async () => {
+    configure("asr_primary", "good");
+    const jobId = queueVideo();
+    let clockReads = 0;
+    const worker = createWorker({
+      db,
+      platforms: fakePlatforms(),
+      paths,
+      box,
+      settings: { ...settings, renewEveryMs: 5 },
+      now: () => {
+        clockReads++;
+        return Date.now();
+      },
+      log: () => {},
+    });
+    // What a full disk does: nothing can be created under work/.
+    chmodSync(paths.work, 0o555);
+    try {
+      worker.tick();
+      await worker.idle();
+    } finally {
+      chmodSync(paths.work, 0o755);
+    }
+    expect(findJob(db, jobId)).toMatchObject({
+      state: "failed",
+      errorCode: "internal",
+      leaseOwner: null,
+    });
+    // The renewal timer reads the clock every 5 ms for as long as it lives.
+    const reads = clockReads;
+    await Bun.sleep(40);
+    expect(clockReads).toBe(reads);
+  },
+);
+
+test("a cover round that cannot even start is one log line, never a rejection", async () => {
+  const { worker, lines } = makeWorker(fakePlatforms());
+  // The round's first query fails, as it does when the database is busy past its timeout.
+  db.$client.close();
+  try {
+    await expect(worker.fillCovers()).resolves.toBeUndefined();
+    expect(lines.filter((line) => line.startsWith("cover round failed"))).toHaveLength(1);
+  } finally {
+    db = openDatabase(":memory:");
+  }
 });
 
 test("a worker whose lease was taken over drops its result", async () => {
