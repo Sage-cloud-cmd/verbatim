@@ -14,7 +14,7 @@ if (import.meta.main) {
     fetch: server.app.fetch,
     // Uploads stream up to the upload limit; JSON routes cap their own bodies.
     maxRequestBodySize: config.limits.maxUploadBytes + 1024 * 1024,
-    // Imports download audio inside the request; don't cut them off while idle-waiting.
+    // An MCP call may hold on for a transcript for minutes without a byte going either way.
     idleTimeout: 255,
   });
   console.log(
@@ -27,6 +27,7 @@ if (import.meta.main) {
     stopping = true;
     shutDown({
       stopAccepting: () => http.stop(),
+      background: server.downloads,
       closeConnections: () => http.stop(true),
       close: server.close,
       graceMs: STOP_GRACE_MS,

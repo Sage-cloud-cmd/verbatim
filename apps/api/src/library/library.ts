@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import type {
   CreateVideoResponse,
   ImportRequest,
@@ -15,7 +15,6 @@ import {
   coverPath,
   DomainError,
   inCategory,
-  JobFailure,
   type Library,
   noAudioReason,
   normalizeSegments,
@@ -36,6 +35,7 @@ import {
   deleteUpload,
   deleteVideo,
   editNotes,
+  enqueueClaimedJob,
   enqueueJob,
   findNotes,
   findTranscript,
@@ -60,6 +60,7 @@ import {
   type videos,
 } from "@verbatim/db";
 import type { ServerLimits } from "../config";
+import type { ImportDownloads } from "./import-downloads";
 import { KeyedLock } from "./keyed-lock";
 import { detail, summaries, summary, toNotes } from "./summaries";
 
@@ -68,6 +69,8 @@ export type LibraryDeps = {
   platforms: Platforms;
   paths: DataPaths;
   limits: ServerLimits;
+  /** Downloads the audio of an extension import once its request has been answered. */
+  downloads: ImportDownloads;
   now?: () => number;
 };
 
@@ -78,7 +81,6 @@ export type LibraryDeps = {
 const SERVER_FETCHED = new Set(["bilibili", "douyin", "web"]);
 const EXTENSION_ONLY = "小鹅通和 YouTube 需要在视频页面用 Verbatim 浏览器扩展导入";
 const RECOGNIZE_TIMEOUT_MS = 15_000;
-const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 
 /** Removes everything on disk that belongs to a video (originals and kept audio). */
 export function removeVideoFiles(paths: DataPaths, videoId: string): void {
@@ -87,21 +89,8 @@ export function removeVideoFiles(paths: DataPaths, videoId: string): void {
   rmSync(coverFile(paths, videoId), { force: true });
 }
 
-function downloadError(error: unknown): DomainError {
-  // Never pass the adapter's message on: it may contain the signed media URL.
-  if (error instanceof JobFailure) {
-    if (error.code === "source_unavailable")
-      return new DomainError("unsupported_source", "音频地址已失效，请刷新视频页面后再试");
-    if (error.code === "media_too_large" || error.code === "media_too_long")
-      return new DomainError("payload_too_large", "音频超过了大小或时长上限");
-    if (error.code === "source_unsupported")
-      return new DomainError("unsupported_source", "这个音频地址不受支持");
-  }
-  return new DomainError("internal", "下载音频失败");
-}
-
 export function createLibrary(deps: LibraryDeps): Library {
-  const { db, platforms, paths, limits } = deps;
+  const { db, platforms, paths, limits, downloads } = deps;
   const now = deps.now ?? Date.now;
   const locks = new KeyedLock();
 
@@ -244,6 +233,11 @@ export function createLibrary(deps: LibraryDeps): Library {
     return { video: summary(db, video), reused: false };
   }
 
+  /**
+   * Answers as soon as the video exists, in "fetching": its transcribe job is created already
+   * claimed by this process, which downloads the audio afterwards (`import-downloads.ts`) and
+   * then passes the job on to the queue, or fails it with the reason.
+   */
   async function importMedia(
     userId: string,
     request: Extract<ImportRequest, { kind: "media" }>,
@@ -257,60 +251,35 @@ export function createLibrary(deps: LibraryDeps): Library {
     }
     return locks.run(`${userId}:${source.sourceKey}`, async () => {
       const existing = findVideoBySource(db, userId, source.sourceKey);
+      // Already there and not failed: done, being transcribed, or this very import asked twice.
       if (existing && !failed(existing)) return { video: summary(db, existing), reused: true };
-      // Check before downloading: the download is the expensive part.
-      assertCanQueue(db, userId);
-      const incoming = join(paths.incoming, newId());
-      mkdirSync(incoming, { recursive: true });
-      try {
-        let file: { path: string };
-        try {
-          file = await platforms.downloadEphemeral(
-            source,
-            request.mediaUrl,
-            incoming,
-            AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-          );
-        } catch (error) {
-          throw downloadError(error);
-        }
-        const id = existing?.id ?? newId();
-        const video = db.transaction(
-          (tx) => {
-            assertCanQueue(tx, userId);
-            const dir = join(paths.sources, id);
-            rmSync(dir, { recursive: true, force: true });
-            mkdirSync(dir, { recursive: true });
-            renameSync(file.path, join(dir, basename(file.path)));
-            const row =
-              existing ??
-              insertVideo(
-                tx,
-                newVideo(
-                  userId,
-                  {
-                    platform: source.platform,
-                    sourceUrl: source.canonicalUrl,
-                    sourceKey: source.sourceKey,
-                    title: request.title,
-                    durationMs: request.durationMs ?? null,
-                    coverSource: request.coverUrl ?? null,
-                  },
-                  id,
-                ),
-              );
-            if (existing && request.coverUrl && existing.coverAt === null) {
-              updateVideo(tx, id, { coverSource: request.coverUrl });
-            }
-            enqueueJob(tx, { videoId: id, userId, kind: "transcribe" }, now());
-            return row;
-          },
-          { behavior: "immediate" },
-        );
-        return { video: summary(db, video), reused: existing !== undefined };
-      } finally {
-        rmSync(incoming, { recursive: true, force: true });
-      }
+      const { video, jobId } = db.transaction(
+        (tx) => {
+          assertCanQueue(tx, userId);
+          const row =
+            existing ??
+            insertVideo(
+              tx,
+              newVideo(userId, {
+                platform: source.platform,
+                sourceUrl: source.canonicalUrl,
+                sourceKey: source.sourceKey,
+                title: request.title,
+                durationMs: request.durationMs ?? null,
+                coverSource: request.coverUrl ?? null,
+              }),
+            );
+          if (existing && request.coverUrl && existing.coverAt === null) {
+            updateVideo(tx, row.id, { coverSource: request.coverUrl });
+          }
+          const job = { videoId: row.id, userId, kind: "transcribe" as const };
+          const held = enqueueClaimedJob(tx, job, downloads.owner, downloads.leaseMs, now());
+          return { video: row, jobId: held };
+        },
+        { behavior: "immediate" },
+      );
+      downloads.start({ jobId, videoId: video.id, source, mediaUrl: request.mediaUrl });
+      return { video: summary(db, video), reused: existing !== undefined };
     });
   }
 
