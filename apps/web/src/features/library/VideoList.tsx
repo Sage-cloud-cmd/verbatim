@@ -21,7 +21,9 @@ import {
   splitHashtags,
   type Tone,
   transcriptLabel,
+  WORKER_DOWN,
 } from "../../lib/format";
+import { useWorkerDown } from "../../lib/useWorkerDown";
 import { CoverImage } from "./Cover";
 import { scheduleDelete, usePendingDeletes } from "./deleteQueue";
 import { shownTags } from "./shelf";
@@ -70,7 +72,10 @@ type CardAction = "settings" | "retry" | "configure" | "generate" | "retryNotes"
  * The line under a card's added time: where the notes stand (or why the transcript failed), as an
  * icon and words in the state's colour, then what can be done about it as text links.
  */
-function cardStatus(video: VideoSummary): {
+function cardStatus(
+  video: VideoSummary,
+  workerDown: boolean,
+): {
   icon: IconName;
   text: string;
   tone: Tone;
@@ -108,12 +113,18 @@ function cardStatus(video: VideoSummary): {
         actions: isSettingsProblem(n.error.code) ? ["settings", "retryNotes"] : ["retryNotes"],
       };
     default:
-      return { icon: notesIcon(n), text: notesLabel(n), tone: notesTone(n), actions: [] };
+      return {
+        icon: notesIcon(n),
+        // Notes wait on the same worker as transcripts.
+        text: n.state === "queued" && workerDown ? WORKER_DOWN : notesLabel(n),
+        tone: notesTone(n),
+        actions: [],
+      };
   }
 }
 
 /** What covers the picture while the transcript is on its way, or when it failed. */
-function CoverState({ video }: { video: VideoSummary }) {
+function CoverState({ video, workerDown }: { video: VideoSummary; workerDown: boolean }) {
   const t = video.transcript;
   if (t.state === "failed") {
     return (
@@ -142,7 +153,7 @@ function CoverState({ video }: { video: VideoSummary }) {
           />
         </span>
       </span>
-      <span className="cover-busy-text">{transcriptLabel(t)}</span>
+      <span className="cover-busy-text">{transcriptLabel(t, workerDown)}</span>
     </span>
   );
 }
@@ -150,6 +161,7 @@ function CoverState({ video }: { video: VideoSummary }) {
 function VideoCard({
   video,
   gone,
+  workerDown,
   category,
   onPickTag,
   onRetry,
@@ -160,6 +172,8 @@ function VideoCard({
   video: VideoSummary;
   /** Deleted, waiting out the undo window: faded out but still in the list. */
   gone: boolean;
+  /** The server's worker is not running: what waits in the queue says so. */
+  workerDown: boolean;
   /** The category being listed: its hashtag is highlighted under the title. */
   category: LibraryCategory | undefined;
   onPickTag: (tag: string) => void;
@@ -171,7 +185,7 @@ function VideoCard({
   const queryClient = useQueryClient();
   const title = splitHashtags(video.title);
   const hashtags = shownTags(title.tags, category);
-  const status = cardStatus(video);
+  const status = cardStatus(video, workerDown);
   const to = { to: "/videos/$id", params: { id: video.id } } as const;
 
   return (
@@ -183,7 +197,7 @@ function VideoCard({
           {video.durationMs !== null ? (
             <span className="cover-chip cover-duration">{formatDuration(video.durationMs)}</span>
           ) : null}
-          <CoverState video={video} />
+          <CoverState video={video} workerDown={workerDown} />
         </Link>
         <button
           type="button"
@@ -267,6 +281,7 @@ export function VideoList({
   // the videos under way are doing; the lists themselves are not fetched again until one is done.
   const underWay = list.data?.pages.some((p) => p.items.some(isInProgress)) ?? false;
   useQuery({ ...activeVideosQuery, enabled: underWay });
+  const workerDown = useWorkerDown(underWay);
   const pendingDeletes = usePendingDeletes();
   const retry = useRetry(maxActive);
   const generate = useGenerateNotes();
@@ -328,6 +343,7 @@ export function VideoList({
               key={v.id}
               video={v}
               gone={!live(v)}
+              workerDown={workerDown}
               category={category}
               onPickTag={onPickTag}
               onRetry={(id) => retry.mutate(id)}

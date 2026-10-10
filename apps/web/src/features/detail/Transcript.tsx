@@ -13,8 +13,9 @@ import { knownTranscriptRevision, transcriptQuery, transcriptReadable } from "..
 import { ErrorNote, Loading, LongText, ProgressBar, Tag } from "../../components/common";
 import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
-import { transcriptIcon, transcriptLabel, transcriptTone } from "../../lib/format";
+import { isInProgress, transcriptIcon, transcriptLabel, transcriptTone } from "../../lib/format";
 import { useReducedMotion } from "../../lib/useMediaQuery";
+import { useWorkerDown } from "../../lib/useWorkerDown";
 import { readPlace, restorePlace } from "./readingPlace";
 import type { VideoView } from "./view";
 
@@ -54,6 +55,8 @@ export function Transcript({
   const [confirmRetry, setConfirmRetry] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
+  // Asked only while this video waits or is worked on: is anything working the queue off?
+  const workerDown = useWorkerDown(isInProgress(video));
 
   // A newer revision than the one read (speakers told apart, transcribed again): read it, once.
   const wanted = knownTranscriptRevision(detail, summary) ?? null;
@@ -151,7 +154,7 @@ export function Transcript({
         {t.state !== "ready" ? (
           <div className="transcript-status">
             <Tag tone={transcriptTone(t)} icon={transcriptIcon(t)}>
-              {transcriptLabel(t)}
+              {transcriptLabel(t, workerDown)}
             </Tag>
             {t.state === "failed" && t.error.detail ? (
               <LongText className="job-detail" text={t.error.detail} lines={3} />

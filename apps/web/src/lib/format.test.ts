@@ -8,6 +8,7 @@ import {
   thinkingTitle,
   tidyDraftTail,
   titleSize,
+  transcriptLabel,
   truncate,
 } from "./format";
 
@@ -27,6 +28,15 @@ test("a card's ring never shrinks on the way from queued to done", () => {
   expect(shares[0]).toBe(0);
   expect(shares[4]).toBe(40);
   expect(shares.at(-1)).toBe(100);
+});
+
+test("while the worker is not running, a place in the queue is not shown as a wait that will end", () => {
+  const queued = { state: "queued", position: 2 } as const;
+  expect(transcriptLabel(queued)).toBe("排队中 · 第 2 位");
+  expect(transcriptLabel(queued, true)).toBe("转录服务暂时没在运行");
+  // Only the queue is renamed: what is known to be so stays as it is.
+  expect(transcriptLabel({ state: "ready" }, true)).toBe("已转录");
+  expect(transcriptLabel({ state: "transcribing", progress: 40 }, true)).toBe("转录中 40%");
 });
 
 const BILIBILI =

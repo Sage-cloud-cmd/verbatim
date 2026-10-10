@@ -27,6 +27,7 @@ export { PAGE_SIZE };
 export const keys = {
   me: ["me"] as const,
   limits: ["limits"] as const,
+  health: ["health"] as const,
   /** What the person's videos take on the server. */
   myStorage: ["storage"] as const,
   /** Every list of videos and the category counts: what a change to any video invalidates. */
@@ -82,6 +83,16 @@ export const limitsQuery = queryOptions({
   queryKey: keys.limits,
   queryFn: ({ signal }) => api("limits", {}, { signal }),
   staleTime: 30 * 60_000,
+});
+
+/**
+ * Whether the server's worker is running. Asked only while the page shows work waiting or under
+ * way (the caller enables it), every quarter of a minute.
+ */
+export const healthQuery = queryOptions({
+  queryKey: keys.health,
+  queryFn: ({ signal }) => api("health", {}, { signal }),
+  refetchInterval: 15_000,
 });
 
 export const myStorageQuery = queryOptions({
