@@ -5,6 +5,7 @@ import {
   type Notes,
   UPLOAD_LINK_TTL_HOURS,
   type VideoDetail,
+  type VideoSummary,
 } from "@verbatim/contract";
 import {
   DomainError,
@@ -20,9 +21,12 @@ import { factsReader, type Pipeline } from "./pipeline";
 import { firstPage, pageInfo, readTranscript } from "./reading";
 import { searchVideos } from "./search";
 import {
+  activeLimitText,
   cannotFetchHint,
   detailLink,
   extensionOnlyPlatform,
+  failedAdvice,
+  isShortLink,
   linkTimestamps,
   nextStepText,
   notesAdvice,
@@ -30,6 +34,7 @@ import {
   oneLine,
   platformLabel,
   receivedText,
+  SHORT_LINK_HINT,
   toMcpVideo,
   transcriptLabel,
   transcriptStage,
@@ -98,15 +103,39 @@ function videoFacts(video: VideoDetail): string {
   return facts.join(" · ");
 }
 
-function notReady(ctx: ToolContext, video: VideoDetail): ToolFailure {
-  const lines = [
-    `「${oneLine(video.title)}」的转录还没好：${transcriptLabel(video.transcript)}。`,
+/** Why there is nothing to read yet, and the one thing to do about it with the tools at hand. */
+function notReady(video: VideoDetail): ToolFailure {
+  const lines =
     video.transcript.state === "failed"
-      ? "转录失败了，可以到详情页重试。"
-      : `下一步：先调用 get_video_status（video_id: \`${video.id}\`），它会等待转录并报告进度，然后按返回的 next 做。`,
-    `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
-  ];
+      ? [
+          `「${oneLine(video.title)}」没有可读的原文：${transcriptLabel(video.transcript)}。`,
+          failedAdvice(video),
+        ]
+      : [
+          `「${oneLine(video.title)}」的转录还没好：${transcriptLabel(video.transcript)}。`,
+          `下一步：先调用 get_video_status（video_id: \`${video.id}\`），它会等待转录并报告进度，然后按返回的 next 做。`,
+        ];
   return new ToolFailure(lines.join("\n"));
+}
+
+/** A transcript being made: nothing to submit again, something to wait for. */
+function inProgress(video: VideoSummary): boolean {
+  return ["queued", "fetching", "transcribing"].includes(video.transcript.state);
+}
+
+/**
+ * A job queued within this call, give or take this much between the two clocks that say so
+ * (the call's own and the database's).
+ */
+const RESUBMIT_SLACK_MS = 1_000;
+
+/**
+ * The person's transcriptions that hold the places of the per-person limit, for telling them
+ * what is in the way.
+ */
+async function activeTranscriptions(ctx: ToolContext): Promise<VideoSummary[]> {
+  const page = await ctx.library.listVideos(ctx.userId, { category: "active", limit: 20 });
+  return page.items.filter(inProgress);
 }
 
 /**
@@ -260,32 +289,56 @@ export const toolHandlers: Handlers = {
       if (!existing) throw new ToolFailure(cannotFetchHint(extensionOnly));
       response = { video: existing, reused: true };
     } else {
-      response = await ctx.library.submit(ctx.userId, { kind: "url", url });
+      try {
+        response = await ctx.library.submit(ctx.userId, { kind: "url", url });
+      } catch (error) {
+        if (!(error instanceof DomainError)) throw error;
+        // A short link is no kind of source yet: what failed is following it.
+        if (error.code === "unsupported_source" && isShortLink(url)) {
+          throw new ToolFailure(SHORT_LINK_HINT);
+        }
+        if (error.code === "limit_reached") {
+          throw new ToolFailure(activeLimitText(await activeTranscriptions(ctx)));
+        }
+        throw error;
+      }
     }
     const { reused } = response;
+    const spentMs = clock.now() - started;
+    // A video that was already here with a failed transcription is queued again by submitting
+    // its link (the library's rule); that is something done, not "nothing to do".
+    const requeuedMs =
+      reused && inProgress(response.video)
+        ? ctx.pipeline.requeuedMs(ctx.userId, response.video.id)
+        : null;
+    const resubmitted = requeuedMs !== null && requeuedMs <= spentMs + RESUBMIT_SLACK_MS;
     const report = call?.progress ? progressReporter(call.progress) : undefined;
     await report?.(receivedText(response.video), 0);
-    const spentSeconds = (clock.now() - started) / 1000;
     const held = await holdOn(
       ctx,
       response.video.id,
-      Math.max(0, waitBudget(ctx, input.wait_seconds) - spentSeconds),
+      Math.max(0, waitBudget(ctx, input.wait_seconds) - spentMs / 1000),
       call,
       report,
     );
     const { video, next } = held;
-    const outcome = reused
-      ? "这个视频已经在库里，直接复用"
-      : next === "read"
-        ? "已转录完成"
-        : "已提交转录";
+    const done = next === "read";
+    const outcome = resubmitted
+      ? `这个视频在库里，上次转录没有成功，这次已经重新${done ? "转录完成" : "提交转录"}`
+      : reused
+        ? done
+          ? "这个视频已经在库里，直接复用"
+          : "这个视频已经在库里，没有重复提交"
+        : done
+          ? "已转录完成"
+          : "已提交转录";
     const answer = await heldAnswer(ctx, held, [
       `${outcome}：**${oneLine(video.title)}**`,
       `video_id: \`${video.id}\` · 状态：${transcriptLabel(video.transcript)}`,
       `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
-      ...(next === "read" ? [`笔记：${notesAdvice(video.notes)}`] : []),
+      ...(done ? [`笔记：${notesAdvice(video.notes)}`] : []),
     ]);
-    return { text: answer.text, structured: { ...answer.structured, reused } };
+    return { text: answer.text, structured: { ...answer.structured, reused, resubmitted } };
   },
 
   async get_video_status(ctx, input, call) {
@@ -302,7 +355,7 @@ export const toolHandlers: Handlers = {
 
   async get_video_notes(ctx, input) {
     const video = await ctx.library.getVideo(ctx.userId, input.video_id);
-    if (video.transcript.state !== "ready") throw notReady(ctx, video);
+    if (video.transcript.state !== "ready") throw notReady(video);
     let notes: Notes;
     try {
       notes = await ctx.library.notes(ctx.userId, video.id);
@@ -353,7 +406,7 @@ export const toolHandlers: Handlers = {
       throw new ToolFailure("to_seconds 必须大于 from_seconds。");
     }
     const video = await ctx.library.getVideo(ctx.userId, input.video_id);
-    if (video.transcript.state !== "ready") throw notReady(ctx, video);
+    if (video.transcript.state !== "ready") throw notReady(video);
 
     if (
       input.expected_revision !== undefined &&
@@ -365,10 +418,10 @@ export const toolHandlers: Handlers = {
   get_video_context: videoContext,
   async retry_transcription(ctx, input) {
     const detail = await ctx.library.getVideo(ctx.userId, input.video_id);
-    const active = ["queued", "fetching", "transcribing"].includes(detail.transcript.state);
+    const active = inProgress(detail);
     if (!active && !detail.transcribeAgain)
       throw new ToolFailure(
-        "无法重新转录：服务器没有保留可用音频，且不能直接抓取这个来源。请在原视频页用 Verbatim 扩展重新导入，或重新上传原文件。",
+        "无法重新转录：服务器上已经没有这个视频的音频，也不能直接抓取它的来源。请用户重新发链接、在原视频页用 Verbatim 扩展重新导入，或用 create_upload_link 重新上传。",
       );
     let reused = active;
     const video = active
@@ -376,10 +429,13 @@ export const toolHandlers: Handlers = {
       : await ctx.library.retry(ctx.userId, detail.id).catch(async (error: unknown) => {
           if (error instanceof DomainError && error.code === "conflict") {
             const current = await ctx.library.getVideo(ctx.userId, detail.id);
-            if (["queued", "fetching", "transcribing"].includes(current.transcript.state)) {
+            if (inProgress(current)) {
               reused = true;
               return current;
             }
+          }
+          if (error instanceof DomainError && error.code === "limit_reached") {
+            throw new ToolFailure(activeLimitText(await activeTranscriptions(ctx)));
           }
           throw error;
         });
@@ -390,7 +446,7 @@ export const toolHandlers: Handlers = {
   },
   async generate_video_notes(ctx, input) {
     const detail = await ctx.library.getVideo(ctx.userId, input.video_id);
-    if (detail.transcript.state !== "ready") throw notReady(ctx, detail);
+    if (detail.transcript.state !== "ready") throw notReady(detail);
     if (detail.notes.state === "unconfigured")
       throw new ToolFailure(
         "尚未配置 LLM，无法生成笔记。请先在 Verbatim 设置中配置自己的 LLM；已有转录可用 get_transcript 阅读。",

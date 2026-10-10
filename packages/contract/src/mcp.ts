@@ -140,7 +140,13 @@ export const mcpTools = {
     description:
       "Add a video to the library, transcribe it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it (the first http(s) link in it is used). The server fetches Bilibili and Douyin links and public audio/video URLs itself; a video already in the library is returned instead of being transcribed again. The answer ends with the one thing to do next (next). read: the transcript is ready and its first page is in the answer (the whole text for videos up to about 20 minutes), so answer what the user asked from it. wait: call get_video_status now, it holds on too; the server decides how long waiting is worth it, do not count calls. later: tell the user the time the answer gives and stop waiting. stalled: the transcription service is down; send the user to the site owner, do not wait or retry. failed: explain the reason the answer gives. For links the server cannot fetch (Xiaoe, YouTube) and Douyin videos it could not get, the answer says how the user can hand the video over (create_upload_link, or the browser extension on a computer).",
     input: z.object({ url: z.string().min(1).max(2000), wait_seconds: WaitSeconds.optional() }),
-    output: z.object({ ...Awaited, reused: z.boolean() }),
+    output: z.object({
+      ...Awaited,
+      /** The video was in the library already. */
+      reused: z.boolean(),
+      /** It was there with a failed transcription, and this call queued it again. */
+      resubmitted: z.boolean(),
+    }),
   }),
 
   list_videos: tool({
@@ -172,7 +178,7 @@ export const mcpTools = {
   search_videos: tool({
     title: "Search videos",
     description:
-      "Search titles and transcript text, optionally in one video_id. Transcript evidence comes before title-only matches. Returns original context around matches, timestamps, speaker numbers and source revisions. Overlapping context windows are merged. context_truncated means read the range with get_transcript for complete evidence. Omit cursor on first page and reuse next_cursor with the same query and video_id.",
+      "Search titles and transcript text, optionally in one video_id. The query is matched literally, as one piece inside a single spoken sentence or a title: no synonyms, no several keywords at once, no questions. Use a short phrase the speaker would actually say; no hits does not mean the topic is absent (read the transcript to be sure). Transcript evidence comes before title-only matches. Returns original context around matches, timestamps, speaker numbers and source revisions. Overlapping context windows are merged. context_truncated means read the range with get_transcript for complete evidence. Omit cursor on first page and reuse next_cursor with the same query and video_id.",
     input: z.object({
       query: z.string().min(1).max(200),
       limit: z.number().int().min(1).max(30).default(10),

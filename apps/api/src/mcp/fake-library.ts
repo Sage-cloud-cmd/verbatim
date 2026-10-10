@@ -175,6 +175,7 @@ export function fakePipeline(overrides: Partial<Pipeline> = {}): Pipeline {
   return {
     workerAlive: () => true,
     jobClock: () => ({ queuedMs: 0, runningMs: 0 }),
+    requeuedMs: () => null,
     recentRuns: () => [],
     ...overrides,
   };
