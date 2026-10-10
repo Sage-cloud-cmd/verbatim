@@ -5,15 +5,8 @@ import { parseLibrarySearch } from "../features/library/shelf";
 import { createApiClient } from "./client";
 import { takeEarly } from "./early";
 import { type EarlyStore, earlyScript } from "./earlyScript";
-import {
-  categoriesQuery,
-  limitsQuery,
-  meQuery,
-  notesQuery,
-  videoQuery,
-  videosQuery,
-} from "./queries";
-import { PAGE_SIZE } from "./sizes";
+import { categoriesQuery, limitsQuery, loadVideoPage, meQuery, videosQuery } from "./queries";
+import { PAGE_SIZE, TRANSCRIPT_LIMIT } from "./sizes";
 
 const realFetch = globalThis.fetch;
 const globals = globalThis as { window?: unknown };
@@ -31,7 +24,8 @@ function scriptAsks(pageUrl: string): string[] {
     return Promise.resolve(new Response(null, { status: 204 }));
   };
   const fakeWindow: { __verbatimEarly?: EarlyStore } = {};
-  new Function("location", "fetch", "window", earlyScript(PAGE_SIZE))(page, fakeFetch, fakeWindow);
+  const script = earlyScript(PAGE_SIZE, TRANSCRIPT_LIMIT);
+  new Function("location", "fetch", "window", script)(page, fakeFetch, fakeWindow);
   expect(Object.keys(fakeWindow.__verbatimEarly?.requests ?? {})).toEqual(asked);
   return asked;
 }
@@ -45,6 +39,8 @@ async function appAsks(run: (client: QueryClient) => Promise<unknown>[]): Promis
   }) as unknown as typeof fetch;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await Promise.allSettled(run(client));
+  // Requests started without being waited for (the video page's loader) have been made by now.
+  await Bun.sleep(0);
   return asked;
 }
 
@@ -79,16 +75,16 @@ test("the early script asks for exactly what the library asks for, in every cate
   }
 });
 
-test("the early script asks for exactly what a video page asks for", async () => {
+test("the early script asks for exactly what a video page opened from its address asks for", async () => {
   for (const id of ["v_3f9a0c1d2e4b5a67", "a b/c"]) {
     const early = scriptAsks(`/videos/${encodeURIComponent(id)}?t=1200`);
-    const app = await appAsks((client) => [
-      client.fetchQuery(meQuery),
-      client.fetchQuery(videoQuery(id)),
-      client.fetchQuery(notesQuery(id)),
-      client.fetchQuery(limitsQuery),
-    ]);
+    const app = await appAsks((client) => {
+      // The route's loader, with nothing known about the video yet.
+      loadVideoPage(client, id, true);
+      return [client.fetchQuery(meQuery), client.fetchQuery(limitsQuery)];
+    });
     expect({ id, asked: early.toSorted() }).toEqual({ id, asked: app.toSorted() });
+    expect(early.length).toBe(5);
   }
 });
 

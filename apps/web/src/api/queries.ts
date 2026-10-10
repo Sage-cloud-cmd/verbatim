@@ -11,6 +11,7 @@ import type {
   LibraryCategory,
   LibrarySort,
   Me,
+  Segment,
   VideoDetail,
   VideoPage,
   VideoSummary,
@@ -18,7 +19,7 @@ import type {
 import { isInProgress } from "../lib/format";
 import { api } from "./client";
 import { isApiError } from "./errors";
-import { PAGE_SIZE } from "./sizes";
+import { PAGE_SIZE, TRANSCRIPT_LIMIT } from "./sizes";
 
 export const POLL_MS = 3_000;
 /** While notes are being written the page shows the draft, so it follows more closely. */
@@ -37,7 +38,7 @@ export const keys = {
     ["videos", "list", { category: category ?? null, sort }] as const,
   categories: ["videos", "categories"] as const,
   video: (id: string) => ["video", id] as const,
-  transcript: (id: string, revision: number) => ["transcript", id, revision] as const,
+  transcript: (id: string) => ["transcript", id] as const,
   notes: (id: string) => ["notes", id] as const,
   search: (q: string) => ["search", q] as const,
   providers: ["providers"] as const,
@@ -140,35 +141,105 @@ export const videoQuery = (id: string) =>
     queryFn: ({ signal }) => api("getVideo", { params: { id } }, { signal }),
     refetchInterval: (query) => {
       const video = query.state.data;
-      if (!video || !isInProgress(video)) return false;
-      return video.notes.state === "generating" ? DRAFT_POLL_MS : POLL_MS;
+      if (!video) return false;
+      if (isInProgress(video)) return video.notes.state === "generating" ? DRAFT_POLL_MS : POLL_MS;
+      // The text is there; the same text with its speakers is still to come, as a new revision.
+      return video.transcriptInfo?.speakersPending ? POLL_MS : false;
     },
   });
 
-/** The whole transcript, following cursors page by page. Keyed by revision so a re-run refetches. */
-export const transcriptQuery = (id: string, revision: number) =>
+/** A video as a loaded list has it. */
+export function cachedSummary(client: QueryClient, id: string): VideoSummary | undefined {
+  for (const [, data] of client.getQueriesData<InfiniteData<ListPage>>({
+    queryKey: keys.videoLists,
+  })) {
+    for (const page of data?.pages ?? []) {
+      const found = page.items.find((v) => v.id === id);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Which revision of a video's transcript there is to read, from what the page already holds: the
+ * video itself when it has been fetched, else what a list said about it. A number: that revision.
+ * null: there is no transcript. undefined: not known (nothing held, or a list from a server that
+ * does not say).
+ */
+export function knownTranscriptRevision(
+  detail: Pick<VideoDetail, "transcriptInfo"> | undefined,
+  summary: Pick<VideoSummary, "transcriptRevision"> | undefined,
+): number | null | undefined {
+  if (detail) return detail.transcriptInfo?.revision ?? null;
+  return summary?.transcriptRevision;
+}
+
+/**
+ * Whether to ask for a transcript, going by the same: yes when one is known to exist; no when
+ * none does; and when it is not known, yes if nothing is held at all (asking is how the page
+ * finds out) or the list says the transcript is finished.
+ */
+export function transcriptReadable(
+  detail: Pick<VideoDetail, "transcriptInfo"> | undefined,
+  summary: Pick<VideoSummary, "transcriptRevision" | "transcript"> | undefined,
+): boolean {
+  const revision = knownTranscriptRevision(detail, summary);
+  if (revision !== undefined) return revision !== null;
+  return !summary || summary.transcript.state === "ready";
+}
+
+const heldRevision = (client: QueryClient, id: string) =>
+  knownTranscriptRevision(
+    client.getQueryData<VideoDetail>(keys.video(id)),
+    cachedSummary(client, id),
+  );
+
+/** A transcript as read: `revision` is null when the video has none (then there are no segments). */
+export type TranscriptData = { revision: number | null; segments: Segment[] };
+
+async function readTranscript(
+  id: string,
+  expectedRevision: number | undefined,
+  signal: AbortSignal,
+): Promise<TranscriptData> {
+  const segments: Segment[] = [];
+  let revision: number | null = expectedRevision ?? null;
+  let cursor: string | undefined;
+  // One request holds any transcript; a cursor is followed all the same.
+  do {
+    const page = await api(
+      "getTranscript",
+      { params: { id }, query: { limit: TRANSCRIPT_LIMIT, expectedRevision, cursor } },
+      { signal },
+    );
+    segments.push(...page.segments);
+    revision = page.revision ?? revision;
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return { revision, segments };
+}
+
+/**
+ * The whole transcript in one request. Asked for by revision whenever the page knows which one
+ * there is (from the video, or from the list it was opened from), so the browser keeps the answer
+ * and opening the video again reads it without the network; when the server has moved on from
+ * that revision, or none is known, it is asked for whatever there is.
+ */
+export const transcriptQuery = (id: string) =>
   queryOptions({
-    queryKey: keys.transcript(id, revision),
-    queryFn: async ({ signal }) => {
-      const first = await api(
-        "getTranscript",
-        { params: { id }, query: { limit: 1000 } },
-        { signal },
-      );
-      const segments = [...first.segments];
-      let cursor = first.nextCursor;
-      while (cursor) {
-        const page = await api(
-          "getTranscript",
-          { params: { id }, query: { limit: 1000, cursor } },
-          { signal },
-        );
-        segments.push(...page.segments);
-        cursor = page.nextCursor;
+    queryKey: keys.transcript(id),
+    queryFn: async ({ client, signal }): Promise<TranscriptData> => {
+      const revision = heldRevision(client, id) ?? undefined;
+      try {
+        return await readTranscript(id, revision, signal);
+      } catch (error) {
+        if (revision === undefined || !isApiError(error, "conflict")) throw error;
+        return readTranscript(id, undefined, signal);
       }
-      return segments;
     },
     staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 30 * 60_000,
   });
 
 /** Notes, or null while none exist yet (the server answers `not_found`). */
@@ -184,6 +255,27 @@ export const notesQuery = (id: string) =>
       }
     },
   });
+
+/** Whether a video in this notes state has notes to read, or notes on their way. */
+export const hasNotes = (video: Pick<VideoSummary, "notes">): boolean =>
+  !["waiting", "unconfigured", "none"].includes(video.notes.state);
+
+/**
+ * Starts everything a video's page reads, all at once: the video, its notes and its transcript.
+ * Run when the page is opened, and when a link to it is about to be followed (pointer resting on
+ * it, finger down): then only what is known to exist is fetched, and the transcript only by
+ * revision, so nothing is downloaded that the browser would not keep.
+ */
+export function loadVideoPage(client: QueryClient, id: string, opening: boolean): void {
+  const detail = client.getQueryData<VideoDetail>(keys.video(id));
+  const summary = cachedSummary(client, id);
+  const known = detail ?? summary;
+  void client.prefetchQuery(videoQuery(id));
+  if (known ? hasNotes(known) : opening) void client.prefetchQuery(notesQuery(id));
+  const byRevision = typeof knownTranscriptRevision(detail, summary) === "number";
+  if (transcriptReadable(detail, summary) && (opening || byRevision))
+    void client.prefetchQuery(transcriptQuery(id));
+}
 
 export const providersQuery = queryOptions({
   queryKey: keys.providers,

@@ -1,8 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useRef, useState } from "react";
 import { describeError, isApiError } from "../../../api/errors";
-import { limitsQuery, videoQuery } from "../../../api/queries";
+import { cachedSummary, limitsQuery, loadVideoPage, videoQuery } from "../../../api/queries";
 import { ErrorNote, Loading } from "../../../components/common";
 import { Icon } from "../../../components/Icon";
 import { Segmented } from "../../../components/Segmented";
@@ -16,6 +16,7 @@ import {
   unsupportedSeekMessage,
 } from "../../../features/detail/Player";
 import { type ScrollRequest, Transcript } from "../../../features/detail/Transcript";
+import { playerKnown, videoView } from "../../../features/detail/view";
 import { undoDelete, usePendingDeletes } from "../../../features/library/deleteQueue";
 import { useRetry } from "../../../features/library/VideoList";
 import "../../../features/detail/detail.css";
@@ -33,38 +34,23 @@ export const Route = createFileRoute("/_app/videos/$id")({
     const t = Number(search.t);
     return Number.isFinite(t) && t >= 0 ? { t: Math.floor(t) } : {};
   },
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(videoQuery(params.id)),
+  // Nothing is waited for: the page opens at once on what a list already knows about the video,
+  // while the video, its notes and its transcript are fetched side by side.
+  loader: ({ context, params, preload }) => {
+    loadVideoPage(context.queryClient, params.id, !preload);
+  },
   component: DetailPage,
-  pendingComponent: () => (
-    <main className="message-page">
-      <TopBarBack to="/" label="返回视频库" />
-      <Loading />
-    </main>
-  ),
-  errorComponent: ({ error, reset }) => (
-    <main className="message-page">
-      <TopBarBack to="/" label="返回视频库" />
-      {isApiError(error, "not_found") ? (
-        <>
-          <span className="message-page-icon">
-            <Icon name="video_library" />
-          </span>
-          <h1>视频不存在</h1>
-          <p>可能已被删除，或者链接不对。</p>
-        </>
-      ) : (
-        <ErrorNote message={describeError(error)} onRetry={reset} />
-      )}
-      <Link to="/" className="btn btn-card">
-        回到视频库
-      </Link>
-    </main>
-  ),
 });
 
 function DetailPage() {
   const { id } = Route.useParams();
   const { t } = Route.useSearch();
+  // Another video is another page: nothing of the last one's place or text carries over.
+  return <VideoPage key={id} id={id} t={t} />;
+}
+
+function VideoPage({ id, t }: { id: string; t: number | undefined }) {
+  const queryClient = useQueryClient();
   const video = useQuery(videoQuery(id));
   const limits = useQuery(limitsQuery).data;
   const retry = useRetry(limits?.maxActiveJobsPerUser);
@@ -95,8 +81,35 @@ function DetailPage() {
     [seek],
   );
 
-  if (!video.data) return null;
-  const v = video.data;
+  // Until the video itself has answered, the page is drawn from what a list holds about it.
+  const view = videoView(video.data, video.data ? undefined : cachedSummary(queryClient, id));
+
+  if (video.isLoadingError || !view) {
+    return (
+      <main className="message-page">
+        <TopBarBack to="/" label="返回视频库" />
+        {!video.isLoadingError ? (
+          <Loading />
+        ) : isApiError(video.error, "not_found") ? (
+          <>
+            <span className="message-page-icon">
+              <Icon name="video_library" />
+            </span>
+            <h1>视频不存在</h1>
+            <p>可能已被删除，或者链接不对。</p>
+          </>
+        ) : (
+          <ErrorNote message={describeError(video.error)} onRetry={() => void video.refetch()} />
+        )}
+        {video.isLoadingError ? (
+          <Link to="/" className="btn btn-card">
+            回到视频库
+          </Link>
+        ) : null}
+      </main>
+    );
+  }
+  const v = view.video;
 
   if (pendingDeletes.has(v.id)) {
     return (
@@ -122,7 +135,7 @@ function DetailPage() {
   ) : null;
 
   return (
-    <main className="detail" data-pane={pane}>
+    <main className="detail" data-pane={pane} aria-busy={!view.complete}>
       <DetailBar video={v} />
 
       <div className="detail-top">
@@ -131,7 +144,17 @@ function DetailPage() {
       </div>
 
       <div className="detail-player">
-        <Player video={v} initialMs={t} onControl={onControl} onPosition={setPosition} />
+        {playerKnown(view) ? (
+          <Player video={v} initialMs={t} onControl={onControl} onPosition={setPosition} />
+        ) : (
+          // Our own audio, or the note that there is none: known once the video has answered.
+          <section className="player" aria-label="播放器" aria-busy="true">
+            <div className="audio-card">
+              <Icon name="headphones" />
+              <Loading label="正在载入音频…" />
+            </div>
+          </section>
+        )}
       </div>
 
       <div className="detail-switch">
@@ -146,7 +169,7 @@ function DetailPage() {
 
       <div className="detail-card detail-transcript">
         <Transcript
-          video={v}
+          view={view}
           activeMs={position}
           scrollRequest={scrollRequest}
           onSeek={seek}

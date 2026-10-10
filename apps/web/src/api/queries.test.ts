@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
-import { whoIsSignedIn } from "./queries";
+import { type InfiniteData, QueryClient } from "@tanstack/react-query";
+import type { VideoSummary } from "@verbatim/contract";
+import { keys, type ListPage, loadVideoPage, transcriptQuery, whoIsSignedIn } from "./queries";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -10,12 +11,12 @@ afterEach(() => {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-/** Answers every request with `answer()`, counting them. */
-function serve(answer: () => Response | Promise<Response>) {
+/** Answers every request with `answer(url)`; returns the URLs asked, in order. */
+function serve(answer: (url: string) => Response | Promise<Response>) {
   const seen: string[] = [];
   globalThis.fetch = (async (input: string) => {
     seen.push(input);
-    return answer();
+    return answer(input);
   }) as unknown as typeof fetch;
   return seen;
 }
@@ -51,4 +52,108 @@ test("not reaching the server is not the same as being signed out", async () => 
     throw new TypeError("Failed to fetch");
   });
   await expect(whoIsSignedIn(newClient())).rejects.toMatchObject({ code: "network" });
+});
+
+// ---------------------------------------------------------------- opening a video
+
+const listed: VideoSummary = {
+  id: "v1",
+  title: "讲座",
+  platform: "upload",
+  sourceUrl: null,
+  durationMs: 60_000,
+  createdAt: "2026-09-01T00:00:00.000Z",
+  transcriptRevision: 7,
+  transcript: { state: "ready" },
+  notes: { state: "ready", edited: false, stale: false },
+  coverUrl: null,
+};
+
+/** A client whose library list already holds `video`, as after looking at the library. */
+function clientHolding(video: VideoSummary) {
+  const client = newClient();
+  client.setQueryData<InfiniteData<ListPage>>(keys.videoList(undefined, "newest"), {
+    pages: [{ items: [video], nextCursor: null, total: 1, sort: "newest" }],
+    pageParams: [undefined],
+  });
+  return client;
+}
+
+const segment = { index: 0, startMs: 0, endMs: 900, text: "你好" };
+const transcriptPage = (revision: number | null, nextCursor: string | null = null) =>
+  json({ segments: revision === null ? [] : [segment], totalSegments: 1, revision, nextCursor });
+const conflict = () => json({ error: { code: "conflict", message: "转录已经更新" } }, 409);
+
+test("the transcript is read whole in one request, by the revision the list knows", async () => {
+  const seen = serve(() => transcriptPage(7));
+  const data = await clientHolding(listed).fetchQuery(transcriptQuery("v1"));
+  expect(seen).toEqual(["/api/videos/v1/transcript?limit=10000&expectedRevision=7"]);
+  expect(data).toEqual({ revision: 7, segments: [segment] });
+});
+
+test("with nothing known about the video the transcript is asked for without a revision", async () => {
+  const seen = serve(() => transcriptPage(2));
+  const data = await newClient().fetchQuery(transcriptQuery("v1"));
+  expect(seen).toEqual(["/api/videos/v1/transcript?limit=10000"]);
+  expect(data.revision).toBe(2);
+});
+
+test("when the server has moved on from the revision asked for, the current one is read", async () => {
+  const seen = serve((url) =>
+    url.includes("expectedRevision=7") ? conflict() : transcriptPage(8),
+  );
+  const data = await clientHolding(listed).fetchQuery(transcriptQuery("v1"));
+  expect(seen).toEqual([
+    "/api/videos/v1/transcript?limit=10000&expectedRevision=7",
+    "/api/videos/v1/transcript?limit=10000",
+  ]);
+  expect(data.revision).toBe(8);
+});
+
+test("a transcript too long for one answer is followed to its end, in the same revision", async () => {
+  const seen = serve((url) => transcriptPage(7, url.includes("cursor=") ? null : "1"));
+  const data = await clientHolding(listed).fetchQuery(transcriptQuery("v1"));
+  expect(seen).toEqual([
+    "/api/videos/v1/transcript?limit=10000&expectedRevision=7",
+    "/api/videos/v1/transcript?limit=10000&expectedRevision=7&cursor=1",
+  ]);
+  expect(data.segments.length).toBe(2);
+});
+
+/** What `loadVideoPage` asks for, as paths under the video. */
+async function pageAsks(client: QueryClient, opening: boolean): Promise<string[]> {
+  const seen = serve(() => json({}, 500));
+  loadVideoPage(client, "v1", opening);
+  await Bun.sleep(0);
+  return seen.map((url) => url.replace("/api/videos/v1", "") || "/").toSorted();
+}
+
+test("opening a video starts the video, its notes and its transcript together", async () => {
+  expect(await pageAsks(clientHolding(listed), true)).toEqual([
+    "/",
+    "/notes",
+    "/transcript?limit=10000&expectedRevision=7",
+  ]);
+  // Opened from its address: everything is asked for, the transcript without a revision.
+  expect(await pageAsks(newClient(), true)).toEqual(["/", "/notes", "/transcript?limit=10000"]);
+});
+
+test("a video with nothing to read yet is opened without asking for notes or a transcript", async () => {
+  const waiting: VideoSummary = {
+    ...listed,
+    transcriptRevision: null,
+    transcript: { state: "queued", position: 1 },
+    notes: { state: "waiting" },
+  };
+  expect(await pageAsks(clientHolding(waiting), true)).toEqual(["/"]);
+});
+
+test("resting on a link fetches ahead only what the browser will keep", async () => {
+  expect(await pageAsks(clientHolding(listed), false)).toEqual([
+    "/",
+    "/notes",
+    "/transcript?limit=10000&expectedRevision=7",
+  ]);
+  // Nothing known (a search hit outside the loaded pages): only the video itself.
+  expect(await pageAsks(newClient(), false)).toEqual(["/"]);
 });

@@ -3,3 +3,6 @@
 
 /** Cards per page of a list. */
 export const PAGE_SIZE = 24;
+
+/** Segments per transcript request: the contract's maximum, which holds any transcript whole. */
+export const TRANSCRIPT_LIMIT = 10_000;
