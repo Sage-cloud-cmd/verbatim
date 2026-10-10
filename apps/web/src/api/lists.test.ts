@@ -6,7 +6,8 @@ import type {
   LibrarySort,
   VideoSummary,
 } from "@verbatim/contract";
-import { addVideo, summaryOf, withAdded, withVideo } from "./lists";
+import { addVideo, withAdded, withVideo } from "./lists";
+import { summaryOf } from "./progress";
 import { keys, type ListPage } from "./queries";
 
 const at = (minutesAgo: number) => new Date(Date.UTC(2026, 8, 1, 12, -minutesAgo)).toISOString();

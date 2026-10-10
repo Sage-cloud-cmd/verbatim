@@ -1,20 +1,22 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { LibraryCategory, LibrarySort, VideoSummary } from "@verbatim/contract";
 import type { CSSProperties } from "react";
 import { api } from "../../api/client";
 import { describeError, isApiError, isSettingsProblem } from "../../api/errors";
-import { applySummary, keys, videosQuery } from "../../api/queries";
+import { activeVideosQuery, applySummary, keys, videosQuery } from "../../api/queries";
 import { ErrorNote } from "../../components/common";
 import { Icon, type IconName } from "../../components/Icon";
 import { toast } from "../../components/toast";
 import {
   formatDuration,
   formatRelative,
+  isInProgress,
   notesIcon,
   notesLabel,
   notesTone,
   platformLabel,
+  ringShare,
   shortTitle,
   splitHashtags,
   type Tone,
@@ -121,13 +123,12 @@ function CoverState({ video }: { video: VideoSummary }) {
     );
   }
   if (t.state !== "queued" && t.state !== "fetching" && t.state !== "transcribing") return null;
-  const share = t.state === "transcribing" ? t.progress : t.state === "fetching" ? 25 : 0;
   return (
     <span className="cover-busy">
       <span
         className="cover-ring"
         data-spin={t.state === "fetching"}
-        style={{ "--share": `${share * 3.6}deg` } as CSSProperties}
+        style={{ "--share": `${ringShare(t) * 3.6}deg` } as CSSProperties}
       >
         <span>
           <Icon
@@ -262,6 +263,10 @@ export function VideoList({
   onPickTag: (tag: string) => void;
 }) {
   const list = useInfiniteQuery(videosQuery(category, sort));
+  // While a card here is being worked on, one small request every second and a half asks how
+  // the videos under way are doing; the lists themselves are not fetched again until one is done.
+  const underWay = list.data?.pages.some((p) => p.items.some(isInProgress)) ?? false;
+  useQuery({ ...activeVideosQuery, enabled: underWay });
   const pendingDeletes = usePendingDeletes();
   const retry = useRetry(maxActive);
   const generate = useGenerateNotes();

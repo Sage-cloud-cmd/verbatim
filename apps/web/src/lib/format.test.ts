@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   exportFilename,
   notesWritingLabel,
+  ringShare,
   shortTitle,
   splitHashtags,
   thinkingTitle,
@@ -9,6 +10,24 @@ import {
   titleSize,
   truncate,
 } from "./format";
+
+test("a card's ring never shrinks on the way from queued to done", () => {
+  const steps = [
+    { state: "queued", position: 1 },
+    { state: "fetching" },
+    { state: "transcribing", progress: 0 },
+    { state: "transcribing", progress: 12 },
+    { state: "transcribing", progress: 40 },
+    { state: "transcribing", progress: 100 },
+    { state: "ready" },
+  ] as const;
+  const shares = steps.map(ringShare);
+  expect(shares).toEqual(shares.toSorted((a, b) => a - b));
+  // Empty while waiting, the real figure once it is past the fetching arc, full at the end.
+  expect(shares[0]).toBe(0);
+  expect(shares[4]).toBe(40);
+  expect(shares.at(-1)).toBe(100);
+});
 
 const BILIBILI =
   "北大学霸：小时候不理解妈妈，给我安排各种学习，长大了才发现，妈妈让我学的东西最终都反哺到我成长当中#家庭教育 #育儿经验分享 #智慧父母 #家长必看 #教育规划";

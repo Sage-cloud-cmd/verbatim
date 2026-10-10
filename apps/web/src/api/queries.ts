@@ -19,11 +19,9 @@ import type {
 import { isInProgress } from "../lib/format";
 import { api } from "./client";
 import { isApiError } from "./errors";
+import { keepProgress, LIST_POLL_MS, openPollMs, settledIds, summaryOf } from "./progress";
 import { PAGE_SIZE, TRANSCRIPT_LIMIT } from "./sizes";
 
-export const POLL_MS = 3_000;
-/** While notes are being written the page shows the draft, so it follows more closely. */
-export const DRAFT_POLL_MS = 1_000;
 export { PAGE_SIZE };
 
 export const keys = {
@@ -37,6 +35,8 @@ export const keys = {
   videoList: (category: LibraryCategory | undefined, sort: LibrarySort) =>
     ["videos", "list", { category: category ?? null, sort }] as const,
   categories: ["videos", "categories"] as const,
+  /** The videos being worked on, as last asked (not a list the page shows: see `followActive`). */
+  activeVideos: ["active-videos"] as const,
   video: (id: string) => ["video", id] as const,
   transcript: (id: string) => ["transcript", id] as const,
   notes: (id: string) => ["notes", id] as const,
@@ -126,31 +126,48 @@ export const videosQuery = (category: LibraryCategory | undefined, sort: Library
     // Held for the whole visit: coming back from a video, however long it was watched, finds
     // every loaded page still there (and the scroll position with it) while it refreshes.
     gcTime: Number.POSITIVE_INFINITY,
-    // Poll while anything in the list is queued or running; stop once all have settled.
-    refetchInterval: (query) =>
-      query.state.data?.pages.some((p) => p.items.some(isInProgress)) ? POLL_MS : false,
+    // Not fetched again on a timer: while videos are worked on, `activeVideosQuery` follows them.
   });
 
-/** How many videos each category holds; polled while anything in the library is running. */
+/**
+ * How many videos each category holds. Refreshed when the page changes something and when a video
+ * finishes, not on a timer.
+ */
 export const categoriesQuery = queryOptions({
   queryKey: keys.categories,
   queryFn: ({ signal }) => api("libraryCategories", {}, { signal }),
   gcTime: Number.POSITIVE_INFINITY,
-  refetchInterval: (query) => ((query.state.data?.active ?? 0) > 0 ? POLL_MS : false),
 });
 
+/**
+ * One video in full. Asked again every second while it is worked on (see `openPollMs`). Every
+ * answer is also folded into the lists, so a card never lags behind its own page; when the
+ * answer shows the work has ended, the lists and counts are refreshed once.
+ */
 export const videoQuery = (id: string) =>
   queryOptions({
     queryKey: keys.video(id),
-    queryFn: ({ signal }) => api("getVideo", { params: { id } }, { signal }),
-    refetchInterval: (query) => {
-      const video = query.state.data;
-      if (!video) return false;
-      if (isInProgress(video)) return video.notes.state === "generating" ? DRAFT_POLL_MS : POLL_MS;
-      // The text is there; the same text with its speakers is still to come, as a new revision.
-      return video.transcriptInfo?.speakersPending ? POLL_MS : false;
+    queryFn: async ({ client, signal }) => {
+      const video = await api("getVideo", { params: { id } }, { signal });
+      const before = client.getQueryData<VideoDetail>(keys.video(id)) ?? cachedSummary(client, id);
+      patchLists(client, summaryOf(video));
+      if (before && isInProgress(before) && !isInProgress(video))
+        void client.invalidateQueries({ queryKey: keys.videos });
+      return video;
     },
+    refetchInterval: (query) => openPollMs(query.state.data),
   });
+
+/** Every video the held lists show, once each. */
+function listedVideos(client: QueryClient): Map<string, VideoSummary> {
+  const listed = new Map<string, VideoSummary>();
+  for (const [, data] of client.getQueriesData<InfiniteData<ListPage>>({
+    queryKey: keys.videoLists,
+  })) {
+    for (const page of data?.pages ?? []) for (const v of page.items) listed.set(v.id, v);
+  }
+  return listed;
+}
 
 /** A video as a loaded list has it. */
 export function cachedSummary(client: QueryClient, id: string): VideoSummary | undefined {
@@ -164,6 +181,62 @@ export function cachedSummary(client: QueryClient, id: string): VideoSummary | u
   }
   return undefined;
 }
+
+/** Puts a fresh summary in place of the old one wherever a held list shows the video. */
+function patchLists(client: QueryClient, summary: VideoSummary) {
+  client.setQueriesData<InfiniteData<ListPage>>({ queryKey: keys.videoLists }, (old) =>
+    old
+      ? {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            items: page.items.map((v) => (v.id === summary.id ? summary : v)),
+          })),
+        }
+      : old,
+  );
+}
+
+/**
+ * What the server answered when asked which videos are being worked on, folded into what the
+ * page holds: each one's state and progress (never less than already shown), and, when a video
+ * the page shows as under way is no longer among them, one refresh of the lists and counts, and
+ * of that video.
+ */
+export function followActive(client: QueryClient, active: readonly VideoSummary[]): void {
+  const shown = listedVideos(client);
+  for (const video of active) {
+    const now = keepProgress(shown.get(video.id), video);
+    client.setQueryData<VideoDetail>(keys.video(video.id), (old) =>
+      old ? { ...old, ...keepProgress(old, video) } : old,
+    );
+    patchLists(client, now);
+  }
+  const done = settledIds([...shown.values()], active);
+  if (done.length === 0) return;
+  void client.invalidateQueries({ queryKey: keys.videos });
+  for (const id of done) void client.invalidateQueries({ queryKey: keys.video(id) });
+}
+
+/**
+ * The videos being worked on, asked for in one request and folded into the lists (see
+ * `followActive`). A list runs it while it shows a video under way.
+ */
+export const activeVideosQuery = queryOptions({
+  queryKey: keys.activeVideos,
+  queryFn: async ({ client, signal }) => {
+    const { items } = await api(
+      "listVideos",
+      { query: { limit: 100, category: "active", sort: "newest" } },
+      { signal },
+    );
+    followActive(client, items);
+    return items;
+  },
+  refetchInterval: LIST_POLL_MS,
+  staleTime: 0,
+  gcTime: 0,
+});
 
 /**
  * Which revision of a video's transcript there is to read, from what the page already holds: the
@@ -301,17 +374,7 @@ export function applySummary(client: QueryClient, summary: VideoSummary) {
   client.setQueryData<VideoDetail>(keys.video(summary.id), (old) =>
     old ? { ...old, ...summary } : old,
   );
-  client.setQueriesData<InfiniteData<ListPage>>({ queryKey: keys.videoLists }, (old) =>
-    old
-      ? {
-          ...old,
-          pages: old.pages.map((page) => ({
-            ...page,
-            items: page.items.map((v) => (v.id === summary.id ? summary : v)),
-          })),
-        }
-      : old,
-  );
+  patchLists(client, summary);
   void client.invalidateQueries({ queryKey: keys.videos });
   void client.invalidateQueries({ queryKey: keys.video(summary.id) });
 }

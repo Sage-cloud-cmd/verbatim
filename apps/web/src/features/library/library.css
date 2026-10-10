@@ -477,6 +477,13 @@
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
 }
+/* Declared as an angle so the ring's arc can glide from one reading of the progress to the next
+   instead of jumping (the upload ring uses the same property and stays as it was). */
+@property --share {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
 .cover-ring {
   width: 46px;
   height: 46px;
@@ -485,6 +492,7 @@
   align-items: center;
   justify-content: center;
   background: conic-gradient(var(--on-cover) var(--share, 0deg), var(--on-cover-ring-track) 0);
+  transition: --share 1.5s linear;
 }
 .cover-ring[data-spin="true"] {
   animation: spin 1s linear infinite;
