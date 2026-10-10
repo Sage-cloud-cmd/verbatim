@@ -192,9 +192,9 @@ function noteEmptyChunks(label: string, found: readonly (readonly unknown[])[]):
 
 /**
  * Cuts the normalised audio at silences, recognises the chunks side by side and returns sentences
- * in order. Chunks that are silence throughout are never sent. A provider that says "too many
- * requests" is given time and half the lanes instead of failing the transcript: the chunks
- * already recognised were paid for.
+ * in order. Only chunks that are dead silence throughout are never sent: what is merely quiet may
+ * be speech (see `Silences`). A provider that says "too many requests" is given time and half the
+ * lanes instead of failing the transcript: the chunks already recognised were paid for.
  *
  * A chunk the recognizer finds no words in is an empty chunk, not a failure: sound is not always
  * speech. Only when no chunk has words is there no transcript: no segments come back (the worker

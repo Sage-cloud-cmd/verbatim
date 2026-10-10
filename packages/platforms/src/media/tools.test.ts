@@ -75,6 +75,36 @@ describe.skipIf(!ffmpeg || !ffprobe)("ffmpeg pipeline", () => {
     expect(silences.soft).toHaveLength(1);
     expect(silences.soft[0]?.startMs).toBeLessThan(100);
     expect(silences.soft[0]?.endMs).toBeGreaterThan(4_900);
+    // The pause is digital silence: dead, too.
+    expect(silences.dead).toHaveLength(1);
+    expect(Math.abs((silences.dead[0]?.startMs ?? 0) - 2_000)).toBeLessThan(100);
+    expect(Math.abs((silences.dead[0]?.endMs ?? 0) - 3_000)).toBeLessThan(100);
+  });
+
+  test("a recording quieter than a pause is 'silent' throughout; only a real gap in it is dead", async () => {
+    // Tones 20 dB down (peaking near -38 dBFS, under the level of a pause), with a gap of 0.4 s
+    // and one of 1 s.
+    const tone = (name: string, hz: number) => `sine=f=${hz}:d=2:r=44100[${name}]`;
+    const gap = (name: string, seconds: number) => `anullsrc=r=44100:cl=mono:d=${seconds}[${name}]`;
+    const graph =
+      `${tone("a", 440)};${gap("b", 0.4)};${tone("c", 660)};${gap("d", 1)};${tone("e", 440)};` +
+      "[a][b][c][d][e]concat=n=5:v=0:a=1,volume=-20dB[out]";
+    const made = Bun.spawnSync([
+      tools.ffmpeg,
+      ...["-v", "error", "-filter_complex", graph, "-map", "[out]", join(dir, "hushed.wav")],
+    ]);
+    expect(made.exitCode).toBe(0);
+    const work = join(dir, "hushed");
+    await Bun.write(join(work, ".keep"), "");
+    const audio = await prepareAudio(tools, join(dir, "hushed.wav"), work, 60_000, signal);
+    const silences = await detectSilences(tools, audio.audioPath, audio.durationMs, signal);
+    expect(silences.silent).toHaveLength(1);
+    expect(silences.silent[0]?.startMs).toBeLessThan(100);
+    expect(silences.silent[0]?.endMs).toBeGreaterThan(7_300);
+    // Not the tones, and not the gap shorter than half a second.
+    expect(silences.dead).toHaveLength(1);
+    expect(Math.abs((silences.dead[0]?.startMs ?? 0) - 4_400)).toBeLessThan(100);
+    expect(Math.abs((silences.dead[0]?.endMs ?? 0) - 5_400)).toBeLessThan(100);
   });
 
   test("rejects files that are not media, and media over the length limit", async () => {
