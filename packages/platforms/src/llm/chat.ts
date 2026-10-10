@@ -224,6 +224,24 @@ const CUT_BY_FILTER =
   /filter|safety|sensitive|inspection|moderation|content_policy|recitation|blocklist|prohibited/i;
 const CUT_BY_FAULT = /error|insufficient_system_resource/i;
 
+/** The answer stopped at the output limit: the provider's default, unless room was asked for. */
+class OutputLimit extends JobFailure {}
+
+/**
+ * `max_tokens` to ask for once an answer was cut at the output limit, largest first. Left unsaid,
+ * a provider stops at a default of its own (8K on DeepSeek's chat model in 2026-10, less on
+ * others), which the notes of a long video outrun. A model that cannot write that much refuses
+ * the request, and the next size is asked for.
+ */
+const OUTPUT_ROOM_TOKENS: readonly number[] = [16_384, 8_192];
+
+/** A request refused as invalid: with room asked for, the model does not take that much. */
+function refusesRoom(error: unknown): boolean {
+  if (!(error instanceof HttpFailure)) return false;
+  const { problem } = error;
+  return problem.kind === "status" && (problem.status === 400 || problem.status === 422);
+}
+
 /** `（code）` after a failure's sentence, when the provider's word for it is fit to show. */
 const inBrackets = (code: string | null) => (code === null ? "" : `（${code}）`);
 
@@ -234,8 +252,9 @@ const inBrackets = (code: string | null) => (code === null ? "" : `（${code}）
  * notes quality gate, and was once saved as finished notes:
  * - an error event: the provider's own code, to be classified like any other (billing, key, or
  *   worth one more try); one that names a content filter says so instead;
- * - the output limit or a content filter: a failure that says which. The same request would be cut
- *   at the same place, so it is not sent again;
+ * - a content filter: a failure that says so. The same request would be stopped at the same
+ *   place, so it is not sent again;
+ * - the output limit: `OutputLimit`, which the caller answers by asking for more room once;
  * - a stream that just ends: `CutShort`.
  * Thinking is never part of the answer, an unfinished `<think>` block included.
  */
@@ -253,7 +272,7 @@ function wholeAnswer(told: Told, label: string, secret: string): string {
   if (CUT_BY_FILTER.test(finish)) throw filtered(finish);
   if (CUT_BY_LIMIT.test(finish)) {
     const word = inBrackets(safeCode(finish, secret));
-    throw new JobFailure("llm_failed", `${label}的模型达到了输出长度上限，内容没有写完${word}`);
+    throw new OutputLimit("llm_failed", `${label}的模型达到了输出长度上限，内容没有写完${word}`);
   }
   if (CUT_BY_FAULT.test(finish)) {
     throw new HttpFailure({ kind: "stream_error", code: safeCode(finish, secret) });
@@ -365,7 +384,9 @@ export type NotesChat = (
  *   sends waits it out together, and all that waiting is capped for the chat as a whole
  *   (`RATE_LIMIT_BUDGET_MS`): one job never waits more than two minutes for rate limits;
  * - 5xx, a dropped connection, an answer cut short, an error event that is not about money or the
- *   key (`retryable`): once, two seconds later.
+ *   key (`retryable`): once, two seconds later;
+ * - an answer cut at the output limit: once more with room asked for (`OUTPUT_ROOM_TOKENS`). Cut
+ *   again, or no size the model takes, and the first failure stands.
  */
 export function notesChat(ctx: ChatContext, base: string, credentials: Credentials): NotesChat {
   let switchThinkingOff = hasThinkingSwitch(credentials, base);
@@ -401,13 +422,15 @@ export function notesChat(ctx: ChatContext, base: string, credentials: Credentia
     hooks: NotesHooks,
     thinkingOff: boolean,
   ): Promise<string> => {
-    const body = JSON.stringify({
-      model: credentials.model,
-      temperature: 0,
-      stream: true,
-      ...(thinkingOff ? { enable_thinking: false } : {}),
-      messages,
-    });
+    const bodyWith = (maxTokens: number | undefined) =>
+      JSON.stringify({
+        model: credentials.model,
+        temperature: 0,
+        stream: true,
+        ...(thinkingOff ? { enable_thinking: false } : {}),
+        ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }),
+        messages,
+      });
     // `openProvider` keeps a refusal's headers to itself; the one that says when to come back is
     // read on the way through.
     let retryAfter: string | null = null;
@@ -416,14 +439,14 @@ export function notesChat(ctx: ChatContext, base: string, credentials: Credentia
       retryAfter = response.headers.get("retry-after");
       return response;
     }) as unknown as Fetch;
-    const request = {
+    const requestWith = (maxTokens: number | undefined) => ({
       fetch,
       url: `${base}/chat/completions`,
-      init: { method: "POST", body, headers: headers(ctx, credentials) },
+      init: { method: "POST", body: bodyWith(maxTokens), headers: headers(ctx, credentials) },
       policy: NOTES_POLICY,
       signal,
       secret: credentials.apiKey,
-    };
+    });
     let shown: SoFar = { thinking: "", answer: "" };
     const onUpdate = (content: string, reasoning: string) => {
       const soFar = splitThinking(content, reasoning);
@@ -431,9 +454,9 @@ export function notesChat(ctx: ChatContext, base: string, credentials: Credentia
       shown = soFar;
       hooks.onSoFar?.(soFar);
     };
-    const attempt = async (): Promise<string> => {
+    const attempt = async (maxTokens: number | undefined): Promise<string> => {
       shown = { thinking: "", answer: "" };
-      const exchange = await openProvider(request);
+      const exchange = await openProvider(requestWith(maxTokens));
       try {
         const type = exchange.header("content-type") ?? "";
         if (type.includes("text/event-stream")) {
@@ -465,11 +488,26 @@ export function notesChat(ctx: ChatContext, base: string, credentials: Credentia
     };
     let refusals = 0;
     let retried = false;
+    /** The cut that made this request ask for room, and which size it is asking for. */
+    let cut: OutputLimit | null = null;
+    let room = 0;
     for (;;) {
       while (quiet !== null) await quiet;
       try {
-        return await attempt();
+        return await attempt(cut === null ? undefined : OUTPUT_ROOM_TOKENS[room]);
       } catch (error) {
+        if (error instanceof OutputLimit) {
+          // Cut with room asked for: the model has no more to give.
+          if (cut !== null) throw error;
+          cut = error;
+          startOver();
+          continue;
+        }
+        if (cut !== null && refusesRoom(error)) {
+          room++;
+          if (room >= OUTPUT_ROOM_TOKENS.length) throw cut;
+          continue;
+        }
         if (!(error instanceof HttpFailure)) throw error;
         const { problem } = error;
         if (isCongestion(problem)) hooks.onCongestion?.(isRateLimit(problem));

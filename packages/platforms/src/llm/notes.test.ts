@@ -1036,7 +1036,8 @@ describe("writeNotes", () => {
         detail: "接口的模型达到了输出长度上限，内容没有写完（length）",
       },
     );
-    expect(limited.prompts).toHaveLength(1);
+    // Asked once more with room to write, and cut again.
+    expect(limited.prompts).toHaveLength(2);
   });
 
   test("notes failing twice are never returned", async () => {
