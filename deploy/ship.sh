@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Release from the Mac: check → build the web app → upload HEAD + web build → install on the server.
-# Usage: bash deploy/ship.sh     (VERBATIM_SSH overrides the target, default ubuntu@<server-ip>)
+# Release from the Mac: check → build the web app → upload HEAD + web build → install on the server
+# → ask the live site for every route.
+# Usage: bash deploy/ship.sh     (VERBATIM_SSH overrides the target, default ubuntu@<server-ip>;
+#                                 VERBATIM_SITE the site asked afterwards)
 set -euo pipefail
 
 HOST="${VERBATIM_SSH:-ubuntu@<server-ip>}"
@@ -33,3 +35,5 @@ ssh "${HOST}" "sudo tar -xzf /tmp/verbatim-${SHA}.tar.gz -C /tmp && \
   sudo mv /tmp/${SHA} /opt/verbatim/releases/${SHA} && rm -f /tmp/verbatim-${SHA}.tar.gz && \
   sudo bash /opt/verbatim/releases/${SHA}/deploy/remote.sh"
 echo "已发布 ${SHA}"
+# The one check that sees the proxy in front of the API: every route must still reach it.
+bun deploy/check-routes.ts "${VERBATIM_SITE:-https://verbatim.0798520.xyz}"
