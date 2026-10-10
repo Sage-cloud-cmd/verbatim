@@ -114,9 +114,17 @@ export function formatRelative(iso: string, now = Date.now()): string {
   return formatDateTime(iso).slice(0, 10);
 }
 
-export function transcriptLabel(t: TranscriptState): string {
+/** What takes a queue position's place while nothing is working the queue off. */
+export const WORKER_DOWN = "转录服务暂时没在运行";
+
+/**
+ * `workerDown`: the server says its worker is not running. A place in the queue then means
+ * nothing, so the wait is named for what it is instead of 「排队中」 for ever.
+ */
+export function transcriptLabel(t: TranscriptState, workerDown = false): string {
   switch (t.state) {
     case "queued":
+      if (workerDown) return WORKER_DOWN;
       return t.position ? `排队中 · 第 ${t.position} 位` : "排队中";
     case "fetching":
       return "正在获取音频";

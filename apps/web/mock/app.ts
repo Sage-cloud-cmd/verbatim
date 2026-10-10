@@ -116,6 +116,11 @@ export type MockOptions = {
   mediaRetentionDays?: MediaRetentionDays;
   /** The extension version /downloads offers (default 0.2.2); null: no release, like a fresh server. */
   extensionLatest?: string | null;
+  /**
+   * False starts with the worker stopped: nothing moves and `health` says so, until
+   * `POST /api/__mock/worker?alive=true` (mock only) starts it; `alive=false` stops it again.
+   */
+  workerAlive?: boolean;
 };
 
 const SESSION_COOKIE = "verbatim_mock_session";
@@ -416,8 +421,13 @@ export function createMockApp(options: MockOptions = {}) {
 
   // ------------------------------------------------------------ simulated worker
 
+  let workerAlive = options.workerAlive ?? true;
+  let workerSeenAt = Date.now();
+
   /** Advances every job by one step, like a worker with two slots would over a second or two. */
   function tick() {
+    if (!workerAlive) return;
+    workerSeenAt = Date.now();
     const running = videos.filter(
       (v) =>
         v.transcript.phase === "fetching" ||
@@ -913,7 +923,7 @@ export function createMockApp(options: MockOptions = {}) {
     health: () => ({
       ok: true,
       version: "mock",
-      worker: { alive: true, lastSeenAt: new Date().toISOString() },
+      worker: { alive: workerAlive, lastSeenAt: new Date(workerSeenAt).toISOString() },
     }),
     limits: () => ({ ...limits, mediaRetentionDays }),
     me: ({ me }) => ({ id: me.id, email: me.email, name: me.name, role: me.role }),
@@ -1474,6 +1484,12 @@ export function createMockApp(options: MockOptions = {}) {
     options.extensionLatest === undefined ? "0.2.2" : options.extensionLatest,
   );
 
+  /** Development only: stops or starts the simulated worker (see `MockOptions.workerAlive`). */
+  function setWorker(alive: boolean): Response {
+    workerAlive = alive;
+    return json({ worker: { alive } });
+  }
+
   async function fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     if (latencyMs > 0 && !url.pathname.endsWith("/media")) await Bun.sleep(latencyMs);
@@ -1483,9 +1499,11 @@ export function createMockApp(options: MockOptions = {}) {
         ? await handleAuth(req, url.pathname.slice("/api/auth".length))
         : url.pathname === "/api/__mock/upload-link" && req.method === "POST"
           ? mintLink(url.searchParams)
-          : url.pathname.startsWith("/api/")
-            ? await handleApi(req, url.pathname, url.searchParams)
-            : errorResponse("not_found", "没有这个接口"));
+          : url.pathname === "/api/__mock/worker" && req.method === "POST"
+            ? setWorker(url.searchParams.get("alive") !== "false")
+            : url.pathname.startsWith("/api/")
+              ? await handleApi(req, url.pathname, url.searchParams)
+              : errorResponse("not_found", "没有这个接口"));
     if (options.log) console.log(`${req.method} ${url.pathname} ${response.status}`);
     return response;
   }
