@@ -28,6 +28,7 @@ import {
   findNotes,
   findTranscript,
   keyContext,
+  latestHeartbeat,
   latestJobs,
   openDatabase,
   providerSettings,
@@ -108,9 +109,10 @@ function addVideo(id = "v", url = "https://www.bilibili.com/video/BV1ab411c7de")
     .run();
 }
 
-function queueVideo(id = "v") {
+/** `at` orders jobs queued in the same test: within one millisecond the queue goes by id. */
+function queueVideo(id = "v", at = Date.now()) {
   addVideo(id);
-  return enqueueJob(db, { videoId: id, userId: "u", kind: "transcribe" });
+  return enqueueJob(db, { videoId: id, userId: "u", kind: "transcribe" }, at);
 }
 
 async function runAll(platforms: Platforms, overrides: Partial<WorkerSettings> = {}) {
@@ -891,4 +893,132 @@ test("a started worker takes a job's successor the moment the job ends, not at i
   // Where the time went is in the log, without a title or a word of the text.
   const done = lines.find((line) => line.includes(`job ${jobId} (transcribe) succeeded in `));
   expect(done).toMatch(/: \d+\.\d min, fetch \d+\.\ds, recognize \d+\.\ds, 4 segments$/);
+});
+
+// ---------------------------------------------------------------- shutdown
+
+/** Something a fake recognizer waits on: until the test lets go, or until its job is aborted. */
+function hold() {
+  let release: () => void = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const state = { waiting: 0, abortedAt: null as number | null };
+  const wait = (signal: AbortSignal) => {
+    state.waiting++;
+    return new Promise<void>((resolve, reject) => {
+      void released.then(resolve);
+      signal.addEventListener("abort", () => {
+        state.abortedAt ??= performance.now();
+        reject(new JobFailure("canceled"));
+      });
+    });
+  };
+  return { wait, release, state };
+}
+
+/** Platforms whose recognizer waits on `held` before answering as usual. */
+function recognisingWhen(held: ReturnType<typeof hold>): Platforms {
+  const base = fakePlatforms();
+  return {
+    ...base,
+    async transcribe(audio, credentials, signal, onProgress) {
+      await held.wait(signal);
+      return base.transcribe(audio, credentials, signal, onProgress);
+    },
+  };
+}
+
+test("a worker told to stop lets its running job finish, takes no new one, and stays alive meanwhile", async () => {
+  configure("asr_primary", "good");
+  const first = queueVideo("v1", Date.now() - 1_000);
+  const second = queueVideo("v2");
+  const held = hold();
+  const { worker } = makeWorker(recognisingWhen(held), { concurrency: 1, heartbeatEveryMs: 5 });
+  worker.start();
+  await until(() => held.state.waiting === 1, "the first job is recognising");
+  const askedAt = performance.now();
+  const stopped = worker.stop({ drainMs: 3_000 });
+
+  const beat = latestHeartbeat(db)?.getTime() ?? 0;
+  await Bun.sleep(40);
+  expect(latestHeartbeat(db)?.getTime() ?? 0).toBeGreaterThan(beat);
+  expect(findJob(db, first)?.state).toBe("running");
+  expect(held.state.abortedAt).toBeNull();
+
+  held.release();
+  await stopped;
+  // Done as soon as the job was, not when the time was up.
+  expect(performance.now() - askedAt).toBeLessThan(2_500);
+  expect(findJob(db, first)?.state).toBe("succeeded");
+  expect(findTranscript(db, "v1")?.segmentCount).toBe(4);
+  expect(findJob(db, second)).toMatchObject({ state: "queued", attempt: 0 });
+  expect(held.state.waiting).toBe(1);
+});
+
+test.each([
+  ["at once when it has no time to drain", undefined, 0],
+  ["when its time to drain is up", { drainMs: 80 }, 70],
+] as const)(
+  "a stopping worker aborts a running job and hands it back %s",
+  async (_, options, atLeastMs) => {
+    configure("asr_primary", "good");
+    const jobId = queueVideo();
+    const held = hold();
+    const { worker } = makeWorker(recognisingWhen(held));
+    worker.tick();
+    await until(() => held.state.waiting === 1, "the job is recognising");
+    const askedAt = performance.now();
+    await worker.stop(options);
+    expect((held.state.abortedAt ?? 0) - askedAt).toBeGreaterThanOrEqual(atLeastMs);
+    expect(findJob(db, jobId)).toMatchObject({ state: "queued", attempt: 0, leaseOwner: null });
+    expect(findTranscript(db, "v")).toBeUndefined();
+  },
+);
+
+test("asking a draining worker to stop a second time ends the wait", async () => {
+  configure("asr_primary", "good");
+  const jobId = queueVideo();
+  const held = hold();
+  const { worker } = makeWorker(recognisingWhen(held));
+  worker.tick();
+  await until(() => held.state.waiting === 1, "the job is recognising");
+  const first = worker.stop({ drainMs: 60_000 });
+  await Bun.sleep(20);
+  expect(held.state.abortedAt).toBeNull();
+  await worker.stop({ drainMs: 60_000 });
+  await first;
+  expect(findJob(db, jobId)).toMatchObject({ state: "queued", attempt: 0 });
+});
+
+test("speakers a job leaves behind while the worker drains are called off only after the jobs", async () => {
+  configure("asr_primary", "good");
+  const quickJob = queueVideo("v");
+  const slowJob = queueVideo("slow");
+  const quick = hold();
+  const slow = hold();
+  const later = speakersLater();
+  const base = fakePlatforms();
+  const { worker } = makeWorker({
+    ...base,
+    async transcribe(audio, credentials, signal, onProgress) {
+      const mine = audio.path.includes(slowJob) ? slow : quick;
+      await mine.wait(signal);
+      const text = await base.transcribe(audio, credentials, signal, onProgress);
+      return mine === quick ? { ...text, speakers: later.speakers } : text;
+    },
+  });
+  worker.tick();
+  await until(() => quick.state.waiting + slow.state.waiting === 2, "both are recognising");
+  const stopped = worker.stop({ drainMs: 4_000 });
+  // The first job's text comes in while the worker waits for the second, and then its speakers.
+  quick.release();
+  await until(() => findJob(db, quickJob)?.state === "succeeded", "the first text is stored");
+  later.arrive(SPOKEN);
+  await until(() => findTranscript(db, "v")?.revision === 2, "its speakers are stored");
+  expect(speakersOf()).toEqual([0, 1]);
+  slow.release();
+  await stopped;
+  expect(findJob(db, slowJob)?.state).toBe("succeeded");
+  expect(later.handle.cancelled).toBe(0);
 });
