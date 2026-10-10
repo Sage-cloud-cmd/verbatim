@@ -68,6 +68,13 @@ describe.skipIf(!ffmpeg || !ffprobe)("ffmpeg pipeline", () => {
     expect(silences.silent).toHaveLength(1);
     expect(Math.abs((silences.silent[0]?.startMs ?? 0) - 2_000)).toBeLessThan(100);
     expect(Math.abs((silences.silent[0]?.endMs ?? 0) - 3_000)).toBeLessThan(100);
+    // The looser detectors report under their own names. The tones are about -21 dBFS: louder
+    // than `quiet` allows, so it hears only the pause; softer than `soft` asks, so it hears all.
+    expect(silences.quiet).toHaveLength(1);
+    expect(Math.abs((silences.quiet[0]?.startMs ?? 0) - 2_000)).toBeLessThan(100);
+    expect(silences.soft).toHaveLength(1);
+    expect(silences.soft[0]?.startMs).toBeLessThan(100);
+    expect(silences.soft[0]?.endMs).toBeGreaterThan(4_900);
   });
 
   test("rejects files that are not media, and media over the length limit", async () => {

@@ -17,5 +17,6 @@ export function loadPlatforms(env: Record<string, string | undefined> = process.
     maxDownloadBytes: intFromEnv(env, "VERBATIM_MAX_UPLOAD_MB", 4096) * 1024 * 1024,
     ffmpegPath: env.VERBATIM_FFMPEG || "ffmpeg",
     ffprobePath: env.VERBATIM_FFPROBE || "ffprobe",
+    asrConcurrency: intFromEnv(env, "VERBATIM_ASR_CONCURRENCY", 8, 1, 16),
   });
 }

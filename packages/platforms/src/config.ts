@@ -23,7 +23,12 @@ export type PlatformsConfig = {
    * library-default agents, so this one looks like a browser. Default `"Mozilla/5.0 (compatible; Verbatim/1.0)"`.
    */
   providerUserAgent?: string;
-  /** Recognition requests in flight per transcription. Default 4. */
+  /**
+   * Most recognition requests in flight per transcription. Default 8, at most 16. A 百炼 request
+   * lasts about a sixth of its audio, so this is what sets the speed of a long video: eight
+   * two-minute chunks at a time are about 25 requests a minute, of the 600 百炼 allows. Engines
+   * that answer in a second keep to 4 whatever this says (see `OPENAI_MAX_LANES`).
+   */
   asrConcurrency?: number;
   /** LLM requests in flight while condensing a long transcript. Default 2; drops to 1 on 429/5xx. */
   notesConcurrency?: number;
@@ -43,7 +48,7 @@ export function resolveConfig(config: PlatformsConfig = {}): ResolvedConfig {
     maxEphemeralBytes: Math.min(config.maxEphemeralBytes ?? 512 * 1024 ** 2, maxDownloadBytes),
     platformUserAgent: config.platformUserAgent ?? "Verbatim/1.0",
     providerUserAgent: config.providerUserAgent ?? "Mozilla/5.0 (compatible; Verbatim/1.0)",
-    asrConcurrency: clampInt(config.asrConcurrency ?? 4, 1, 8),
+    asrConcurrency: clampInt(config.asrConcurrency ?? 8, 1, 16),
     notesConcurrency: clampInt(config.notesConcurrency ?? 2, 1, 4),
     fetch: config.fetch ?? fetch,
   };

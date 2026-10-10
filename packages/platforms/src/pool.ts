@@ -59,3 +59,38 @@ export async function runPool<T, R>(
   if (state.failure !== null) throw state.failure.error;
   return results;
 }
+
+/**
+ * Lets at most `limit` holders in at a time. The limit can be lowered while some are in: they
+ * stay, and whoever comes next waits until enough have left.
+ */
+export class Gate {
+  private held = 0;
+  private waiting: (() => void)[] = [];
+
+  constructor(public limit: number) {}
+
+  /** Resolves once there is room; rejects with the abort's failure if `signal` fires first. */
+  async enter(signal: AbortSignal): Promise<void> {
+    while (this.held >= Math.max(1, this.limit)) {
+      if (signal.aborted) throw abortFailure(signal);
+      await new Promise<void>((resolve) => {
+        const proceed = () => {
+          signal.removeEventListener("abort", proceed);
+          resolve();
+        };
+        signal.addEventListener("abort", proceed, { once: true });
+        this.waiting.push(proceed);
+      });
+    }
+    if (signal.aborted) throw abortFailure(signal);
+    this.held++;
+  }
+
+  leave(): void {
+    this.held--;
+    const waiting = this.waiting;
+    this.waiting = [];
+    for (const proceed of waiting) proceed();
+  }
+}

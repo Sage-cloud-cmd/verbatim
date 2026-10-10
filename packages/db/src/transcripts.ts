@@ -14,7 +14,22 @@ export function findTranscript(conn: Conn, videoId: string): TranscriptRow | und
 // Six bound values per row; stay well under SQLite's limit on bound parameters per statement.
 const INSERT_BATCH = 1_000;
 
-/** Replaces a video's segments and bumps the transcript revision. Returns the new revision. */
+/**
+ * How long a transcript's "speakers are still being told apart" is believed: a little longer than
+ * the pass may take. Past it the worker that owed the answer is taken for dead.
+ */
+export const SPEAKERS_PENDING_MS = 35 * 60_000;
+
+/** Whether voices are still being told apart for this transcript (see `Recognized.speakers`). */
+export function speakersPending(row: TranscriptRow, now = Date.now()): boolean {
+  const since = row.speakersPendingAt?.getTime() ?? null;
+  return since !== null && now - since < SPEAKERS_PENDING_MS;
+}
+
+/**
+ * Replaces a video's segments and bumps the transcript revision. Returns the new revision.
+ * `speakersPending` marks the text as stored ahead of its speakers; any other save clears that.
+ */
 export function saveTranscript(
   conn: Conn,
   videoId: string,
@@ -23,6 +38,7 @@ export function saveTranscript(
     engine: string | null;
     language: string | null;
     segments: readonly SegmentInput[];
+    speakersPending?: boolean;
   },
   now = Date.now(),
 ): number {
@@ -49,6 +65,7 @@ export function saveTranscript(
     language: input.language,
     revision,
     segmentCount: rows.length,
+    speakersPendingAt: input.speakersPending ? new Date(now) : null,
     updatedAt: new Date(now),
   };
   conn
@@ -80,6 +97,22 @@ export function recordTranscript(
   const queue = hasLlm(conn, video.userId) && !current?.edited && !pending;
   if (queue) enqueueJob(conn, { videoId: video.id, userId: video.userId, kind: "notes" }, now);
   return { revision, notesQueued: queue };
+}
+
+/**
+ * The speakers that were owed for `revision` have settled without changing the text (one voice,
+ * or the pass came to nothing). False when the transcript has moved on since, which is then left
+ * alone.
+ */
+export function settleSpeakers(conn: Conn, videoId: string, revision: number): boolean {
+  return (
+    conn
+      .update(transcripts)
+      .set({ speakersPendingAt: null })
+      .where(and(eq(transcripts.videoId, videoId), eq(transcripts.revision, revision)))
+      .returning({ videoId: transcripts.videoId })
+      .all().length === 1
+  );
 }
 
 function toSegment(row: typeof segments.$inferSelect): Segment {

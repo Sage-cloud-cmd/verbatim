@@ -38,10 +38,38 @@ systemctl enable --quiet verbatim-api verbatim-worker
 systemctl enable --quiet --now verbatim-backup.timer
 
 install -m 0644 "${DEPLOY}/nginx-proxy.conf" /etc/nginx/snippets/verbatim-proxy.conf
+install -m 0644 "${DEPLOY}/nginx-server.conf" /etc/nginx/snippets/verbatim-server.conf
 # The site file is installed once: certbot adds the TLS block to it afterwards.
-if [[ ! -f "/etc/nginx/sites-available/${SITE}" ]]; then
-  install -m 0644 "${DEPLOY}/nginx.conf" "/etc/nginx/sites-available/${SITE}"
-  ln -sfn "/etc/nginx/sites-available/${SITE}" "/etc/nginx/sites-enabled/${SITE}"
+site="/etc/nginx/sites-available/${SITE}"
+if [[ ! -f "${site}" ]]; then
+  install -m 0644 "${DEPLOY}/nginx.conf" "${site}"
+  ln -sfn "${site}" "/etc/nginx/sites-enabled/${SITE}"
+fi
+# A site file installed before the server snippet existed gets its include line, once: right after
+# the `root` line of this site's own server block, nothing else touched. If nginx then refuses the
+# configuration, the file goes back exactly as it was and the release carries on without it.
+if ! grep -q 'snippets/verbatim-server.conf' "${site}"; then
+  patched=$(mktemp)
+  if awk '
+    { print }
+    !done && /^[ \t]*root \/opt\/verbatim\/current\/apps\/web\/dist;[ \t]*$/ {
+      match($0, /^[ \t]*/)
+      printf "%sinclude /etc/nginx/snippets/verbatim-server.conf;\n", substr($0, 1, RLENGTH)
+      done = 1
+    }
+  ' "${site}" >"${patched}" && grep -q 'snippets/verbatim-server.conf' "${patched}"; then
+    cp -p "${site}" "${site}.before-server-snippet"
+    cat "${patched}" >"${site}"
+    if nginx -t -q; then
+      rm -f "${site}.before-server-snippet"
+    else
+      mv -f "${site}.before-server-snippet" "${site}"
+      echo "nginx 没有接受加了压缩和长连接配置的站点文件，已恢复原样；这次发布照常。" >&2
+    fi
+  else
+    echo "站点文件里没找到这个站点的 root 那一行，没有加压缩和长连接配置；这次发布照常。" >&2
+  fi
+  rm -f "${patched}"
 fi
 
 # --- this release ------------------------------------------------------------------

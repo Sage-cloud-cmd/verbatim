@@ -35,10 +35,17 @@ export type WorkerDeps = {
 };
 
 type Running = { controller: AbortController; done: Promise<void>; shutdown: boolean };
+/** Work a finished job left running (see `JobContext.afterwards`). */
+type Following = { controller: AbortController; done: Promise<void> };
 
 /** Videos looked at per cover round, and how long one that got no cover waits for another try. */
 const COVERS_PER_ROUND = 20;
 const COVER_RETRY_MS = 6 * 3_600_000;
+
+/** `12.3s`, for log lines. */
+function seconds(ms: number): string {
+  return `${(ms / 1000).toFixed(1)}s`;
+}
 
 /**
  * The queue consumer: claims up to `concurrency` jobs, renews their leases while they run,
@@ -50,9 +57,23 @@ export function createWorker(deps: WorkerDeps) {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((message: string) => console.log(message));
   const running = new Map<string, Running>();
+  const following = new Set<Following>();
   const timers: ReturnType<typeof setInterval>[] = [];
+  let started = false;
   let stopping = false;
   let ticking = false;
+
+  /** Starts `work` beside the queue; it is over when its promise settles, whichever way. */
+  function afterwards(what: string, work: (signal: AbortSignal) => Promise<void>): void {
+    const controller = new AbortController();
+    if (stopping) controller.abort(new Error("worker stopping"));
+    const entry: Following = { controller, done: Promise.resolve() };
+    entry.done = Promise.resolve()
+      .then(() => work(controller.signal))
+      .catch((error) => log(`${what} failed: ${(error as Error)?.message ?? error}`))
+      .finally(() => following.delete(entry));
+    following.add(entry);
+  }
 
   function progressReporter(job: JobRow) {
     let last = { stage: "", percent: -1, at: 0 };
@@ -112,10 +133,14 @@ export function createWorker(deps: WorkerDeps) {
       workDir,
       progress: progressReporter(job),
       now,
+      log,
+      afterwards: (work) => afterwards(`what job ${job.id} left running`, work),
     };
+    const startedAt = performance.now();
+    const took = () => seconds(performance.now() - startedAt);
     try {
-      await (job.kind === "transcribe" ? runTranscribe(ctx) : runNotes(ctx));
-      log(`job ${job.id} (${job.kind}) succeeded`);
+      const summary = await (job.kind === "transcribe" ? runTranscribe(ctx) : runNotes(ctx));
+      log(`job ${job.id} (${job.kind}) succeeded in ${took()}${summary ? `: ${summary}` : ""}`);
     } catch (error) {
       if (lost || error instanceof LeaseLost) {
         log(`job ${job.id} lost its lease; result dropped`);
@@ -126,7 +151,7 @@ export function createWorker(deps: WorkerDeps) {
         const { code, detail } = failure(error, timedOut);
         finishJob(db, job.id, settings.workerId, { state: "failed", code, detail }, now());
         const reason = error instanceof JobFailure ? "" : ` (${(error as Error)?.name ?? "error"})`;
-        log(`job ${job.id} (${job.kind}) failed: ${code}${reason}`);
+        log(`job ${job.id} (${job.kind}) failed after ${took()}: ${code}${reason}`);
       }
     } finally {
       clearInterval(renew);
@@ -135,12 +160,16 @@ export function createWorker(deps: WorkerDeps) {
     }
   }
 
-  /** Takes back expired leases, then claims jobs until the worker is full. */
-  function tick(): number {
+  /** Leases nobody renews go back to the queue (or fail, after too many tries). */
+  function sweep(): void {
+    requeueExpiredLeases(db, now());
+  }
+
+  /** Claims jobs until the worker is full. */
+  function claim(): number {
     if (stopping || ticking) return 0;
     ticking = true;
     try {
-      requeueExpiredLeases(db, now());
       let claimed = 0;
       while (running.size < settings.concurrency && !stopping) {
         const job = claimNextJob(db, settings.workerId, settings.leaseMs, now());
@@ -154,7 +183,12 @@ export function createWorker(deps: WorkerDeps) {
           .catch((error) =>
             log(`job ${job.id} could not be recorded: ${(error as Error)?.message}`),
           )
-          .finally(() => running.delete(job.id));
+          .finally(() => {
+            running.delete(job.id);
+            // A slot is free, and the job may have queued its own successor (a transcript's
+            // notes): take it now rather than at the next look.
+            if (started) safely("poll", claim);
+          });
         running.set(job.id, entry);
         claimed++;
       }
@@ -162,6 +196,13 @@ export function createWorker(deps: WorkerDeps) {
     } finally {
       ticking = false;
     }
+  }
+
+  /** Takes back expired leases, then claims jobs until the worker is full. */
+  function tick(): number {
+    if (stopping) return 0;
+    sweep();
+    return claim();
   }
 
   /** Timer callbacks must never throw: an uncaught error would take the whole worker down. */
@@ -230,22 +271,32 @@ export function createWorker(deps: WorkerDeps) {
     fillCovers,
 
     start(): void {
+      started = true;
       beat();
       housekeep();
       tick();
-      timers.push(setInterval(() => safely("poll", tick), settings.pollEveryMs));
+      timers.push(setInterval(() => safely("poll", claim), settings.pollEveryMs));
+      timers.push(setInterval(() => safely("sweep", sweep), settings.sweepEveryMs));
       timers.push(setInterval(() => safely("heartbeat", beat), settings.heartbeatEveryMs));
       timers.push(setInterval(housekeep, settings.cleanupEveryMs));
       void fillCovers();
       timers.push(setInterval(() => void fillCovers(), settings.coverEveryMs));
     },
 
-    /** Waits for every running job to finish (tests use this after `tick`). */
+    /**
+     * Waits for every running job to finish, and for what finished jobs left running (tests use
+     * this after `tick`).
+     */
     async idle(): Promise<void> {
-      while (running.size > 0) await Promise.all([...running.values()].map((r) => r.done));
+      while (running.size > 0 || following.size > 0) {
+        await Promise.all([...running.values(), ...following].map((r) => r.done));
+      }
     },
 
-    /** Stops claiming and hands running jobs back to the queue so another worker resumes them. */
+    /**
+     * Stops claiming, hands running jobs back to the queue so another worker resumes them, and
+     * calls off what finished jobs left running.
+     */
     async stop(): Promise<void> {
       stopping = true;
       for (const timer of timers) clearInterval(timer);
@@ -256,6 +307,8 @@ export function createWorker(deps: WorkerDeps) {
         entry.controller.abort(new Error("worker stopping"));
       }
       await Promise.all([...running.values()].map((r) => r.done));
+      for (const entry of following) entry.controller.abort(new Error("worker stopping"));
+      await Promise.all([...following].map((r) => r.done));
     },
   };
 }

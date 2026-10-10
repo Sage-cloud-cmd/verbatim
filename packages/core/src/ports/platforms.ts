@@ -60,11 +60,28 @@ export type NotesInput = {
   segments: SegmentInput[];
 };
 
+/**
+ * Voices still being told apart after the text is done. `ready` never rejects: it resolves with
+ * the same transcript cut again at speaker changes, every segment carrying its `speaker`, or with
+ * null when there is nothing to add (one voice, the pass failed, or `cancel()` was called).
+ * Whoever receives this either awaits `ready` or calls `cancel()`.
+ */
+export type SpeakersLater = {
+  ready: Promise<SegmentInput[] | null>;
+  cancel: () => void;
+};
+
 export type Recognized = {
   segments: SegmentInput[];
   language: string | null;
   /** `<provider>/<model>`, shown to people as the engine that produced the text. */
   engine: string;
+  /**
+   * Set when the recognizer tells voices apart in a separate pass that was not finished when the
+   * text was: the text is returned at once and the speakers follow. Absent when `segments` already
+   * carry speakers, or never will.
+   */
+  speakers?: SpeakersLater;
 };
 
 /**

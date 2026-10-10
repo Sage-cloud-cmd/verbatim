@@ -29,6 +29,7 @@ describe("planChunks", () => {
       { startMs: 58_000, endMs: 60_000 },
     ],
     quiet: [{ startMs: 45_000, endMs: 45_300 }],
+    soft: [],
   };
 
   test("covers all speech, cuts in pauses, and trims leading and trailing silence", () => {
@@ -44,8 +45,28 @@ describe("planChunks", () => {
     expect(chunks.some((c) => c.endMs >= 45_000 && c.endMs <= 45_300)).toBe(true);
   });
 
+  test("a stretch with no pause is cut in a quiet moment, then a soft one, before mid-word", () => {
+    // Speech over music: nothing ever drops to a real pause.
+    const quiet = [{ startMs: 15_000, endMs: 15_200 }];
+    const soft = [
+      { startMs: 16_000, endMs: 16_150 },
+      { startMs: 33_000, endMs: 33_150 },
+    ];
+    const ends = (silences: Silences) => planChunks(60_000, silences, 20_000).map((c) => c.endMs);
+    // The quiet moment wins over the later soft one; where only a soft one is in reach it is
+    // used; with neither, the cut falls at the maximum length.
+    expect(ends({ silent: [], quiet, soft })).toEqual([15_100, 33_075, 53_075, 60_000]);
+    expect(ends({ silent: [], quiet: [], soft })).toEqual([16_075, 33_075, 53_075, 60_000]);
+    expectSound(
+      planChunks(60_000, { silent: [], quiet, soft }, 20_000),
+      60_000,
+      { silent: [], quiet, soft },
+      20_000,
+    );
+  });
+
   test("continuous sound is cut at the maximum length", () => {
-    const none = { silent: [], quiet: [] };
+    const none = { silent: [], quiet: [], soft: [] };
     const chunks = planChunks(50_000, none, 20_000);
     expect(chunks.map((c) => [c.startMs, c.endMs])).toEqual([
       [0, 20_000],
@@ -56,14 +77,14 @@ describe("planChunks", () => {
 
   test("silence throughout sends nothing", () => {
     expect(
-      planChunks(30_000, { silent: [{ startMs: 0, endMs: 30_000 }], quiet: [] }, 20_000),
+      planChunks(30_000, { silent: [{ startMs: 0, endMs: 30_000 }], quiet: [], soft: [] }, 20_000),
     ).toEqual([]);
   });
 
   test("speech time excludes the pauses inside a chunk", () => {
     const [chunk] = planChunks(
       10_000,
-      { silent: [{ startMs: 4_000, endMs: 5_000 }], quiet: [] },
+      { silent: [{ startMs: 4_000, endMs: 5_000 }], quiet: [], soft: [] },
       280_000,
     );
     expect(chunk).toEqual({ startMs: 0, endMs: 10_000, speechMs: 9_000 });

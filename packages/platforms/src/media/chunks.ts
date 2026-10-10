@@ -3,11 +3,11 @@
 export type Span = { startMs: number; endMs: number };
 
 /**
- * What `silencedetect` found. `silent`: real pauses, skipped when chunks are cut. `quiet`: a
- * looser threshold, used only as cut points when a stretch has no real pause (speech over
- * background music); nothing inside a quiet span is ever skipped.
+ * What `silencedetect` found. `silent`: real pauses, skipped when chunks are cut. `quiet` and then
+ * `soft`: ever looser thresholds, used only as cut points when a stretch has no real pause (speech
+ * over background music); nothing inside a quiet or soft span is ever skipped.
  */
-export type Silences = { silent: Span[]; quiet: Span[] };
+export type Silences = { silent: Span[]; quiet: Span[]; soft: Span[] };
 
 /** A piece of audio sent to a recognizer. `speechMs` excludes the silence inside it. */
 export type PlannedChunk = Span & { speechMs: number };
@@ -76,9 +76,9 @@ function cutIn(spans: readonly Span[], pos: number, maxMs: number): number | nul
 
 /**
  * Splits `[0, durationMs]` into chunks of at most `maxMs`, cutting in a real pause when the
- * stretch has one, else in a quiet moment, else at `maxMs` sharp. Leading and trailing silence
- * is trimmed (keeping `PAD_MS`) and chunks that are silent throughout are dropped. Every
- * millisecond outside a silence lands in exactly one chunk.
+ * stretch has one, else in a quiet moment, else in a soft one, else at `maxMs` sharp (which may
+ * split a word). Leading and trailing silence is trimmed (keeping `PAD_MS`) and chunks that are
+ * silent throughout are dropped. Every millisecond outside a silence lands in exactly one chunk.
  */
 export function planChunks(durationMs: number, silences: Silences, maxMs: number): PlannedChunk[] {
   const { silent } = silences;
@@ -95,7 +95,11 @@ export function planChunks(durationMs: number, silences: Silences, maxMs: number
       spans.push({ startMs: pos, endMs: durationMs });
       break;
     }
-    const cut = cutIn(silent, pos, maxMs) ?? cutIn(silences.quiet, pos, maxMs) ?? pos + maxMs;
+    const cut =
+      cutIn(silent, pos, maxMs) ??
+      cutIn(silences.quiet, pos, maxMs) ??
+      cutIn(silences.soft, pos, maxMs) ??
+      pos + maxMs;
     spans.push({ startMs: pos, endMs: cut });
     pos = resume(cut);
   }
