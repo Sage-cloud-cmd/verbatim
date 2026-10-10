@@ -1,9 +1,35 @@
-import { type ReactNode, useEffect, useId, useRef } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { ConfirmDialog } from "./Dialog";
 import { Icon } from "./Icon";
+
+/** How a sheet's content tells it that closing would lose something; a no-op outside a sheet. */
+const GuardContext = createContext<(reason: string) => () => void>(() => () => {});
+
+/**
+ * Inside a sheet: while `reason` is set, Esc and the close button show it and ask before closing.
+ * For what would be lost for good or is a chore to redo (a token shown once, a long key just
+ * typed); null takes the guard away again.
+ */
+export function useSheetGuard(reason: string | null) {
+  const guard = useContext(GuardContext);
+  useEffect(() => (reason ? guard(reason) : undefined), [guard, reason]);
+}
 
 /**
  * The editing panel: floats up in the middle of wide screens, rises from the bottom on phones.
- * A native modal <dialog>, so focus stays inside and Esc closes it.
+ * A native modal <dialog>, so focus stays inside and Esc closes it. Every sheet holds typed input
+ * or something shown once, so a press outside it never closes it: only Esc, the close button and
+ * the content's own buttons do. While the content holds a guard (`useSheetGuard`), Esc and the
+ * close button ask first.
  */
 export function Sheet({
   open,
@@ -20,43 +46,81 @@ export function Sheet({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const reason = useRef<string | null>(null);
+  /** What closing would lose, while the person is being asked. */
+  const [asking, setAsking] = useState<string | null>(null);
+
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (open && !dialog.open) dialog.showModal();
     if (!open && dialog.open) dialog.close();
+    if (!open) setAsking(null);
   }, [open]);
+
+  const guard = useCallback((text: string) => {
+    reason.current = text;
+    return () => {
+      if (reason.current === text) reason.current = null;
+    };
+  }, []);
+
+  function dismiss() {
+    if (reason.current) setAsking(reason.current);
+    else onClose();
+  }
+
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: the click is on the backdrop; Esc closes via onCancel
-    <dialog
-      ref={ref}
-      className="sheet"
-      aria-labelledby={titleId}
-      onClose={onClose}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onClick={(event) => {
-        // A click on the backdrop lands on the <dialog> itself.
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      {open ? (
-        <div className="sheet-inner">
-          <div className="sheet-head">
-            <div>
-              <h2 id={titleId}>{title}</h2>
-              {subtitle ? <p>{subtitle}</p> : null}
+    <>
+      <dialog
+        ref={ref}
+        className="sheet"
+        aria-labelledby={titleId}
+        onClose={(event) => {
+          // A dialog inside the content closing is not this one closing.
+          if (event.target !== event.currentTarget) return;
+          // The browser can close a dialog without asking (Esc again right after a refused Esc):
+          // a guarded sheet comes back up and asks.
+          if (reason.current) {
+            event.currentTarget.showModal();
+            setAsking(reason.current);
+          } else onClose();
+        }}
+        onCancel={(event) => {
+          if (event.target !== event.currentTarget) return;
+          event.preventDefault();
+          dismiss();
+        }}
+      >
+        {open ? (
+          <GuardContext value={guard}>
+            <div className="sheet-inner">
+              <div className="sheet-head">
+                <div>
+                  <h2 id={titleId}>{title}</h2>
+                  {subtitle ? <p>{subtitle}</p> : null}
+                </div>
+                <button type="button" className="sheet-close" aria-label="关闭" onClick={dismiss}>
+                  <Icon name="close" />
+                </button>
+              </div>
+              {children}
             </div>
-            <button type="button" className="sheet-close" aria-label="关闭" onClick={onClose}>
-              <Icon name="close" />
-            </button>
-          </div>
-          {children}
-        </div>
-      ) : null}
-    </dialog>
+          </GuardContext>
+        ) : null}
+      </dialog>
+      <ConfirmDialog
+        open={asking !== null}
+        title="确定关闭吗？"
+        body={asking}
+        confirmLabel="关闭"
+        onConfirm={() => {
+          setAsking(null);
+          onClose();
+        }}
+        onClose={() => setAsking(null)}
+      />
+    </>
   );
 }
 
