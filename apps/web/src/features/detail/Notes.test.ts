@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, expect, jest, test } from "bun:test";
 import type { Notes as NotesData, VideoDetail } from "@verbatim/contract";
 import { createElement, type FunctionComponent, useSyncExternalStore } from "react";
-import { openPage, tsx } from "../../testing/page";
+import { openPage, untyped } from "../../testing/page";
 
 const page = await openPage();
 afterAll(page.close);
@@ -9,7 +9,7 @@ const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query
 const { createMemoryHistory, createRootRoute, createRouter, RouterProvider } = await import(
   "@tanstack/react-router"
 );
-const { Notes } = (await import(tsx("./Notes"))) as {
+const { Notes } = (await import(untyped("./Notes.tsx"))) as {
   Notes: FunctionComponent<{ video: VideoDetail; onSeek: (ms: number) => void }>;
 };
 

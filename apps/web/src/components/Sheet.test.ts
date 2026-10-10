@@ -1,10 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
 import { createElement, Fragment, type FunctionComponent, type ReactNode } from "react";
-import { openPage, tsx } from "../testing/page";
+import { openPage, untyped } from "../testing/page";
 
 const page = await openPage();
 afterAll(page.close);
-const { Sheet, useSheetGuard } = (await import(tsx("./Sheet"))) as {
+const { Sheet, useSheetGuard } = (await import(untyped("./Sheet.tsx"))) as {
   Sheet: FunctionComponent<{
     open: boolean;
     title: string;

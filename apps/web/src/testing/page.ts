@@ -4,10 +4,11 @@
 //
 //   const page = await openPage();
 //   afterAll(page.close);
-//   const { Sheet } = await import(tsx("./Sheet"));
+//   const { Sheet } = await import(untyped("./Sheet.tsx"));
 //
-// tsconfig.node.json, which checks the tests, has no `jsx`, so a test cannot import a .tsx file by
-// name; `tsx()` keeps the path out of the type checker's sight and the test states the shape.
+// tsconfig.node.json, which checks the tests, has no `jsx`, so a test cannot import a .tsx file
+// (or a module that imports one) by name; `untyped()` keeps the path out of the type checker's
+// sight and the test states the shape of what it gets.
 import { act, createElement, Profiler, type ReactNode } from "react";
 
 // This file is also checked by the app's tsconfig, which knows nothing of Bun.
@@ -30,8 +31,8 @@ async function loadLinkedom(): Promise<Linkedom> {
   return (await import(Bun.resolveSync("linkedom", wxt))) as Linkedom;
 }
 
-/** The path of a .tsx module next to the test, for `await import()`. */
-export const tsx = (path: string): string => `${path}.tsx`;
+/** A module path the type checker is not to follow, for `await import()` in a test. */
+export const untyped = (path: string): string => path;
 
 export type Mounted = {
   container: HTMLElement;

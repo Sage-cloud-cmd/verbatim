@@ -13,6 +13,8 @@ export type Toast = {
   icon: IconName;
   durationMs: number;
   leaving: boolean;
+  /** Goes up each time the toast's time starts over, so the countdown bar starts over too. */
+  turn: number;
   action?: { label: string; onClick: () => void } | undefined;
 };
 
@@ -29,15 +31,29 @@ const durations: Record<ToastTone, number> = {
   undo: 6_000,
 };
 const LEAVE_MS = 300;
+/** How many toasts show at once: a new one pushes the oldest out. */
+const MAX_SHOWN = 3;
 
 let toasts: Toast[] = [];
 let nextId = 1;
+/** When each toast on screen goes by itself. */
+const timers = new Map<number, number>();
 const listeners = new Set<() => void>();
 const emit = () => {
   for (const listener of listeners) listener();
 };
 
+function leaveAfter(id: number, ms: number) {
+  window.clearTimeout(timers.get(id));
+  timers.set(
+    id,
+    window.setTimeout(() => dismissToast(id), ms),
+  );
+}
+
 export function dismissToast(id: number) {
+  window.clearTimeout(timers.get(id));
+  timers.delete(id);
   if (!toasts.some((t) => t.id === id && !t.leaving)) return;
   toasts = toasts.map((t) => (t.id === id ? { ...t, leaving: true } : t));
   emit();
@@ -63,13 +79,30 @@ export function showToast(
 ): number {
   const id = nextId++;
   const ms = durationMs ?? durations[tone];
+  // Room for the new one comes from the oldest, but never from an undo toast: while it is up,
+  // what it would undo has not happened yet, and it is the only way to stop it.
+  const staying = toasts.filter((t) => !t.leaving);
+  let surplus = staying.length + 1 - MAX_SHOWN;
   toasts = [
-    ...toasts.filter((t) => !t.leaving).slice(-2),
-    { id, text, tone, icon: icon ?? icons[tone], durationMs: ms, leaving: false, action },
+    ...staying.filter((t) => t.tone === "undo" || surplus-- <= 0),
+    { id, text, tone, icon: icon ?? icons[tone], durationMs: ms, leaving: false, turn: 0, action },
   ];
   emit();
-  window.setTimeout(() => dismissToast(id), ms);
+  leaveAfter(id, ms);
   return id;
+}
+
+/**
+ * Changes the words of a toast still on screen and starts its time over, in place: it does not
+ * drop in again. False if the toast has gone.
+ */
+export function updateToast(id: number, text: string): boolean {
+  const shown = toasts.find((t) => t.id === id && !t.leaving);
+  if (!shown) return false;
+  toasts = toasts.map((t) => (t === shown ? { ...t, text, turn: t.turn + 1 } : t));
+  emit();
+  leaveAfter(id, shown.durationMs);
+  return true;
 }
 
 export const toast = {
@@ -105,6 +138,7 @@ export function Toaster() {
           ) : null}
           {t.tone === "undo" ? (
             <span
+              key={t.turn}
               className="toast-countdown"
               style={{ "--countdown": `${t.durationMs}ms` } as CSSProperties}
             />
