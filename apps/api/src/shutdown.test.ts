@@ -30,9 +30,18 @@ function serve() {
     url: `http://127.0.0.1:${server.port}`,
     events,
     outcome,
-    stop: (graceMs: number) =>
+    /** `downloadMs`: how long audio being downloaded in the background still needs. */
+    stop: (graceMs: number, downloadMs: number | "never" = 0) =>
       shutDown({
         stopAccepting: () => server.stop(),
+        background: {
+          async idle() {
+            if (downloadMs === 0) return;
+            await (downloadMs === "never" ? new Promise(() => {}) : Bun.sleep(downloadMs));
+            events.push("download finished");
+          },
+          stop: async () => void events.push("downloads stopped"),
+        },
         closeConnections: () => server.stop(true),
         close: () => events.push("closed"),
         graceMs,
@@ -64,7 +73,7 @@ test("stopping lets an upload in flight finish, takes nothing new, and closes la
 
   expect(await upload).toBe("200 received 5000");
   expect(await stopped).toEqual({ answered: true });
-  expect(api.events).toEqual(["upload handled", "closed"]);
+  expect(api.events).toEqual(["upload handled", "downloads stopped", "closed"]);
   // It left when the upload was done, not when the grace period ran out.
   expect(performance.now() - startedAt).toBeLessThan(2_000);
 });
@@ -81,5 +90,17 @@ test("a request that outlasts the grace period is cut, so stopping takes no long
   expect(await Promise.race([hanging, Bun.sleep(2_000).then(() => "still waiting")])).toBe(
     "cut off",
   );
-  expect(api.events).toEqual(["closed"]);
+  expect(api.events).toEqual(["downloads stopped", "closed"]);
+});
+
+test("audio still downloading gets the grace period too, then is called off before the database closes", async () => {
+  const quick = serve();
+  await quick.stop(2_000, 200);
+  expect(quick.events).toEqual(["download finished", "downloads stopped", "closed"]);
+
+  const slow = serve();
+  const startedAt = performance.now();
+  await slow.stop(300, "never");
+  expect(slow.events).toEqual(["downloads stopped", "closed"]);
+  expect(performance.now() - startedAt).toBeLessThan(2_000);
 });

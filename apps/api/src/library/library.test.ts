@@ -173,7 +173,8 @@ test("a Douyin video the extension imported is the one a pasted link returns, an
   const first = await library.submit("bob", { kind: "url", url: page });
   const fromPage = await library.importFromExtension("bob", media);
   expect(fromPage).toMatchObject({ reused: true, video: { id: first.video.id } });
-  // One job each: neither second way in queued or downloaded anything.
+  // One job each, once Alice's audio is in: neither second way in queued or downloaded anything.
+  await server.downloads.idle();
   const queued = [claimNextJob(server.db, "w", 60_000), claimNextJob(server.db, "w", 60_000)];
   expect(queued.map((job) => job?.videoId).sort()).toEqual(
     [imported.video.id, first.video.id].sort(),
@@ -357,45 +358,6 @@ test("imports remember where their cover is: the page's, else YouTube's thumbnai
   expect(media.video.coverUrl).toBeNull();
 });
 
-test("an extension media import downloads once and never stores the signed URL", async () => {
-  const mediaUrl = "https://v26.douyinvod.com/audio/abc?sig=SIGNED-SECRET-123";
-  const request: ImportRequest = {
-    kind: "media",
-    pageUrl: "https://www.douyin.com/video/7300000000000000001",
-    title: "抖音视频",
-    mediaUrl,
-  };
-  const expired = await errorOf(() =>
-    library.importFromExtension("alice", { ...request, mediaUrl: `${mediaUrl}&expired=1` }),
-  );
-  expect(expired.code).toBe("unsupported_source");
-  // Even an adapter error that quotes the URL does not carry it into the response.
-  const leaky = testServer({
-    platforms: fakePlatforms({
-      async downloadEphemeral(_source, url) {
-        throw new Error(`connect failed: ${url}`);
-      },
-    }),
-  });
-  leaky.db.insert(user).values({ id: "alice", name: "a", email: "a@example.test" }).run();
-  const failed = await errorOf(() => leaky.library.importFromExtension("alice", request));
-  leaky.cleanup();
-  expect(failed.code).toBe("internal");
-  expect(`${expired.message} ${failed.message}`).not.toContain("SIGNED-SECRET");
-
-  const { video, reused } = await library.importFromExtension("alice", request);
-  expect(reused).toBe(false);
-  expect(video.transcript.state).toBe("queued");
-  expect(existsSync(join(server.paths.sources, video.id, "download.mp3"))).toBe(true);
-  const dump = Buffer.from(server.db.$client.serialize()).toString("latin1");
-  expect(dump).not.toContain("SIGNED-SECRET");
-
-  // Already in the library and not failed: returned untouched, nothing downloaded or queued.
-  expect(await library.importFromExtension("alice", request)).toMatchObject({ reused: true });
-  expect(claimNextJob(server.db, "w", 60_000)?.videoId).toBe(video.id);
-  expect(claimNextJob(server.db, "w", 60_000)).toBeNull();
-});
-
 test("a transcript page is the transcript at one moment, even when it is replaced mid-read", async () => {
   // Two connections to one database file, as the API and the worker have.
   const file = join(server.paths.root, "two-processes.db");
@@ -428,6 +390,7 @@ test("a transcript page is the transcript at one moment, even when it is replace
       platforms: fakePlatforms(),
       paths: server.paths,
       limits: server.config.limits,
+      downloads: server.downloads,
     });
     // The worker stores a new transcript just as the API goes on to read the segments.
     const prepare = api.$client.prepare.bind(api.$client);

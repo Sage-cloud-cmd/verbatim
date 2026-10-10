@@ -4,6 +4,8 @@ import { user } from "./auth-schema";
 import { type Db, openDatabase } from "./open";
 import {
   claimNextJob,
+  countActiveTranscriptions,
+  enqueueClaimedJob,
   enqueueJob,
   findJob,
   finishJob,
@@ -103,6 +105,69 @@ test("a job queued in the same millisecond as the previous one is still the late
     const next = enqueueJob(db, { videoId, userId: "u1", kind: "transcribe" }, 1_000);
     expect(latestJobs(db, [videoId], "transcribe").get(videoId)?.id).toBe(next);
   }
+});
+
+describe("a job added already claimed", () => {
+  /** A transcribe job for a new video of u1's, held by "api" from 1 s on. */
+  function held(videoId = "held") {
+    const at = new Date(1_000);
+    db.insert(videos)
+      .values({
+        id: videoId,
+        userId: "u1",
+        platform: "xiaoe",
+        title: "t",
+        createdAt: at,
+        updatedAt: at,
+      })
+      .onConflictDoNothing()
+      .run();
+    return enqueueClaimedJob(
+      db,
+      { videoId, userId: "u1", kind: "transcribe" },
+      "api",
+      LEASE,
+      1_000,
+    );
+  }
+
+  test("is its owner's alone, in its first stage, and counts as the person's active transcription", () => {
+    const id = held();
+    expect(claimNextJob(db, "w1", LEASE, 2_000)).toBeNull();
+    expect(findJob(db, id)?.stage).toBe("fetching");
+    expect(countActiveTranscriptions(db, "u1")).toBe(1);
+    expect(finishJob(db, id, "w1", { state: "succeeded" })).toBe(false);
+    expect(
+      finishJob(db, id, "api", { state: "failed", code: "download_failed", detail: null }),
+    ).toBe(true);
+  });
+
+  test("handed back by its owner, a worker claims it with its attempt unused", () => {
+    const id = held();
+    expect(releaseJob(db, id, "api")).toBe(true);
+    expect(claimNextJob(db, "w1", LEASE, 2_000)).toMatchObject({ id, attempt: 1 });
+  });
+
+  test("goes back to the queue when its lease runs out, unless its owner renews it", () => {
+    const abandoned = held("abandoned");
+    const renewed = held("renewed");
+    expect(requeueExpiredLeases(db, 1_000 + LEASE - 1)).toEqual({ requeued: 0, failed: 0 });
+    expect(renewLease(db, renewed, "api", LEASE, 1_000 + LEASE - 1)).toBe(true);
+    expect(requeueExpiredLeases(db, 1_000 + LEASE + 1)).toEqual({ requeued: 1, failed: 0 });
+    // Its second lease: the first was the owner that let it go.
+    expect(claimNextJob(db, "w1", LEASE, 1_000 + LEASE + 2)).toMatchObject({
+      id: abandoned,
+      attempt: 2,
+    });
+  });
+
+  test("in the same millisecond as the video's previous job, it is still the latest", () => {
+    for (let i = 0; i < 20; i++) {
+      const id = held();
+      expect(latestJobs(db, ["held"], "transcribe").get("held")?.id).toBe(id);
+      finishJob(db, id, "api", { state: "failed", code: "download_failed", detail: null }, 1_000);
+    }
+  });
 });
 
 describe("notes draft and thinking", () => {

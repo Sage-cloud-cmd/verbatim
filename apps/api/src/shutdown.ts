@@ -9,17 +9,24 @@ export const STOP_GRACE_MS = 20_000;
 export type Stoppable = {
   /** Stops accepting requests; settles once every request in flight has been answered. */
   stopAccepting: () => Promise<void>;
+  /** Work that outlives its request: audio being downloaded for an import. */
+  background: {
+    /** Settles when none is under way. */
+    idle: () => Promise<void>;
+    /** Ends what is still under way, on the record, and lets none start afterwards. */
+    stop: () => Promise<void>;
+  };
   /** Closes whatever is still connected. */
   closeConnections: () => Promise<void>;
-  /** Releases what the requests used (the database); called last. */
+  /** Releases what all of it used (the database); called last. */
   close: () => void;
   graceMs: number;
 };
 
 /**
  * Stops the API without dropping what it was doing: no new requests, those in flight are
- * answered, then everything closes. A request that outlasts the grace period is cut, so stopping
- * never takes longer than that. Returns whether everything was answered.
+ * answered and background work finishes, then everything closes. What outlasts the grace period
+ * is cut, so stopping never takes longer than that. Returns whether every request was answered.
  */
 export async function shutDown(api: Stoppable): Promise<{ answered: boolean }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -31,7 +38,10 @@ export async function shutDown(api: Stoppable): Promise<{ answered: boolean }> {
     () => false,
   );
   const answered = await Promise.race([drained, deadline]);
+  // No request can start more of it now; what there is has the rest of the grace period.
+  await Promise.race([api.background.idle(), deadline]);
   clearTimeout(timer);
+  await api.background.stop();
   await api.closeConnections();
   api.close();
   return { answered };
