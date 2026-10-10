@@ -6,6 +6,7 @@ import {
   loadStatusInputs,
   type NotesRow,
   runningNotesLive,
+  speakersPending,
   type TranscriptRow,
   type VideoRow,
 } from "@verbatim/db";
@@ -19,6 +20,7 @@ function toSummary(video: VideoRow, status: VideoStatusInput): VideoSummary {
     durationMs: video.durationMs,
     createdAt: video.createdAt.toISOString(),
     transcribedAt: status.transcript ? new Date(status.transcript.updatedAt).toISOString() : null,
+    transcriptRevision: status.transcript?.revision ?? null,
     transcript: transcriptState(status),
     notes: notesState(status),
     coverUrl: coverPath(video.id, video.coverAt),
@@ -66,6 +68,7 @@ export function detail(
           segmentCount: transcript.segmentCount,
           revision: transcript.revision,
           updatedAt: transcript.updatedAt.toISOString(),
+          ...(speakersPending(transcript) ? { speakersPending: true } : {}),
         }
       : null,
     ...files,

@@ -53,6 +53,12 @@ export const VideoSummary = z.object({
   createdAt: IsoDateTime,
   /** Last successful transcript save, independent of when the video was added. */
   transcribedAt: IsoDateTime.nullable().optional(),
+  /**
+   * The revision of the transcript there is to read, null while there is none. A page that knows
+   * it can ask for the transcript by revision (`TranscriptQuery.expectedRevision`), which the
+   * browser may then keep for good: a revision's segments never change.
+   */
+  transcriptRevision: z.number().int().positive().nullable().optional(),
   transcript: TranscriptState,
   notes: NotesState,
   /** The video's cover, served by Verbatim itself (`getCover`); null while there is none. */
@@ -73,6 +79,13 @@ export const VideoDetail = VideoSummary.extend({
       segmentCount: z.number().int().nonnegative(),
       revision: z.number().int().positive(),
       updatedAt: IsoDateTime.optional(),
+      /**
+       * True while voices are still being told apart (百炼 does that in a separate, slower pass
+       * that the text no longer waits for). The transcript is complete and readable; if two or
+       * more voices are found its segments are replaced once more, each with its `speaker`, and
+       * `revision` goes up. Absent or false in every other case.
+       */
+      speakersPending: z.boolean().optional(),
     })
     .nullable(),
   /**
@@ -235,7 +248,15 @@ export const TranscriptQuery = z.object({
   fromMs: z.coerce.number().int().nonnegative().optional(),
   toMs: z.coerce.number().int().nonnegative().optional(),
   cursor: Cursor.optional(),
-  limit: z.coerce.number().int().min(1).max(1000).default(500),
+  /**
+   * Up to 10 000: more than the longest video allowed holds, so a page can read a whole
+   * transcript in one request instead of one round trip per thousand segments.
+   */
+  limit: z.coerce.number().int().min(1).max(10_000).default(500),
+  /**
+   * The revision the caller means to read: `conflict` when the transcript has moved on. An answer
+   * to a request that names its revision can be cached for good.
+   */
   expectedRevision: z.coerce.number().int().positive().optional(),
 });
 export type TranscriptQuery = z.infer<typeof TranscriptQuery>;

@@ -177,15 +177,18 @@ export async function grabFrame(
 }
 
 /**
- * One pass, two thresholds. `silent`: at least 0.3 s below -35 dBFS, where ordinary speech
- * pauses sit. `quiet`: at least 0.2 s below -25 dBFS, the fallback cut points for speech over
- * background music. The named filter instances tag their log lines.
+ * One pass, three thresholds. `silent`: at least 0.3 s below -35 dBFS, where ordinary speech
+ * pauses sit. `quiet`: at least 0.2 s below -25 dBFS, and `soft`: at least 0.15 s below -20 dBFS,
+ * the fallback cut points for speech over background music (in a 35-minute talk over music:
+ * 7 pauses, 215 quiet moments, 1 195 soft ones; without the last, one cut in six of its 2-minute
+ * chunks landed mid-word). The named filter instances tag their log lines.
  */
 const SILENCE_GRAPH =
-  "[0:a:0]asplit=2[a][b];" +
+  "[0:a:0]asplit=3[a][b][c];" +
   "[a]silencedetect@silent=noise=-35dB:d=0.3[x];" +
   "[b]silencedetect@quiet=noise=-25dB:d=0.2[y];" +
-  "[x][y]amix=inputs=2";
+  "[c]silencedetect@soft=noise=-20dB:d=0.15[z];" +
+  "[x][y][z]amix=inputs=3";
 
 export async function detectSilences(
   tools: MediaTools,
@@ -204,6 +207,7 @@ export async function detectSilences(
   return {
     silent: parseSilences(stderr, "silent", durationMs),
     quiet: parseSilences(stderr, "quiet", durationMs),
+    soft: parseSilences(stderr, "soft", durationMs),
   };
 }
 

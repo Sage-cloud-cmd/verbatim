@@ -3,9 +3,10 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProviderSlot } from "@verbatim/contract";
+import type { ProviderSlot, SegmentInput } from "@verbatim/contract";
 import { JobFailure, noAudioReason, type Platforms } from "@verbatim/core";
 import {
+  allSegments,
   claimNextJob,
   clearAudio,
   coverFile,
@@ -27,6 +28,7 @@ import {
   SecretBox,
   saveMediaFile,
   setMediaRetentionDays,
+  speakersPending,
   updateVideo,
   user,
   videoById,
@@ -50,6 +52,7 @@ const settings: WorkerSettings = {
   leaseMs: 60_000,
   renewEveryMs: 1_000,
   pollEveryMs: 1_000,
+  sweepEveryMs: 1_000,
   heartbeatEveryMs: 1_000,
   cleanupEveryMs: 3_600_000,
   coverEveryMs: 60_000,
@@ -521,4 +524,312 @@ test("thinking and draft are saved together while the model works, and gone when
     draft: null,
     thinking: null,
   });
+});
+
+// ---------------------------------------------------------------- text first, speakers later
+
+/** Speakers that follow the text, with the test deciding when and with what. */
+function speakersLater() {
+  let resolve: (segments: SegmentInput[] | null) => void = () => {};
+  const ready = new Promise<SegmentInput[] | null>((r) => {
+    resolve = r;
+  });
+  const handle = { cancelled: 0 };
+  const cancel = () => {
+    handle.cancelled++;
+    resolve(null);
+  };
+  return { speakers: { ready, cancel }, arrive: resolve, handle };
+}
+
+const SPOKEN: SegmentInput[] = [
+  { startMs: 0, endMs: 4_000, text: "你今天讲什么？", speaker: 0 },
+  { startMs: 4_000, endMs: 9_000, text: "讲机器学习。", speaker: 1 },
+];
+
+/** A platform whose recognizer hands the text over at once and the speakers when told to. */
+function textFirst(overrides: Partial<Platforms> = {}) {
+  const base = fakePlatforms();
+  const later = speakersLater();
+  const platforms: Platforms = {
+    ...base,
+    async transcribe(audio, credentials, signal, onProgress) {
+      return {
+        ...(await base.transcribe(audio, credentials, signal, onProgress)),
+        speakers: later.speakers,
+      };
+    },
+    ...overrides,
+  };
+  return { platforms, ...later };
+}
+
+function makeWorker(platforms: Platforms, overrides: Partial<WorkerSettings> = {}) {
+  const lines: string[] = [];
+  const worker = createWorker({
+    db,
+    platforms,
+    paths,
+    box,
+    settings: { ...settings, ...overrides },
+    log: (line) => lines.push(line),
+  });
+  return { worker, lines };
+}
+
+async function until(done: () => boolean, what: string) {
+  for (let waited = 0; !done(); waited++) {
+    if (waited > 3_000) throw new Error(`timed out waiting until ${what}`);
+    await Bun.sleep(1);
+  }
+}
+
+const speakersOf = () => allSegments(db, "v").map((segment) => segment.speaker);
+
+test("the text is stored without waiting for the speakers; they are added when they arrive", async () => {
+  configure("asr_primary", "good");
+  configure("llm", "good");
+  const jobId = queueVideo();
+  const { platforms, arrive } = textFirst();
+  const { worker, lines } = makeWorker(platforms);
+
+  worker.tick();
+  await until(() => findJob(db, jobId)?.state === "succeeded", "the transcript is stored");
+  // Readable now: the job is over, the text is in, and it says speakers are still to come.
+  const first = findTranscript(db, "v");
+  expect(first).toMatchObject({ revision: 1, segmentCount: 4 });
+  expect(first && speakersPending(first)).toBe(true);
+  expect(speakersOf()).toEqual([undefined, undefined, undefined, undefined]);
+  expect(latestJobs(db, ["v"], "notes").get("v")?.state).toBe("queued");
+
+  arrive(SPOKEN);
+  await worker.idle();
+  const second = findTranscript(db, "v");
+  expect(second).toMatchObject({ revision: 2, segmentCount: 2, engine: first?.engine });
+  expect(second && speakersPending(second)).toBe(false);
+  expect(speakersOf()).toEqual([0, 1]);
+  expect(lines.some((line) => line.includes("speakers for video v: added to 2 segments"))).toBe(
+    true,
+  );
+
+  // The notes job that was waiting in the queue reads the transcript with its speakers.
+  while (worker.tick() > 0) await worker.idle();
+  expect(findNotes(db, "v")).toMatchObject({ edited: false, transcriptRevision: 2 });
+});
+
+test("speakers that come to nothing leave the transcript as it is", async () => {
+  configure("asr_primary", "good");
+  const jobId = queueVideo();
+  const { platforms, arrive } = textFirst();
+  const { worker } = makeWorker(platforms);
+  worker.tick();
+  await until(() => findJob(db, jobId)?.state === "succeeded", "the transcript is stored");
+  arrive(null);
+  await worker.idle();
+  const transcript = findTranscript(db, "v");
+  expect(transcript).toMatchObject({ revision: 1, segmentCount: 4 });
+  expect(transcript && speakersPending(transcript)).toBe(false);
+});
+
+test("a transcript replaced in the meantime is not touched by speakers that arrive late", async () => {
+  configure("asr_primary", "good");
+  const jobId = queueVideo();
+  const { platforms, arrive } = textFirst();
+  const { worker } = makeWorker(platforms);
+  worker.tick();
+  await until(() => findJob(db, jobId)?.state === "succeeded", "the transcript is stored");
+  // Transcribed again (or imported) before the first run's speakers came in.
+  const newer = [{ startMs: 0, endMs: 1_000, text: "新的一版" }];
+  recordTranscript(
+    db,
+    { id: "v", userId: "u" },
+    { origin: "asr", engine: "other", language: null, segments: newer },
+  );
+  arrive(SPOKEN);
+  await worker.idle();
+  expect(findTranscript(db, "v")).toMatchObject({ revision: 2, engine: "other", segmentCount: 1 });
+  expect(allSegments(db, "v").map((segment) => segment.text)).toEqual(["新的一版"]);
+});
+
+test("speakers of an earlier run do not land on a newer one that is waiting for its own", async () => {
+  configure("asr_primary", "good");
+  const jobId = queueVideo();
+  const { platforms, arrive } = textFirst();
+  const { worker } = makeWorker(platforms);
+  worker.tick();
+  await until(() => findJob(db, jobId)?.state === "succeeded", "the transcript is stored");
+  // Transcribed again; the second run's text is in and its own speakers are still to come.
+  const newer = [{ startMs: 0, endMs: 1_000, text: "新的一版" }];
+  recordTranscript(
+    db,
+    { id: "v", userId: "u" },
+    { origin: "asr", engine: "other", language: null, segments: newer, speakersPending: true },
+  );
+  arrive(SPOKEN);
+  await worker.idle();
+  const transcript = findTranscript(db, "v");
+  expect(transcript).toMatchObject({ revision: 2, engine: "other", segmentCount: 1 });
+  expect(transcript && speakersPending(transcript)).toBe(true);
+});
+
+test("a worker that stops calls off the speakers and takes back the 'still to come'", async () => {
+  configure("asr_primary", "good");
+  const jobId = queueVideo();
+  const { platforms, handle } = textFirst();
+  const { worker } = makeWorker(platforms);
+  worker.tick();
+  await until(() => findJob(db, jobId)?.state === "succeeded", "the transcript is stored");
+  await worker.stop();
+  expect(handle.cancelled).toBe(1);
+  const transcript = findTranscript(db, "v");
+  expect(transcript).toMatchObject({ revision: 1 });
+  expect(transcript && speakersPending(transcript)).toBe(false);
+});
+
+test("a result that cannot be stored calls off its speakers", async () => {
+  configure("asr_primary", "good");
+  queueVideo();
+  const { platforms, handle } = textFirst();
+  const transcribe = platforms.transcribe;
+  await runAll({
+    ...platforms,
+    async transcribe(audio, credentials, signal, onProgress) {
+      // The queue gave the job to another worker while this one was recognising.
+      const later = Date.now() + settings.leaseMs + 1;
+      requeueExpiredLeases(db, later);
+      claimNextJob(db, "other-worker", settings.leaseMs, later);
+      return transcribe(audio, credentials, signal, onProgress);
+    },
+  });
+  expect(findTranscript(db, "v")).toBeUndefined();
+  expect(handle.cancelled).toBe(1);
+});
+
+test("notes being written when the speakers arrive start over from the new transcript", async () => {
+  configure("asr_primary", "good");
+  configure("llm", "good");
+  const jobId = queueVideo();
+  const base = fakePlatforms();
+  const calls: { speakers: (number | undefined)[]; aborted: () => boolean }[] = [];
+  let finishFirst: () => void = () => {};
+  const { platforms, arrive } = textFirst({
+    async writeNotes(input, credentials, signal, onProgress, live) {
+      const call = calls.length;
+      calls.push({ speakers: input.segments.map((s) => s.speaker), aborted: () => signal.aborted });
+      if (call === 0) {
+        live?.onDraft?.("## 写到一半");
+        // Written from the text without speakers, and still at it when they arrive.
+        await new Promise<void>((resolve, reject) => {
+          finishFirst = resolve;
+          signal.addEventListener("abort", () => reject(new JobFailure("canceled")));
+        });
+      }
+      return base.writeNotes(input, credentials, signal, onProgress);
+    },
+  });
+  const { worker } = makeWorker(platforms);
+  worker.tick();
+  await until(() => findJob(db, jobId)?.state === "succeeded", "the transcript is stored");
+  worker.tick();
+  await until(() => calls.length === 1, "the notes are being written");
+  arrive(SPOKEN);
+  await until(() => findTranscript(db, "v")?.revision === 2, "the speakers are stored");
+  // The job notices within its next look (a second) and starts over without being told.
+  await worker.idle();
+  expect(calls.map((call) => call.speakers)).toEqual([
+    [undefined, undefined, undefined, undefined],
+    [0, 1],
+  ]);
+  expect(calls[0]?.aborted()).toBe(true);
+  expect(findNotes(db, "v")).toMatchObject({ transcriptRevision: 2, edited: false });
+  const notesJobs = db.$client
+    .query("select count(*) as n from jobs where kind = 'notes'")
+    .get() as { n: number };
+  expect(notesJobs.n).toBe(1);
+  expect(latestJobs(db, ["v"], "notes").get("v")).toMatchObject({
+    state: "succeeded",
+    draft: null,
+  });
+  void finishFirst;
+});
+
+test("notes finished just as the transcript was replaced are not saved stale: the job starts over", async () => {
+  configure("llm", "good");
+  addVideo();
+  const row = { id: "v", userId: "u" };
+  const plain = [{ startMs: 0, endMs: 1_000, text: "你好吗？很好。" }];
+  recordTranscript(db, row, { origin: "asr", engine: null, language: null, segments: plain });
+  const base = fakePlatforms();
+  const seen: (number | undefined)[][] = [];
+  await runAll({
+    ...base,
+    async writeNotes(input, credentials, signal, onProgress) {
+      seen.push(input.segments.map((s) => s.speaker));
+      // The transcript is replaced while the first notes are on their way back: too late for the
+      // job's once-a-second look.
+      if (seen.length === 1) {
+        recordTranscript(db, row, {
+          origin: "asr",
+          engine: null,
+          language: null,
+          segments: SPOKEN,
+        });
+      }
+      return base.writeNotes(input, credentials, signal, onProgress);
+    },
+  });
+  expect(seen).toEqual([[undefined], [0, 1]]);
+  expect(findNotes(db, "v")).toMatchObject({ transcriptRevision: 2 });
+});
+
+test("recognition does not wait for the cover, and the job does not end before the cover is in", async () => {
+  configure("asr_primary", "good");
+  const jobId = queueVideo();
+  const base = fakePlatforms();
+  let coverArrives: () => void = () => {};
+  const coverHeld = new Promise<void>((resolve) => {
+    coverArrives = resolve;
+  });
+  let recognising = false;
+  const { worker } = makeWorker({
+    ...base,
+    async fetchCover(url, destDir, signal) {
+      await coverHeld;
+      return base.fetchCover(url, destDir, signal);
+    },
+    async transcribe(audio, credentials, signal, onProgress) {
+      recognising = true;
+      return base.transcribe(audio, credentials, signal, onProgress);
+    },
+  });
+  worker.tick();
+  await until(() => recognising, "recognition has started");
+  await Bun.sleep(20);
+  expect(findJob(db, jobId)?.state).toBe("running");
+  expect(videoById(db, "v")?.coverAt).toBeNull();
+  coverArrives();
+  await worker.idle();
+  expect(findJob(db, jobId)?.state).toBe("succeeded");
+  expect(videoById(db, "v")?.coverAt).not.toBeNull();
+});
+
+test("a started worker takes a job's successor the moment the job ends, not at its next look", async () => {
+  configure("asr_primary", "good");
+  configure("llm", "good");
+  const jobId = queueVideo();
+  // A look once a minute: only the job ending can be what claims the notes.
+  const { worker, lines } = makeWorker(fakePlatforms(), { pollEveryMs: 60_000 });
+  worker.start();
+  try {
+    await until(() => findJob(db, jobId)?.state === "succeeded", "the transcript is stored");
+    await until(
+      () => latestJobs(db, ["v"], "notes").get("v")?.state === "succeeded",
+      "the notes are written",
+    );
+  } finally {
+    await worker.stop();
+  }
+  // Where the time went is in the log, without a title or a word of the text.
+  const done = lines.find((line) => line.includes(`job ${jobId} (transcribe) succeeded in `));
+  expect(done).toMatch(/: \d+\.\d min, fetch \d+\.\ds, recognize \d+\.\ds, 4 segments$/);
 });

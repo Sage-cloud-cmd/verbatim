@@ -279,6 +279,21 @@ test("draft and thinking show only while that person's notes are being generated
   });
 });
 
+test("a transcript whose speakers are still to come says so, and stops saying so once they are in", async () => {
+  const { video } = await library.importFromExtension("alice", subtitles(BILI));
+  const info = async () => (await library.getVideo("alice", video.id)).transcriptInfo;
+  expect(await info()).not.toHaveProperty("speakersPending");
+  const text = { origin: "asr" as const, engine: null, language: null };
+  const segments = [{ startMs: 0, endMs: 1_000, text: "你好" }];
+  const row = { id: video.id, userId: "alice" };
+  recordTranscript(server.db, row, { ...text, segments, speakersPending: true });
+  expect(await info()).toMatchObject({ revision: 2, speakersPending: true });
+  const spoken = segments.map((segment) => ({ ...segment, speaker: 0 }));
+  recordTranscript(server.db, row, { ...text, segments: spoken });
+  expect(await info()).toMatchObject({ revision: 3 });
+  expect(await info()).not.toHaveProperty("speakersPending");
+});
+
 test("regenerating needs a ready transcript and an LLM", async () => {
   const queued = await library.submit("alice", { kind: "url", url: BILI });
   expect((await errorOf(() => library.regenerateNotes("alice", queued.video.id))).code).toBe(

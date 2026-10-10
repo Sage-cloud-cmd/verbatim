@@ -7,6 +7,11 @@ import { type CallPolicy, callProvider, type Fetch, isRecord, parseJson } from "
  * sentence's time is estimated inside its chunk, so shorter chunks mean more accurate times.
  */
 export const OPENAI_MAX_CHUNK_MS = 20_000;
+/**
+ * Chunks recognised side by side at most: each takes about a second, so four at a time already
+ * send some 200 requests a minute, and these providers publish no limit to stay under.
+ */
+export const OPENAI_MAX_LANES = 4;
 
 export type OpenAiAsrContext = { fetch: Fetch; userAgent: string };
 

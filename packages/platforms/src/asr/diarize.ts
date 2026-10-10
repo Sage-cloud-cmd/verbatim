@@ -16,8 +16,11 @@ export const DASHSCOPE_DIARIZE_MODEL = "qwen-audio-3.0-asr-flash-filetrans";
  */
 export const DIARIZE_MAX_MS = 2 * 60 * 60 * 1000;
 
-/** Pauses before each status check; the last one repeats. */
-const DIARIZE_POLL_MS: readonly number[] = [3_000, 5_000, 8_000, 12_000, 15_000];
+/**
+ * Pauses before each status check; the last one repeats. A check is one small request, and the
+ * speakers reach the page as late as the check that finds them done.
+ */
+const DIARIZE_POLL_MS: readonly number[] = [2_000, 3_000];
 
 /** How long a submitted job is waited for before it is given up. */
 const JOB_DEADLINE_MS = 30 * 60 * 1000;

@@ -110,6 +110,12 @@ export const transcripts = sqliteTable("transcripts", {
   /** Bumped whenever the segments are replaced; notes remember the revision they were written from. */
   revision: integer("revision").notNull(),
   segmentCount: integer("segment_count").notNull(),
+  /**
+   * When the text was stored while voices were still being told apart; null once that has settled
+   * and in every other case. Read through `speakersPending`, which stops believing it after a
+   * while: a worker that died cannot clear it.
+   */
+  speakersPendingAt: ms("speakers_pending_at"),
   createdAt: ms("created_at").notNull(),
   updatedAt: ms("updated_at").notNull(),
 });

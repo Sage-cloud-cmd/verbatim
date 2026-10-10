@@ -57,8 +57,13 @@ export function enqueueJob(
   return id;
 }
 
-/** Atomically leases the next job to one worker (`BEGIN IMMEDIATE`), or returns null. */
+/**
+ * Atomically leases the next job to one worker (`BEGIN IMMEDIATE`), or returns null. An empty
+ * queue is seen with a plain read first, so a worker that looks twice a second does not take the
+ * database's write lock twice a second for nothing.
+ */
 export function claimNextJob(db: Db, workerId: string, leaseMs: number, now = Date.now()) {
+  if (!claimOrder(db).limit(1).get()) return null;
   return db.transaction(
     (tx): JobRow | null => {
       const next = claimOrder(tx).limit(1).get();

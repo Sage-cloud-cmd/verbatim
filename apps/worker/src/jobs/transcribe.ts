@@ -17,16 +17,19 @@ import {
   type MediaInput,
   noAudioReason,
   normalizeSegments,
+  type SpeakersLater,
 } from "@verbatim/core";
 import {
   DAY_MS,
   type DataPaths,
   type Db,
+  findTranscript,
   finishJob,
   loadCredentials,
   mediaRetentionMs,
   recordTranscript,
   saveMediaFile,
+  settleSpeakers,
   storedAudio,
   updateVideo,
   type VideoRow,
@@ -72,7 +75,12 @@ export function redactKey(error: unknown, credentials: Credentials): unknown {
   return error;
 }
 
-type Speech = { segments: SegmentInput[]; language: string | null; engine: string | null };
+type Speech = {
+  segments: SegmentInput[];
+  language: string | null;
+  engine: string | null;
+  speakers?: SpeakersLater;
+};
 
 /** `asr_primary`, then `asr_backup` if the primary fails (or is not set). */
 async function recognizeSpeech(
@@ -145,16 +153,66 @@ async function keepCover(ctx: JobContext, video: VideoRow, fetched: FetchedMedia
   }
 }
 
+/** What a stored transcript is described by, apart from its segments. */
+type TranscriptHead = { origin: TranscriptOrigin; engine: string | null; language: string | null };
+
+/**
+ * Speakers that arrive after the text was stored as `revision`: the same transcript is stored
+ * again with every segment's speaker, which bumps the revision and has the notes rewritten by the
+ * usual rules (edited ones are only marked stale). One voice, a failed pass or a worker that is
+ * stopping change nothing but the "still being told apart" mark. A transcript that has moved on
+ * in the meantime (transcribed again, deleted) is left alone.
+ */
+async function addSpeakers(
+  ctx: Pick<JobContext, "db" | "now" | "log">,
+  video: VideoRow,
+  revision: number,
+  head: TranscriptHead,
+  speakers: SpeakersLater,
+  signal: AbortSignal,
+): Promise<void> {
+  const waitingSince = performance.now();
+  const stop = () => speakers.cancel();
+  if (signal.aborted) stop();
+  else signal.addEventListener("abort", stop, { once: true });
+  let found: SegmentInput[] | null;
+  try {
+    found = await speakers.ready;
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+  const segments = found === null ? [] : normalizeSegments(found);
+  const at = ctx.now();
+  const outcome = ctx.db.transaction(
+    (tx) => {
+      const current = findTranscript(tx, video.id);
+      if (!current || current.revision !== revision) return "the transcript has moved on";
+      if (segments.length === 0) {
+        settleSpeakers(tx, video.id, revision);
+        return signal.aborted ? "called off" : "nothing to add";
+      }
+      recordTranscript(tx, video, { ...head, segments }, at);
+      return `added to ${segments.length} segments`;
+    },
+    { behavior: "immediate" },
+  );
+  const waited = ((performance.now() - waitingSince) / 1000).toFixed(1);
+  ctx.log(`speakers for video ${video.id}: ${outcome}, ${waited}s after the text`);
+}
+
 /**
  * fetch → platform subtitles or ASR → store transcript (revision + 1) → queue notes if the owner
- * has an LLM → keep the audio for the player until it expires.
+ * has an LLM → keep the audio for the player until it expires. The cover is fetched beside
+ * recognition, and speakers that are not in when the text is are added afterwards (`addSpeakers`):
+ * neither holds the text back. Returns where the time went, for the log.
  */
-export async function runTranscribe(ctx: JobContext): Promise<void> {
+export async function runTranscribe(ctx: JobContext): Promise<string> {
   const { db, job, settings } = ctx;
   const video = videoById(db, job.videoId);
   if (!video) throw new JobFailure("canceled", "视频已被删除");
   const input = mediaInput(db, video, ctx.paths, mediaRetentionMs(db), ctx.now());
 
+  const startedAt = performance.now();
   ctx.progress("fetching", 0);
   const fetched = await ctx.platforms.fetchMedia(input, ctx.workDir, ctx.signal, (p) =>
     ctx.progress("fetching", p),
@@ -172,61 +230,97 @@ export async function runTranscribe(ctx: JobContext): Promise<void> {
     ...(fetched.title && !video.titleEdited ? { title: fetched.title.slice(0, 200) } : {}),
     updatedAt: new Date(ctx.now()),
   });
-  await keepCover(ctx, video, fetched);
+  const fetchedAt = performance.now();
+  const cover = keepCover(ctx, video, fetched);
+  // Awaited below on every path; this only keeps an early rejection from going unhandled.
+  cover.catch(() => {});
 
   let result: Speech & { origin: TranscriptOrigin };
-  if (fetched.subtitles && fetched.subtitles.length > 0) {
-    result = {
-      origin: "platform_subtitles",
-      engine: null,
-      language: null,
-      segments: fetched.subtitles,
-    };
-  } else {
-    ctx.progress("transcribing", 0);
-    result = {
-      origin: "asr",
-      ...(await recognizeSpeech(ctx, { path: fetched.audioPath, durationMs: fetched.durationMs })),
-    };
+  try {
+    if (fetched.subtitles && fetched.subtitles.length > 0) {
+      result = {
+        origin: "platform_subtitles",
+        engine: null,
+        language: null,
+        segments: fetched.subtitles,
+      };
+    } else {
+      ctx.progress("transcribing", 0);
+      result = {
+        origin: "asr",
+        ...(await recognizeSpeech(ctx, {
+          path: fetched.audioPath,
+          durationMs: fetched.durationMs,
+        })),
+      };
+    }
+  } catch (error) {
+    await cover.catch(() => {});
+    throw error;
   }
-  const segments = normalizeSegments(result.segments);
-  if (segments.length === 0) throw new JobFailure("asr_failed", "没有识别出任何文字");
+  const recognizedAt = performance.now();
 
-  const kept = keepAudio(ctx, video.id, fetched.audioPath);
-  const at = ctx.now();
-  db.transaction(
-    (tx) => {
-      if (!finishJob(tx, job.id, settings.workerId, { state: "succeeded" }, at))
-        throw new LeaseLost();
-      recordTranscript(
-        tx,
-        video,
-        { origin: result.origin, engine: result.engine, language: result.language, segments },
-        at,
-      );
-      updateVideo(tx, video.id, {
-        durationMs: fetched.durationMs,
-        language: result.language ?? video.language,
-        ...(fetched.title && !video.titleEdited ? { title: fetched.title.slice(0, 200) } : {}),
-        updatedAt: new Date(at),
-      });
-      saveMediaFile(tx, {
-        videoId: video.id,
-        path: kept.path,
-        mime: kept.mime,
-        bytes: kept.bytes,
-        // Not read any more (see `mediaExpiry`); far in the future while audio is kept for good.
-        expiresAt: new Date(at + (mediaRetentionMs(tx) ?? KEPT_FOR_GOOD_MS)),
-        createdAt: new Date(at),
-      });
-    },
-    { behavior: "immediate" },
-  );
-  // Transcribed: the original upload or download is no longer needed, nor an earlier copy of the
-  // audio under another name; the kept audio is.
-  rmSync(join(ctx.paths.sources, video.id), { recursive: true, force: true });
-  const dir = join(ctx.paths.media, video.id);
-  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
-    if (name !== kept.name) rmSync(join(dir, name), { force: true });
+  // From here the speakers are someone's to await or to call off: ours until they are handed to
+  // `addSpeakers`.
+  let speakers = result.speakers ?? null;
+  try {
+    await cover;
+    const segments = normalizeSegments(result.segments);
+    if (segments.length === 0) throw new JobFailure("asr_failed", "没有识别出任何文字");
+
+    const kept = keepAudio(ctx, video.id, fetched.audioPath);
+    const head = { origin: result.origin, engine: result.engine, language: result.language };
+    const at = ctx.now();
+    const revision = db.transaction(
+      (tx) => {
+        if (!finishJob(tx, job.id, settings.workerId, { state: "succeeded" }, at))
+          throw new LeaseLost();
+        const stored = recordTranscript(
+          tx,
+          video,
+          { ...head, segments, speakersPending: speakers !== null },
+          at,
+        );
+        updateVideo(tx, video.id, {
+          durationMs: fetched.durationMs,
+          language: result.language ?? video.language,
+          ...(fetched.title && !video.titleEdited ? { title: fetched.title.slice(0, 200) } : {}),
+          updatedAt: new Date(at),
+        });
+        saveMediaFile(tx, {
+          videoId: video.id,
+          path: kept.path,
+          mime: kept.mime,
+          bytes: kept.bytes,
+          // Not read any more (see `mediaExpiry`); far in the future while audio is kept for good.
+          expiresAt: new Date(at + (mediaRetentionMs(tx) ?? KEPT_FOR_GOOD_MS)),
+          createdAt: new Date(at),
+        });
+        return stored.revision;
+      },
+      { behavior: "immediate" },
+    );
+    if (speakers !== null) {
+      const later = speakers;
+      speakers = null;
+      ctx.afterwards((signal) => addSpeakers(ctx, video, revision, head, later, signal));
+    }
+    // Transcribed: the original upload or download is no longer needed, nor an earlier copy of
+    // the audio under another name; the kept audio is.
+    rmSync(join(ctx.paths.sources, video.id), { recursive: true, force: true });
+    const dir = join(ctx.paths.media, video.id);
+    for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+      if (name !== kept.name) rmSync(join(dir, name), { force: true });
+    }
+    const secs = (from: number, to: number) => `${((to - from) / 1000).toFixed(1)}s`;
+    const how =
+      result.origin === "asr" ? `recognize ${secs(fetchedAt, recognizedAt)}` : "platform subtitles";
+    return (
+      `${(fetched.durationMs / 60_000).toFixed(1)} min, fetch ${secs(startedAt, fetchedAt)}, ` +
+      `${how}, ${segments.length} segments${result.speakers ? ", speakers to follow" : ""}`
+    );
+  } catch (error) {
+    speakers?.cancel();
+    throw error;
   }
 }

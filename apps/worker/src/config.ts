@@ -11,7 +11,10 @@ export type WorkerSettings = {
   /** A lease not renewed within this long is taken back by the queue. */
   leaseMs: number;
   renewEveryMs: number;
+  /** How often the queue is looked at for a job to take. */
   pollEveryMs: number;
+  /** How often leases nobody renews are taken back. */
+  sweepEveryMs: number;
   heartbeatEveryMs: number;
   cleanupEveryMs: number;
   /** How often videos without a cover are looked at (a few at a time). */
@@ -31,7 +34,8 @@ export function workerConfig(env: Record<string, string | undefined> = process.e
       maxDurationMs: runtime.maxDurationMs,
       leaseMs: 90_000,
       renewEveryMs: 20_000,
-      pollEveryMs: 2_000,
+      pollEveryMs: 500,
+      sweepEveryMs: 10_000,
       heartbeatEveryMs: 15_000,
       cleanupEveryMs: 3_600_000,
       coverEveryMs: 60_000,
