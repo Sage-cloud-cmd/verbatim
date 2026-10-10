@@ -2,7 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { authClient, describeAuthError } from "../api/auth";
-import { meQuery } from "../api/queries";
+import { discardEarly } from "../api/early";
+import { whoIsSignedIn } from "../api/queries";
 import { Icon } from "../components/Icon";
 import { initialOf } from "../components/TopBar";
 import { TranscriptDemo } from "../features/login/TranscriptDemo";
@@ -20,7 +21,7 @@ export const Route = createFileRoute("/login")({
   }),
   // Already signed in: go straight to where they wanted to be.
   beforeLoad: async ({ context, search }) => {
-    const me = await context.queryClient.fetchQuery(meQuery).catch(() => null);
+    const me = await whoIsSignedIn(context.queryClient).catch(() => null);
     if (me) throw redirect({ href: safeRedirect(search.redirect) });
   },
   component: LoginPage,
@@ -99,6 +100,7 @@ function LoginPage() {
     if (phase.kind === "entering") {
       const timer = window.setTimeout(
         () => {
+          discardEarly();
           queryClient.clear();
           void router.navigate({ href: destination, replace: true });
         },

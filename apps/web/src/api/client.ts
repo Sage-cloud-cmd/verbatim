@@ -11,6 +11,7 @@ import {
   routes,
 } from "@verbatim/contract";
 import type { z } from "zod";
+import { takeEarly } from "./early";
 
 /** Every failed call ends up as one of these. `network`: the API itself was not reached. */
 export type ErrorCode = ApiErrorCode | "network" | "invalid_response";
@@ -139,9 +140,12 @@ export type ApiClient = <N extends RouteName>(name: N, ...rest: CallArgs<N>) => 
 export function createApiClient({
   baseUrl = "",
   fetch: fetchImpl = (input, init) => globalThis.fetch(input, init),
+  early,
 }: {
   baseUrl?: string;
   fetch?: (input: string, init: RequestInit) => Promise<Response>;
+  /** An answer to a GET of exactly this URL that is already on its way (see ./early.ts). */
+  early?: (url: string) => Promise<Response> | undefined;
 } = {}): ApiClient {
   return async function call<N extends RouteName>(
     name: N,
@@ -161,14 +165,16 @@ export function createApiClient({
 
     let res: Response;
     try {
-      res = await fetchImpl(url, {
-        method: def.method,
-        headers,
-        body,
-        credentials: "include",
-        signal: init?.signal,
-        keepalive: init?.keepalive,
-      });
+      const started = def.method === "GET" ? early?.(url) : undefined;
+      res = await (started ??
+        fetchImpl(url, {
+          method: def.method,
+          headers,
+          body,
+          credentials: "include",
+          signal: init?.signal,
+          keepalive: init?.keepalive,
+        }));
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") throw error;
       throw new ApiError("network", "网络连接失败", null);
@@ -200,7 +206,7 @@ export function createApiClient({
   };
 }
 
-export const api = createApiClient();
+export const api = createApiClient({ early: takeEarly });
 
 /**
  * Saves a downloaded file through a temporary object URL, as `name`. The page names it rather than
