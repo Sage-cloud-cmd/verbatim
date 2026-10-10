@@ -860,7 +860,7 @@ describe("writeNotes", () => {
    * answers with that HTTP status instead, a function picks the answer from the prompt.
    */
   function chat(
-    ...answers: (string | number | Thought | ((prompt: string) => string | Thought))[]
+    ...answers: (string | number | Thought | ((prompt: string) => string | number | Thought))[]
   ) {
     const prompts: string[] = [];
     const systems: string[] = [];
@@ -906,11 +906,12 @@ describe("writeNotes", () => {
       onProgress = (_percent: number) => {},
       onDraft = undefined as ((draft: string) => void) | undefined,
       onThinking = undefined as ((thinking: string) => void) | undefined,
+      concurrency = 2,
     } = {},
   ) =>
     writeNotes(
       // Pauses between attempts are not waited for, but still end when the job is cancelled.
-      { fetch, userAgent: "test", concurrency: 2, pause: (_ms, at) => sleep(0, at) },
+      { fetch, userAgent: "test", concurrency, pause: (_ms, at) => sleep(0, at) },
       { title, platform: "upload", sourceUrl: null, segments },
       credentials,
       signal,
@@ -1171,22 +1172,171 @@ describe("writeNotes", () => {
     expect((writing.at(-1) ?? 0) - (writing[0] ?? 0)).toBeGreaterThan(50);
   });
 
+  /** An outline the way the chunk prompt asks: the chunk's first and last times, over 100 characters. */
+  const outline = (prompt: string) => {
+    const stamps = [...prompt.matchAll(/\[(\d{2}:\d{2}:\d{2})\]/g)].map((m) => m[1]);
+    const [first, last] = [stamps[0], stamps.at(-1)];
+    return `- 先讲背景和方法 [${first}]\n- 结尾的结论 [${last}]\n${"补充说明".repeat(20)}`;
+  };
+  const isOutline = (prompt: string) => prompt.startsWith("视频标题");
+  /**
+   * Two hours, a line every 3 s: about 100 000 characters rendered, far past what is written up
+   * in one request. `LONG_NOTES` are notes for it — and for its first 45 minutes or more.
+   */
+  const long = () => transcript(2400, 7200);
+  const LONG_NOTES = notes(["00:20:00", "00:40:00", "01:10:00"]);
+
+  test("a transcript of up to 45 000 characters rendered is written up in one request; a longer one is outlined first", async () => {
+    // About 51 minutes, with room left in the last line to make it 45 000 to the character.
+    const lines = long().slice(0, 1020);
+    const room = 45_000 - renderTranscript(lines).length;
+    expect(room).toBeGreaterThan(0);
+    const padded = (extra: number) =>
+      lines.map((line, i) =>
+        i < lines.length - 1 ? line : { ...line, text: line.text + "字".repeat(room + extra) },
+      );
+    const writeUp = notes(["00:20:00", "00:40:00"]);
+    for (const [extra, outlined] of [
+      [0, false],
+      [1, true],
+    ] as const) {
+      const { fetch, prompts } = chat((prompt) => (isOutline(prompt) ? outline(prompt) : writeUp));
+      await run(fetch, { segments: padded(extra) });
+      expect({
+        rendered: renderTranscript(padded(extra)).length,
+        outlined: isOutline(prompts[0] ?? ""),
+        requests: prompts.length > 1,
+      }).toEqual({ rendered: 45_000 + extra, outlined, requests: outlined });
+    }
+  });
+
+  test("a long transcript is condensed in as few chunks as keep each to about 10 000 characters, all about the same size", async () => {
+    const segments = long();
+    const { fetch, prompts } = chat((prompt) => (isOutline(prompt) ? outline(prompt) : LONG_NOTES));
+    await run(fetch, { segments });
+    const chunks = prompts.filter(isOutline).map((prompt) => {
+      const [, numbering = ""] = /这是第 (\d+\/\d+) 段/.exec(prompt) ?? [];
+      return { numbering, chars: prompt.slice(prompt.indexOf("原始转录：\n")).length };
+    });
+    const count = Math.ceil(renderTranscript(segments).length / 10_000);
+    expect(chunks.map(({ numbering }) => numbering).sort()).toEqual(
+      Array.from({ length: count }, (_, i) => `${i + 1}/${count}`).sort(),
+    );
+    const sizes = chunks.map(({ chars }) => chars);
+    expect(Math.max(...sizes)).toBeLessThan(10_100);
+    // No chunk is more than a couple of lines away from any other: no tail of a few lines.
+    expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThan(100);
+  });
+
+  test("a transcript past 18 000 characters that the provider refuses as a bad request is condensed after all, once", async () => {
+    // About 30 000 characters: written up in one request, unless the model cannot take it.
+    const segments = transcript(720, 2160);
+    const writeUp = notes(["00:15:00", "00:24:00"]);
+    const seen = watch();
+    const refused = chat(400, (prompt) => (isOutline(prompt) ? outline(prompt) : writeUp));
+    expect((await run(refused.fetch, { segments, ...seen })).markdown).toBe(
+      withShortTimes(writeUp),
+    );
+    // The whole transcript first; refused, the same in chunks; then the write-up from the outlines.
+    const kinds = refused.prompts.map((prompt) => (isOutline(prompt) ? "outline" : "write-up"));
+    const chunks = Math.ceil(renderTranscript(segments).length / 10_000);
+    expect(kinds).toEqual(["write-up", ...Array(chunks).fill("outline"), "write-up"]);
+    expect(refused.prompts[0]).toContain("<transcript>\n[00:00:00] 第0句");
+    expect(refused.prompts.at(-1)).toContain("<transcript>\n转录较长，以下是逐段证据提纲");
+    // Nothing was shown of the refused request; the outlines take progress to 60 as usual.
+    const firstDraft = seen.events.findIndex((event) => "draft" in event);
+    expect(seen.events.slice(0, firstDraft)).toContainEqual({ progress: 60 });
+    // Refused again with the outlines: that is the answer.
+    const twice = chat((prompt) => (isOutline(prompt) ? outline(prompt) : 400));
+    await expect(run(twice.fetch, { segments })).rejects.toMatchObject({
+      code: "llm_failed",
+      detail: "接口返回 HTTP 400",
+    });
+    expect(twice.prompts.filter((prompt) => !isOutline(prompt))).toHaveLength(2);
+    // So it is for a transcript outlined from the start: its chunks are not read a second time.
+    const outlinedFirst = chat((prompt) => (isOutline(prompt) ? outline(prompt) : 400));
+    await expect(run(outlinedFirst.fetch, { segments: long() })).rejects.toMatchObject({
+      detail: "接口返回 HTTP 400",
+    });
+    expect(outlinedFirst.prompts.filter(isOutline)).toHaveLength(
+      Math.ceil(renderTranscript(long()).length / 10_000),
+    );
+    // Providers that answer "too large" with 413 or 422 are understood as well.
+    for (const status of [413, 422]) {
+      const tooLarge = chat(status, (prompt) => (isOutline(prompt) ? outline(prompt) : writeUp));
+      expect((await run(tooLarge.fetch, { segments })).markdown).toBe(withShortTimes(writeUp));
+    }
+    // Any other failure, or a transcript every model takes, fails as it is.
+    const denied = chat(401);
+    await expect(run(denied.fetch, { segments })).rejects.toMatchObject({
+      code: "llm_auth_failed",
+    });
+    expect(denied.prompts).toHaveLength(1);
+    const short = chat(400);
+    await expect(run(short.fetch)).rejects.toMatchObject({ detail: "接口返回 HTTP 400" });
+    expect(short.prompts).toHaveLength(1);
+  });
+
+  describe("outlines side by side", () => {
+    /**
+     * A provider that takes a moment over each request and notes how many were in flight when it
+     * came in. `refuse` answers the n-th request (from 0) with that status instead.
+     */
+    function busy(refuse: Record<number, number> = {}) {
+      const widths: number[] = [];
+      let inFlight = 0;
+      const answers = chat((prompt) => (isOutline(prompt) ? outline(prompt) : LONG_NOTES));
+      const fetch = (async (input: string | URL, init?: RequestInit) => {
+        const status = refuse[widths.length];
+        widths.push(++inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 3));
+        inFlight--;
+        return status === undefined ? answers.fetch(input, init) : new Response("{}", { status });
+      }) as unknown as typeof globalThis.fetch;
+      return { fetch, widths };
+    }
+    /** The widest the outlines ran once the first burst and its retries were over. */
+    const later = (widths: readonly number[]) => Math.max(...widths.slice(6, -1));
+
+    test("as many as allowed at a time", async () => {
+      const { fetch, widths } = busy();
+      await run(fetch, { segments: long(), concurrency: 4 });
+      expect(Math.max(...widths)).toBe(4);
+    });
+
+    test("after a server error: back to full width once requests go through again", async () => {
+      const { fetch, widths } = busy({ 0: 503 });
+      await run(fetch, { segments: long(), concurrency: 4 });
+      expect(later(widths)).toBe(4);
+    });
+
+    test("after a rate limit: back to half the width, however many were refused together", async () => {
+      const refusals: Record<number, number>[] = [{ 0: 429 }, { 0: 429, 1: 429 }];
+      for (const refuse of refusals) {
+        const { fetch, widths } = busy(refuse);
+        await run(fetch, { segments: long(), concurrency: 4 });
+        expect(later(widths)).toBe(2);
+      }
+    });
+
+    test("after a second rate limit at half the width: one at a time for the rest", async () => {
+      const { fetch, widths } = busy({ 0: 429, 7: 429 });
+      await run(fetch, { segments: long(), concurrency: 4 });
+      expect(Math.max(...widths.slice(-4, -1))).toBe(1);
+    });
+  });
+
   test("a long transcript: outlines take progress to 60 unseen, the write-up goes on from there", async () => {
-    // 600 lines over an hour: about 24 000 characters rendered, so it is read in chunks first.
-    const segments = transcript(600, 3600);
-    const outline = (prompt: string) => {
-      const stamps = [...prompt.matchAll(/\[(\d{2}:\d{2}:\d{2})\]/g)].map((m) => m[1]);
-      const [first, last] = [stamps[0], stamps.at(-1)];
-      return `- 先讲背景和方法 [${first}]\n- 结尾的结论 [${last}]\n${"补充说明".repeat(20)}`;
-    };
-    const writeUp = notes(["00:30:00", "00:45:00"]);
+    // Two hours of talk: about 100 000 characters rendered, so it is read in chunks first.
+    const segments = long();
+    const writeUp = LONG_NOTES;
     const seen = watch();
     const { fetch, prompts } = chat((prompt) =>
       prompt.startsWith("视频标题")
         ? { thinking: "这一段讲了什么", notes: outline(prompt) }
         : { thinking: "把各段提纲串起来", notes: writeUp },
     );
-    // Saved with the zero hour dropped: [00:30:00] → [30:00].
+    // Saved with the zero hour dropped: [00:20:00] → [20:00].
     expect(await run(fetch, { segments, ...seen })).toEqual({
       markdown: withShortTimes(writeUp),
       model: "deepseek-chat",

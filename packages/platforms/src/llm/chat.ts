@@ -330,8 +330,11 @@ function refusesThinkingSwitch(error: unknown): boolean {
 
 /** What one notes request reports while it runs. */
 export type NotesHooks = {
-  /** A rate limit or server error: the moment to stop running chunks side by side. */
-  onCongestion?: () => void;
+  /**
+   * A rate limit or server error: the moment to stop running chunks side by side. `rateLimited`
+   * tells a 429 about pace from a server error.
+   */
+  onCongestion?: (rateLimited: boolean) => void;
   /**
    * The thinking and the answer so far, both in full, each time either grows. A request that is
    * sent again starts over, and says so: both are reported empty as soon as the failed attempt is
@@ -469,7 +472,7 @@ export function notesChat(ctx: ChatContext, base: string, credentials: Credentia
       } catch (error) {
         if (!(error instanceof HttpFailure)) throw error;
         const { problem } = error;
-        if (isCongestion(problem)) hooks.onCongestion?.();
+        if (isCongestion(problem)) hooks.onCongestion?.(isRateLimit(problem));
         if (isRateLimit(problem)) {
           const asked = retryAfterMs(retryAfter, Date.now());
           const ms = asked === null ? RATE_LIMIT_WAITS_MS[refusals] : Math.max(1_000, asked);
