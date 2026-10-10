@@ -1,6 +1,13 @@
 import type { Credentials } from "@verbatim/core";
-import { HttpFailure, invalidResponse } from "../failures";
-import { type CallPolicy, callProvider, type Fetch, isRecord, parseJson } from "../net/http";
+import { HttpFailure, invalidResponse, isRetryable } from "../failures";
+import {
+  type CallPolicy,
+  callProvider,
+  type Fetch,
+  isRecord,
+  parseJson,
+  withRetry,
+} from "../net/http";
 import type { Word } from "./sentences";
 
 /** 阿里云百炼 native API. The model below returns per-word timestamps. */
@@ -58,7 +65,7 @@ export function aliyunUrl(value: unknown, { query = false } = {}): string {
  * Uploads audio to 百炼's temporary OSS space and returns its `oss://` address, usable only with
  * `model` (the policy binds the file to the model it was asked for). The key goes only to the
  * policy request; the OSS upload is authorised by the policy's signature. The object gets a random
- * name: no filename, title or user id leaves the server.
+ * name, a new one for each attempt: no filename, title or user id leaves the server.
  */
 export async function upload(
   ctx: DashscopeContext,
@@ -96,27 +103,40 @@ export async function upload(
   };
   if (value("x_oss_object_acl") !== "private") throw invalidResponse();
   const host = aliyunUrl(data.upload_host);
-  const name = `${crypto.randomUUID().replaceAll("-", "")}.${format}`;
-  const key = `${value("upload_dir").replace(/\/+$/, "")}/${name}`;
-  const form = new FormData();
-  form.append("OSSAccessKeyId", value("oss_access_key_id"));
-  form.append("Signature", value("signature"));
-  form.append("policy", value("policy"));
-  form.append("x-oss-object-acl", value("x_oss_object_acl"));
-  form.append("x-oss-forbid-overwrite", value("x_oss_forbid_overwrite"));
-  form.append("key", key);
-  form.append("success_action_status", "200");
-  // OSS requires the file to be the last field.
+  const dir = value("upload_dir").replace(/\/+$/, "");
+  const signed: [string, string][] = [
+    ["OSSAccessKeyId", value("oss_access_key_id")],
+    ["Signature", value("signature")],
+    ["policy", value("policy")],
+    ["x-oss-object-acl", value("x_oss_object_acl")],
+    ["x-oss-forbid-overwrite", value("x_oss_forbid_overwrite")],
+  ];
   const type = format === "mp3" ? "audio/mpeg" : "audio/wav";
-  form.append("file", new Blob([audio], { type }), name);
-  await callProvider({
-    fetch: ctx.fetch,
-    url: host,
-    init: { method: "POST", body: form, headers: { "User-Agent": ctx.userAgent } },
-    policy,
-    signal,
-    secret: credentials.apiKey,
-  });
+  let key = "";
+  // Every attempt stores under a name of its own. The policy forbids overwriting, so if an
+  // attempt was stored and only its answer got lost, a retry under the same name is refused
+  // (`409 FileAlreadyExists`) and the upload would fail although the file is there.
+  await withRetry(
+    { attempts: policy.attempts, delaysMs: policy.delaysMs, signal, retryable: isRetryable },
+    () => {
+      const name = `${crypto.randomUUID().replaceAll("-", "")}.${format}`;
+      key = `${dir}/${name}`;
+      const form = new FormData();
+      for (const [field, text] of signed) form.append(field, text);
+      form.append("key", key);
+      form.append("success_action_status", "200");
+      // OSS requires the file to be the last field.
+      form.append("file", new Blob([audio], { type }), name);
+      return callProvider({
+        fetch: ctx.fetch,
+        url: host,
+        init: { method: "POST", body: form, headers: { "User-Agent": ctx.userAgent } },
+        policy: { ...policy, attempts: 1 },
+        signal,
+        secret: credentials.apiKey,
+      });
+    },
+  );
   return `oss://${key}`;
 }
 
