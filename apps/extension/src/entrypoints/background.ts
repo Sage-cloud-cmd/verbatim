@@ -127,18 +127,10 @@ async function openPage(
   return { ok: true, value: null };
 }
 
-/** Everything a transcript has, page by page; capped like an import. */
+/** Everything a transcript has, in one request for all but the very longest. */
 async function fullTranscript(videoId: string): Promise<BackgroundResponse["panel_transcript"]> {
-  const segments = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < 20; page++) {
-    const result = await api.getTranscript(videoId, cursor);
-    if (!result.ok) return result;
-    segments.push(...result.value.segments);
-    if (!result.value.nextCursor || result.value.nextCursor === cursor) break;
-    cursor = result.value.nextCursor;
-  }
-  return { ok: true, value: segments };
+  const result = await api.readTranscript(videoId, null);
+  return result.ok ? { ok: true, value: result.value.segments } : result;
 }
 
 function fromExtensionPage(sender: Browser.runtime.MessageSender): boolean {
