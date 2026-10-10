@@ -2,7 +2,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import type { LibraryCategory, LibrarySort } from "@verbatim/contract";
 import { useRef } from "react";
-import { limitsQuery, videosQuery } from "../../api/queries";
+import { limitsQuery, loadLibrary, videosQuery } from "../../api/queries";
 import { CategoryBar, useLibraryCounts } from "../../features/library/Categories";
 import { Composer } from "../../features/library/Composer";
 import { GettingStarted } from "../../features/library/GettingStarted";
@@ -16,6 +16,12 @@ export const Route = createFileRoute("/_app/")({
   // The category, the order and the search term live in the URL, so a reload or going back
   // keeps them.
   validateSearch: parseLibrarySearch,
+  // What the page reads is asked for as soon as the route is known, also while it is only being
+  // got ready (signing in, a pointer resting on a link here), not when the page first draws.
+  loaderDeps: ({ search: { category, sort } }) => ({ category, sort }),
+  loader: ({ context, deps }) => {
+    loadLibrary(context.queryClient, deps.category, deps.sort ?? "newest");
+  },
   component: LibraryPage,
 });
 

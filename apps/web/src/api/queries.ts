@@ -349,6 +349,22 @@ export const hasNotes = (video: Pick<VideoSummary, "notes">): boolean =>
   !["waiting", "unconfigured", "none"].includes(video.notes.state);
 
 /**
+ * Starts what the library reads (the list in this category and order, the counts, the limits),
+ * unless it is held already. Run when the page is opened or about to be: right after signing
+ * in, while the welcome is still showing, so the library is there when it ends.
+ */
+export function loadLibrary(
+  client: QueryClient,
+  category: LibraryCategory | undefined,
+  sort: LibrarySort,
+): void {
+  const list = videosQuery(category, sort);
+  if (!client.getQueryData(list.queryKey)) void client.prefetchInfiniteQuery(list);
+  if (!client.getQueryData(keys.categories)) void client.prefetchQuery(categoriesQuery);
+  if (!client.getQueryData(keys.limits)) void client.prefetchQuery(limitsQuery);
+}
+
+/**
  * Starts everything a video's page reads, all at once: the video, its notes and its transcript.
  * Run when the page is opened, and when a link to it is about to be followed (pointer resting on
  * it, finger down): then only what is known to exist is fetched, and the transcript only by
