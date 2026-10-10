@@ -137,6 +137,20 @@ export function importStageText(
   return `音频地址已经交给 Verbatim，服务器正在取音频…${waited}${long}`;
 }
 
+/** On a page that plays a video the extension cannot take: what it can take on that site. */
+export function unsupportedHint(platform: VideoPage["platform"]): string {
+  switch (platform) {
+    case "youtube":
+      return "YouTube 目前支持视频、Shorts 和直播回放的页面。";
+    case "bilibili":
+      return "B 站目前支持普通视频页和番剧、影视的单集页面；课堂、活动页这些还不行。";
+    case "douyin":
+      return "抖音目前支持单个视频：从列表里点开的视频，或者它自己的页面（地址里有 /video/）。推荐流和图文还不行。";
+    case "xiaoe":
+      return "小鹅通目前只支持视频课的播放页面；音频课、直播这些还不行。";
+  }
+}
+
 /** What importing reads from each platform, shown before the person hands a page over. */
 export function importHint(platform: VideoPage["platform"]): string {
   switch (platform) {
