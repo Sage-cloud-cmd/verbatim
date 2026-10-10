@@ -21,6 +21,13 @@ export type WorkerSettings = {
   coverEveryMs: number;
 };
 
+/**
+ * How long running jobs get to finish when the worker is told to stop (a release restarts it):
+ * most transcriptions are done within one to four minutes. `TimeoutStopSec` in
+ * `deploy/verbatim-worker.service` must stay above this, or systemd kills the worker mid-wait.
+ */
+export const SHUTDOWN_DRAIN_MS = 240_000;
+
 export type WorkerConfig = RuntimeConfig & { settings: WorkerSettings };
 
 export function workerConfig(env: Record<string, string | undefined> = process.env): WorkerConfig {

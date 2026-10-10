@@ -1,5 +1,5 @@
 import { dataPaths, loadServerSecret, openDatabase, SecretBox } from "@verbatim/db";
-import { workerConfig } from "./config";
+import { SHUTDOWN_DRAIN_MS, workerConfig } from "./config";
 import { loadPlatforms } from "./platforms";
 import { createWorker } from "./runner";
 
@@ -19,8 +19,9 @@ if (import.meta.main) {
   console.log(
     `Verbatim worker ${config.settings.workerId} started (concurrency ${config.settings.concurrency})`,
   );
+  // The first signal lets running jobs finish (see `stop`); a second one stops waiting for them.
   const stop = async () => {
-    await worker.stop();
+    await worker.stop({ drainMs: SHUTDOWN_DRAIN_MS });
     db.$client.close();
     process.exit(0);
   };

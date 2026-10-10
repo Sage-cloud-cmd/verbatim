@@ -59,14 +59,20 @@ export function createWorker(deps: WorkerDeps) {
   const running = new Map<string, Running>();
   const following = new Set<Following>();
   const timers: ReturnType<typeof setInterval>[] = [];
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
   let started = false;
+  /** Shutting down: no more jobs are claimed. Running ones may still be finishing (see `stop`). */
   let stopping = false;
+  /** The wait for running jobs is over: they are handed back, and what they left running ends. */
+  let halting = false;
+  /** The shutdown in progress, and what ends its wait for running jobs at once. */
+  let stopped: { done: Promise<void>; hurry: () => void } | null = null;
   let ticking = false;
 
   /** Starts `work` beside the queue; it is over when its promise settles, whichever way. */
   function afterwards(what: string, work: (signal: AbortSignal) => Promise<void>): void {
     const controller = new AbortController();
-    if (stopping) controller.abort(new Error("worker stopping"));
+    if (halting) controller.abort(new Error("worker stopping"));
     const entry: Following = { controller, done: Promise.resolve() };
     entry.done = Promise.resolve()
       .then(() => work(controller.signal))
@@ -273,6 +279,34 @@ export function createWorker(deps: WorkerDeps) {
     }
   }
 
+  /** See `stop`. `hurried` settles when the wait for running jobs is to end at once. */
+  async function shutDown(drainMs: number, hurried: Promise<void>): Promise<void> {
+    stopping = true;
+    for (const timer of timers) clearInterval(timer);
+    coversController.abort(new Error("worker stopping"));
+    await filling;
+    if (drainMs > 0 && running.size > 0) {
+      log(`stopping: up to ${seconds(drainMs)} for ${running.size} running job(s) to finish`);
+      let timeUp: ReturnType<typeof setTimeout> | undefined;
+      const waited = new Promise<void>((resolve) => {
+        timeUp = setTimeout(resolve, drainMs);
+      });
+      const finished = Promise.all([...running.values()].map((r) => r.done));
+      await Promise.race([finished, waited, hurried]);
+      clearTimeout(timeUp);
+    }
+    // Alive until here: the leases of the jobs that were finishing were being renewed all along.
+    clearInterval(heartbeat);
+    halting = true;
+    for (const entry of running.values()) {
+      entry.shutdown = true;
+      entry.controller.abort(new Error("worker stopping"));
+    }
+    await Promise.all([...running.values()].map((r) => r.done));
+    for (const entry of following) entry.controller.abort(new Error("worker stopping"));
+    await Promise.all([...following].map((r) => r.done));
+  }
+
   return {
     tick,
     beat,
@@ -286,7 +320,7 @@ export function createWorker(deps: WorkerDeps) {
       tick();
       timers.push(setInterval(() => safely("poll", claim), settings.pollEveryMs));
       timers.push(setInterval(() => safely("sweep", sweep), settings.sweepEveryMs));
-      timers.push(setInterval(() => safely("heartbeat", beat), settings.heartbeatEveryMs));
+      heartbeat = setInterval(() => safely("heartbeat", beat), settings.heartbeatEveryMs);
       timers.push(setInterval(housekeep, settings.cleanupEveryMs));
       void fillCovers();
       timers.push(setInterval(() => void fillCovers(), settings.coverEveryMs));
@@ -303,21 +337,23 @@ export function createWorker(deps: WorkerDeps) {
     },
 
     /**
-     * Stops claiming, hands running jobs back to the queue so another worker resumes them, and
-     * calls off what finished jobs left running.
+     * Stops claiming at once. Running jobs get up to `drainMs` to finish on their own (a job
+     * handed back starts over: it fetches again, and recognises again what was already paid
+     * for); what is still running then is aborted and handed back to the queue for another
+     * worker, and what finished jobs left running is called off. With no `drainMs` nothing is
+     * waited for. Asking again while it waits (a second signal) ends the wait.
      */
-    async stop(): Promise<void> {
-      stopping = true;
-      for (const timer of timers) clearInterval(timer);
-      coversController.abort(new Error("worker stopping"));
-      await filling;
-      for (const entry of running.values()) {
-        entry.shutdown = true;
-        entry.controller.abort(new Error("worker stopping"));
+    stop(options: { drainMs?: number } = {}): Promise<void> {
+      if (stopped === null) {
+        let hurry = () => {};
+        const hurried = new Promise<void>((resolve) => {
+          hurry = resolve;
+        });
+        stopped = { done: shutDown(options.drainMs ?? 0, hurried), hurry };
+      } else {
+        stopped.hurry();
       }
-      await Promise.all([...running.values()].map((r) => r.done));
-      for (const entry of following) entry.controller.abort(new Error("worker stopping"));
-      await Promise.all([...following].map((r) => r.done));
+      return stopped.done;
     },
   };
 }
