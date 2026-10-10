@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { SegmentInput } from "@verbatim/contract";
 import type { Credentials } from "@verbatim/core";
+import { sleep } from "../net/http";
 import {
   cleanSegments,
   type NotesPlan,
@@ -751,8 +752,11 @@ describe("writeNotes", () => {
     apiKey: "sk-test",
   };
 
-  /** An answer from a reasoning model: `reasoning_content` first, then the notes. */
-  type Thought = { thinking: string; notes: string };
+  /**
+   * An answer from a reasoning model: `reasoning_content` first, then the notes. `end` is how the
+   * stream finishes when not the usual way: it just closes, or the output limit cuts it.
+   */
+  type Thought = { thinking: string; notes: string; end?: "closed" | "length" };
   const pieces = (text: string) => text.match(/[\s\S]{1,7}/g) ?? [];
 
   /**
@@ -774,15 +778,17 @@ describe("writeNotes", () => {
       const answer =
         typeof scripted === "function" ? scripted(body.messages.at(-1).content) : scripted;
       if (typeof answer === "number") return new Response("{}", { status: answer });
-      const { thinking, notes } =
+      const { thinking, notes, end }: Thought =
         typeof answer === "string" ? { thinking: "", notes: answer } : answer;
       const deltas = [
         ...pieces(thinking).map((piece) => ({ reasoning_content: piece })),
         ...pieces(notes).map((piece) => ({ content: piece })),
       ];
+      const cut = { choices: [{ delta: {}, finish_reason: "length" }] };
       const events = [
         ...deltas.map((delta) => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`),
-        "data: [DONE]\n\n",
+        ...(end === "length" ? [`data: ${JSON.stringify(cut)}\n\n`] : []),
+        ...(end === "closed" ? [] : ["data: [DONE]\n\n"]),
       ];
       const stream = new ReadableStream({
         start(controller) {
@@ -807,7 +813,8 @@ describe("writeNotes", () => {
     } = {},
   ) =>
     writeNotes(
-      { fetch, userAgent: "test", concurrency: 2 },
+      // Pauses between attempts are not waited for, but still end when the job is cancelled.
+      { fetch, userAgent: "test", concurrency: 2, pause: (_ms, at) => sleep(0, at) },
       { title, platform: "upload", sourceUrl: null, segments },
       credentials,
       signal,
@@ -908,6 +915,26 @@ describe("writeNotes", () => {
     });
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("上次结果不合格（小节标题缺少时间）");
+  });
+
+  test("a write-up the provider did not finish is never saved, however whole it looks", async () => {
+    // Cut inside the last section: every heading is there, so the gate has nothing to object to.
+    const cut = SAMPLE_INTERVIEW.slice(0, SAMPLE_INTERVIEW.indexOf("- **从掌控到平等**"));
+    expect(notesQualityProblem(cut, interview())).toBeNull();
+    const closed = chat({ thinking: "", notes: cut, end: "closed" });
+    await expect(run(closed.fetch, { segments: interview(), title: TITLE })).rejects.toMatchObject({
+      code: "llm_failed",
+      detail: "接口的回答没写完，连接就断了",
+    });
+    expect(closed.prompts).toHaveLength(2);
+    const limited = chat({ thinking: "", notes: cut, end: "length" });
+    await expect(run(limited.fetch, { segments: interview(), title: TITLE })).rejects.toMatchObject(
+      {
+        code: "llm_failed",
+        detail: "接口的模型达到了输出长度上限，内容没有写完（length）",
+      },
+    );
+    expect(limited.prompts).toHaveLength(1);
   });
 
   test("notes failing twice are never returned", async () => {
