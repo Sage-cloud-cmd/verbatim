@@ -87,7 +87,7 @@ function VideoPage({ id, t }: { id: string; t: number | undefined }) {
   if (video.isLoadingError || !view) {
     return (
       <main className="message-page">
-        <TopBarBack to="/" label="返回视频库" />
+        <TopBarBack label="返回视频库" />
         {!video.isLoadingError ? (
           <Loading />
         ) : isApiError(video.error, "not_found") ? (
@@ -114,7 +114,7 @@ function VideoPage({ id, t }: { id: string; t: number | undefined }) {
   if (pendingDeletes.has(v.id)) {
     return (
       <main className="message-page">
-        <TopBarBack to="/" label="返回视频库" />
+        <TopBarBack label="返回视频库" />
         <span className="message-page-icon">
           <Icon name="delete" />
         </span>

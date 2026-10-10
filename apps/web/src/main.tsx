@@ -8,6 +8,7 @@ import { ApiError } from "./api/client";
 import { keys } from "./api/queries";
 import { markServerDown, markServerUp, markSessionExpired } from "./components/status";
 import { installDeleteFlush } from "./features/library/deleteQueue";
+import { noteLocation } from "./features/library/returnTo";
 import { installTheme } from "./lib/theme";
 import { routeTree } from "./routeTree.gen";
 
@@ -53,6 +54,11 @@ declare module "@tanstack/react-router" {
     router: typeof router;
   }
 }
+
+// The back arrow needs to know which page came before (features/library/returnTo.ts).
+router.subscribe("onResolved", ({ toLocation }) =>
+  noteLocation(toLocation.state.__TSR_index, toLocation.pathname, toLocation.search),
+);
 
 installDeleteFlush(queryClient);
 installTheme();
