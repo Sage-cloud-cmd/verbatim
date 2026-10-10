@@ -8,7 +8,7 @@ import { titleFromFilename } from "@verbatim/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type ErrorCode } from "../../api/client";
 import { describeError } from "../../api/errors";
-import { contentTypeOf } from "../../api/upload";
+import { contentTypeOf, RETRYABLE_UPLOAD } from "../../api/upload";
 import { putWithLink, type UploadLinkClient } from "../../api/uploadLink";
 import type { UploadProgress } from "../../components/UploadCard";
 import { prepareUpload, SILENT_VIDEO } from "../../lib/audio/prepare";
@@ -21,9 +21,6 @@ export type LinkUploadStage =
   | { kind: "idle" }
   | { kind: "busy"; progress: UploadProgress }
   | { kind: "failed"; message: string; canRetry: boolean };
-
-/** Worth trying again with the same file: the network, or the server busy or briefly broken. */
-const RETRYABLE = new Set<ErrorCode>(["network", "internal", "invalid_response", "limit_reached"]);
 
 export function useLinkUpload({
   code,
@@ -94,7 +91,7 @@ export function useLinkUpload({
           return;
         }
         const failure: ErrorCode = e instanceof ApiError ? e.code : "internal";
-        const retry = RETRYABLE.has(failure);
+        const retry = RETRYABLE_UPLOAD.has(failure);
         if (failure !== "network") {
           // Used or expired meanwhile (another tab, a second phone)? Then that is the answer.
           const now = await latest.current.onLinkChanged().catch(() => null);
