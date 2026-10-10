@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
 import type { Notes as NotesData, VideoDetail } from "@verbatim/contract";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeJobError, isApiError, isSettingsProblem } from "../../api/errors";
 import { applySummary, keys, notesQuery } from "../../api/queries";
@@ -15,6 +15,39 @@ import { Markdown } from "./Markdown";
 import { Thinking } from "./Thinking";
 
 type Draft = { text: string; baseRevision: number };
+
+/** What the notes area remembers of a notes job from one poll to the next. */
+type Run = {
+  state: VideoDetail["notes"]["state"];
+  /** The draft as last polled; null outside `generating`. */
+  draft: string | null;
+  /** The transcript the draft on screen is written from. */
+  revision: number | null;
+  /** Set once the job dropped its draft and began again: over a new transcript, or not. */
+  restarted: "transcript" | "same" | null;
+  /**
+   * A job that has ended: its last draft, which stays up until notes newer than `notesAt` (when
+   * the notes on the page were fetched) are loaded.
+   */
+  finished: { draft: string | null; notesAt: number } | null;
+};
+
+/**
+ * The run after another poll. Called while rendering, so that no render in between shows a
+ * finished draft gone or typed out again. A draft only ever grows: one that does not continue
+ * the last is the job starting over (the transcript gained speakers, or the first write-up was
+ * rejected and is being rewritten).
+ */
+function follow(run: Run, now: Pick<Run, "state" | "draft" | "revision">, notesAt: number): Run {
+  if (now.state !== run.state) {
+    const finished = now.state === "ready" ? { draft: run.draft, notesAt } : null;
+    return { ...now, restarted: null, finished };
+  }
+  if (now.draft === run.draft) return run;
+  if (!run.draft) return { ...run, ...now };
+  if (now.draft?.startsWith(run.draft)) return { ...run, draft: now.draft };
+  return { ...run, ...now, restarted: now.revision === run.revision ? "same" : "transcript" };
+}
 
 /** Leave-or-stay question for unsaved edits. */
 function DiscardDialog({
@@ -58,23 +91,24 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
   // thinking shows above that, and is gone once the notes are done.
   const live = n.state === "generating" ? video.notesDraft : null;
   const thinking = n.state === "generating" ? video.notesThinking : null;
-  const lastLive = useRef<string | null>(null);
-  const [held, setHeld] = useState<string | null>(null);
+  const polled = { state: n.state, draft: live, revision: video.transcriptInfo?.revision ?? null };
+  const [seen, setSeen] = useState<Run>({ ...polled, restarted: null, finished: null });
+  const run = follow(seen, polled, notes.dataUpdatedAt);
+  if (run !== seen) setSeen(run);
 
-  // When a generation finishes, fetch the new text. Until it arrives the last draft stays on
-  // screen, so the old version does not flash up in between (a layout effect: before paint).
-  const previous = useRef(n.state);
+  // When a generation finishes, fetch the new text. Until it has arrived the job's last draft
+  // and its progress card stay as they are, so the page changes once: draft out, notes in.
+  const { finished } = run;
+  const awaiting = finished !== null && notes.dataUpdatedAt === finished.notesAt;
+  const settling = awaiting && !notes.isError;
   useLayoutEffect(() => {
-    if (live) lastLive.current = live;
-    if (previous.current !== n.state && n.state === "ready") {
-      setHeld(previous.current === "generating" ? lastLive.current : null);
-      lastLive.current = null;
-      void queryClient
-        .invalidateQueries({ queryKey: keys.notes(video.id) })
-        .finally(() => setHeld(null));
-    }
-    previous.current = n.state;
-  }, [n.state, live, queryClient, video.id]);
+    if (!finished) return;
+    // A request already on its way may have been answered before the notes were saved.
+    const queryKey = keys.notes(video.id);
+    void queryClient
+      .cancelQueries({ queryKey })
+      .then(() => queryClient.invalidateQueries({ queryKey }));
+  }, [finished, queryClient, video.id]);
 
   const dirty = draft !== null && draft.text !== notes.data?.markdown;
   const leaving = useBlocker({
@@ -156,9 +190,23 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
   }
 
   const running = n.state === "queued" || n.state === "generating";
-  const writing = live || held || null;
+  const writing = live || (awaiting ? finished.draft : null) || null;
   const shownDraft = useReveal(writing);
   const reading = notes.data && !draft && !writing ? notes.data : null;
+  const progress = n.state === "generating" ? n.progress : 100;
+  const restarted =
+    run.restarted === "transcript"
+      ? "转录更新了，笔记从头重写。"
+      : run.restarted
+        ? "笔记从头重写。"
+        : "";
+  const replacing = writing
+    ? notes.data
+      ? "写完会自动整理，替换旧版本。"
+      : "写完会自动整理。"
+    : notes.data
+      ? "生成完成后会替换下面的旧版本。"
+      : "";
 
   return (
     <section className="notes" aria-label="笔记">
@@ -236,13 +284,13 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
         </div>
       ) : null}
 
-      {running ? (
+      {running || settling ? (
         <div className="notes-progress">
           {/* Announce the phase only; the visible count changes every second. */}
           <span className="sr-only" role="status">
             {n.state === "queued"
               ? "笔记排队中"
-              : n.progress >= 90
+              : progress >= 90
                 ? "正在整理笔记"
                 : writing
                   ? "正在写笔记"
@@ -254,15 +302,16 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
             <b>
               {n.state === "queued"
                 ? "笔记排队中…"
-                : notesWritingLabel(n.progress, writing, thinking)}
+                : notesWritingLabel(progress, writing, thinking)}
             </b>
-            {writing ? (
-              <span>{notes.data ? "写完会自动整理，替换旧版本。" : "写完会自动整理。"}</span>
-            ) : notes.data ? (
-              <span>生成完成后会替换下面的旧版本。</span>
+            {restarted || replacing ? (
+              <span>
+                {restarted}
+                {replacing}
+              </span>
             ) : null}
           </div>
-          {n.state === "generating" ? <ProgressBar value={n.progress} label="笔记进度" /> : null}
+          {n.state === "queued" ? null : <ProgressBar value={progress} label="笔记进度" />}
         </div>
       ) : null}
 
@@ -308,7 +357,9 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
         </div>
       ) : null}
 
-      {notes.isPending && hasAny && !writing ? <Loading label="正在载入笔记…" /> : null}
+      {notes.isPending && hasAny && !writing && !settling ? (
+        <Loading label="正在载入笔记…" />
+      ) : null}
       {notes.isError ? (
         <ErrorNote message={describeError(notes.error)} onRetry={() => void notes.refetch()} />
       ) : null}
@@ -321,7 +372,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
         </div>
       ) : null}
 
-      {notes.data === null && !running && n.state !== "failed" ? (
+      {notes.data === null && !running && !awaiting && n.state !== "failed" ? (
         <p className="notes-empty">还没有笔记。</p>
       ) : null}
 

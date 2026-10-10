@@ -1,6 +1,6 @@
 import { defineContentScript } from "wxt/utils/define-content-script";
 import { publishCaptures, watchResponses } from "../capture/hook";
-import { xiaoeCapture } from "../capture/media";
+import { xiaoeSighting } from "../capture/media";
 import { PLATFORM_MATCHES } from "../config";
 
 /** Xiaoe's main world, before the lesson app starts: watch the lesson-detail response for its audio. */
@@ -9,7 +9,7 @@ export default defineContentScript({
   runAt: "document_start",
   world: "MAIN",
   main() {
-    const publish = publishCaptures("xiaoe", xiaoeCapture);
+    const publish = publishCaptures("xiaoe", xiaoeSighting);
     watchResponses(
       (url) =>
         url.origin === location.origin &&

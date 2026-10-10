@@ -1,27 +1,12 @@
-import type { ApiErrorCode, Notes, VideoDetail, VideoSummary } from "@verbatim/contract";
-import { groupParagraphs, type Paragraph } from "@verbatim/core";
-import { platformNames, recognizePage, type VideoPage } from "../capture/pages";
+import { platformNames, recognizePage } from "../capture/pages";
 import type { Result } from "../lib/api";
-import { launcherLabel, statusLine } from "../lib/labels";
-import type {
-  BackgroundRequest,
-  BackgroundResponse,
-  PageTarget,
-  TabState,
-  VideoAction,
-} from "../lib/messages";
-import { DEFAULT_PREFS, type PanelPosition, type Prefs } from "../lib/prefs";
-import {
-  BUSY_MS,
-  createRefresher,
-  IDLE_MS,
-  nextRefreshDelay,
-  notesDue,
-  transcriptDue,
-} from "../lib/refresh";
-import { ask, contextLost, extensionAlive } from "../lib/runtime";
+import { importStageText, launcherLabel, problemText, statusLine } from "../lib/labels";
+import type { BackgroundRequest, ImportProgress, PageTarget } from "../lib/messages";
+import type { PanelPosition, Prefs } from "../lib/prefs";
+import { transcriptRevision } from "../lib/refresh";
 import { button, h, trusted } from "./dom";
 import { createLauncher } from "./launcher";
+import { call, StaleExtension } from "./link";
 import {
   clampPosition,
   DEFAULT_POSITION,
@@ -29,10 +14,10 @@ import {
   type PanelTab,
   transcriptText,
 } from "./model";
-import { createFollow, seekPage } from "./playback";
+import { createFollow, seekPage, togglePlayback } from "./playback";
+import { createSession } from "./session";
 import { css } from "./styles";
 import {
-  type Busy,
   connectView,
   importView,
   loadingView,
@@ -40,51 +25,19 @@ import {
   paragraphRows,
   problemView,
   progressBlock,
+  slowView,
   staleView,
   transcriptTop,
   type ViewActions,
 } from "./views";
 
 const HOST_TAG = "verbatim-ui";
-const CONNECTION_LOST = "和扩展的连接断了，请刷新页面后再试。";
-
-/** The extension was reloaded or updated under this page: this script can no longer reach it. */
-class StaleExtension extends Error {}
-
-/** `ask`, telling an orphaned script (extension reloaded) apart from an ordinary failure. */
-async function call<M extends BackgroundRequest>(
-  message: M,
-): Promise<BackgroundResponse[M["type"]]> {
-  if (!extensionAlive()) throw new StaleExtension();
-  try {
-    const answer = await ask(message);
-    if (answer === undefined) throw new Error("no answer");
-    return answer;
-  } catch (error) {
-    if (contextLost(error)) throw new StaleExtension();
-    throw error;
-  }
-}
-
-/** Only `VideoSummary` fields are known right after an import; the rest arrive on the next read. */
-function provisionalDetail(video: VideoSummary): VideoDetail {
-  return {
-    ...video,
-    language: null,
-    transcriptInfo: null,
-    media: { available: false, expiresAt: null },
-    // Known on the next read; until then the panel offers no 「重新转录」 it might have to refuse.
-    transcribeAgain: false,
-    notesDraft: null,
-    notesThinking: null,
-  };
-}
 
 /**
- * Verbatim on a video page: the launcher at the right edge and the reading panel. One state for
- * both — the page's lookup while the panel is closed; the video, its transcript and its notes while
- * it is open — refreshed by the shared policy in `lib/refresh.ts`. Everything goes through the
- * background worker; this script never sees the token.
+ * Verbatim on a video page: the launcher at the right edge and the reading panel. Both draw the
+ * one state kept by the session (`content/session.ts`), which also decides when to ask the server
+ * again; this file builds the elements and takes the person's clicks and keys. Everything goes
+ * through the background worker; this script never sees the token.
  */
 export function createPageUi() {
   // ------------------------------------------------------------------ elements
@@ -97,7 +50,7 @@ export function createPageUi() {
   const style = document.createElement("style");
   style.textContent = css;
 
-  const launcher = createLauncher(() => setOpen(true));
+  const launcher = createLauncher(() => session.launch());
 
   const title = h("div", { class: "title" });
   const status = h("div", { class: "status" });
@@ -106,7 +59,10 @@ export function createPageUi() {
     class: "tool",
     title: "在 Verbatim 打开详情页",
   });
-  const closeButton = button("×", () => setOpen(false), { class: "tool close", title: "收起" });
+  const closeButton = button("×", () => session.setOpen(false), {
+    class: "tool close",
+    title: "收起",
+  });
   closeButton.setAttribute("aria-label", "收起");
   const head = h(
     "header",
@@ -131,9 +87,10 @@ export function createPageUi() {
   const notesPane = h("div", { class: "view", attrs: { role: "tabpanel" } }, notesBody);
   const transcriptHead = h("div");
   const transcriptList = h("div");
+  // Not focusable: a click in the text leaves the keyboard with the page (space pauses the video).
   const transcriptPane = h(
     "div",
-    { class: "view", attrs: { role: "tabpanel", tabindex: "-1" } },
+    { class: "view", attrs: { role: "tabpanel" } },
     transcriptHead,
     transcriptList,
   );
@@ -170,244 +127,50 @@ export function createPageUi() {
 
   // ------------------------------------------------------------------ state
 
-  let page: VideoPage | null = recognizePage(location.href);
-  /** The page's last lookup. */
-  let tab: TabState | null = null;
-  /** From the last lookup; kept while the page moves between videos. */
-  let newVersion: string | null = null;
-  let videoId: string | null = null;
-  let detail: VideoDetail | null = null;
-  let detailProblem: { message: string; code: ApiErrorCode | null } | null = null;
-  let paragraphs: Paragraph[] | null = null;
-  let shownRevision: number | null = null;
-  let transcriptProblem: string | null = null;
-  let notes: Notes | null = null;
-  let notesReadOnce = false;
-  let notesProblem: string | null = null;
-  let busy: Busy = null;
-  let actionError: { action: Exclude<Busy, null>; message: string } | null = null;
-  let confirming = false;
-  /** The tab the person picked in this panel session; until then the panel picks. */
-  let pickedTab: PanelTab | null = null;
-  let shownTab: PanelTab | null = null;
-  let open = false;
-  let stale = false;
-  let prefs: Prefs = DEFAULT_PREFS;
-  let position: PanelPosition = DEFAULT_POSITION;
-  /** Bumped whenever the page shows another video: answers for the previous one are dropped. */
-  let generation = 0;
-
-  function forgetVideo(): void {
-    generation++;
-    videoId = null;
-    detail = null;
-    detailProblem = null;
-    paragraphs = null;
-    shownRevision = null;
-    transcriptProblem = null;
-    notes = null;
-    notesReadOnce = false;
-    notesProblem = null;
-    busy = null;
-    actionError = null;
-    confirming = false;
-  }
-
-  // ------------------------------------------------------------------ refresh
-
-  const refresher = createRefresher(refresh, {
-    now: () => Date.now(),
-    setTimeout: (run, ms) => setTimeout(run, ms),
-    clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  const session = createSession({
+    call,
+    clock: {
+      now: () => Date.now(),
+      setTimeout: (run, ms) => setTimeout(run, ms),
+      clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    },
+    page: () => recognizePage(location.href),
+    visible: () => document.visibilityState === "visible",
+    changed: () => render(),
   });
+  const s = session.state;
 
-  async function refresh(): Promise<number | null> {
-    // Nothing on screen to keep current: no video page, the launcher off and the panel closed.
-    if (stale || !page || (!open && !prefs.launcher)) return null;
-    const visible = document.visibilityState === "visible";
-    if (!visible) return null;
-    const mine = generation;
-    try {
-      if (!open || videoId === null) {
-        const state = await call({ type: "page_state" });
-        if (mine !== generation) return null;
-        tab = state;
-        newVersion = state.newVersion;
-        if (!open || !state.video) {
-          if (open && state.importing && busy === null) void importPage();
-          render();
-          return nextRefreshDelay(open ? null : state.video, visible);
-        }
-        videoId = state.video.id;
-      }
-      const id = videoId;
-      const answer = await call({ type: "panel_video", videoId: id });
-      if (mine !== generation) return null;
-      if (!answer.ok) {
-        if (answer.code === "not_found") {
-          // Deleted on the website: look the page up again.
-          forgetVideo();
-          return 0;
-        }
-        detailProblem = { message: answer.message, code: answer.code ?? null };
-        render();
-        // Keep trying, but not at draft speed against a server that is not answering, and only
-        // now and then while the token is refused.
-        if (answer.code === "unauthorized") return IDLE_MS;
-        const delay = nextRefreshDelay(detail, visible);
-        return delay === null ? null : Math.max(BUSY_MS, delay);
-      }
-      const video = answer.value;
-      detail = video;
-      detailProblem = null;
-      if (tab) tab = { ...tab, video };
-      await readTranscript(video, mine);
-      await readNotes(video, mine);
-      if (mine !== generation) return null;
-      render();
-      return nextRefreshDelay(video, visible);
-    } catch (error) {
-      if (error instanceof StaleExtension) {
-        goStale();
-        return null;
-      }
-      return IDLE_MS;
-    }
-  }
-
-  async function readTranscript(video: VideoDetail, mine: number): Promise<void> {
-    const readable = video.transcript.state === "ready" || video.transcriptInfo !== null;
-    if (!readable) {
-      paragraphs = null;
-      shownRevision = null;
-      transcriptProblem = null;
-      return;
-    }
-    if (!transcriptDue(video, shownRevision)) return;
-    const answer = await call({ type: "panel_transcript", videoId: video.id });
-    if (mine !== generation) return;
-    if (answer.ok) {
-      paragraphs = groupParagraphs(answer.value);
-      shownRevision = video.transcriptInfo?.revision ?? 0;
-      transcriptProblem = null;
-    } else {
-      transcriptProblem = answer.message;
-    }
-  }
-
-  async function readNotes(video: VideoDetail, mine: number): Promise<void> {
-    const state = video.notes.state;
-    if (state === "waiting" || state === "unconfigured" || state === "none") {
-      notes = null;
-      notesReadOnce = false;
-      notesProblem = null;
-      return;
-    }
-    if (!notesDue(video.notes, notesReadOnce)) return;
-    const answer = await call({ type: "panel_notes", videoId: video.id });
-    if (mine !== generation) return;
-    if (answer.ok) {
-      notesReadOnce = true;
-      notesProblem = null;
-      // The same revision is the same text: keep the object, so nothing is drawn again.
-      if (answer.value?.revision !== notes?.revision || answer.value?.edited !== notes?.edited) {
-        notes = answer.value;
-      }
-    } else {
-      notesProblem = answer.message;
-    }
-  }
-
-  function goStale(): void {
-    if (stale) return;
-    stale = true;
-    refresher.stop();
-    clearInterval(watcher);
-    follow.stop();
-    launcher.show(null);
-    if (open) render();
-    else host.remove();
-  }
+  /** Asking before notes the person edited are regenerated over. */
+  let confirming = false;
+  let shownTab: PanelTab | null = null;
+  let position: PanelPosition = DEFAULT_POSITION;
+  /** Redraws the seconds waited while a page is being handed over. */
+  let stageTimer: ReturnType<typeof setInterval> | undefined;
+  /** The video the confirmation was asked about. */
+  let confirmingFor: string | null = null;
 
   // ------------------------------------------------------------------ actions
 
-  async function importPage(): Promise<void> {
-    if (busy !== null || !page) return;
-    const mine = generation;
-    busy = "import";
-    actionError = null;
-    // The launcher says so too, should the panel be closed before the server answers.
-    if (tab) tab = { ...tab, importing: true };
-    render();
-    try {
-      const result = await call({ type: "page_import" });
-      if (mine !== generation) return;
-      if (result.ok) {
-        const video = result.value.video;
-        videoId = video.id;
-        detail = provisionalDetail(video);
-        if (tab) tab = { ...tab, video };
-      } else {
-        actionError = { action: "import", message: result.message };
-      }
-    } catch (error) {
-      if (error instanceof StaleExtension) goStale();
-      else if (mine === generation) actionError = { action: "import", message: CONNECTION_LOST };
-    } finally {
-      if (mine === generation && !stale) {
-        busy = null;
-        if (tab) tab = { ...tab, importing: false };
-        render();
-        void refresher.now();
-      }
-    }
-  }
-
-  async function runAction(action: VideoAction): Promise<void> {
-    if (busy !== null || videoId === null) return;
-    const mine = generation;
-    busy = action;
-    actionError = null;
-    confirming = false;
-    render();
-    try {
-      const result = await call({ type: "video_action", videoId, action });
-      if (mine !== generation) return;
-      if (result.ok) {
-        if (detail) detail = { ...detail, ...result.value };
-        if (tab) tab = { ...tab, video: result.value };
-      } else {
-        actionError = { action, message: result.message };
-      }
-    } catch (error) {
-      if (error instanceof StaleExtension) goStale();
-      else if (mine === generation) actionError = { action, message: CONNECTION_LOST };
-    } finally {
-      if (mine === generation && !stale) {
-        busy = null;
-        render();
-        void refresher.now();
-      }
-    }
-  }
-
   function regenerate(): void {
     // The website asks before AI notes replace the person's own edits; so does the panel.
-    if (notes?.edited && !confirming) {
+    if (s.notes?.edited && !confirming) {
       confirming = true;
+      confirmingFor = s.video?.id ?? null;
       render();
       return;
     }
-    void runAction("regenerate_notes");
+    confirming = false;
+    session.runAction("regenerate_notes");
   }
 
   function openPage(target: PageTarget): void {
+    const videoId = s.video?.id;
     const message: BackgroundRequest =
-      target === "detail" && videoId !== null
+      target === "detail" && videoId !== undefined
         ? { type: "open_page", target, videoId }
         : { type: "open_page", target };
     call(message).catch((error: unknown) => {
-      if (error instanceof StaleExtension) goStale();
+      if (error instanceof StaleExtension) session.lost();
     });
   }
 
@@ -432,30 +195,24 @@ export function createPageUi() {
   }
 
   function copyText(): string {
-    if (shownTab === "transcript") return paragraphs ? transcriptText(paragraphs) : "";
-    if (detail?.notes.state === "generating" && detail.notesDraft) return detail.notesDraft;
-    return notes?.markdown ?? "";
+    if (shownTab === "transcript") return s.paragraphs ? transcriptText(s.paragraphs) : "";
+    if (s.video?.notes.state === "generating" && s.video.notesDraft) return s.video.notesDraft;
+    return s.notes?.markdown ?? "";
   }
 
   const actions: ViewActions = {
     connect: () => openPage("connect"),
     manual: () => openPage("options"),
-    retryLookup: () => {
-      detailProblem = null;
-      tab = null;
-      render();
-      void refresher.now();
-    },
-    importPage: () => void importPage(),
+    retryLookup: () => session.retryLookup(),
+    retryReads: () => session.retryReads(),
+    importPage: () => session.importPage(),
     settings: () => openPage("settings"),
-    retry: () => void runAction("retry"),
+    retry: () => session.runAction("retry"),
     regenerate,
     confirmOverwrite: (go) => {
-      if (go) void runAction("regenerate_notes");
-      else {
-        confirming = false;
-        render();
-      }
+      confirming = false;
+      if (go) session.runAction("regenerate_notes");
+      else render();
     },
     reload: () => location.reload(),
     seek,
@@ -465,14 +222,14 @@ export function createPageUi() {
 
   const follow = createFollow({
     scroller: transcriptPane,
-    starts: () => paragraphs ?? [],
+    starts: () => s.paragraphs ?? [],
     row: (index) => (index < 0 ? null : (transcriptList.children[index] as HTMLElement | null)),
     shown: () =>
-      open &&
-      !stale &&
+      s.open &&
+      !s.stale &&
       shownTab === "transcript" &&
       document.visibilityState === "visible" &&
-      (paragraphs?.length ?? 0) > 0,
+      (s.paragraphs?.length ?? 0) > 0,
     offTrack: (off) => {
       resume.hidden = !off || shownTab !== "transcript";
     },
@@ -496,77 +253,109 @@ export function createPageUi() {
   const drawTranscriptHead = keyed(transcriptHead);
   const drawParagraphs = keyed(transcriptList);
 
+  /** What is going on while the page is handed over, with the seconds it has taken so far. */
+  function stageText(importing: ImportProgress | null): string | null {
+    if (!importing || !s.page) return null;
+    const seconds = Math.max(0, Math.floor((Date.now() - importing.startedAt) / 1000));
+    return importStageText(s.page.platform, importing.stage, seconds);
+  }
+
   function render(): void {
+    if (s.stale) {
+      // Nothing more to show until the page is reloaded.
+      clearInterval(watcher);
+      follow.stop();
+      launcher.show(null);
+      if (!s.open) {
+        host.remove();
+        return;
+      }
+    }
     renderLauncher();
-    if (!open || !page) {
+    const page = s.page;
+    const ticking = s.open && page !== null && s.importing !== null && !s.stale;
+    if (ticking && stageTimer === undefined) stageTimer = setInterval(render, 1_000);
+    else if (!ticking && stageTimer !== undefined) {
+      clearInterval(stageTimer);
+      stageTimer = undefined;
+    }
+    if (!s.open || !page) {
+      if (!panel.hidden) follow.stop();
       panel.hidden = true;
       resume.hidden = true;
       shownTab = null;
+      confirming = false;
       return;
     }
     const wasHidden = panel.hidden;
     panel.hidden = false;
-    if (wasHidden) place(position);
+    if (wasHidden) {
+      position = s.prefs.panelPosition ?? DEFAULT_POSITION;
+      place(position);
+      follow.start();
+    }
     renderUpdate();
 
     // A revoked token shows the way to connect again rather than a stale video.
-    const video =
-      detail !== null && videoId !== null && detailProblem?.code !== "unauthorized" ? detail : null;
-    copyButton.hidden = video === null || stale;
-    detailButton.hidden = video === null || stale;
-    progress.hidden = video === null || stale;
-    tabs.hidden = video === null || stale;
-    single.hidden = video !== null && !stale;
+    const video = s.video !== null && s.problem?.code !== "unauthorized" ? s.video : null;
+    if (confirming && confirmingFor !== (video?.id ?? null)) confirming = false;
+    copyButton.hidden = video === null || s.stale;
+    detailButton.hidden = video === null || s.stale;
+    progress.hidden = video === null || s.stale;
+    tabs.hidden = video === null || s.stale;
+    single.hidden = video !== null && !s.stale;
 
-    if (stale) {
+    if (s.stale) {
       setHeader("Verbatim", "", "plain");
       drawSingle("stale", () => staleView(actions));
       showTab(null);
       return;
     }
+    const stage = stageText(s.importing);
     if (video === null) {
       setHeader("Verbatim", `${platformNames[page.platform]}视频`, "plain");
       showTab(null);
-      if (videoId !== null && detailProblem) {
-        const unauthorized = detailProblem.code === "unauthorized";
-        drawSingle(`problem:${detailProblem.message}`, () =>
-          problemView(detailProblem?.message ?? "", unauthorized, actions),
+      const problem = s.problem;
+      const error = s.actionError?.action === "import" ? s.actionError.message : null;
+      if (s.busy === "import") {
+        drawSingle(`import:${page.pageUrl}:${stage}`, () =>
+          importView(page, stage ?? "", null, actions),
         );
-      } else if (videoId !== null || tab === null) {
+      } else if (problem?.transient === "slow") {
+        drawSingle("slow", () => slowView(actions));
+      } else if (problem) {
+        const text = problemText(problem);
+        drawSingle(`problem:${text}`, () =>
+          problemView(text, problem.code === "unauthorized", actions),
+        );
+      } else if (s.tab === null) {
         drawSingle("loading", () => loadingView());
-      } else if (!tab.paired) {
+      } else if (!s.tab.paired) {
         drawSingle("connect", () => connectView(actions));
-      } else if (tab.problem) {
-        const message = tab.problem;
-        drawSingle(`problem:${message}`, () =>
-          problemView(message, tab?.problemCode === "unauthorized", actions),
-        );
       } else {
-        const importing = busy === "import" || tab.importing;
-        const error = actionError?.action === "import" ? actionError.message : null;
-        const current = page;
-        drawSingle(`import:${current.pageUrl}:${importing}:${error}`, () =>
-          importView(current, importing, error, actions),
+        drawSingle(`import:${page.pageUrl}::${error}`, () =>
+          importView(page, null, error, actions),
         );
       }
       return;
     }
 
     const line = statusLine(video);
+    const problem = s.problem;
     setHeader(
       video.title,
-      detailProblem ? detailProblem.message : line.text,
-      detailProblem ? "error" : line.tone,
+      problem ? problemText(problem) : line.text,
+      problem ? (problem.transient === "slow" ? "busy" : "error") : line.tone,
     );
     drawProgress(JSON.stringify(video.transcript), () => progressBlock(video.transcript));
     progress.hidden = progress.childElementCount === 0;
 
-    const choice = pickedTab ?? defaultTab(video, notes !== null);
+    const choice = s.tabChoice ?? defaultTab(video, s.notes !== null);
     notesTab.toggleAttribute("data-alert", video.notes.state === "failed");
     transcriptTab.toggleAttribute("data-alert", video.transcript.state === "failed");
 
     const draft = video.notes.state === "generating" ? video.notesDraft : null;
-    const notesError = actionError?.action === "regenerate_notes" ? actionError.message : null;
+    const notesError = s.actionError?.action === "regenerate_notes" ? s.actionError.message : null;
     const stuckToBottom =
       draft !== null && notesPane.scrollHeight - notesPane.scrollTop - notesPane.clientHeight < 40;
     drawNotes(
@@ -574,10 +363,10 @@ export function createPageUi() {
         video.id,
         video.notes,
         draft,
-        notes?.revision,
-        notes?.edited,
-        notesProblem,
-        busy,
+        s.notes?.revision,
+        s.notes?.edited,
+        s.notesProblem,
+        s.busy,
         notesError,
         confirming,
       ]),
@@ -586,9 +375,9 @@ export function createPageUi() {
           {
             state: video.notes,
             draft,
-            notes,
-            problem: notesProblem,
-            busy,
+            notes: s.notes,
+            problem: s.notesProblem,
+            busy: s.busy,
             error: notesError,
             confirming,
           },
@@ -598,36 +387,47 @@ export function createPageUi() {
     // While the draft grows, a reader at the bottom stays at the bottom.
     if (stuckToBottom) notesPane.scrollTop = notesPane.scrollHeight;
 
-    const readable = video.transcript.state === "ready" || video.transcriptInfo !== null;
-    const retryError = actionError?.action === "retry" ? actionError.message : null;
+    const readable = transcriptRevision(video) !== null || video.transcript.state === "ready";
+    const speakersPending = video.transcriptInfo?.speakersPending === true;
+    const retryError =
+      s.actionError?.action === "retry" || s.actionError?.action === "import"
+        ? s.actionError.message
+        : null;
+    // Handing the page over again, over a video that failed.
+    const again = s.busy === "import" ? stage : null;
     drawTranscriptHead(
       JSON.stringify([
         video.id,
         video.transcript,
         readable,
-        paragraphs === null,
-        paragraphs?.length,
-        transcriptProblem,
-        busy,
+        s.paragraphs === null,
+        s.paragraphs?.length,
+        s.transcriptProblem,
+        speakersPending,
+        s.busy,
         retryError,
+        again,
         video.transcribeAgain,
+        s.videoRead,
       ]),
       () =>
         transcriptTop(
           {
             state: video.transcript,
             readable,
-            transcribeAgain: video.transcribeAgain,
-            paragraphs,
-            problem: transcriptProblem,
-            busy,
+            transcribeAgain: s.videoRead ? video.transcribeAgain : null,
+            paragraphs: s.paragraphs,
+            problem: s.transcriptProblem,
+            speakersPending,
+            busy: s.busy,
+            stage: again,
             error: retryError,
           },
           actions,
         ),
     );
-    const list = paragraphs;
-    const redrawn = drawParagraphs(`${video.id}:${list === null ? "none" : shownRevision}`, () =>
+    const list = s.paragraphs;
+    const redrawn = drawParagraphs(`${video.id}:${list === null ? "none" : s.shownRevision}`, () =>
       list ? paragraphRows(list, seek) : [],
     );
     if (redrawn) follow.redrawn();
@@ -655,15 +455,23 @@ export function createPageUi() {
   }
 
   function renderUpdate(): void {
-    const shown = !stale && newVersion !== null;
+    const shown = !s.stale && s.newVersion !== null;
     updateBar.hidden = !shown;
     panel.toggleAttribute("data-update", shown);
-    if (shown) updateText.textContent = `扩展有新版本 ${newVersion}`;
+    if (shown) updateText.textContent = `扩展有新版本 ${s.newVersion}`;
   }
 
+  /**
+   * There as soon as the stored preferences say it may be (a read that never leaves this
+   * computer), not when the server has answered the lookup: its label follows when that arrives.
+   */
   function renderLauncher(): void {
-    const shown = !stale && page !== null && !open && prefs.launcher && tab !== null;
-    launcher.show(shown && tab ? launcherLabel(tab) : null);
+    const shown = !s.stale && s.page !== null && !s.open && s.prefsKnown && s.prefs.launcher;
+    launcher.show(
+      shown
+        ? launcherLabel({ tab: s.tab, problem: s.problem, importing: s.busy === "import" })
+        : null,
+    );
   }
 
   for (const [node, choice] of [
@@ -673,14 +481,15 @@ export function createPageUi() {
     node.type = "button";
     node.addEventListener(
       "click",
-      trusted(() => {
-        pickedTab = choice;
-        render();
+      trusted((event) => {
+        // A mouse click leaves focus on the page, so its own keys (space to pause) keep working.
+        if (event.detail > 0) node.blur();
+        session.pickTab(choice);
       }),
     );
   }
 
-  // ------------------------------------------------------------------ open, close, drag
+  // ------------------------------------------------------------------ place and drag
 
   function place(next: PanelPosition): void {
     position = clampPosition(
@@ -690,28 +499,6 @@ export function createPageUi() {
     );
     panel.style.setProperty("--right", `${position.right}px`);
     panel.style.setProperty("--top", `${position.top}px`);
-  }
-
-  function setOpen(next: boolean): void {
-    if (next === open || (stale && next)) return;
-    open = next;
-    if (stale) {
-      // Nothing more to show until the page is reloaded.
-      host.remove();
-      return;
-    }
-    if (open) {
-      pickedTab = null;
-      confirming = false;
-      position = prefs.panelPosition ?? DEFAULT_POSITION;
-      if (videoId === null && tab?.video) videoId = tab.video.id;
-      render();
-      follow.start();
-      void refresher.now();
-    } else {
-      follow.stop();
-      render();
-    }
   }
 
   head.addEventListener("pointerdown", (event) => {
@@ -735,9 +522,9 @@ export function createPageUi() {
       head.removeEventListener("pointercancel", end);
       head.classList.remove("dragging");
       if (!moved) return;
-      prefs = { ...prefs, panelPosition: position };
+      session.applyPrefs({ ...s.prefs, panelPosition: position });
       call({ type: "prefs_set", prefs: { panelPosition: position } }).catch((error: unknown) => {
-        if (error instanceof StaleExtension) goStale();
+        if (error instanceof StaleExtension) session.lost();
       });
     };
     head.addEventListener("pointermove", move);
@@ -745,85 +532,97 @@ export function createPageUi() {
     head.addEventListener("pointercancel", end);
   });
 
-  window.addEventListener("resize", () => {
-    if (open && !panel.hidden) place(prefs.panelPosition ?? DEFAULT_POSITION);
-  });
+  const onResize = () => {
+    if (s.open && !panel.hidden) place(s.prefs.panelPosition ?? DEFAULT_POSITION);
+  };
+  window.addEventListener("resize", onResize);
 
-  // Keys pressed in the panel or on the launcher stay there: the page's shortcuts (space to pause,
-  // k, f…) would otherwise fire as well. Esc collapses the panel.
+  // ------------------------------------------------------------------ keys
+
+  // Keys pressed in the panel or on the launcher stay there: the page's shortcuts (k, f…) would
+  // otherwise fire as well. Space on anything that is not a control is the page's all the same:
+  // it pauses or plays the video instead of scrolling the text.
   for (const type of ["keydown", "keyup", "keypress"] as const) {
     shadow.addEventListener(type, (event) => {
       if (!event.isTrusted) return;
       event.stopPropagation();
-      if (type === "keydown" && (event as KeyboardEvent).key === "Escape") setOpen(false);
+      const key = (event as KeyboardEvent).key;
+      if (type === "keydown" && key === "Escape") session.setOpen(false);
+      const control = (event.target as Element | null)?.closest?.("button, a, input, select");
+      if (key === " " && !control) {
+        event.preventDefault();
+        if (type === "keydown" && !(event as KeyboardEvent).repeat) togglePlayback();
+      }
     });
   }
 
+  /** Whether a key pressed on `target` is being typed into one of the page's own fields. */
+  function typing(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    return target.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
+  }
+
+  // Esc collapses the panel wherever the keyboard is, unless the person is typing in the page. The
+  // page still gets the key: closing its own overlay with the same press is what one expects.
+  const onEscape = (event: KeyboardEvent) => {
+    if (!event.isTrusted || event.key !== "Escape" || !s.open || panel.hidden) return;
+    if (typing(event.target)) return;
+    session.setOpen(false);
+  };
+  window.addEventListener("keydown", onEscape, true);
+
   // ------------------------------------------------------------------ page life
 
-  document.addEventListener(
-    "visibilitychange",
-    trusted(() => {
-      if (document.visibilityState === "visible") refresher.soon();
-    }),
-  );
-  window.addEventListener(
-    "focus",
-    trusted(() => refresher.soon()),
-  );
+  const onVisibility = trusted(() => {
+    if (document.visibilityState === "visible") session.wake();
+  });
+  const onFocus = trusted(() => session.wake());
+  document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("focus", onFocus);
 
-  /** Single-page sites switch videos without reloading: follow the page to its next video. */
-  const watcher = setInterval(() => {
-    const next = recognizePage(location.href);
-    if (next?.pageUrl === page?.pageUrl) return;
-    page = next;
-    tab = null;
-    forgetVideo();
-    render();
-    if (page) void refresher.now();
-  }, 1_000);
+  /**
+   * Single-page sites switch videos without reloading. The background says so the moment the
+   * tab's address changes (`navigated`); this check once a second is the fallback for a worker
+   * that was asleep or a change it was not told about.
+   */
+  const watcher = setInterval(() => session.navigated(), 1_000);
 
-  call({ type: "prefs_get" })
-    .then((stored) => {
-      prefs = stored;
-      render();
-    })
-    .catch((error: unknown) => {
-      if (error instanceof StaleExtension) goStale();
-    });
-  void refresher.now();
+  function dispose(): void {
+    clearInterval(watcher);
+    clearInterval(stageTimer);
+    follow.stop();
+    window.removeEventListener("keydown", onEscape, true);
+    window.removeEventListener("resize", onResize);
+    window.removeEventListener("focus", onFocus);
+    document.removeEventListener("visibilitychange", onVisibility);
+  }
+
+  session.start();
+  render();
 
   return {
     toggle(): Result<null> {
-      if (!page) return { ok: false, message: "这个页面不是支持的视频页面。" };
-      setOpen(!open);
+      if (!s.page) return { ok: false, message: "这个页面不是支持的视频页面。" };
+      session.setOpen(!s.open);
       return { ok: true, value: null };
     },
     open(): Result<null> {
-      if (!page) return { ok: false, message: "这个页面不是支持的视频页面。" };
-      setOpen(true);
+      if (!s.page) return { ok: false, message: "这个页面不是支持的视频页面。" };
+      session.setOpen(true);
       return { ok: true, value: null };
     },
+    /** The tab's address changed without a reload. */
+    navigated: () => session.navigated(),
+    /** How far the import the background runs for this page has got. */
+    importStage: (pageUrl: string, progress: ImportProgress) =>
+      session.importStage(pageUrl, progress),
     /** The account or server changed: whatever was shown belonged to the previous one. */
-    reset(): void {
-      setOpen(false);
-      tab = null;
-      forgetVideo();
-      render();
-      void refresher.now();
-    },
-    applyPrefs(next: Prefs): void {
-      const enabled = next.launcher && !prefs.launcher;
-      prefs = next;
-      render();
-      if (enabled) void refresher.now();
-    },
+    reset: () => session.reset(),
+    applyPrefs: (next: Prefs) => session.applyPrefs(next),
     /** A newer copy of this script took over the page: stop everything and leave no UI behind. */
     destroy(): void {
-      stale = true;
-      refresher.stop();
-      clearInterval(watcher);
-      follow.stop();
+      session.destroy();
+      dispose();
       host.remove();
     },
   };

@@ -26,6 +26,14 @@ export async function sendToTab<T>(tabId: number, message: ContentRequest): Prom
 }
 
 /**
+ * A notice to the content script in one tab, if it runs one: nothing is injected and nothing is
+ * awaited.
+ */
+export function tellTab(tabId: number, message: ContentRequest): void {
+  void browser.tabs.sendMessage(tabId, message).catch(() => undefined);
+}
+
+/**
  * Tells every video-site tab that already runs the content script. Tabs without one are left
  * alone: they read the current state when the script first starts.
  */

@@ -234,6 +234,26 @@ a.group-row:active {
 
 /* ------------------------------------------------------------------ inside the panels */
 
+/* The vendor menu: the system's own menu on a field that looks like the inputs around it. */
+.select {
+  position: relative;
+}
+.select > select {
+  appearance: none;
+  padding-right: 40px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.select > .icon {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  font-size: 20px;
+  color: var(--mute);
+  pointer-events: none;
+}
+
 .model-chips {
   display: flex;
   flex-wrap: wrap;

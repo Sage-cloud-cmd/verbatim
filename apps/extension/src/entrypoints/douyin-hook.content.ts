@@ -1,6 +1,6 @@
 import { defineContentScript } from "wxt/utils/define-content-script";
 import { publishCaptures, watchResponses } from "../capture/hook";
-import { douyinCapture } from "../capture/media";
+import { douyinSighting } from "../capture/media";
 import { PLATFORM_MATCHES } from "../config";
 
 /** Douyin's main world, before its own scripts: watch the video-detail response for the audio track. */
@@ -9,7 +9,7 @@ export default defineContentScript({
   runAt: "document_start",
   world: "MAIN",
   main() {
-    const publish = publishCaptures("douyin", douyinCapture);
+    const publish = publishCaptures("douyin", douyinSighting);
     watchResponses((url) => {
       const host = url.hostname.toLowerCase();
       return (

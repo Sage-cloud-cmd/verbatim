@@ -30,7 +30,11 @@ export type PlatformsConfig = {
    * that answer in a second keep to 4 whatever this says (see `OPENAI_MAX_LANES`).
    */
   asrConcurrency?: number;
-  /** LLM requests in flight while condensing a long transcript. Default 2; drops to 1 on 429/5xx. */
+  /**
+   * LLM requests in flight while condensing a transcript too long to write up in one request
+   * (over about 45 minutes of talk). Default 4, at most 4; drops to 1 on 429/5xx and comes back
+   * up once requests go through again (to half after a rate limit).
+   */
   notesConcurrency?: number;
   /** Replaces the global fetch; tests use it to script responses without a network. */
   fetch?: typeof fetch;
@@ -49,7 +53,7 @@ export function resolveConfig(config: PlatformsConfig = {}): ResolvedConfig {
     platformUserAgent: config.platformUserAgent ?? "Verbatim/1.0",
     providerUserAgent: config.providerUserAgent ?? "Mozilla/5.0 (compatible; Verbatim/1.0)",
     asrConcurrency: clampInt(config.asrConcurrency ?? 8, 1, 16),
-    notesConcurrency: clampInt(config.notesConcurrency ?? 2, 1, 4),
+    notesConcurrency: clampInt(config.notesConcurrency ?? 4, 1, 4),
     fetch: config.fetch ?? fetch,
   };
 }

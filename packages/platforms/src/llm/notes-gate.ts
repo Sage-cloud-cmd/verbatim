@@ -1,4 +1,5 @@
 import type { SegmentInput } from "@verbatim/contract";
+import { findTimeMarks, type TimeMark as TimeMarkWritten } from "@verbatim/core";
 import { type NotesPlan, notesPlan, textUnits } from "./notes-plan";
 
 /** A time in any form the notes write it, with or without brackets. */
@@ -97,6 +98,44 @@ export function withContiguousRanges(markdown: string): string {
     lines[index] = `${line.slice(0, at)}${nextFrom}${line.slice(at + to.length)}`;
   }
   return lines.join("\n");
+}
+
+/** A fence line some models wrap their whole answer in: bare, or marked as Markdown. */
+const WRAPPER_OPEN = /^\s*(`{3,}|~{3,})\s*(?:markdown|md)?\s*$/i;
+
+/**
+ * The notes in a model's answer, without what some models put around them: a code fence wrapping
+ * the whole answer (saved as it is, the notes render as one grey block) and whatever comes before
+ * the notes title (「好的，以下是笔记：」). Nothing else is touched: fences inside the notes are
+ * code. Null while there is no heading — the text so far may still be such a lead-in.
+ *
+ * It reads an answer still arriving as well as a finished one, so a draft shows neither the fence
+ * nor the lead-in. Notes without a title (a 概览 paragraph, then `##` sections) keep what stands
+ * above their first heading: that is their overview.
+ */
+export function notesOnly(answer: string): string | null {
+  const lines = answer.split("\n");
+  const head = lines.findIndex((line) => HEADING.test(line));
+  if (head < 0) return null;
+  // A fence still open where the first heading stands is the wrapper; the notes start after it.
+  const fences = lines
+    .slice(0, head)
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => CODE_FENCE.test(line));
+  const opener = fences.length % 2 === 1 ? fences.at(-1) : undefined;
+  const fence = WRAPPER_OPEN.exec(opener?.line ?? "")?.[1]?.[0];
+  const titled = H1.test(lines[head] ?? "");
+  const body = lines.slice(titled ? head : fence === undefined ? 0 : (opener?.index ?? 0) + 1);
+  if (fence !== undefined) {
+    // The wrapper's own closing fence goes when nothing follows it: the last of an odd number of
+    // fences after the opener (the others pair up as code blocks), or one still arriving.
+    const last = body.findLastIndex((line) => line.trim() !== "");
+    const end = (body[last] ?? "").trim();
+    const marks = end !== "" && end.replaceAll(fence, "") === "" ? end.length : 0;
+    const paired = body.filter((line) => CODE_FENCE.test(line)).length % 2 === 0;
+    if (marks > 0 && (marks < 3 || !paired)) body.length = last;
+  }
+  return body.join("\n").trim();
 }
 
 /**
@@ -201,15 +240,40 @@ function sectionHeadings(lines: readonly string[]): string[] {
 }
 
 /**
+ * The section whose time starts latest, as its heading carries it (read like the page, the export
+ * and MCP read it: `findTimeMarks`): where it ends in seconds and as written, null for a single
+ * time. Null when no section heading has a time.
+ */
+function lastSection(lines: readonly string[]): { end: number | null; written: string } | null {
+  const marks = sectionHeadings(lines).flatMap((line) => findTimeMarks(line).slice(0, 1));
+  const last = marks.reduce<TimeMarkWritten | null>(
+    (latest, mark) => (latest === null || mark.startMs >= latest.startMs ? mark : latest),
+    null,
+  );
+  if (last === null) return null;
+  return { end: last.end === null ? null : seconds(last.end), written: last.end ?? last.start };
+}
+
+/**
  * Why these notes must not be saved, or null when they pass: too short, no structure, no 概览, a
  * copy of the transcript, section headings without times, a time the transcript does not have,
- * or the middle or the end of the video left out. Each of these needs the transcript to fix, so
- * the notes are written again rather than revised.
+ * the middle or the back half of the video left out, or sections that stop before the video does.
+ * Each of these needs the transcript to fix, so the notes are written again rather than revised.
  *
  * Times belong on the section headings only, so only those count as the notes' structure: notes in
- * the old shape (a time after every bullet under 要点/经过) fail here. The end of the video counts
- * as covered from half way, not two thirds as when every bullet had a time: a section starts
- * where its topic does, and the last one of the 5:35 interview the user approved starts at 64 %.
+ * the old shape (a time after every bullet under 要点/经过) fail here.
+ *
+ * A part of the video is covered by a range `[起 ~ 止]` that reaches into it, or by a single time
+ * that lies in it — no section has to start there (one running 03:40 ~ 08:19 of twelve minutes
+ * covers the whole middle third). For single times the back half counts from half way, not two
+ * thirds as when every bullet had a time: a section starts where its topic does, and the last one
+ * of the 5:35 interview the user approved starts at 64 %.
+ *
+ * The section that starts last must run to the end: to the last transcript line (within 3 s of
+ * where it starts, as for any time — the line starts and the duration are all the model is shown).
+ * An answer cut off after an earlier heading stops where the next section would have begun; this
+ * is the second look at that, after the chat client's own. A last heading with a single time is
+ * not judged.
  */
 export function notesQualityProblem(
   markdown: string,
@@ -226,14 +290,22 @@ export function notesQualityProblem(
   if (stamped < (plan.sections.min >= 2 ? 2 : 1)) return "小节标题缺少时间";
   const stray = strayTimestamp(markdown, clean);
   if (stray !== null) return `时间戳对不上转录（如 ${stray}）`;
-  const stamps = linkStamps(markdown);
+  const marks = timeMarks(markdown);
   const endMs = clean.at(-1)?.endMs ?? 0;
   const endSeconds = Math.floor(endMs / 1000);
-  if (endSeconds >= 180 && Math.max(0, ...stamps) < Math.floor(endSeconds * 0.5)) {
-    return "没有覆盖视频后半段";
+  const half = Math.floor(endSeconds * 0.5);
+  const pastHalf = ({ start, end }: TimeMark) => (end === null ? start >= half : end > half);
+  if (endSeconds >= 180 && !marks.some(pastHalf)) return "没有覆盖视频后半段";
+  const inMiddle = ({ start, end }: TimeMark) =>
+    end === null
+      ? start * 3000 >= endMs && start * 3000 < endMs * 2
+      : start * 3000 < endMs * 2 && end * 3000 > endMs;
+  if (endMs >= 600_000 && !marks.some(inMiddle)) return "没有覆盖视频中段";
+  const last = lastSection(lines);
+  const lastLine = Math.floor((clean.at(-1)?.startMs ?? 0) / 1000);
+  if (last !== null && last.end !== null && last.end < lastLine - 3) {
+    return `最后一节只写到 ${last.written}，没有写到视频结尾`;
   }
-  const inMiddle = (seconds: number) => seconds * 3000 >= endMs && seconds * 3000 < endMs * 2;
-  if (endMs >= 600_000 && !stamps.some(inMiddle)) return "没有覆盖视频中段";
   return null;
 }
 

@@ -34,25 +34,64 @@ export function queuePositions(conn: Conn): Map<string, number> {
   );
 }
 
+type NewJob = { videoId: string; userId: string; kind: JobKind };
+
 /**
- * Adds a job. Its `createdAt` is kept strictly after the video's previous job of the same kind,
- * because "the latest job" decides the video's state and ids cannot break a same-millisecond tie.
+ * A new job's `createdAt`: kept strictly after the video's previous job of the same kind, because
+ * "the latest job" decides the video's state and ids cannot break a same-millisecond tie.
  */
-export function enqueueJob(
-  conn: Conn,
-  job: { videoId: string; userId: string; kind: JobKind },
-  now = Date.now(),
-): string {
-  const id = newId();
+function createdAfterPrevious(conn: Conn, job: NewJob, now: number): Date {
   const previous = conn
     .select({ at: sql<number | null>`max(${jobs.createdAt})` })
     .from(jobs)
     .where(and(eq(jobs.videoId, job.videoId), eq(jobs.kind, job.kind)))
     .get();
-  const createdAt = Math.max(now, (previous?.at ?? 0) + 1);
+  return new Date(Math.max(now, (previous?.at ?? 0) + 1));
+}
+
+/** The stage a job of this kind starts in when someone takes it. */
+function firstStage(kind: JobKind): JobStage {
+  return kind === "transcribe" ? "fetching" : "generating";
+}
+
+/** Adds a job to the queue. */
+export function enqueueJob(conn: Conn, job: NewJob, now = Date.now()): string {
+  const id = newId();
   conn
     .insert(jobs)
-    .values({ id, ...job, state: "queued", createdAt: new Date(createdAt) })
+    .values({ id, ...job, state: "queued", createdAt: createdAfterPrevious(conn, job, now) })
+    .run();
+  return id;
+}
+
+/**
+ * Adds a job that `owner` is already working on, as if it had been queued and claimed in one
+ * step: for work that starts the moment it is asked for, like the API downloading the audio an
+ * extension pointed at. It lives by the same lease as any claimed job: `owner` renews it, then
+ * finishes it or hands it back to the queue (`releaseJob`) for a worker to carry on; if `owner`
+ * dies, the lease runs out and the queue takes the job back.
+ */
+export function enqueueClaimedJob(
+  conn: Conn,
+  job: NewJob,
+  owner: string,
+  leaseMs: number,
+  now = Date.now(),
+): string {
+  const id = newId();
+  conn
+    .insert(jobs)
+    .values({
+      id,
+      ...job,
+      state: "running",
+      stage: firstStage(job.kind),
+      attempt: 1,
+      leaseOwner: owner,
+      leaseExpiresAt: new Date(now + leaseMs),
+      createdAt: createdAfterPrevious(conn, job, now),
+      startedAt: new Date(now),
+    })
     .run();
   return id;
 }
@@ -72,7 +111,7 @@ export function claimNextJob(db: Db, workerId: string, leaseMs: number, now = Da
         .update(jobs)
         .set({
           state: "running",
-          stage: next.kind === "transcribe" ? "fetching" : "generating",
+          stage: firstStage(next.kind),
           progress: 0,
           attempt: sql`${jobs.attempt} + 1`,
           leaseOwner: workerId,
@@ -231,7 +270,10 @@ export function finishJob(
   );
 }
 
-/** Hands a running job back to its place in the queue without using up an attempt (shutdown). */
+/**
+ * Hands a running job back to its place in the queue without using up an attempt: a worker that
+ * is shutting down, or the API passing on a job it started (`enqueueClaimedJob`).
+ */
 export function releaseJob(conn: Conn, jobId: string, workerId: string): boolean {
   return (
     conn

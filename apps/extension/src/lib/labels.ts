@@ -1,7 +1,14 @@
-import type { JobError, NotesState, TranscriptState, VideoSummary } from "@verbatim/contract";
+import type {
+  ApiErrorCode,
+  JobError,
+  NotesState,
+  TranscriptState,
+  VideoSummary,
+} from "@verbatim/contract";
 import { describeJobError } from "@verbatim/core";
 import type { VideoPage } from "../capture/pages";
-import type { TabState } from "./messages";
+import type { Failure } from "./api";
+import type { ImportStage, TabState } from "./messages";
 
 // Every status line the popup, the in-page panel and the launcher show, in one place. Job failures
 // use the website's own wording (`describeJobError`).
@@ -67,12 +74,82 @@ export function failureText(what: "转录" | "笔记生成", error: JobError): s
 }
 
 /**
- * Why a failed video has no 「重新转录」 in the panel: the server has no audio for it any more
- * (`VideoDetail.transcribeAgain` is false). Only the website can delete the video so that it can
- * be handed over again.
+ * Why a failed video has 「重新交给 Verbatim」 in place of 「重新转录」: the server has no audio
+ * for it (`VideoDetail.transcribeAgain` is false) — the download itself failed, or the audio was
+ * cleared — but the page it came from is right here and can hand it over again.
  */
-export const NO_AUDIO_HINT =
-  "服务器上已经没有这个视频的音频了，这里没法重新转录。到 Verbatim 网站删除这个视频后，可以在这里重新交给 Verbatim。";
+export const HAND_OVER_AGAIN_HINT =
+  "服务器上没有这个视频的音频，没法直接重新转录；可以从这个页面重新交给 Verbatim。页面开了很久的话先刷新一下，音频地址会过期。";
+
+/** A lookup or status read that failed, as the launcher and the panel show it. */
+export type Problem = {
+  message: string;
+  code: ApiErrorCode | null;
+  transient: Failure["transient"] | null;
+};
+
+/** A request ran into its deadline and is being made again by itself. */
+export const SLOW_RETRYING = "连接慢，正在重试";
+
+/** An action (hand over, transcribe again, write notes) whose answer never arrived. */
+export const NO_ANSWER =
+  "没等到回音：网络慢，或者浏览器暂停了扩展。状态会自己刷新，没有变化的话再点一次。";
+
+/** `VideoDetail.transcriptInfo.speakersPending`: the text is complete, its speakers are not. */
+export const SPEAKERS_PENDING = "正在区分说话人，完成后会自动标上";
+
+/** What a failed read says: its own reason, or that it is being tried again. */
+export function problemText(problem: Problem): string {
+  return problem.transient === "slow" ? SLOW_RETRYING : problem.message;
+}
+
+export function problemOf(failure: Failure): Problem {
+  return {
+    message: failure.message,
+    code: failure.code ?? null,
+    transient: failure.transient ?? null,
+  };
+}
+
+/**
+ * What is going on while a page is handed over, and for how long. Nothing is said to be with the
+ * server before it was sent.
+ */
+export function importStageText(
+  platform: VideoPage["platform"],
+  stage: ImportStage,
+  seconds: number,
+): string {
+  const waited = seconds >= 3 ? `（已经 ${seconds} 秒）` : "";
+  const media = platform === "douyin" || platform === "xiaoe";
+  if (stage === "reading") {
+    const what =
+      platform === "youtube"
+        ? "正在读取这个视频的字幕…"
+        : platform === "bilibili"
+          ? "正在看这个视频有没有字幕…"
+          : "正在从页面读取音频地址…";
+    return `${what}${waited}`;
+  }
+  if (!media) return `已经交给 Verbatim，等服务器回音…${waited}`;
+  // A server that downloads inside the request answers only once it has the audio.
+  const long = seconds >= 10 ? "音频大的时候要等一两分钟。" : "";
+  return `音频地址已经交给 Verbatim，服务器正在取音频…${waited}${long}`;
+}
+
+/** On a page that plays a video the extension cannot take: what it can take on that site. */
+export function unsupportedHint(platform: VideoPage["platform"]): string {
+  switch (platform) {
+    case "youtube":
+      return "YouTube 目前支持视频、Shorts 和直播回放的页面。";
+    case "bilibili":
+      return "B 站目前支持普通视频页和番剧、影视的单集页面；课堂、活动页这些还不行。";
+    case "douyin":
+      return "抖音目前支持单个视频：从列表里点开的视频，或者它自己的页面（地址里有 /video/）。推荐流和图文还不行。";
+    case "xiaoe":
+      return "小鹅通目前只支持视频课的播放页面；音频课、直播这些还不行。";
+  }
+}
 
 /** What importing reads from each platform, shown before the person hands a page over. */
 export function importHint(platform: VideoPage["platform"]): string {
@@ -88,12 +165,28 @@ export function importHint(platform: VideoPage["platform"]): string {
   }
 }
 
-/** The few characters on the in-page launcher, from what the page's lookup said. */
-export function launcherLabel(state: TabState): { text: string; tone: Tone } {
-  if (!state.paired || state.problemCode === "unauthorized") return { text: "连接", tone: "plain" };
-  if (state.problem) return { text: "连不上", tone: "error" };
-  const video = state.video;
-  if (!video) return { text: state.importing ? "提交中" : "转文字", tone: "plain" };
+/**
+ * The few characters on the in-page launcher. `tab` is what the page's lookup said, null until it
+ * answers: the launcher is there from the start and says 「转文字」, which is also what a click
+ * does on a page that turns out not to be in Verbatim yet.
+ */
+export function launcherLabel(view: {
+  tab: TabState | null;
+  problem: Problem | null;
+  importing: boolean;
+}): { text: string; tone: Tone } {
+  const { tab, problem } = view;
+  if (problem?.code === "unauthorized" || tab?.paired === false) {
+    return { text: "连接", tone: "plain" };
+  }
+  if (problem) {
+    return problem.transient === "slow"
+      ? { text: SLOW_RETRYING, tone: "busy" }
+      : { text: "连不上", tone: "error" };
+  }
+  if (view.importing || tab?.importing) return { text: "提交中", tone: "plain" };
+  const video = tab?.video;
+  if (!video) return { text: "转文字", tone: "plain" };
   const t = video.transcript;
   switch (t.state) {
     case "queued":

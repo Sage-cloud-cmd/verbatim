@@ -99,9 +99,10 @@ export interface Platforms {
    */
   recognize(input: string, signal: AbortSignal): Promise<RecognizedSource | null>;
   /**
-   * Download audio from a short-lived signed URL the extension captured (douyin, xiaoe), during the
-   * import request, into `destDir`. The URL lives only inside this call: it is never written to the
-   * database, logs, errors or job details. Expired links fail with `source_unavailable`.
+   * Download audio from a short-lived signed URL the extension captured (douyin, xiaoe) into
+   * `destDir`. The API calls this right after answering the import request. The URL lives only
+   * inside this call: it is never written to the database, logs, errors or job details. Expired
+   * links fail with `source_unavailable`.
    */
   downloadEphemeral(
     source: RecognizedSource,
