@@ -11,14 +11,32 @@ import {
   type TranscriptState,
 } from "@verbatim/contract";
 import type { Library } from "@verbatim/core";
-import { user } from "@verbatim/db";
+import {
+  claimNextJob,
+  enqueueJob,
+  finishJob,
+  insertVideo,
+  jobs,
+  recordHeartbeat,
+  releaseJob,
+  saveTranscript,
+  user,
+} from "@verbatim/db";
 import { apiConfig } from "../config";
 import { testServer } from "../testing";
-import { type FakeVideo, fakeLibrary, fakeTokens, fakeVideo, noUploadLinks } from "./fake-library";
-import { mcpEndpoint } from "./index";
+import {
+  type FakeVideo,
+  fakeLibrary,
+  fakePipeline,
+  fakeTokens,
+  fakeVideo,
+  noUploadLinks,
+} from "./fake-library";
+import { dbPipeline, mcpEndpoint } from "./index";
+import type { Pipeline } from "./pipeline";
 import { etaText } from "./text";
 import { type ToolContext, toolHandlers } from "./tools";
-import { awaitTranscript, systemClock, WaitAborted, type WaitClock } from "./wait";
+import { awaitTranscript, type Run, systemClock, WaitAborted, type WaitClock } from "./wait";
 
 // Nothing here really waits: the clock only moves when the code under test sleeps on it, or when
 // a test says that something else took time (`pass`).
@@ -41,7 +59,14 @@ function fakeClock() {
 
 const transcribing = (progress: number): TranscriptState => ({ state: "transcribing", progress });
 const failed: TranscriptState = { state: "failed", error: { code: "asr_failed", detail: null } };
+const queued: TranscriptState = { state: "queued", position: 1 };
 const MINUTE = 60_000;
+
+/** A finished run: `minutes` of audio recognised in `seconds`. */
+const ran = (minutes: number, seconds: number): Run => ({
+  durationMs: minutes * MINUTE,
+  elapsedMs: seconds * 1000,
+});
 
 /** A video whose transcript moves one step of `script` each time it is read, then stays. */
 function scripted(
@@ -57,8 +82,36 @@ function scripted(
   return video;
 }
 
+/** What the server knows besides the video, as a test sets it up. */
+type Stage = {
+  /** Seconds a call holds on when it does not say. */
+  wait?: number;
+  /** Seconds the job had been queued, or running, when the clock started; null: no job found. */
+  age?: number | null;
+  /** Finished runs the pace is taken from: the person's own, and everyone's. */
+  runs?: { own?: Run[]; site?: Run[] };
+  /** Whether a worker is there. */
+  alive?: boolean;
+};
+
+/** A pipeline over `clock` that answers as the real one would for what `stage` describes. */
+function stagedPipeline(clock: WaitClock, stage: Stage): Pipeline {
+  return fakePipeline({
+    workerAlive: () => stage.alive ?? true,
+    jobClock: () => {
+      if (stage.age === null) return null;
+      const ms = clock.now() + (stage.age ?? 0) * 1000;
+      return { queuedMs: ms, runningMs: ms };
+    },
+    recentRuns: ({ userId, minDurationMs, limit }) =>
+      ((userId === null ? stage.runs?.site : stage.runs?.own) ?? [])
+        .filter((run) => run.durationMs >= minDurationMs)
+        .slice(0, limit),
+  });
+}
+
 /** The tools called directly, as alice, over a clock that records how long they waited. */
-function scene(videos: FakeVideo[], defaultWaitSeconds = 25) {
+function scene(videos: FakeVideo[], stage: Stage = {}) {
   const { clock, sleeps, pass } = fakeClock();
   const library = fakeLibrary(videos);
   const reads: string[] = [];
@@ -76,17 +129,19 @@ function scene(videos: FakeVideo[], defaultWaitSeconds = 25) {
   const ctx: ToolContext = {
     library,
     uploadLinks: noUploadLinks,
+    pipeline: stagedPipeline(clock, stage),
     userId: "alice",
     publicOrigin: "https://v.example.test",
-    defaultWaitSeconds,
+    defaultWaitSeconds: stage.wait ?? 25,
     clock,
   };
   const status = async (wait_seconds?: number) => {
     const result = await toolHandlers.get_video_status(ctx, { video_id: "v1", wait_seconds });
-    const { next, eta_seconds, video } = result.structured;
+    const { next, eta_seconds, eta_basis, video } = result.structured;
     return {
       next,
       eta_seconds,
+      eta_basis,
       state: video.transcript.state,
       waited: sleeps.length,
       lastLine: result.text.split("\n").at(-1) ?? "",
@@ -104,96 +159,246 @@ describe("holding on for the transcript", () => {
     expect({ ...result, sleeps }).toMatchObject({
       next: "read",
       eta_seconds: 0,
+      eta_basis: null,
       state: "ready",
       sleeps: [1000, 1000],
     });
     expect(result.lastLine).toContain("get_video_context");
   });
 
-  test("still transcribing at the deadline with a measurable speed: wait, with the ETA", async () => {
-    // 2% a second from 10%: after 10 seconds it is at 30%, and 70% more takes 35 seconds.
-    const script = Array.from({ length: 11 }, (_, second) => transcribing(10 + 2 * second));
-    const result = await scene([scripted(script)]).status(10);
+  // A 35-minute video took 75 seconds the last time: 28 seconds of audio a second.
+  const runs = { own: [ran(35, 75)] };
+  const long = (minutes: number, state: TranscriptState = transcribing(0)) =>
+    scripted([state], { durationMs: minutes * MINUTE });
+
+  test("a 35-minute video is waited for when comparable runs took about a minute", async () => {
+    // Found 7 seconds in; at the deadline it is 32 in, with 43 of the 75 to go.
+    const result = await scene([long(35)], { age: 7, runs }).status();
     expect(result).toMatchObject({
       next: "wait",
-      eta_seconds: 35,
+      eta_seconds: 45,
+      eta_basis: "history",
       state: "transcribing",
-      waited: 10,
+      waited: 25,
     });
-    expect(result.lastLine).toContain("约 40 秒");
-    expect(result.lastLine).toContain("get_video_status");
+    expect(result.lastLine).toContain("约 50 秒");
+    expect(result.lastLine).toContain("现在就再调用 get_video_status");
     expect(result.lastLine).toContain("`v1`");
   });
 
-  test("a measured ETA beyond three minutes answers later at once", async () => {
-    // 1% in 3 seconds at 11%: the other 89% take 267 seconds, 270 rounded up to 5.
-    const script = [transcribing(10), transcribing(10), transcribing(10), transcribing(11)];
-    const result = await scene([scripted(script)]).status();
-    expect(result).toMatchObject({ next: "later", eta_seconds: 270, waited: 3 });
-    expect(result.lastLine).toContain("约 5 分钟");
-    expect(result.lastLine).not.toContain("get_video_status");
+  test("a 2-hour video at that pace is more than three minutes away: later at once, with the time to tell", async () => {
+    // 7200 seconds at 28 a second are 257; 13 are spent.
+    const result = await scene([long(120)], { age: 13, runs }).status();
+    expect(result).toMatchObject({
+      next: "later",
+      eta_seconds: 245,
+      eta_basis: "history",
+      waited: 0,
+    });
+    expect(result.lastLine).toContain("视频时长 2:00:00，大约还要 5 分钟");
+    expect(result.lastLine).toContain("告诉用户大约还要 5 分钟");
+    expect(result.lastLine).toContain("按视频时长和最近的转录速度估算");
+    expect(result.lastLine).not.toContain("现在就");
   });
 
-  test("progress watched for under three seconds says nothing about speed", async () => {
-    const result = await scene([scripted([transcribing(10), transcribing(20)])]).status(2);
-    expect(result).toMatchObject({ next: "wait", eta_seconds: null, waited: 2 });
+  test("the same video joined later is judged by how long it has been running", async () => {
+    // 100 seconds in, 157 are left: no longer worth sending anyone away.
+    expect(await scene([long(120)], { age: 100, runs }).status(0)).toMatchObject({
+      next: "wait",
+      eta_seconds: 160,
+      eta_basis: "history",
+    });
+    // Past the 75 seconds expected of it, but not by much: there is no estimate, only waiting.
+    expect(await scene([long(35)], { age: 80, runs }).status(0)).toMatchObject({
+      next: "wait",
+      eta_seconds: null,
+      eta_basis: null,
+    });
   });
 
-  test("a retry that starts over is measured from its own start", async () => {
-    // Either way it is 3% in the 3 seconds since it began again: 97 seconds more, 100 rounded up.
-    const restarted = [transcribing(50), transcribing(60), transcribing(0)];
-    const requeued = [transcribing(0), { state: "queued", position: 1 } as const, transcribing(0)];
-    for (const [script, deadline] of [
-      [restarted, 5],
-      [requeued, 5],
-    ] as const) {
-      const again = [...script, transcribing(1), transcribing(2), transcribing(3)];
-      expect(await scene([scripted(again)]).status(deadline)).toMatchObject({
-        next: "wait",
-        eta_seconds: 100,
-        waited: 5,
-      });
-    }
+  test("a length learned while the call holds on is judged the moment it is known", async () => {
+    // Two readings while the audio is fetched, then the worker has found it to be two hours.
+    const video = scripted([{ state: "fetching" }, { state: "fetching" }, transcribing(0)], {
+      durationMs: null,
+    });
+    const { library, status } = scene([video], { age: 5, runs });
+    const getVideo = library.getVideo.bind(library);
+    library.getVideo = async (userId, id) => {
+      const detail = await getVideo(userId, id);
+      return detail.transcript.state === "transcribing"
+        ? { ...detail, durationMs: 120 * MINUTE }
+        : detail;
+    };
+    // 257 seconds expected, 7 spent.
+    expect(await status()).toMatchObject({
+      next: "later",
+      eta_seconds: 255,
+      eta_basis: "history",
+      waited: 2,
+    });
+  });
+
+  test("the pace is the fastest of the latest comparable runs, the person's own first", async () => {
+    const at = (stage: Stage) => scene([long(60)], stage).status(0);
+    // One run held up (6 a second) and one clean (30 a second): an hour takes 2 minutes.
+    expect(await at({ runs: { own: [ran(30, 300), ran(30, 60)] } })).toMatchObject({
+      next: "wait",
+      eta_seconds: 120,
+      eta_basis: "history",
+    });
+    // A one-minute clip says nothing about an hour: everyone's comparable runs are asked.
+    expect(await at({ runs: { own: [ran(1, 12)], site: [ran(40, 80)] } })).toMatchObject({
+      next: "wait",
+      eta_seconds: 120,
+      eta_basis: "history",
+    });
+    // The person's own comparable run counts even when someone else's service was faster.
+    expect(await at({ runs: { own: [ran(30, 120)], site: [ran(30, 30)] } })).toMatchObject({
+      next: "later",
+      eta_seconds: 240,
+      eta_basis: "history",
+    });
+    // Only the latest five: a fast run before them is no longer what the server does.
+    const slow = Array.from({ length: 5 }, () => ran(30, 300));
+    expect(await at({ runs: { own: [...slow, ran(30, 60)] } })).toMatchObject({
+      next: "later",
+      eta_seconds: 600,
+    });
+    // Nobody has transcribed anything comparable: the cautious default, and it says so.
+    expect(await at({})).toMatchObject({ next: "wait", eta_seconds: 180, eta_basis: "default" });
+    const first = await scene([long(120)]).status(0);
+    expect(first).toMatchObject({ next: "later", eta_seconds: 360, eta_basis: "default" });
+    expect(first.lastLine).toContain(
+      "大约还要 6 分钟（服务器上还没有可参考的转录记录，按保守速度估算）",
+    );
+  });
+
+  test("once a quarter is transcribed the job's own progress speaks too, and the sooner of the two is believed", async () => {
+    // History has run out (75 seconds expected, 120 spent); 30% in 120 leaves 280 for the rest.
+    const behind = await scene([long(35, transcribing(30))], { age: 120, runs }).status(0);
+    expect(behind).toMatchObject({ next: "later", eta_seconds: 280, eta_basis: "progress" });
+    expect(behind.lastLine).toContain("大约还要 5 分钟（按这个视频目前的转录进度估算）");
+
+    // History from slower days says 10 minutes, but half is done after 40 seconds.
+    const stale = { own: [ran(35, 600)] };
+    const half = scene([long(35, transcribing(50))], { age: 40, runs: stale });
+    expect(await half.status(0)).toMatchObject({
+      next: "wait",
+      eta_seconds: 40,
+      eta_basis: "progress",
+    });
+    // A quarter is where it starts: 25% in 40 seconds leaves 120; at 24% history still speaks.
+    const quarter = scene([long(35, transcribing(25))], { age: 40, runs: stale });
+    expect(await quarter.status(0)).toMatchObject({
+      next: "wait",
+      eta_seconds: 120,
+      eta_basis: "progress",
+    });
+    const before = scene([long(35, transcribing(24))], { age: 40, runs: stale });
+    expect(await before.status(0)).toMatchObject({
+      next: "later",
+      eta_seconds: 560,
+      eta_basis: "history",
+    });
+    // Progress counts the start-up in with the pace: a quarter of two hours after 61 seconds
+    // would mean 183 more, but the last two-hour run took 150 in all. Nobody is sent away.
+    const early = scene([long(120, transcribing(25))], { age: 61, runs: { own: [ran(120, 150)] } });
+    expect(await early.status(0)).toMatchObject({
+      next: "wait",
+      eta_seconds: 90,
+      eta_basis: "history",
+    });
   });
 
   test("at 100% and still saving, the ETA is a few seconds rather than the zero of ready", async () => {
-    const script = [transcribing(97), transcribing(98), transcribing(99), transcribing(100)];
-    expect(await scene([scripted(script)]).status(3)).toMatchObject({
-      next: "wait",
-      eta_seconds: 5,
-      state: "transcribing",
-    });
+    const result = await scene([long(10, transcribing(100))], { age: 30 }).status(0);
+    expect(result).toMatchObject({ next: "wait", eta_seconds: 5, state: "transcribing" });
   });
 
-  test("a long video whose speed cannot be measured answers later after the grace period", async () => {
-    const long = { durationMs: 30 * MINUTE };
-    const result = await scene([scripted([{ state: "fetching" }], long)]).status();
-    expect(result).toMatchObject({ next: "later", eta_seconds: null, waited: 10 });
-    expect(result.lastLine).toContain("视频时长 30:00");
-    expect(result.lastLine).not.toContain("get_video_status");
-
-    // A shorter deadline than the grace period decides the same way, at the deadline.
-    expect(await scene([scripted([{ state: "fetching" }], long)]).status(5)).toMatchObject({
+  test("a job three minutes past what was expected ends the waiting without an estimate", async () => {
+    // A 10-minute video is expected to take 30 seconds here.
+    const quick = { own: [ran(10, 30)] };
+    const late = await scene([long(10, transcribing(10))], { age: 211, runs: quick }).status();
+    expect(late).toMatchObject({
       next: "later",
+      eta_seconds: 180,
+      eta_basis: "recheck",
+      waited: 0,
+    });
+    expect(late.lastLine).toContain("已经用了约 4 分钟，比平时久，估不出还要多久");
+    expect(late.lastLine).toContain("请他大约 3 分钟后再来问");
+    expect(late.lastLine).not.toContain("现在就");
+
+    // One second earlier it is merely overdue.
+    expect(
+      await scene([long(10, transcribing(10))], { age: 209, runs: quick }).status(0),
+    ).toMatchObject({ next: "wait", eta_seconds: null, eta_basis: null });
+    // Progress that would promise ten seconds is not believed from a job this late.
+    expect(
+      await scene([long(10, transcribing(97))], { age: 211, runs: quick }).status(0),
+    ).toMatchObject({ next: "later", eta_seconds: 180, eta_basis: "recheck" });
+  });
+
+  test("three minutes in the queue, or fetching a video of unknown length, is late too", async () => {
+    const unknown = { durationMs: null };
+    const waiting = await scene([scripted([queued], unknown)], { age: 181 }).status();
+    expect(waiting).toMatchObject({ next: "later", eta_seconds: 180, eta_basis: "recheck" });
+    expect(waiting.lastLine).toContain("已经等了约 4 分钟，前面的任务还没有转完");
+    expect(waiting.lastLine).toContain("告诉用户前面还有视频在转，请他大约 3 分钟后再来问");
+
+    const fetching = scene([scripted([{ state: "fetching" }], unknown)], { age: 181 });
+    expect(await fetching.status(0)).toMatchObject({ next: "later", eta_basis: "recheck" });
+
+    // Until then there is nothing to estimate from, and nothing to give up over.
+    for (const state of [queued, { state: "fetching" } as const]) {
+      const result = await scene([scripted([state], unknown)], { age: 100 }).status();
+      expect(result).toMatchObject({
+        next: "wait",
+        eta_seconds: null,
+        eta_basis: null,
+        waited: 25,
+      });
+    }
+    // A queued video's length says nothing about when its turn comes.
+    expect(await scene([long(120, queued)], { runs }).status(0)).toMatchObject({
+      next: "wait",
       eta_seconds: null,
-      waited: 5,
+    });
+    // Nor does a running one's when its job cannot be found: no figure from the length alone.
+    expect(await scene([long(120)], { age: null, runs }).status(0)).toMatchObject({
+      next: "wait",
+      eta_seconds: null,
+      eta_basis: null,
     });
   });
 
-  test("a short video, or one of unknown length, is waited for until the deadline", async () => {
-    for (const durationMs of [10 * MINUTE, null]) {
-      const result = await scene([scripted([{ state: "fetching" }], { durationMs })]).status();
-      expect(result).toMatchObject({ next: "wait", eta_seconds: null, waited: 25 });
+  test("without a worker nothing is waited for: stalled, and the user is sent to the site owner", async () => {
+    for (const state of [queued, { state: "fetching" } as const, transcribing(40)]) {
+      const result = await scene([scripted([state])], { alive: false }).status();
+      expect(result).toMatchObject({
+        next: "stalled",
+        eta_seconds: null,
+        eta_basis: null,
+        waited: 0,
+      });
+      expect(result.lastLine).toContain("转录服务现在没有在运行");
+      expect(result.lastLine).toContain("请他联系站长");
+      expect(result.lastLine).toContain("也不要重试");
+      expect(result.lastLine).not.toContain("现在就");
     }
+    // What is already settled does not need one.
+    expect(await scene([scripted([{ state: "ready" }])], { alive: false }).status()).toMatchObject({
+      next: "read",
+    });
+    expect(await scene([scripted([failed])], { alive: false }).status()).toMatchObject({
+      next: "failed",
+    });
   });
 
   test("wait_seconds 0 reads once and never sleeps, whatever the default", async () => {
     const short = scene([scripted([transcribing(40), { state: "ready" }])]);
-    expect(await short.status(0)).toMatchObject({ next: "wait", eta_seconds: null, waited: 0 });
+    expect(await short.status(0)).toMatchObject({ next: "wait", waited: 0 });
     expect(short.reads).toEqual(["v1"]);
-
-    const long = scene([scripted([transcribing(40)], { durationMs: 30 * MINUTE })]);
-    expect(await long.status(0)).toMatchObject({ next: "later", eta_seconds: null, waited: 0 });
   });
 
   test("a transcript that fails while the call holds on answers failed with the reason", async () => {
@@ -205,8 +410,8 @@ describe("holding on for the transcript", () => {
 
   test("without wait_seconds the call holds on for the configured default", async () => {
     const stuck = () => [scripted([transcribing(40)])];
-    expect((await scene(stuck(), 7).status()).waited).toBe(7);
-    expect((await scene(stuck(), 7).status(3)).waited).toBe(3);
+    expect((await scene(stuck(), { wait: 7 }).status()).waited).toBe(7);
+    expect((await scene(stuck(), { wait: 7 }).status(3)).waited).toBe(3);
   });
 
   test("a cancelled call stops reading within one interval", async () => {
@@ -219,6 +424,7 @@ describe("holding on for the transcript", () => {
         reads += 1;
         return video.detail;
       },
+      facts: () => ({ workerAlive: true, ageSeconds: 0, pace: null }),
       waitSeconds: 240,
       signal: controller.signal,
       clock: {
@@ -255,6 +461,213 @@ test("ETAs are said in tens of seconds up to a minute and a half, then whole min
   ]);
 });
 
+describe("what the wait is decided from, read from the real database", () => {
+  const T0 = 1_800_000_000_000;
+
+  /** A server with alice and bob, and a way to give either a video with a transcribe job. */
+  function world() {
+    const server = testServer();
+    for (const id of ["alice", "bob"]) {
+      server.db
+        .insert(user)
+        .values({ id, name: id, email: `${id}@example.test` })
+        .run();
+    }
+    let made = 0;
+    const video = (owner: string, minutes: number | null, queuedAt: number) => {
+      made += 1;
+      const id = `video${made}`;
+      const at = new Date(queuedAt);
+      insertVideo(server.db, {
+        id,
+        userId: owner,
+        platform: "web",
+        title: id,
+        durationMs: minutes === null ? null : minutes * MINUTE,
+        createdAt: at,
+        updatedAt: at,
+      });
+      const job = enqueueJob(
+        server.db,
+        { videoId: id, userId: owner, kind: "transcribe" },
+        queuedAt,
+      );
+      return { id, job };
+    };
+    /** A video whose job ran from `at` for `seconds` and ended as `outcome` says. */
+    const finished = (
+      owner: string,
+      minutes: number,
+      at: number,
+      seconds: number,
+      outcome: "asr" | "platform_subtitles" | "failed" = "asr",
+    ) => {
+      const { id, job } = video(owner, minutes, at);
+      const claimed = claimNextJob(server.db, "w", 90_000, at);
+      if (claimed?.id !== job) throw new Error("the queue was not empty");
+      const end = at + seconds * 1000;
+      if (outcome === "failed") {
+        finishJob(server.db, job, "w", { state: "failed", code: "asr_failed", detail: null }, end);
+        // What an earlier, successful run left behind.
+        saveTranscript(server.db, id, { ...text, origin: "asr" }, at - 1000);
+      } else {
+        finishJob(server.db, job, "w", { state: "succeeded" }, end);
+        saveTranscript(server.db, id, { ...text, origin: outcome }, end);
+      }
+      return id;
+    };
+    return { server, video, finished };
+  }
+  const text = {
+    engine: null,
+    language: "zh",
+    segments: [{ startMs: 0, endMs: 1000, text: "一句话" }],
+  };
+
+  test("finished runs are speech recognitions that succeeded, long enough, newest first, one person's or everyone's", () => {
+    const { server, finished } = world();
+    try {
+      finished("alice", 30, T0, 60);
+      finished("alice", 5, T0 + 1 * MINUTE, 10);
+      finished("alice", 30, T0 + 2 * MINUTE, 2, "platform_subtitles");
+      finished("alice", 30, T0 + 3 * MINUTE, 4, "failed");
+      finished("bob", 60, T0 + 4 * MINUTE, 120);
+      finished("alice", 40, T0 + 5 * MINUTE, 80);
+      const pipeline = dbPipeline(server.db);
+      const comparable = { minDurationMs: 20 * MINUTE, limit: 5 };
+      expect(pipeline.recentRuns({ userId: "alice", ...comparable })).toEqual([
+        ran(40, 80),
+        ran(30, 60),
+      ]);
+      expect(pipeline.recentRuns({ userId: null, ...comparable })).toEqual([
+        ran(40, 80),
+        ran(60, 120),
+        ran(30, 60),
+      ]);
+      expect(pipeline.recentRuns({ userId: null, minDurationMs: 0, limit: 2 })).toEqual([
+        ran(40, 80),
+        ran(60, 120),
+      ]);
+      expect(pipeline.recentRuns({ userId: "alice", minDurationMs: 0, limit: 5 })).toContainEqual(
+        ran(5, 10),
+      );
+    } finally {
+      server.cleanup();
+    }
+  });
+
+  test("the job clock runs from when a worker took the job, starts over with it, and is its owner's", () => {
+    const { server, video } = world();
+    try {
+      let now = T0 + 65_000;
+      const pipeline = dbPipeline(server.db, () => now);
+      const { id, job } = video("alice", null, T0);
+      expect(pipeline.jobClock("alice", id)).toEqual({ queuedMs: 65_000, runningMs: null });
+
+      claimNextJob(server.db, "w", 90_000, T0 + 5_000);
+      expect(pipeline.jobClock("alice", id)).toEqual({ queuedMs: 65_000, runningMs: 60_000 });
+      expect(pipeline.jobClock("bob", id)).toBeNull();
+
+      // Handed back and taken again: back in the queue, then running from the second time.
+      releaseJob(server.db, job, "w");
+      expect(pipeline.jobClock("alice", id)).toEqual({ queuedMs: 65_000, runningMs: null });
+      claimNextJob(server.db, "w", 90_000, T0 + 50_000);
+      expect(pipeline.jobClock("alice", id)).toEqual({ queuedMs: 65_000, runningMs: 15_000 });
+
+      now = T0 + 70_000;
+      finishJob(server.db, job, "w", { state: "succeeded" }, now);
+      expect(pipeline.jobClock("alice", id)).toBeNull();
+    } finally {
+      server.cleanup();
+    }
+  });
+
+  test("time in the queue counts while queued, time running once a worker has the job", async () => {
+    const { server, video } = world();
+    try {
+      // Queued three minutes ago, taken ten seconds ago.
+      const now = T0 + 181_000;
+      recordHeartbeat(server.db, "w", now);
+      const { id } = video("alice", null, T0);
+      const ctx: ToolContext = {
+        library: server.library,
+        uploadLinks: server.uploadLinks.owner,
+        pipeline: dbPipeline(server.db, () => now),
+        userId: "alice",
+        publicOrigin: "https://v.example.test",
+        defaultWaitSeconds: 0,
+      };
+      const waiting = await toolHandlers.get_video_status(ctx, { video_id: id });
+      expect(waiting.structured).toMatchObject({ next: "later", eta_basis: "recheck" });
+
+      claimNextJob(server.db, "w", 90_000, now - 10_000);
+      const taken = await toolHandlers.get_video_status(ctx, { video_id: id });
+      expect(taken.structured).toMatchObject({ next: "wait", eta_seconds: null });
+    } finally {
+      server.cleanup();
+    }
+  });
+
+  test("a worker is there for a minute after its last heartbeat, and not before its first", () => {
+    const { server } = world();
+    try {
+      let now = T0;
+      const pipeline = dbPipeline(server.db, () => now);
+      expect(pipeline.workerAlive()).toBe(false);
+      recordHeartbeat(server.db, "w", T0);
+      now = T0 + 59_999;
+      expect(pipeline.workerAlive()).toBe(true);
+      now = T0 + 60_000;
+      expect(pipeline.workerAlive()).toBe(false);
+    } finally {
+      server.cleanup();
+    }
+  });
+
+  test("a video submitted to the real library: stalled without a worker, waited for with one, at the pace of the person's own runs", async () => {
+    const { server, finished } = world();
+    try {
+      finished("alice", 30, Date.now() - 10 * MINUTE, 60);
+      const ctx: ToolContext = {
+        library: server.library,
+        uploadLinks: server.uploadLinks.owner,
+        pipeline: dbPipeline(server.db),
+        userId: "alice",
+        publicOrigin: "https://v.example.test",
+        defaultWaitSeconds: 0,
+      };
+      const url = "https://www.bilibili.com/video/BV1ab411c7d9";
+      const down = await toolHandlers.transcribe_video(ctx, { url });
+      expect(down.structured).toMatchObject({ next: "stalled", reused: false });
+      const jobsThen = server.db.select().from(jobs).all().length;
+
+      recordHeartbeat(server.db, "w");
+      const up = await toolHandlers.transcribe_video(ctx, { url });
+      expect(up.structured).toMatchObject({ next: "wait", eta_seconds: null, reused: true });
+      // Asking again did not queue it again.
+      expect(server.db.select().from(jobs).all()).toHaveLength(jobsThen);
+
+      // The worker takes it and learns it is two hours long: 4 minutes at 30 a second.
+      const job = claimNextJob(server.db, "w", 90_000);
+      server.db.$client.run("UPDATE videos SET duration_ms = ? WHERE id = ?", [
+        120 * MINUTE,
+        up.structured.video.video_id,
+      ]);
+      const running = await toolHandlers.get_video_status(ctx, {
+        video_id: up.structured.video.video_id,
+      });
+      expect(running.structured).toMatchObject({
+        next: "later",
+        eta_seconds: 240,
+        eta_basis: "history",
+      });
+      expect(job?.videoId).toBe(up.structured.video.video_id);
+    } finally {
+      server.cleanup();
+    }
+  });
+});
+
 describe("transcribe_video takes the link out of share text", () => {
   test("only the bare link is submitted", async () => {
     const { ctx, submitted } = scene([]);
@@ -286,10 +699,12 @@ describe("transcribe_video takes the link out of share text", () => {
     const server = testServer();
     try {
       server.db.insert(user).values({ id: "alice", name: "alice", email: "a@example.test" }).run();
+      recordHeartbeat(server.db, "w");
       const handle = mcpEndpoint({
         library: server.library,
         tokens: fakeTokens({ "alice-token": "alice" }),
         uploadLinks: server.uploadLinks.owner,
+        pipeline: dbPipeline(server.db),
         publicOrigin: "https://v.example.test",
         defaultWaitSeconds: 0,
       });
@@ -372,9 +787,9 @@ describe("transcribe_video as a whole", () => {
   const NEW_LINK = "https://www.bilibili.com/video/BV1zzzzzzzzz";
 
   /** A new link whose submitting takes `submitMs`, and whose transcript then follows `script`. */
-  function submitting(submitMs: number, script: TranscriptState[], defaultWaitSeconds = 25) {
+  function submitting(submitMs: number, script: TranscriptState[], wait = 25) {
     const videos: FakeVideo[] = [];
-    const made = scene(videos, defaultWaitSeconds);
+    const made = scene(videos, { wait });
     const submit = made.library.submit.bind(made.library);
     made.library.submit = async (userId, request) => {
       made.pass(submitMs);
@@ -390,7 +805,6 @@ describe("transcribe_video as a whole", () => {
     };
     return { ...made, transcribe };
   }
-  const queued: TranscriptState = { state: "queued", position: 1 };
 
   test("the time submitting took comes out of the wait", async () => {
     // 4.5 of the 10 seconds went on submitting: 5.5 are left to hold on.
@@ -442,11 +856,17 @@ type RpcMessage = {
   };
 };
 
-function endpointOver(library: Library, defaultWaitSeconds = 25, clock = fakeClock().clock) {
+function endpointOver(
+  library: Library,
+  defaultWaitSeconds = 25,
+  clock = fakeClock().clock,
+  pipeline: Partial<Pipeline> = {},
+) {
   return mcpEndpoint({
     library,
     tokens: fakeTokens({ "alice-token": "alice" }),
     uploadLinks: noUploadLinks,
+    pipeline: fakePipeline(pipeline),
     publicOrigin: "https://v.example.test",
     defaultWaitSeconds,
     clock,
@@ -560,10 +980,12 @@ describe("progress for a 2025-era client (DeepTutor)", () => {
     const server = testServer();
     try {
       server.db.insert(user).values({ id: "alice", name: "alice", email: "a@example.test" }).run();
+      recordHeartbeat(server.db, "w");
       const handle = mcpEndpoint({
         library: server.library,
         tokens: fakeTokens({ "alice-token": "alice" }),
         uploadLinks: server.uploadLinks.owner,
+        pipeline: dbPipeline(server.db),
         publicOrigin: "https://v.example.test",
         defaultWaitSeconds: 0,
       });
@@ -787,23 +1209,51 @@ describe("progress for a 2026-07-28 client", () => {
 });
 
 describe("over HTTP, whatever the wait decides", () => {
-  const long = { durationMs: 30 * MINUTE };
-  const slow = [transcribing(10), transcribing(10), transcribing(10), transcribing(11)];
-  const steady = Array.from({ length: 26 }, (_, second) => transcribing(10 + 2 * second));
-  type Case = [string, TranscriptState[], object, { next: string; eta_seconds: number | null }];
+  const long = { durationMs: 120 * MINUTE };
+  // Five minutes into a fetch that the default pace gives half a minute for the whole job.
+  const stuck: Partial<Pipeline> = { jobClock: () => ({ queuedMs: 300_000, runningMs: 300_000 }) };
+  const down: Partial<Pipeline> = { workerAlive: () => false };
+  type Verdict = { next: string; eta_seconds: number | null; eta_basis: string | null };
+  type Case = [string, TranscriptState[], object, Partial<Pipeline>, Verdict];
   const cases: Case[] = [
-    ["read", [transcribing(90), { state: "ready" }], {}, { next: "read", eta_seconds: 0 }],
-    ["wait", steady, {}, { next: "wait", eta_seconds: 20 }],
-    ["later with an ETA", slow, {}, { next: "later", eta_seconds: 270 }],
-    ["later without one", [{ state: "fetching" }], long, { next: "later", eta_seconds: null }],
-    ["failed", [{ state: "fetching" }, failed], {}, { next: "failed", eta_seconds: null }],
+    [
+      "read",
+      [transcribing(90), { state: "ready" }],
+      {},
+      {},
+      { next: "read", eta_seconds: 0, eta_basis: null },
+    ],
+    // No finished run to go by: 10 minutes at the default pace are 30 seconds.
+    ["wait", [transcribing(0)], {}, {}, { next: "wait", eta_seconds: 30, eta_basis: "default" }],
+    [
+      "later with an estimate",
+      [transcribing(0)],
+      long,
+      {},
+      { next: "later", eta_seconds: 360, eta_basis: "default" },
+    ],
+    [
+      "later for a late job",
+      [{ state: "fetching" }],
+      {},
+      stuck,
+      { next: "later", eta_seconds: 180, eta_basis: "recheck" },
+    ],
+    [
+      "failed",
+      [{ state: "fetching" }, failed],
+      {},
+      {},
+      { next: "failed", eta_seconds: null, eta_basis: null },
+    ],
+    ["stalled", [queued], {}, down, { next: "stalled", eta_seconds: null, eta_basis: null }],
   ];
   const tools: McpToolName[] = ["get_video_status", "transcribe_video"];
-  for (const [label, script, options, expected] of cases) {
+  for (const [label, script, options, pipeline, expected] of cases) {
     for (const name of tools) {
       test(`${name} answers ${label} in the contract's shape`, async () => {
         const video = scripted(script, options);
-        const handle = endpointOver(fakeLibrary([video]));
+        const handle = endpointOver(fakeLibrary([video]), 25, fakeClock().clock, pipeline);
         const args =
           name === "get_video_status" ? { video_id: "v1" } : { url: video.detail.sourceUrl };
         const { json } = await rpc(handle, name, args);

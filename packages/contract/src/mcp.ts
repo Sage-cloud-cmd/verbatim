@@ -24,14 +24,26 @@ const Seconds = z.number().nonnegative();
 export const MCP_MAX_WAIT_SECONDS = 240;
 
 /**
- * What to do after an answer about a transcript. The server decides, from the state and from how
- * fast the transcript is moving, so the model does not guess whether holding on is worth it.
+ * What to do after an answer about a transcript. The server decides, from the state, the job's
+ * age, the video's length and how fast comparable transcriptions ran, so the model neither
+ * guesses whether holding on is worth it nor counts its calls.
  * `read`: the transcript is ready. `wait`: call get_video_status again now (it holds on too).
- * `later`: it takes longer than a person should sit through; say so and stop.
+ * `later`: it takes longer than a person should sit through; tell them `eta_seconds` and stop.
  * `failed`: explain `transcript.error`.
+ * `stalled`: no worker is running, so the job will not move; send the user to the site owner.
  */
-export const McpNext = z.enum(["read", "wait", "later", "failed"]);
+export const McpNext = z.enum(["read", "wait", "later", "failed", "stalled"]);
 export type McpNext = z.infer<typeof McpNext>;
+
+/**
+ * What `eta_seconds` rests on. `progress`: how far this job has come in the time it has run.
+ * `history`: the video's length at the pace of recent transcriptions of comparable length.
+ * `default`: the length at a cautious built-in pace, while there is no such history.
+ * `recheck`: the job is well past what was expected and nothing says when it will end;
+ * `eta_seconds` is then when to ask again, not a remaining time.
+ */
+export const McpEtaBasis = z.enum(["progress", "history", "default", "recheck"]);
+export type McpEtaBasis = z.infer<typeof McpEtaBasis>;
 
 const WaitSeconds = z
   .number()
@@ -56,13 +68,16 @@ export const McpVideo = z.object({
 export type McpVideo = z.infer<typeof McpVideo>;
 
 /**
- * A video after the call held on for its transcript. `eta_seconds` is how long the transcript
- * still needs, measured from its progress during the call; null when there was nothing to measure.
+ * A video after the call held on for its transcript. `eta_seconds` is about how long the
+ * transcript still needs and `eta_basis` what that rests on; both null when nothing tells (the
+ * length is unknown until the audio is fetched). With `later` there is always a number: it is
+ * what the user is told to wait before asking again.
  */
 const Awaited = {
   video: McpVideo,
   next: McpNext,
   eta_seconds: Seconds.nullable(),
+  eta_basis: McpEtaBasis.nullable(),
 };
 
 const McpParagraph = z.object({
@@ -152,7 +167,7 @@ export const mcpTools = {
   transcribe_video: tool({
     title: "Transcribe video",
     description:
-      "Add a video to the library, start transcribing it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it: the first http(s) link in it is used. Fetches Bilibili and Douyin links and public audio/video URLs; a video already in the library is returned instead. Then follow next. read: the transcript is ready, read it (get_video_context, get_transcript) and answer what the user asked. wait: call get_video_status now, it holds on too. later: tell the user roughly how long it still takes (eta_seconds when known) and stop waiting. failed: explain transcript.error; when it is a Douyin video the server could not fetch (private, removed, or Douyin refused the request), offer a link from create_upload_link for the user to upload it after saving it to the phone (分享 → 保存本地). Xiaoe and YouTube cannot be fetched by the server: on a phone or tablet, have the user screen-record it, then give them a link from create_upload_link; on a computer the Verbatim browser extension imports that page directly.",
+      "Add a video to the library, start transcribing it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it: the first http(s) link in it is used. Fetches Bilibili and Douyin links and public audio/video URLs; a video already in the library is returned instead. Then follow next. read: the transcript is ready, read it (get_video_context, get_transcript) and answer what the user asked. wait: call get_video_status now, it holds on too; the server decides how long waiting is worth it, do not count calls. later: it needs longer than a chat should wait; tell the user the time the answer gives (eta_seconds) and stop waiting. stalled: the transcription service is not running; tell the user to contact the site owner, do not wait or retry. failed: explain transcript.error; when it is a Douyin video the server could not fetch (private, removed, or Douyin refused the request), offer a link from create_upload_link for the user to upload it after saving it to the phone (分享 → 保存本地). Xiaoe and YouTube cannot be fetched by the server: on a phone or tablet, have the user screen-record it, then give them a link from create_upload_link; on a computer the Verbatim browser extension imports that page directly.",
     input: z.object({ url: z.string().min(1).max(2000), wait_seconds: WaitSeconds.optional() }),
     output: z.object({ ...Awaited, reused: z.boolean() }),
   }),
@@ -296,7 +311,7 @@ export const mcpServer = {
   name: "Verbatim",
   instructions:
     "Verbatim 是用户自己的视频转文字库。先用 search_videos 或 list_videos 找视频；最近转录完成用 sort=recent_transcript 和 transcript_state=ready。找到视频先用 get_video_context 看材料、来源、目录和下一步；指定视频检索用 search_videos(video_id=...)。" +
-    "用户发来视频链接，或从 App 里复制出来的整段分享文字，就原样交给 transcribe_video：它会等转录并报告进度，然后按返回的 next 做。read：转录好了，先读（get_video_context、get_transcript）再回答用户原来的问题；用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。wait：马上再调用 get_video_status，它也会等；连续 8 次还没好就按 later 处理。later：告诉用户大约还要多久（有 eta_seconds 就换算成分钟），请他过一会儿回来问，这一轮不要再等。failed：说明原因。" +
+    "用户发来视频链接，或从 App 里复制出来的整段分享文字，就原样交给 transcribe_video：它会等转录并报告进度，然后按返回的 next 做。read：转录好了，先读（get_video_context、get_transcript）再回答用户原来的问题；用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。wait：马上再调用 get_video_status，它也会等；值不值得继续等由服务器判断，不用自己数次数。later：把返回里给出的时间告诉用户，请他到时候再来问，这一轮不要再等。stalled：转录服务没有在运行，请用户联系站长，不要再等，也不要重试。failed：说明原因。" +
     "长原文要跟随 next_from_seconds 分页并传 expected_revision=transcript_revision，不要把一页当成全文。仅在用户要求重试或生成笔记时调用 retry_transcription 或 generate_video_notes；遇到失败先解释原因。" +
     "AI 笔记是模型写的概览和目录，用来了解讲了什么、定位在哪一段；原文（get_transcript）才是依据：引用原话、用到事实和数字、判断是谁说的、出题和判对错之前，先按笔记小节标题的时间区间或 search_videos 的命中时刻读那一段原文核对，两者不一致时以原文为准。" +
     "原文是语音识别结果，专名和术语可能有同音错字。有的视频按声音标了说话人 1、说话人 2……，编号不代表身份，要结合开场介绍、谁提问谁回答来判断谁是主持人、谁是嘉宾，拿不准就说「说话人 1」；没有标注的，分不清是谁说的就照实说原文没有标注，不要替原文认定。" +

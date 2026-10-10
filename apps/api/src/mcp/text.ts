@@ -1,6 +1,7 @@
 import type {
   JobError,
   JobErrorCode,
+  McpEtaBasis,
   McpNext,
   McpVideo,
   NotesState,
@@ -100,26 +101,54 @@ export function etaText(seconds: number): string {
  */
 const DOUYIN_NOT_FETCHED = new Set<JobErrorCode>(["download_failed", "source_unavailable"]);
 
+/** What an estimate rests on, said with it so that nobody takes it for a promise. */
+const basisNote: Record<Exclude<McpEtaBasis, "recheck">, string> = {
+  progress: "按这个视频目前的转录进度估算",
+  history: "按视频时长和最近的转录速度估算",
+  default: "服务器上还没有可参考的转录记录，按保守速度估算",
+};
+
+/** What the wait decided, as `awaitTranscript` reports it (`Held` without the video). */
+export type Verdict = {
+  next: McpNext;
+  etaSeconds: number | null;
+  etaBasis: McpEtaBasis | null;
+  ageSeconds: number | null;
+};
+
 /** The last line of an answer about a transcript: where it stands and the one thing to do next. */
 export function nextStepText(
   video: Pick<VideoSummary, "id" | "platform" | "transcript" | "durationMs">,
-  next: McpNext,
-  etaSeconds: number | null,
+  { next, etaSeconds, etaBasis, ageSeconds }: Verdict,
 ): string {
   const label = transcriptLabel(video.transcript);
+  const again = `get_video_status（video_id: \`${video.id}\`）`;
   switch (next) {
     case "read":
       return "下一步：用 get_video_context 看材料（需要原话再用 get_transcript），然后回答用户的问题；用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。";
     case "wait": {
       const eta = etaSeconds === null ? "" : `，预计还要约 ${etaText(etaSeconds)}`;
-      return `还在处理：${label}${eta}。下一步：现在就再调用 get_video_status（video_id: \`${video.id}\`），它会等待并报告进度。`;
+      return `还在处理：${label}${eta}。下一步：现在就再调用 ${again}，它会接着等并报告进度。`;
     }
     case "later": {
+      // Always a number (see `Awaited` in the contract): the model repeats it and never makes one up.
+      const wait = etaText(etaSeconds ?? 0);
+      const back = `这一轮不要再等；他回来后调用 ${again}。`;
+      if (etaBasis === "recheck") {
+        const queued = video.transcript.state === "queued";
+        const spent =
+          ageSeconds === null ? "" : `已经${queued ? "等" : "用"}了约 ${etaText(ageSeconds)}，`;
+        const why = queued ? "前面的任务还没有转完" : "比平时久";
+        const tell = queued ? "前面还有视频在转" : "这次转得比平时慢";
+        return `还在处理：${label}，${spent}${why}，估不出还要多久。下一步：告诉用户${tell}，请他大约 ${wait}后再来问，${back}`;
+      }
       const length =
         video.durationMs === null ? "" : `，视频时长 ${formatTimestamp(video.durationMs)}`;
-      const eta = etaSeconds === null ? "，还需要一些时间" : `，预计还要约 ${etaText(etaSeconds)}`;
-      return `还在处理：${label}${length}${eta}。下一步：告诉用户大约要等多久，请他过一会儿回来问；这一轮不要再等。`;
+      const note = etaBasis === null ? "" : `（${basisNote[etaBasis]}）`;
+      return `还在处理：${label}${length}，大约还要 ${wait}${note}。下一步：告诉用户大约还要 ${wait}，请他到时候再来问，${back}`;
     }
+    case "stalled":
+      return `转录服务现在没有在运行，这个视频（${label}）不会被处理；它留在队列里，服务恢复后会自动转录，不用重新提交。下一步：告诉用户转录服务暂时停了，请他联系站长；这一轮不要再等，也不要重试。`;
     case "failed": {
       const state = video.transcript;
       const upload =
