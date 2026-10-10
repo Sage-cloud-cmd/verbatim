@@ -92,6 +92,12 @@ export default defineContentScript({
         case "prefs_changed":
           ui.applyPrefs(prefsFrom(message.prefs));
           break;
+        case "url_changed":
+          ui.navigated();
+          break;
+        case "import_stage":
+          ui.importStage(message.pageUrl, message.progress);
+          break;
         case "reset":
           ui.reset();
           break;

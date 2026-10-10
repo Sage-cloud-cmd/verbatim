@@ -1,20 +1,21 @@
-import { ImportRequest } from "@verbatim/contract";
 import { type Browser, browser } from "wxt/browser";
 import { defineBackground } from "wxt/utils/define-background";
 import { syncActionPopup, syncAllActionPopups, toggleFromToolbar } from "../background/action";
 import { bridgePair, bridgeStatus, syncBridgeScript } from "../background/bridge";
 import { captureTab } from "../background/capture";
+import { runImport } from "../background/import";
 import { afterInstall } from "../background/install";
 import { readPrefs, writePrefs } from "../background/prefs";
-import { broadcast, sendToTab } from "../background/tabs";
+import { broadcast, sendToTab, tellTab } from "../background/tabs";
 import { checkForUpdate, ensureUpdateAlarm, readUpdate, UPDATE_ALARM } from "../background/update";
-import { recognizePage } from "../capture/pages";
+import { recognizePage, unsupportedPage } from "../capture/pages";
 import { CONNECT_PATH } from "../config";
 import { createApi, type Result } from "../lib/api";
 import type {
   BackgroundRequest,
   BackgroundResponse,
   Imported,
+  ImportProgress,
   PageTarget,
   TabState,
   VideoAction,
@@ -24,13 +25,16 @@ import { readSettings } from "../lib/settings";
 const api = createApi({ fetch: (url, init) => fetch(url, init), readSettings });
 
 /** Imports in flight, by page: a second click joins the first instead of submitting twice. */
-const inflight = new Map<string, Promise<Imported>>();
+const inflight = new Map<string, { job: Promise<Imported>; progress: ImportProgress }>();
 let keepAlive: ReturnType<typeof setInterval> | undefined;
 
+/** Reads on their way to the server that the page may still drop, by tab and request. */
+const droppable = new Map<string, AbortController>();
+
 /**
- * A media import holds its request open while the server downloads the audio. Chrome stops an idle
- * service worker after 30 seconds; an extension API call every 20 seconds keeps it running until
- * the answer arrives.
+ * A media import may hold its request open while the server downloads the audio. Chrome stops an
+ * idle service worker after 30 seconds; an extension API call every 20 seconds keeps it running
+ * until the answer arrives.
  */
 function trackInflight(): void {
   if (inflight.size > 0 && keepAlive === undefined) {
@@ -41,7 +45,7 @@ function trackInflight(): void {
   }
 }
 
-async function tabState(tabId: number): Promise<TabState> {
+async function tabState(tabId: number, signal?: AbortSignal): Promise<TabState> {
   const [settings, update] = await Promise.all([readSettings(), readUpdate()]);
   const tab = await browser.tabs.get(tabId).catch(() => null);
   const page = recognizePage(tab?.url);
@@ -49,35 +53,44 @@ async function tabState(tabId: number): Promise<TabState> {
     serverOrigin: settings.serverOrigin,
     paired: settings.token !== "",
     page,
-    importing: page !== null && inflight.has(page.pageUrl),
+    unsupported: unsupportedPage(tab?.url),
+    importing: (page && inflight.get(page.pageUrl)?.progress) ?? null,
     video: null,
     problem: null,
     problemCode: null,
+    problemTransient: null,
     newVersion: update.available ? update.latest : null,
   };
   if (!page || !state.paired) return state;
-  const found = await api.lookup(page.pageUrl);
+  const found = await api.lookup(page.pageUrl, signal);
   return found.ok
     ? { ...state, video: found.value.video }
-    : { ...state, problem: found.message, problemCode: found.code ?? null };
+    : {
+        ...state,
+        problem: found.message,
+        problemCode: found.code ?? null,
+        problemTransient: found.transient ?? null,
+      };
 }
 
-async function importTab(tabId: number): Promise<Imported> {
+async function importTab(tabId: number, fresh: boolean): Promise<Imported> {
   const tab = await browser.tabs.get(tabId).catch(() => null);
   const page = recognizePage(tab?.url);
   if (!page) return { ok: false, message: "这个页面不是支持的视频页面。" };
   const running = inflight.get(page.pageUrl);
-  if (running) return running;
-  const job = (async (): Promise<Imported> => {
-    const captured = await captureTab(tabId, page);
-    if (!captured.ok) return captured;
-    const request = ImportRequest.safeParse(captured.value);
-    if (!request.success || request.data.pageUrl !== page.pageUrl) {
-      return { ok: false, message: "从页面读到的内容不完整，没法提交。请刷新页面后再试。" };
-    }
-    return api.createImport(request.data);
-  })();
-  inflight.set(page.pageUrl, job);
+  if (running) return running.job;
+  const progress: ImportProgress = { stage: "reading", startedAt: Date.now() };
+  const job = runImport(page, fresh, {
+    capture: (again) => captureTab(tabId, page, again),
+    submit: (request) => api.createImport(request),
+    refused: () => tellTab(tabId, { type: "capture_refused" }),
+    stage: (stage) => {
+      progress.stage = stage;
+      // The panel says what is going on; a tab that has moved on ignores it.
+      tellTab(tabId, { type: "import_stage", pageUrl: page.pageUrl, progress: { ...progress } });
+    },
+  });
+  inflight.set(page.pageUrl, { job, progress });
   trackInflight();
   try {
     return await job;
@@ -85,6 +98,13 @@ async function importTab(tabId: number): Promise<Imported> {
     inflight.delete(page.pageUrl);
     trackInflight();
   }
+}
+
+/** The import already under way for the tab's page; null when there is none. Never starts one. */
+async function joinImport(tabId: number): Promise<Imported | null> {
+  const tab = await browser.tabs.get(tabId).catch(() => null);
+  const page = recognizePage(tab?.url);
+  return (page && inflight.get(page.pageUrl)?.job) ?? null;
 }
 
 /** The popup's fallback on a video page: open the panel there and let the popup close. */
@@ -127,17 +147,31 @@ async function openPage(
   return { ok: true, value: null };
 }
 
-/** Everything a transcript has, in one request for all but the very longest. */
-async function fullTranscript(videoId: string): Promise<BackgroundResponse["panel_transcript"]> {
-  const result = await api.readTranscript(videoId, null);
-  return result.ok ? { ok: true, value: result.value.segments } : result;
-}
-
 function fromExtensionPage(sender: Browser.runtime.MessageSender): boolean {
   try {
     return sender.url !== undefined && new URL(sender.url).origin === self.location.origin;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Runs a read the page may drop before it is answered (it moved on to another video): `cancel`
+ * with the same id aborts the request to the server.
+ */
+async function droppableRead<T>(
+  tabId: number,
+  requestId: string | undefined,
+  read: (signal: AbortSignal | undefined) => Promise<T>,
+): Promise<T> {
+  if (typeof requestId !== "string" || requestId.length > 64) return read(undefined);
+  const key = `${tabId}:${requestId}`;
+  const controller = new AbortController();
+  droppable.set(key, controller);
+  try {
+    return await read(controller.signal);
+  } finally {
+    droppable.delete(key);
   }
 }
 
@@ -169,9 +203,19 @@ async function handle(
     case "bridge_pair":
       return topFrame ? bridgePair(sender.url, message.token) : { ok: false };
     case "page_state":
-      return tabId !== undefined ? tabState(tabId) : undefined;
+      return tabId !== undefined
+        ? droppableRead(tabId, message.requestId, (signal) => tabState(tabId, signal))
+        : undefined;
     case "page_import":
-      return tabId !== undefined ? importTab(tabId) : undefined;
+      return tabId !== undefined ? importTab(tabId, message.fresh === true) : undefined;
+    case "import_join":
+      return tabId !== undefined ? joinImport(tabId) : undefined;
+    case "cancel": {
+      if (tabId === undefined || !Array.isArray(message.requestIds)) return undefined;
+      // A tab drops only its own requests.
+      for (const id of message.requestIds.slice(0, 50)) droppable.get(`${tabId}:${id}`)?.abort();
+      return null;
+    }
     case "video_action":
       return content || page ? videoAction(message.videoId, message.action) : undefined;
     case "open_page":
@@ -181,12 +225,21 @@ async function handle(
     case "prefs_set":
       return content || page ? writePrefs(message.prefs) : undefined;
     case "panel_video":
-      return content ? api.getVideo(message.videoId) : undefined;
-    case "panel_transcript":
-      return content ? fullTranscript(message.videoId) : undefined;
+      return tabId !== undefined
+        ? droppableRead(tabId, message.requestId, (signal) => api.getVideo(message.videoId, signal))
+        : undefined;
+    case "panel_transcript": {
+      if (tabId === undefined) return undefined;
+      const revision = Number.isSafeInteger(message.revision) ? message.revision : null;
+      return droppableRead(tabId, message.requestId, (signal) =>
+        api.readTranscript(message.videoId, revision, signal),
+      );
+    }
     case "panel_notes": {
-      if (!content) return undefined;
-      const notes = await api.getNotes(message.videoId);
+      if (tabId === undefined) return undefined;
+      const notes = await droppableRead(tabId, message.requestId, (signal) =>
+        api.getNotes(message.videoId, signal),
+      );
       if (notes.ok) return notes;
       // No notes yet is an ordinary state for the panel, not an error.
       return notes.code === "not_found" ? { ok: true, value: null } : notes;
@@ -233,10 +286,13 @@ export default defineBackground(() => {
     }
   });
 
-  browser.tabs.onUpdated.addListener((_tabId, change, tab) => {
+  browser.tabs.onUpdated.addListener((tabId, change, tab) => {
     if (change.url !== undefined || change.status !== undefined) {
       void syncActionPopup(tab).catch(() => undefined);
     }
+    // A single-page site moved to another video: its panel follows at once instead of noticing on
+    // its own a second later. The page reads its address itself; this only says "look now".
+    if (change.url !== undefined) tellTab(tabId, { type: "url_changed" });
   });
   browser.tabs.onActivated.addListener(({ tabId }) => {
     void browser.tabs
