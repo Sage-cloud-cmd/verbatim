@@ -23,6 +23,7 @@ export type ScrollRequest = { ms: number; seq: number; smooth: boolean };
 
 export function Transcript({
   view,
+  visible,
   activeMs,
   scrollRequest,
   onSeek,
@@ -31,6 +32,8 @@ export function Transcript({
 }: {
   /** The video, or the list's summary of it while the video itself is still being fetched. */
   view: VideoView;
+  /** False while the notes are shown in its place (narrow screens). */
+  visible: boolean;
   /** Where playback (or the last jump) is; that paragraph is highlighted. */
   activeMs: number | null;
   scrollRequest: ScrollRequest | null;
@@ -100,16 +103,19 @@ export function Transcript({
     return () => observer.disconnect();
   }, [active]);
 
+  // A request waits until there is something to scroll to and it can be seen: while the notes
+  // are in front (narrow screens), scrolling a hidden transcript would do nothing.
   const handled = useRef(-1);
   useEffect(() => {
-    if (!scrollRequest || scrollRequest.seq === handled.current || paragraphs.length === 0) return;
+    if (!scrollRequest || scrollRequest.seq === handled.current) return;
+    if (!visible || paragraphs.length === 0) return;
     handled.current = scrollRequest.seq;
     const index = Math.max(0, paragraphAt(paragraphs, scrollRequest.ms));
     list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({
       block: "center",
       behavior: scrollRequest.smooth && !reduced ? "smooth" : "auto",
     });
-  }, [scrollRequest, paragraphs, reduced]);
+  }, [scrollRequest, paragraphs, reduced, visible]);
 
   return (
     <section className="transcript" aria-label="转录">

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { VideoDetail, VideoSummary } from "@verbatim/contract";
 import { knownTranscriptRevision, transcriptReadable } from "../../api/queries";
-import { playerKnown, videoView } from "./view";
+import { paneScrollTarget, playerKnown, videoView } from "./view";
 
 const summary: VideoSummary = {
   id: "v1",
@@ -85,4 +85,14 @@ test("a transcript is asked for when there is one, or when asking is the only wa
   // The video itself has the last word.
   expect(transcriptReadable({ transcriptInfo: null }, summary)).toBe(false);
   expect(transcriptReadable(detail, { transcriptRevision: null, transcript: queued })).toBe(true);
+});
+
+test("on a narrow screen 转录 and 笔记 each come back where they were left", () => {
+  // Left at 2400, come back from 900 in the other: 2400 again (also when that is further down).
+  expect(paneScrollTarget(2400, 900, 600)).toBe(2400);
+  expect(paneScrollTarget(0, 900, 600)).toBe(0);
+  // Shown for the first time from deep inside the other: its beginning, under the switch.
+  expect(paneScrollTarget(undefined, 2400, 600)).toBe(600);
+  // Shown for the first time while the page is still at the title: nothing moves.
+  expect(paneScrollTarget(undefined, 120, 600)).toBe(120);
 });

@@ -36,6 +36,19 @@ export function videoView(
 }
 
 /**
+ * On a narrow screen 转录 and 笔记 take turns in one scrolling page. Where the page goes when one
+ * comes forward: back to where it was left; the first time, to its beginning, or nowhere while
+ * the page is still above the two (reading the title, at the player).
+ */
+export function paneScrollTarget(
+  remembered: number | undefined,
+  current: number,
+  paneTop: number,
+): number {
+  return remembered ?? Math.min(current, paneTop);
+}
+
+/**
  * Whether the player can be drawn already. A platform's own player needs only the link, which the
  * summary has; our own audio, or the note that there is none, has to wait for the full record.
  */

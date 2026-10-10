@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { describeError, isApiError } from "../../../api/errors";
 import { cachedSummary, limitsQuery, loadVideoPage, videoQuery } from "../../../api/queries";
 import { ErrorNote, Loading } from "../../../components/common";
@@ -16,9 +16,10 @@ import {
   unsupportedSeekMessage,
 } from "../../../features/detail/Player";
 import { type ScrollRequest, Transcript } from "../../../features/detail/Transcript";
-import { playerKnown, videoView } from "../../../features/detail/view";
+import { paneScrollTarget, playerKnown, videoView } from "../../../features/detail/view";
 import { undoDelete, usePendingDeletes } from "../../../features/library/deleteQueue";
 import { useRetry } from "../../../features/library/VideoList";
+import { useMediaQuery } from "../../../lib/useMediaQuery";
 import "../../../features/detail/detail.css";
 
 type DetailSearch = { t?: number };
@@ -28,6 +29,9 @@ const panes = [
   { value: "transcript", label: "转录" },
   { value: "notes", label: "笔记" },
 ] as const;
+
+/** Below this width the page is one column (detail.css) and shows one of the two at a time. */
+const NARROW = "(max-width: 1079px)";
 
 export const Route = createFileRoute("/_app/videos/$id")({
   validateSearch: (search: Record<string, unknown>): DetailSearch => {
@@ -72,13 +76,44 @@ function VideoPage({ id, t }: { id: string; t: number | undefined }) {
     if (result === "unsupported") toast.info(unsupportedSeekMessage(control.current?.kind, ms));
   }, []);
 
-  // A timestamp in the notes also brings that paragraph of the transcript into view.
+  // On a narrow screen 转录 and 笔记 take turns in one scrolling page: each keeps its own place,
+  // so switching to the other and back returns to the line that was being read.
+  const narrow = useMediaQuery(NARROW);
+  const switchBar = useRef<HTMLDivElement>(null);
+  const places = useRef<Partial<Record<Pane, number>>>({});
+  const arriving = useRef<{ pane: Pane; top: number } | null>(null);
+  const shown = useRef(pane);
+  shown.current = pane;
+  const show = useCallback((next: Pane, toItsPlace = true) => {
+    if (next === shown.current) return;
+    places.current[shown.current] = window.scrollY;
+    const bar = switchBar.current;
+    // Where the two begin: under the switch once it has stuck below the top bar.
+    const above = bar?.previousElementSibling?.getBoundingClientRect().bottom ?? 0;
+    const stuckAt = bar ? Number.parseFloat(getComputedStyle(bar).top) || 0 : 0;
+    const paneTop = window.scrollY + above - stuckAt;
+    arriving.current = toItsPlace
+      ? { pane: next, top: paneScrollTarget(places.current[next], window.scrollY, paneTop) }
+      : null;
+    setPane(next);
+  }, []);
+  // Once the other one is on the page (before it is painted), the page goes to its place.
+  useLayoutEffect(() => {
+    const place = arriving.current;
+    arriving.current = null;
+    if (place?.pane === pane) window.scrollTo({ top: place.top, behavior: "instant" });
+  }, [pane]);
+
+  // A timestamp in the notes also brings that paragraph of the transcript into view; on a narrow
+  // screen, where the transcript is behind the notes, it comes forward at that paragraph.
   const seekFromNotes = useCallback(
     (ms: number) => {
       seek(ms);
-      setScrollRequest((r) => ({ ms, seq: (r?.seq ?? 0) + 1, smooth: true }));
+      const behind = window.matchMedia(NARROW).matches;
+      setScrollRequest((r) => ({ ms, seq: (r?.seq ?? 0) + 1, smooth: !behind }));
+      if (behind) show("transcript", false);
     },
-    [seek],
+    [seek, show],
   );
 
   // Until the video itself has answered, the page is drawn from what a list holds about it.
@@ -157,11 +192,11 @@ function VideoPage({ id, t }: { id: string; t: number | undefined }) {
         )}
       </div>
 
-      <div className="detail-switch">
+      <div className="detail-switch" ref={switchBar}>
         <Segmented
           options={panes}
           value={pane}
-          onChange={setPane}
+          onChange={show}
           label="转录或笔记"
           variant="glass"
         />
@@ -170,6 +205,7 @@ function VideoPage({ id, t }: { id: string; t: number | undefined }) {
       <div className="detail-card detail-transcript">
         <Transcript
           view={view}
+          visible={!narrow || pane === "transcript"}
           activeMs={position}
           scrollRequest={scrollRequest}
           onSeek={seek}
