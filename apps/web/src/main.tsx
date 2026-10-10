@@ -10,6 +10,7 @@ import { keys } from "./api/queries";
 import { markServerDown, markServerUp, markSessionExpired } from "./components/status";
 import { installDeleteFlush } from "./features/library/deleteQueue";
 import { noteLocation } from "./features/library/returnTo";
+import { installBuildReload } from "./lib/newBuild";
 import { installTheme } from "./lib/theme";
 import { routeTree } from "./routeTree.gen";
 
@@ -74,6 +75,7 @@ router.subscribe("onResolved", ({ toLocation }) =>
 
 installDeleteFlush(queryClient);
 installTheme();
+installBuildReload();
 
 const root = document.getElementById("root");
 if (root) {
