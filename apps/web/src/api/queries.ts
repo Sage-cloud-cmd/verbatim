@@ -123,6 +123,9 @@ export const videosQuery = (category: LibraryCategory | undefined, sort: Library
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     // Picking another category or order keeps the current list up, dimmed, until the new one is in.
     placeholderData: keepPreviousData,
+    // Held for the whole visit: coming back from a video, however long it was watched, finds
+    // every loaded page still there (and the scroll position with it) while it refreshes.
+    gcTime: Number.POSITIVE_INFINITY,
     // Poll while anything in the list is queued or running; stop once all have settled.
     refetchInterval: (query) =>
       query.state.data?.pages.some((p) => p.items.some(isInProgress)) ? POLL_MS : false,
@@ -132,6 +135,7 @@ export const videosQuery = (category: LibraryCategory | undefined, sort: Library
 export const categoriesQuery = queryOptions({
   queryKey: keys.categories,
   queryFn: ({ signal }) => api("libraryCategories", {}, { signal }),
+  gcTime: Number.POSITIVE_INFINITY,
   refetchInterval: (query) => ((query.state.data?.active ?? 0) > 0 ? POLL_MS : false),
 });
 

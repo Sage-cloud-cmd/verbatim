@@ -22,7 +22,7 @@ function MobilePage() {
 
   return (
     <main className="mobile">
-      <TopBarBack to="/" label="返回视频库" />
+      <TopBarBack label="返回视频库" />
       <header className="mobile-head">
         <h1>{page.title}</h1>
         <p>{page.lead}</p>
