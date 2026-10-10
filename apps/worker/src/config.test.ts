@@ -1,7 +1,21 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { SHUTDOWN_DRAIN_MS } from "./config";
+import { SHUTDOWN_DRAIN_MS, workerConfig } from "./config";
+
+test("notes get slots of their own from WORKER_NOTES_CONCURRENCY: 2 unless set, 1 to 4", () => {
+  const slots = (value?: string) =>
+    workerConfig({ WORKER_NOTES_CONCURRENCY: value }).settings.notesConcurrency;
+  expect(slots()).toBe(2);
+  expect(slots("3")).toBe(3);
+  expect(() => slots("0")).toThrow();
+  expect(() => slots("5")).toThrow();
+  // The transcription slots are a setting of their own.
+  expect(workerConfig({ WORKER_CONCURRENCY: "4" }).settings).toMatchObject({
+    concurrency: 4,
+    notesConcurrency: 2,
+  });
+});
 
 test("systemd gives the worker longer to stop than the worker gives its jobs, and signals only the worker", () => {
   const unit = readFileSync(

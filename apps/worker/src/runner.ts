@@ -7,6 +7,7 @@ import {
   type DataPaths,
   type Db,
   finishJob,
+  type JobKind,
   type JobRow,
   type JobStage,
   recordHeartbeat,
@@ -34,7 +35,12 @@ export type WorkerDeps = {
   log?: (message: string) => void;
 };
 
-type Running = { controller: AbortController; done: Promise<void>; shutdown: boolean };
+type Running = {
+  kind: JobKind;
+  controller: AbortController;
+  done: Promise<void>;
+  shutdown: boolean;
+};
 /** Work a finished job left running (see `JobContext.afterwards`). */
 type Following = { controller: AbortController; done: Promise<void> };
 
@@ -48,9 +54,10 @@ function seconds(ms: number): string {
 }
 
 /**
- * The queue consumer: claims up to `concurrency` jobs, renews their leases while they run,
- * aborts them at the wall-clock limit, and records the outcome. A job whose lease is lost
- * (the queue gave it to someone else) is abandoned without writing anything.
+ * The queue consumer: claims up to `concurrency` transcriptions and `notesConcurrency` notes
+ * jobs, renews their leases while they run, aborts them at the wall-clock limit, and records the
+ * outcome. A job whose lease is lost (the queue gave it to someone else) is abandoned without
+ * writing anything.
  */
 export function createWorker(deps: WorkerDeps) {
   const { db, settings } = deps;
@@ -174,16 +181,32 @@ export function createWorker(deps: WorkerDeps) {
     requeueExpiredLeases(db, now());
   }
 
+  /**
+   * The kinds of job there is room for. Each kind has slots of its own, so that notes (which only
+   * wait on their model) never queue behind other videos' transcriptions, and a burst of notes
+   * never keeps a transcription waiting.
+   */
+  function kindsWithRoom(): JobKind[] {
+    const slots: Record<JobKind, number> = {
+      transcribe: settings.concurrency,
+      notes: settings.notesConcurrency,
+    };
+    for (const entry of running.values()) slots[entry.kind]--;
+    return (Object.keys(slots) as JobKind[]).filter((kind) => slots[kind] > 0);
+  }
+
   /** Claims jobs until the worker is full. */
   function claim(): number {
     if (stopping || ticking) return 0;
     ticking = true;
     try {
       let claimed = 0;
-      while (running.size < settings.concurrency && !stopping) {
-        const job = claimNextJob(db, settings.workerId, settings.leaseMs, now());
+      while (!stopping) {
+        const kinds = kindsWithRoom();
+        const job = claimNextJob(db, settings.workerId, settings.leaseMs, now(), kinds);
         if (!job) break;
         const entry: Running = {
+          kind: job.kind,
           controller: new AbortController(),
           done: Promise.resolve(),
           shutdown: false,
