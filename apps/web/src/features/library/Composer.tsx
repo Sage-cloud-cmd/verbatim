@@ -5,9 +5,10 @@ import { extractUrl } from "@verbatim/core";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
-import { keys } from "../../api/queries";
+import { addVideo } from "../../api/lists";
+import { applySummary } from "../../api/queries";
 import { Icon } from "../../components/Icon";
-import { showToast } from "../../components/toast";
+import { showToast, toast } from "../../components/toast";
 import { UploadCard } from "../../components/UploadCard";
 import { UPLOAD_ACCEPT } from "../../lib/audio/prepare";
 import { formatBytes, truncate } from "../../lib/format";
@@ -66,24 +67,38 @@ export function Composer({
 
   const upload = useUpload({ limits, activeJobs, onCreated: announce });
 
+  // The field is never locked while a link is on its way: the next one can be pasted at once.
+  // What the answers find in it by then may be another link, so they look before touching it.
+  const typed = useRef(text);
+  typed.current = text;
+  const inFlight = useRef(new Set<string>());
+  const holds = (url: string) => extractUrl(typed.current) === url;
+
   const submit = useMutation({
     mutationFn: (url: string) => api("createVideo", { body: { kind: "url", url } }),
-    onSuccess: async (result) => {
-      setText("");
+    onSuccess: (result, url) => {
+      if (holds(url)) setText("");
       announce(result);
-      await queryClient.invalidateQueries({ queryKey: keys.videos });
+      // The card is there with the answer; the lists catch up behind it.
+      if (result.reused) applySummary(queryClient, result.video);
+      else addVideo(queryClient, result.video);
     },
-    onError: (e) =>
-      setError(
-        describeError(e, {
-          limit_reached: `同时最多 ${limits?.maxActiveJobsPerUser ?? 3} 个视频在转录，等其中一个完成后再提交`,
-          // A phone cannot run the extension: there the way is to record the screen, then upload.
-          unsupported_source: window.matchMedia("(max-width: 719px)").matches
-            ? "服务器抓不了这个链接。小鹅通和 YouTube 要先录屏再上传，看看手机上怎么用。"
-            : "服务器抓不了这个链接。小鹅通和 YouTube 请打开视频页面，用 Verbatim 浏览器扩展导入。",
-          validation_failed: "链接格式不对",
-        }),
-      ),
+    onError: (e, url) => {
+      const message = describeError(e, {
+        limit_reached: `同时最多 ${limits?.maxActiveJobsPerUser ?? 3} 个视频在转录，等其中一个完成后再提交`,
+        // A phone cannot run the extension: there the way is to record the screen, then upload.
+        unsupported_source: window.matchMedia("(max-width: 719px)").matches
+          ? "服务器抓不了这个链接。小鹅通和 YouTube 要先录屏再上传，看看手机上怎么用。"
+          : "服务器抓不了这个链接。小鹅通和 YouTube 请打开视频页面，用 Verbatim 浏览器扩展导入。",
+        validation_failed: "链接格式不对",
+      });
+      // Under the field while it still holds that link; otherwise it would blame the next one.
+      if (holds(url)) setError(message);
+      else toast.error(message);
+    },
+    onSettled: (_result, _error, url) => {
+      inFlight.current.delete(url);
+    },
   });
 
   function onSubmit(event: FormEvent) {
@@ -96,7 +111,13 @@ export function Composer({
       setError("没找到链接。请粘贴视频链接，或包含链接的分享文字。");
       return;
     }
+    // The same link sent twice (Enter held, a double click) is one submission.
+    if (inFlight.current.has(url)) return;
+    inFlight.current.add(url);
     submit.mutate(url);
+    // Still in the field, its text selected: pasting the next link replaces it.
+    field.current?.focus();
+    field.current?.select();
   }
 
   /**
@@ -170,6 +191,8 @@ export function Composer({
   const maxUpload = limits ? formatBytes(limits.maxUploadBytes) : null;
   const u = upload.state;
   const ready = text.trim() !== "";
+  // The button waits only while the very link in the field is on its way.
+  const sending = submit.isPending && inFlight.current.has(extractUrl(text) ?? "");
 
   return (
     <section className="composer" aria-label="添加视频">
@@ -198,7 +221,6 @@ export function Composer({
               setText(e.target.value);
               setError(null);
             }}
-            disabled={submit.isPending}
           />
           {touch && text === "" ? (
             <button
@@ -213,9 +235,9 @@ export function Composer({
               type="submit"
               className="composer-go"
               data-ready={ready}
-              disabled={submit.isPending || !ready}
+              disabled={sending || !ready}
             >
-              {submit.isPending ? "提交中…" : "转录"}
+              {sending ? "提交中…" : "转录"}
             </button>
           )}
         </div>
