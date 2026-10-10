@@ -7,8 +7,11 @@ import { SegmentInput, VideoSummary } from "./library";
  * The server derives platform and dedupe key from `pageUrl` itself; it never trusts a
  * client-declared platform.
  *
- * `media` (douyin, xiaoe): a short-lived signed audio URL. The server downloads it inside the
- * request and forgets it: the URL is never stored, logged or echoed back.
+ * `media` (douyin, xiaoe): a short-lived signed audio URL. The request is answered at once, with
+ * the video in `fetching`; the server downloads the audio afterwards and forgets the URL, which is
+ * never stored, logged or echoed back. A download that fails shows as the video's failed
+ * transcript (`source_unavailable` when the URL has expired), and importing the page again
+ * fetches it anew.
  * `subtitles` (youtube, bilibili): captions the extension read with the viewer's own session.
  * `link` (bilibili without subtitles): nothing captured; the server fetches the page's audio itself.
  */
