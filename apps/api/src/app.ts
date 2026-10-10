@@ -42,6 +42,18 @@ export function createApp(deps: AppDeps): Hono {
   });
   app.notFound((c) => c.json(errorBody("not_found", "没有这个接口"), 404));
 
+  // Checking a session may renew it: once it is a day old Better Auth extends it and issues its
+  // cookie again with a new lifetime. That cookie leaves on whatever answers the request, an
+  // error included; dropped, the browser's copy runs out a week after sign-in however often the
+  // site is used.
+  const renewedCookies = new WeakMap<Request, string[]>();
+  app.use("/api/*", async (c, next) => {
+    await next();
+    for (const cookie of renewedCookies.get(c.req.raw) ?? []) {
+      c.res.headers.append("Set-Cookie", cookie);
+    }
+  });
+
   // Better Auth serves sign-in, sign-out, session and password change; everything else it
   // would expose (sign-up, the admin plugin's endpoints) stays closed.
   const authGate = createAuthGate({ auth: deps.auth, guard: deps.signInGuard });
@@ -74,8 +86,12 @@ export function createApp(deps: AppDeps): Hono {
       if (!userId) throw new DomainError("unauthorized", "令牌无效或已被撤销");
       return { userId, role: null, via: "token" };
     }
-    const session = await deps.auth.api.getSession({ headers: request.headers });
+    const { response: session, headers } = await deps.auth.api.getSession({
+      headers: request.headers,
+      returnHeaders: true,
+    });
     if (!session || session.user.banned) throw new DomainError("unauthorized", "请先登录");
+    renewedCookies.set(request, headers.getSetCookie());
     const role = roleOf(session.user);
     if (route.access === "admin" && role !== "admin") {
       throw new DomainError("forbidden", "需要管理员权限");
