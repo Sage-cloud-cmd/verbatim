@@ -61,10 +61,13 @@ async function run(
 }
 
 test("each step is reported as it starts: reading the page before anything is sent", async () => {
-  const { log } = await run(DOUYIN, { ok: true, value: media(DOUYIN) }, [
-    { ok: true, value: { video: video(), reused: false } },
+  const { result, log } = await run(DOUYIN, { ok: true, value: media(DOUYIN) }, [
+    { ok: true, value: { video: video({ transcript: { state: "fetching" } }), reused: false } },
   ]);
   expect(log).toEqual(["stage:reading", "capture", "stage:sent", "submit:media"]);
+  // The server answered before it has the audio: the answer says what was sent, nothing more.
+  expect(result.ok && result.value.sent).toBe("media");
+  expect(result.ok && result.value.video.transcript.state).toBe("fetching");
 });
 
 test("a Douyin address the server calls unusable is dropped, and the link goes in its place", async () => {
@@ -73,7 +76,8 @@ test("a Douyin address the server calls unusable is dropped, and the link goes i
     expired,
     queued,
   ]);
-  expect(result).toEqual(queued);
+  // What went over in the end was the link: the panel has nothing left to fall back to.
+  expect(result).toEqual({ ok: true, value: { ...queued.value, sent: "link" } });
   expect(log.slice(3)).toEqual(["submit:media", "refused", "submit:link"]);
   expect(submitted[1]).toEqual({ kind: "link", pageUrl: DOUYIN });
 });

@@ -76,10 +76,16 @@ export type TabState = {
 };
 
 /**
- * `segments`: after a captions import, the transcript exactly as the server stored it — the
- * extension has just sent it, so the panel shows it without reading it back.
+ * `sent`: what was handed over (`ImportRequest.kind`). `segments`: after a captions import, the
+ * transcript exactly as the server stored it — the extension has just sent it, so the panel shows
+ * it without reading it back.
  */
-export type Imported = Result<{ video: VideoSummary; reused: boolean; segments?: Segment[] }>;
+export type Imported = Result<{
+  video: VideoSummary;
+  reused: boolean;
+  sent: ImportRequest["kind"];
+  segments?: Segment[];
+}>;
 
 export type BackgroundResponse = {
   tab_state: TabState;

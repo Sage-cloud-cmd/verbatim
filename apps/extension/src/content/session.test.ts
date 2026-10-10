@@ -387,7 +387,7 @@ describe("the launcher's one click", () => {
     const video = summary({ transcriptRevision: 1, notes: { state: "queued" } });
     await p.answer("page_import", {
       ok: true,
-      value: { video, reused: false, segments: segments("刚读到的字幕") },
+      value: { video, reused: false, sent: "subtitles", segments: segments("刚读到的字幕") },
     });
     expect(p.s.paragraphs?.map((paragraph) => paragraph.text)).toEqual(["刚读到的字幕"]);
     expect(p.s.shownRevision).toBe(1);
@@ -432,6 +432,113 @@ describe("the launcher's one click", () => {
     expect(p.s.actionError).toBeNull();
   });
 
+  test("an instant answer to an audio import is a video being fetched, and its failure comes later", async () => {
+    // 小鹅通: the server answers before it has tried the address; the download then fails.
+    const p = page("https://shop1.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5");
+    await p.started();
+    p.session.launch();
+    const fetching = summary({
+      platform: "xiaoe",
+      transcriptRevision: null,
+      transcript: { state: "fetching" },
+      notes: { state: "waiting" },
+    });
+    await p.answer("page_import", {
+      ok: true,
+      value: { video: fetching, reused: false, sent: "media" },
+    });
+    expect(p.s.video?.transcript.state).toBe("fetching");
+    const failure = (code: "source_unavailable" | "download_failed") =>
+      detail({
+        ...fetching,
+        transcriptInfo: null,
+        transcribeAgain: false,
+        transcript: { state: "failed", error: { code, detail: null } },
+      });
+    await p.answer("panel_video", { ok: true, value: failure("source_unavailable") });
+    // No audio on the server and nothing the server can fetch by itself: nothing is retried
+    // behind the person's back.
+    expect(p.waiting("video_action")).toHaveLength(0);
+    // 「重新交给 Verbatim」: the address that expired must not go a second time…
+    p.session.importPage();
+    expect(p.waiting("page_import").map((request) => request.message)).toEqual([
+      { type: "page_import", fresh: true },
+    ]);
+    await p.answer("page_import", {
+      ok: true,
+      value: { video: fetching, reused: true, sent: "media" },
+    });
+    await p.answer("panel_video", { ok: true, value: failure("download_failed") });
+    // …but after a failure that says nothing about the address (the server restarted), it may.
+    p.session.importPage();
+    expect(p.waiting("page_import").map((request) => request.message)).toEqual([
+      { type: "page_import" },
+    ]);
+  });
+
+  test("a Douyin address that fails after the instant answer: the server is asked to fetch the video itself, once", async () => {
+    const p = page("https://www.douyin.com/video/7400000000000000001");
+    await p.started();
+    p.session.launch();
+    const fetching = summary({
+      platform: "douyin",
+      transcriptRevision: null,
+      transcript: { state: "fetching" },
+      notes: { state: "waiting" },
+    });
+    await p.answer("page_import", {
+      ok: true,
+      value: { video: fetching, reused: false, sent: "media" },
+    });
+    const record = (transcript: VideoDetail["transcript"]) =>
+      detail({ ...fetching, transcriptInfo: null, transcribeAgain: true, transcript });
+    const expired = {
+      state: "failed" as const,
+      error: { code: "source_unavailable" as const, detail: null },
+    };
+    // Still fetching: nothing to do yet.
+    await p.answer("panel_video", { ok: true, value: record({ state: "fetching" }) });
+    expect(p.waiting("video_action")).toHaveLength(0);
+    await p.advance(BUSY_MS);
+    await p.answer("panel_video", { ok: true, value: record(expired) });
+    expect(p.waiting("video_action").map((request) => request.message)).toEqual([
+      { type: "video_action", videoId: "a", action: "retry" },
+    ]);
+    // The server's own fetch fails too (a private video): that is the answer, not a loop.
+    await p.answer("video_action", {
+      ok: true,
+      value: { ...fetching, transcript: { state: "queued", position: 1 } },
+    });
+    await p.answer("panel_video", { ok: true, value: record(expired) });
+    expect(p.waiting("video_action")).toHaveLength(0);
+  });
+
+  test("what the server was handed as a link, or cannot fetch again, is not retried behind the person's back", async () => {
+    for (const [sent, code] of [
+      ["link", "source_unavailable"],
+      ["media", "media_too_long"],
+    ] as const) {
+      const p = page("https://www.douyin.com/video/7400000000000000001");
+      await p.started();
+      p.session.launch();
+      const fetching = summary({
+        platform: "douyin",
+        transcriptRevision: null,
+        transcript: { state: "fetching" },
+      });
+      await p.answer("page_import", { ok: true, value: { video: fetching, reused: false, sent } });
+      await p.answer("panel_video", {
+        ok: true,
+        value: detail({
+          ...fetching,
+          transcriptInfo: null,
+          transcript: { state: "failed", error: { code, detail: null } },
+        }),
+      });
+      expect(p.waiting("video_action")).toHaveLength(0);
+    }
+  });
+
   test("a lookup that was on its way when the import ended starts nothing", async () => {
     const p = page();
     await p.started();
@@ -460,6 +567,8 @@ describe("the launcher's one click", () => {
     await p.answer("import_join", null);
     expect(p.s.busy).toBeNull();
     expect(p.waiting("page_import")).toHaveLength(0);
+    // The launcher no longer says 「提交中」 on the strength of the lookup from before.
+    expect(p.s.tab?.importing).toBeNull();
   });
 });
 
