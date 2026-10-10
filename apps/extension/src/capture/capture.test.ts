@@ -3,7 +3,7 @@ import { bilibiliBodyToSegments, chooseSubtitleTrack } from "./bilibili";
 import { douyinSighting, isDouyinAudioUrl, trustedCapture, xiaoeSighting } from "./media";
 import { recognizePage, unsupportedPage } from "./pages";
 import { MAX_SEGMENTS } from "./segments";
-import { json3ToSegments, rankCaptionTracks } from "./youtube";
+import { captionProblem, cuesFitVideo, json3ToSegments, rankCaptionTracks } from "./youtube";
 
 describe("YouTube json3 → segments", () => {
   test("joins parts, decodes entities, and fills a missing end from the next start", () => {
@@ -46,6 +46,27 @@ describe("YouTube json3 → segments", () => {
       "a",
     ]);
     expect(rankCaptionTracks(tracks, ["fr"]).map((t) => t.baseUrl)).toEqual(["c", "b", "d", "a"]);
+  });
+
+  test("no captions, captions YouTube would not hand over, and an unreadable page are told apart", () => {
+    const track = { baseUrl: "a", languageCode: "en", asr: true };
+    const reasons = [captionProblem([]), captionProblem([track]), captionProblem(null)];
+    expect(new Set(reasons).size).toBe(3);
+    // Only a video that has none is told it has none.
+    expect(reasons.map((reason) => reason.includes("没有字幕"))).toEqual([true, false, false]);
+  });
+
+  test("transcript-panel rows that run past the end of the video are another video's", () => {
+    const cues = [
+      { startMs: 0, text: "a" },
+      { startMs: 590_000, text: "b" },
+    ];
+    expect(cuesFitVideo(cues, 600)).toBe(true);
+    // Left over from the hour-long video the page showed before this three-minute one.
+    expect(cuesFitVideo(cues, 180)).toBe(false);
+    // The length is not always known; no rows is never a transcript.
+    expect(cuesFitVideo(cues, 0)).toBe(true);
+    expect(cuesFitVideo([], 600)).toBe(false);
   });
 });
 
