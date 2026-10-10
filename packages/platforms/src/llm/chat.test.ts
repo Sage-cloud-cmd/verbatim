@@ -237,20 +237,42 @@ describe("an answer the provider did not finish", () => {
     }
   });
 
-  test("the output limit: a failure that says so, and the same request is not sent again", async () => {
+  test("the output limit: asked once more with room to write; cut again, or no room the model takes, is a failure that says so", async () => {
     const cut = {
       stream: () => stream([say(HALF), say("", "length")], "done"),
       json: () =>
         Response.json({ choices: [{ message: { content: HALF }, finish_reason: "length" }] }),
     };
+    const limit = {
+      code: "llm_failed",
+      detail: "百炼的模型达到了输出长度上限，内容没有写完（length）",
+    };
+    const tooMuch = refused("Range of max_tokens should be [1, 8192]");
+    const run = async (...responses: (() => Response)[]) => {
+      const { fetch, bodies } = scripted(...responses);
+      const result = await settled(ask(fetch)(messages, signal()));
+      return { ...result, room: bodies.map((body) => body.max_tokens ?? null) };
+    };
     for (const response of Object.values(cut)) {
-      const { error, requests } = await outcome(response);
-      expect(error).toMatchObject({
-        code: "llm_failed",
-        detail: "百炼的模型达到了输出长度上限，内容没有写完（length）",
+      // The first request leaves the limit to the provider; only a cut answer asks for room.
+      expect(await run(response, finished)).toEqual({ answer: TEXT, room: [null, 16_384] });
+      // A model that does not take that much is asked for less.
+      expect(await run(response, tooMuch, finished)).toEqual({
+        answer: TEXT,
+        room: [null, 16_384, 8_192],
       });
-      expect(requests).toBe(1);
+      const again = await run(response, response);
+      expect(again.error).toMatchObject(limit);
+      expect(again.room).toEqual([null, 16_384]);
+      // No size it takes: the failure is the cut, not the refusals that followed.
+      const none = await run(response, tooMuch, tooMuch);
+      expect(none.error).toMatchObject(limit);
+      expect(none.room).toEqual([null, 16_384, 8_192]);
     }
+    // Nothing asks for room on its own: a refusal that follows no cut is the failure it is.
+    const refusedFirst = await run(tooMuch);
+    expect(refusedFirst.error).not.toMatchObject(limit);
+    expect(refusedFirst.room).toEqual([null]);
   });
 
   test("a content filter, as a finish reason or an error event: a failure that says so, not sent again", async () => {
