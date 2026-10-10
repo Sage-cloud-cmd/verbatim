@@ -1,6 +1,5 @@
 import type { SegmentInput } from "@verbatim/contract";
 import type { Credentials, Progress, Recognized, SpeakersLater } from "@verbatim/core";
-import { JobFailure } from "@verbatim/core";
 import { classifyProblem, HttpFailure, providerFailure, throwIfAborted } from "../failures";
 import { type PlannedChunk, planChunks } from "../media/chunks";
 import { detectSilences, extractMp3, extractPcm, type MediaTools } from "../media/tools";
@@ -8,7 +7,7 @@ import { wavFromPcm } from "../media/wav";
 import { type CallPolicy, type Fetch, sleep, TRANSCRIBE_POLICY } from "../net/http";
 import { Gate, runPool } from "../pool";
 import { openAiBase, providerLabel } from "../providers/endpoints";
-import { DASHSCOPE_MAX_CHUNK_MS, transcribeDashscopeChunk } from "./dashscope";
+import { type ChunkWords, DASHSCOPE_MAX_CHUNK_MS, transcribeDashscopeChunk } from "./dashscope";
 import { DIARIZE_MAX_MS, diarizeDashscope, diarizeFailureReason } from "./diarize";
 import { OPENAI_MAX_CHUNK_MS, OPENAI_MAX_LANES, transcribeWav } from "./openai";
 import { sentencesFromWords, splitTimedText, type Word } from "./sentences";
@@ -46,7 +45,7 @@ type Engine =
       kind: "words";
       maxChunkMs: number;
       lanes: number;
-      run: (chunk: PlannedChunk, signal: AbortSignal) => Promise<Word[]>;
+      run: (chunk: PlannedChunk, signal: AbortSignal) => Promise<ChunkWords>;
       diarize: ((signal: AbortSignal) => Promise<Turn[]>) | null;
     }
   | {
@@ -182,10 +181,25 @@ function isThrottled(error: unknown): boolean {
 }
 
 /**
+ * One log line when chunks came back without words (intro music, applause, a long pause): how
+ * many, of how many. Nothing about the audio or its text.
+ */
+function noteEmptyChunks(label: string, found: readonly (readonly unknown[])[]): void {
+  const empty = found.filter((chunk) => chunk.length === 0).length;
+  if (empty === 0) return;
+  console.warn(`${label}有 ${empty} 段没有识别出文字（共 ${found.length} 段），按没有人说话处理`);
+}
+
+/**
  * Cuts the normalised audio at silences, recognises the chunks side by side and returns sentences
  * in order. Chunks that are silence throughout are never sent. A provider that says "too many
  * requests" is given time and half the lanes instead of failing the transcript: the chunks
  * already recognised were paid for.
+ *
+ * A chunk the recognizer finds no words in is an empty chunk, not a failure: sound is not always
+ * speech. Only when no chunk has words is there no transcript: no segments come back (the worker
+ * says so), unless 百炼 refused a chunk outright, which then is the failure, since that answer
+ * is also how it turns down a request that is wrong in itself.
  *
  * For 百炼, speakers are told apart by a whole-audio job that runs alongside and usually takes
  * longer than the text (measured: a 12-minute video's text in under a minute, its speakers in
@@ -247,10 +261,18 @@ export async function transcribe(
     engine.kind === "words" && engine.diarize !== null ? startBeside(engine.diarize, signal) : null;
   try {
     if (engine.kind === "words") {
-      const words = (await runAll(engine.run)).flat();
+      const found = await runAll(engine.run);
       throwIfAborted(signal);
+      const perChunk = found.map((chunk) => chunk.words);
+      const words = perChunk.flat();
+      noteEmptyChunks(label, perChunk);
       const outcome = beside?.outcome() ?? null;
-      if (beside !== null && outcome === null) {
+      if (words.length === 0) {
+        const refused = found.find((chunk) => chunk.refused !== null)?.refused;
+        if (refused) throw refused;
+        // Nothing for speakers to be added to.
+        await beside?.stop();
+      } else if (beside !== null && outcome === null) {
         result.segments = sentencesFromWords(words);
         result.speakers = speakersLater(beside, words, signal);
       } else {
@@ -258,11 +280,9 @@ export async function transcribe(
         result.segments = sentencesFromWords(assignSpeakers(words, turns));
       }
     } else {
-      result.segments = (await runAll(engine.run)).flat();
-      const speechMs = chunks.reduce((sum, chunk) => sum + chunk.speechMs, 0);
-      if (result.segments.length === 0 && speechMs > 5_000) {
-        throw new JobFailure("asr_failed", `${label}没有返回任何文字`);
-      }
+      const found = await runAll(engine.run);
+      noteEmptyChunks(label, found);
+      result.segments = found.flat();
     }
   } catch (error) {
     await beside?.stop();
