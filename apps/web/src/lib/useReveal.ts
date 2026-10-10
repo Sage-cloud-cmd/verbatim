@@ -11,23 +11,25 @@ const RENDER_GAP_MS = 46;
 
 /**
  * Text that arrives in bursts (a draft polled once a second), let out character by character:
- * what was added since the last value appears over about a second. A value that does not extend
- * what is shown (the text started over) is let out from the start. With reduced motion, or for
- * null, the value is shown as it is.
+ * what was added since the last value appears over about a second, and the first text after
+ * nothing is let out from its start. A value that does not extend what is shown (the text
+ * started over, or a long text's window moved on) is shown whole at once rather than typed out
+ * again; so is every value with reduced motion. Null is null the moment it is passed.
  */
 export function useReveal(target: string | null): string | null {
   const reduced = useReducedMotion();
   const [shown, setShown] = useState(target);
   const current = useRef(target);
+  const whole = reduced || target === null || (shown !== null && !target.startsWith(shown));
 
   useEffect(() => {
-    if (target === null || reduced) {
+    const from = current.current;
+    if (target === null || reduced || (from !== null && !target.startsWith(from))) {
       current.current = target;
       setShown(target);
       return;
     }
-    const from = current.current;
-    const startLength = from !== null && target.startsWith(from) ? from.length : 0;
+    const startLength = from?.length ?? 0;
     if (startLength === target.length) return;
     const started = performance.now();
     let rendered = 0;
@@ -50,5 +52,5 @@ export function useReveal(target: string | null): string | null {
     return () => cancelAnimationFrame(frame);
   }, [target, reduced]);
 
-  return reduced ? target : shown;
+  return whole ? target : shown;
 }
