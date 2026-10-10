@@ -60,6 +60,8 @@ async function captureBilibili(
   };
 
   const link: ImportRequest = { kind: "link", pageUrl: page.pageUrl };
+  // A bangumi page: the server fetches it, and tells apart what it cannot (members only, region).
+  if (page.bvid === null && page.aid === null) return link;
   try {
     const view = await step("view");
     const aid = view?.aid;
@@ -124,10 +126,17 @@ async function youtubePlayer(tabId: number, videoId: string): Promise<YoutubePla
   }
 }
 
-/** What the tab has to offer the server, as a contract `ImportRequest`. */
-export async function captureTab(tabId: number, page: VideoPage): Promise<Result<ImportRequest>> {
+/**
+ * What the tab has to offer the server, as a contract `ImportRequest`. `fresh` rules out a signed
+ * audio address the page has offered before.
+ */
+export async function captureTab(
+  tabId: number,
+  page: VideoPage,
+  fresh = false,
+): Promise<Result<ImportRequest>> {
   if (page.platform === "bilibili") return { ok: true, value: await captureBilibili(tabId, page) };
-  const message: ContentRequest = { type: "capture" };
+  const message: ContentRequest = fresh ? { type: "capture", fresh } : { type: "capture" };
   if (page.platform === "youtube") message.youtube = await youtubePlayer(tabId, page.videoId);
   const response = await sendToTab<CaptureResponse>(tabId, message);
   return response ?? { ok: false, message: "页面还没准备好：请刷新这个页面后再试。" };

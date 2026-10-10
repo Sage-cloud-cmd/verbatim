@@ -150,6 +150,33 @@ export function tracksFromWatchHtml(html: string, videoId: string) {
   };
 }
 
+/**
+ * Why a YouTube video has no captions to hand over. `tracks` is the video's caption track list,
+ * or null when it could not be read at all: an empty list is a video without captions, a list
+ * whose tracks all came back refused or empty is YouTube keeping the text from the extension, and
+ * each needs something else from the person.
+ */
+export function captionProblem(tracks: readonly CaptionTrack[] | null): string {
+  if (tracks === null) {
+    return "没读到这个视频的字幕信息：刷新页面后再点一次。";
+  }
+  if (tracks.length === 0) {
+    return "这个视频没有字幕（自动生成的也没有）。YouTube 视频目前只能通过字幕导入。";
+  }
+  return "这个视频有字幕，但 YouTube 没有把内容交给扩展（请求被拒绝，或者回来是空的）。点开视频下方的「显示文字记录」，等文字出现后再点一次；还不行就刷新页面。";
+}
+
+/**
+ * Whether rows read from YouTube's own transcript panel can be this video's: the panel may still
+ * hold the previous video's text after the page moved on, and nothing in it names its video. A
+ * transcript that runs past the end of the video is not this one's.
+ */
+export function cuesFitVideo(cues: readonly RawCue[], lengthSeconds: number): boolean {
+  if (cues.length === 0) return false;
+  if (!(lengthSeconds > 0)) return true;
+  return cues.every((cue) => cue.startMs <= lengthSeconds * 1000 + 2_000);
+}
+
 /** `1:02:03` or `02:03` from the transcript panel → milliseconds. */
 export function parseClock(value: string): number | null {
   const parts = value.trim().split(":");

@@ -1,7 +1,7 @@
 import { browser } from "wxt/browser";
 import { platformNames } from "../../capture/pages";
 import { CONNECT_PATH } from "../../config";
-import { statusLine } from "../../lib/labels";
+import { statusLine, unsupportedHint } from "../../lib/labels";
 import type { TabState } from "../../lib/messages";
 import { ask } from "../../lib/runtime";
 
@@ -55,9 +55,16 @@ function notVideoPage(state: TabState): void {
   library.addEventListener("click", () => openTab(`${state.serverOrigin}/`));
   const row = el("div", undefined, "row");
   row.append(library);
+  // A page that is playing a video of a kind the extension cannot take is not told to go and
+  // open a video page.
+  const site = state.unsupported;
   app.replaceChildren(
-    el("h1", "打开一个视频页面，再点这里"),
-    el("p", "支持 B 站、YouTube、抖音和小鹅通的单个视频页面。", "muted"),
+    el("h1", site ? "这种页面还不支持" : "打开一个视频页面，再点这里"),
+    el(
+      "p",
+      site ? unsupportedHint(site) : "支持 B 站、YouTube、抖音和小鹅通的单个视频页面。",
+      "muted",
+    ),
     row,
   );
 }
