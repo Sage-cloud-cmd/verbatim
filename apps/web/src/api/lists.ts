@@ -17,25 +17,6 @@ import {
 } from "@verbatim/core";
 import { keys, type ListPage } from "./queries";
 
-/** Only what a list holds of a video (a full record carries more). */
-export function summaryOf(video: VideoSummary): VideoSummary {
-  return {
-    id: video.id,
-    title: video.title,
-    platform: video.platform,
-    sourceUrl: video.sourceUrl,
-    durationMs: video.durationMs,
-    createdAt: video.createdAt,
-    ...(video.transcribedAt === undefined ? {} : { transcribedAt: video.transcribedAt }),
-    ...(video.transcriptRevision === undefined
-      ? {}
-      : { transcriptRevision: video.transcriptRevision }),
-    transcript: video.transcript,
-    notes: video.notes,
-    coverUrl: video.coverUrl,
-  };
-}
-
 /**
  * The loaded pages of a list in `sort`, with a video new to it put where that order has it. When
  * its place is past what is loaded (more pages to come), only the total grows: it will be on a

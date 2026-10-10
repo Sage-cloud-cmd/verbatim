@@ -129,6 +129,20 @@ export function transcriptLabel(t: TranscriptState): string {
   }
 }
 
+/** How much of a card's ring is drawn while audio is being fetched: a quarter, spinning. */
+const FETCHING_SHARE = 25;
+
+/**
+ * How much of a card's progress ring is filled, 0–100. Fetching has no percentage (its quarter
+ * arc spins); transcribing fills from there, so the arc never shrinks when the first 「转录中 0%」
+ * arrives.
+ */
+export function ringShare(t: TranscriptState): number {
+  if (t.state === "fetching") return FETCHING_SHARE;
+  if (t.state === "transcribing") return Math.max(FETCHING_SHARE, t.progress);
+  return t.state === "ready" ? 100 : 0;
+}
+
 export function notesLabel(n: NotesState): string {
   switch (n.state) {
     case "waiting":
