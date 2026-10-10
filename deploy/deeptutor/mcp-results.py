@@ -1,14 +1,34 @@
-"""Idempotent startup patch for DeepTutor 1.6.12 MCP result handling."""
+"""Idempotent startup patch for DeepTutor 1.6.12 MCP result handling.
+
+V2 differs from V1 in one thing: a server's usage guidance (the `instructions` of its initialize
+result) reaches the model once, on the first tool the server lists, instead of being appended to
+every tool description. With Verbatim's 11 tools V1 sent the same text 11 times on every model
+request. A manager already patched with V1 is upgraded in place.
+"""
 from pathlib import Path
 import os
 
-MARKER = "# VERBATIM_MCP_RESULTS_V1"
+MARKER = "# VERBATIM_MCP_RESULTS_V2"
+V1_MARKER = "# VERBATIM_MCP_RESULTS_V1"
+ADAPTER = "class MCPToolAdapter(BaseTool):"
 
-HELPERS = '''# VERBATIM_MCP_RESULTS_V1
-def _mcp_usage(description, instructions):
-    if not isinstance(instructions, str) or not instructions.strip():
-        return description
-    return description + "\\n\\nMCP server usage guidance (subject to user and platform instructions):\\n" + instructions[:2400]
+HELPERS = '''# VERBATIM_MCP_RESULTS_V2
+class _McpUsage:
+    """One server's usage guidance, carried by one tool: the first it is asked about."""
+
+    def __init__(self, instructions):
+        text = instructions.strip() if isinstance(instructions, str) else ""
+        self._text = text[:2400]
+        self._carrier = None
+
+    def __call__(self, name, description):
+        if not self._text:
+            return description
+        if self._carrier is None:
+            self._carrier = name
+        if name != self._carrier:
+            return description
+        return description + "\\n\\nUsage guidance for every tool of this MCP server (given once, here; subject to user and platform instructions):\\n" + self._text
 
 
 def _mcp_tool_result(result):
@@ -53,6 +73,14 @@ def _mcp_tool_result(result):
 
 '''
 
+# Where the guidance is wired in: as upstream has it, as V1 left it, and as V2 wants it.
+INIT = "                await session.initialize()"
+V1_INIT = "                initialized = await session.initialize()"
+V2_INIT = V1_INIT + '\n                _usage = _McpUsage(getattr(initialized, "instructions", None))'
+DESCRIPTION = '                        description=tool_def.description or "",'
+V1_DESCRIPTION = '                        description=_mcp_usage(tool_def.description or "", getattr(initialized, "instructions", None)),'
+V2_DESCRIPTION = '                        description=_usage(tool_def.name, tool_def.description or ""),'
+
 
 def replace_once(source, before, after):
     if source.count(before) != 1:
@@ -60,10 +88,17 @@ def replace_once(source, before, after):
     return source.replace(before, after, 1)
 
 
-def patch_source(source):
-    if MARKER in source:
-        return source
-    source = replace_once(source, "class MCPToolAdapter(BaseTool):", HELPERS + "class MCPToolAdapter(BaseTool):")
+def upgrade_v1(source):
+    """A manager patched with V1: new helpers, and the guidance wired the V2 way."""
+    start = source.index(V1_MARKER)
+    end = source.index(ADAPTER, start)
+    source = source[:start] + HELPERS + source[end:]
+    source = replace_once(source, V1_INIT, V2_INIT)
+    return replace_once(source, V1_DESCRIPTION, V2_DESCRIPTION)
+
+
+def patch_upstream(source):
+    source = replace_once(source, ADAPTER, HELPERS + ADAPTER)
     source = replace_once(source, "        text = await self._manager.call_tool(", "        result = await self._manager.call_tool_result(")
     source = replace_once(source, '''        return ToolResult(
             content=text,
@@ -100,13 +135,19 @@ def patch_source(source):
     method = replace_once(method, "    ) -> str:", "    ) -> ToolResult:")
     method = method[:method.index("        parts: list[str] = []")] + "        return _mcp_tool_result(result)\n\n"
     source = source[:start] + method + source[end:]
-    source = replace_once(source, "                await session.initialize()", "                initialized = await session.initialize()")
-    source = replace_once(source, '                        description=tool_def.description or "",', '                        description=_mcp_usage(tool_def.description or "", getattr(initialized, "instructions", None)),')
+    source = replace_once(source, INIT, V2_INIT)
+    source = replace_once(source, DESCRIPTION, V2_DESCRIPTION)
     # These annotations describe the same rich result now returned through the unchanged watcher.
     start = source.index("    async def _call_watching_connection(\n")
     end = source.index("    @staticmethod\n    async def _call_once(", start)
     method = source[start:end].replace(") -> str:", ") -> ToolResult:").replace('asyncio.Task[str]', 'asyncio.Task[ToolResult]')
-    source = source[:start] + method + source[end:]
+    return source[:start] + method + source[end:]
+
+
+def patch_source(source):
+    if MARKER in source:
+        return source
+    source = upgrade_v1(source) if V1_MARKER in source else patch_upstream(source)
     compile(source, "patched-mcp-manager", "exec")
     return source
 

@@ -305,6 +305,17 @@ test("a transcript with speakers names them and says the numbers are not identit
   expect(plain.structured.paragraphs.every((p) => !("speaker" in p))).toBe(true);
 });
 
+test("the tool a conversation about a new video starts with is listed first", async () => {
+  // A client that gives the model the server's guidance on one tool only (the DeepTutor patch)
+  // puts it on the first tool listed.
+  const response = await endpoint()(
+    post({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { authorization: "Bearer alice-token" }),
+  );
+  const { result } = (await response.json()) as { result: { tools: { name: string }[] } };
+  expect(result.tools[0]?.name).toBe("transcribe_video");
+  expect(result.tools).toHaveLength(11);
+});
+
 describe("authentication", () => {
   test("no token is 401 with a Bearer challenge", async () => {
     const response = await endpoint()(post({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
