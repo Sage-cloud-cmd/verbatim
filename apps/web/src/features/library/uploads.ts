@@ -9,7 +9,8 @@ import { titleFromFilename } from "@verbatim/core";
 import { useSyncExternalStore } from "react";
 import { ApiError, api, type ErrorCode } from "../../api/client";
 import { describeError } from "../../api/errors";
-import { keys } from "../../api/queries";
+import { addVideo } from "../../api/lists";
+import { applySummary } from "../../api/queries";
 import { contentTypeOf, putFile, RETRYABLE_UPLOAD } from "../../api/upload";
 import { toast } from "../../components/toast";
 import type { UploadProgress } from "../../components/UploadCard";
@@ -97,7 +98,9 @@ async function send(item: Held, context: UploadContext, signal: AbortSignal) {
     });
     held = null;
     set({ progress: null, held: null });
-    void context.client.invalidateQueries({ queryKey: keys.videos });
+    // Its card is in the lists with the answer; they catch up behind it.
+    if (result.reused) applySummary(context.client, result.video);
+    else addVideo(context.client, result.video);
     context.onCreated(result);
   } catch (e) {
     if (signal.aborted) {
