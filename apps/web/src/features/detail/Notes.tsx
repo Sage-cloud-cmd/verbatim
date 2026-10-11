@@ -249,6 +249,42 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
   useEffect(() => {
     if (draft) keep(video.id, dirty ? draft : null);
   }, [draft, dirty, video.id]);
+
+  // Into the editor by 编辑 and out of it again, the person stays at the part they were at: the
+  // editor opens with the cursor in it, scrolled to what was being read, and the notes come back
+  // at what the editor was last scrolled to (where it was not scrolled: exactly as they were).
+  const editorEl = useRef<HTMLTextAreaElement>(null);
+  const crossing = useRef<{ from: Place | null; top: number; back: Place | null }>({
+    from: null,
+    top: 0,
+    back: null,
+  });
+  const editing = draft !== null;
+  useLayoutEffect(() => {
+    const way = crossing.current;
+    if (!editing) {
+      if (way.back && readingEl.current) goTo(readingEl.current, way.back);
+      way.back = null;
+      return;
+    }
+    const area = editorEl.current;
+    if (!area) return;
+    // An editor the page opened by itself (an edit brought back) takes no focus and moves nothing.
+    if (way.from) {
+      const share = "share" in way.from ? way.from.share : 0;
+      area.focus({ preventScroll: true });
+      // The cursor goes among the lines that show, so that typing does not jump to the end.
+      const caret = area.value.lastIndexOf("\n", Math.round(share * area.value.length)) + 1;
+      area.setSelectionRange(caret, caret);
+      area.scrollTop = share * (area.scrollHeight - area.clientHeight);
+    }
+    way.top = area.scrollTop;
+  }, [editing]);
+
+  function edit(from: NotesData) {
+    crossing.current.from = readingEl.current ? placeIn(readingEl.current) : { gap: 0 };
+    setDraft({ text: from.markdown, baseRevision: from.revision });
+  }
   const leaving = useBlocker({
     shouldBlockFn: () => dirty,
     enableBeforeUnload: () => dirty,
@@ -323,6 +359,14 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
 
   /** Out of the editor for good: saved, given up, or replaced by the latest. The kept copy goes too. */
   function stopEditing() {
+    const way = crossing.current;
+    const area = editorEl.current;
+    if (area) {
+      const room = area.scrollHeight - area.clientHeight;
+      const scrolled = room > 0 && Math.abs(area.scrollTop - way.top) > 2;
+      way.back = scrolled ? { share: Math.min(1, area.scrollTop / room) } : way.from;
+    }
+    way.from = null;
     keep(video.id, null);
     setDraft(null);
     setRestored(false);
@@ -374,7 +418,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
               className="tool-btn"
               aria-label="编辑"
               title="编辑"
-              onClick={() => setDraft({ text: reading.markdown, baseRevision: reading.revision })}
+              onClick={() => edit(reading)}
             >
               <Icon name="edit" />
             </button>
@@ -588,8 +632,15 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
           </label>
           <textarea
             id="notes-draft"
+            ref={editorEl}
             value={draft.text}
             onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+            onKeyDown={(e) => {
+              // ⌘S / Ctrl+S saves the notes; the browser would offer to save the web page.
+              if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "s") return;
+              e.preventDefault();
+              if (dirty && !save.isPending) save.mutate(draft);
+            }}
             rows={18}
             maxLength={200_000}
             spellCheck={false}
