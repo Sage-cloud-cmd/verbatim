@@ -76,8 +76,10 @@ fi
 cd "${RELEASE}"
 /usr/local/bin/bun install --frozen-lockfile --production --silent
 # Pages opened before this release keep finding the code they have not loaded yet.
+previous=""
 if [[ -e /opt/verbatim/current ]]; then
-  bash "${DEPLOY}/carry-assets.sh" "$(readlink -f /opt/verbatim/current)" "${RELEASE}"
+  previous=$(readlink -f /opt/verbatim/current)
+  bash "${DEPLOY}/carry-assets.sh" "${previous}" "${RELEASE}"
 fi
 chmod -R a+rX "${RELEASE}"
 
@@ -98,3 +100,24 @@ for _ in $(seq 1 30); do
 done
 curl -fsS http://127.0.0.1:5320/api/health
 echo
+
+# DeepTutor reads Verbatim's tools once, when it connects, and keeps what it read for as long as
+# it runs: their descriptions and what they take. A release that changes the tool list is
+# invisible to it until it connects again (and before 2026-10-11, when tools still listed the
+# exact shape of their answers, a changed answer made every call fail in it). So when the list
+# this release publishes differs from the one before, DeepTutor is restarted: about 20 seconds of
+# it being away, instead of friends talking to a model that was told about tools as they used to
+# be. VERBATIM_KEEP_DEEPTUTOR=1 skips it.
+listing=packages/contract/src/mcp.ts
+if [[ -n "${previous}" && "${previous}" != "${RELEASE}" && -f "${previous}/${listing}" ]] &&
+  ! cmp -s "${previous}/${listing}" "${RELEASE}/${listing}"; then
+  if [[ "${VERBATIM_KEEP_DEEPTUTOR:-}" == 1 ]]; then
+    echo "MCP 工具说明有变化；按 VERBATIM_KEEP_DEEPTUTOR=1 没有重启 DeepTutor，它重连之前用的还是旧说明。"
+  elif command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx deeptutor; then
+    if docker restart deeptutor >/dev/null; then
+      echo "MCP 工具说明有变化：已重启 DeepTutor，让它重新读取 Verbatim 的工具。"
+    else
+      echo "MCP 工具说明有变化，但 DeepTutor 没能重启；请手动执行 sudo docker restart deeptutor。" >&2
+    fi
+  fi
+fi
