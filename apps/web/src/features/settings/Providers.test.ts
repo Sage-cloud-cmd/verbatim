@@ -355,6 +355,64 @@ test("looking at another vendor and coming back finds the address and model as t
   expect(settings.value("model")).toBe("deepseek-chat");
 });
 
+test("a vendor's key already stored in another slot is offered instead of asked for again", async () => {
+  const api = server([
+    setting("asr_primary", { provider: "siliconflow", model: "FunAudioLLM/SenseVoiceSmall" }),
+    setting("asr_backup", { keyHint: "9fA1" }),
+  ]);
+  const settings = await openSettings();
+  await settings.open("LLM（写笔记）");
+  // 百炼 is what the menu starts on, and the backup slot has its key.
+  expect(settings.keyField().placeholder).toBe(
+    "沿用「语音识别（备用）」里的 Key ····9fA1，留空即可",
+  );
+  await settings.type("model", "qwen-plus");
+  await settings.press("测试");
+  expect(api.sent("POST", "/llm/test")[0]?.body).toEqual({
+    provider: "dashscope",
+    baseUrl: null,
+    model: "qwen-plus",
+    keyFrom: "asr_backup",
+  });
+  await api.sent("POST", "/llm/test")[0]?.answer(passed);
+
+  // A key typed here is the one that counts: no other slot is named beside it.
+  await settings.type("key", "sk-typed-0123456789abcd");
+  await settings.press("测试");
+  expect(api.sent("POST", "/llm/test")[1]?.body).toEqual({
+    provider: "dashscope",
+    baseUrl: null,
+    model: "qwen-plus",
+    apiKey: "sk-typed-0123456789abcd",
+  });
+  await api.sent("POST", "/llm/test")[1]?.answer(passed);
+
+  // A vendor no slot has a key for is asked for one, as before.
+  await settings.type("key", "");
+  await settings.choose("deepseek");
+  expect(settings.keyField().placeholder).toBe("API Key");
+  await settings.type("model", "deepseek-chat");
+  await settings.press("测试");
+  expect(settings.note()).toContain("请填写 Key");
+  expect(api.sent("POST", "/llm/test")).toHaveLength(2);
+});
+
+test("a slot that still has its own key for the vendor keeps it and names no other slot", async () => {
+  const api = server([
+    setting("asr_primary", { keyHint: "7Q2k" }),
+    setting("asr_backup", { keyHint: "9fA1" }),
+  ]);
+  const settings = await openSettings();
+  await settings.open("语音识别（主）");
+  expect(settings.keyField().placeholder).toBe("已保存 ····7Q2k，留空则沿用");
+  await settings.press("测试");
+  expect(api.sent("POST", "/asr_primary/test")[0]?.body).toEqual({
+    provider: "dashscope",
+    baseUrl: null,
+    model: "qwen-audio-3.0-asr-flash",
+  });
+});
+
 test("an address typed without https:// and a key pasted with blanks around it are sent as meant", async () => {
   const api = server();
   const settings = await openSettings();

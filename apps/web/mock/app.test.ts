@@ -226,3 +226,23 @@ test("speakers arrive after the text, as a new revision that is read by its numb
   expect((await read(1)).status).toBe(409);
   expect(await speakersIn(await read(2))).toEqual(new Set([0, 1]));
 });
+
+test("a vendor's key is lent between slots by the server's rule: the named slot, the same vendor", async () => {
+  const { call } = await signedIn();
+  // The seeded admin has 百炼 in 语音识别（主）.
+  const borrowing = {
+    provider: "dashscope",
+    baseUrl: null,
+    model: "qwen-audio-3.0-asr-flash",
+    keyFrom: "asr_primary",
+  };
+  const saved = await call("PUT", "/api/settings/providers/asr_backup", borrowing);
+  const { slots } = (await saved.json()) as { slots: { slot: string; keyHint: string }[] };
+  expect(slots.find((s) => s.slot === "asr_backup")?.keyHint).toBe("7Q2k");
+
+  const other = await call("PUT", "/api/settings/providers/llm", {
+    ...borrowing,
+    provider: "siliconflow",
+  });
+  expect(other.status).toBe(400);
+});

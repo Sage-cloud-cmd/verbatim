@@ -121,10 +121,13 @@ async function unlessAborted<T>(signal: AbortSignal, request: Promise<T>): Promi
 function SlotEditor({
   slot,
   saved,
+  others,
   onDone,
 }: {
   slot: ProviderSlot;
   saved: ProviderSetting | undefined;
+  /** What the person's other slots have stored, in the list's order. */
+  others: ProviderSetting[];
   onDone: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -161,9 +164,14 @@ function SlotEditor({
   const needsBaseUrl = vendor === null;
   // A typed one is taken the way people write it: `api.example.com/v1` means https.
   const baseUrl = vendor ? vendor.baseUrl : typedBaseUrl(form.baseUrl);
+  /** Whether a stored setting is for exactly what the form points at (the server's own rule). */
+  const storedForThis = (stored: ProviderSetting) =>
+    stored.provider === provider && (stored.baseUrl ?? "") === (baseUrl?.replace(/\/+$/, "") ?? "");
   // A stored key is reused only while provider and base URL are unchanged.
-  const keyReusable =
-    saved !== undefined && saved.provider === provider && (saved.baseUrl ?? "") === (baseUrl ?? "");
+  const keyReusable = saved !== undefined && storedForThis(saved);
+  // One key per vendor: with none of this slot's to reuse, the key another slot has stored for
+  // the same vendor is offered, so it is not pasted a second time. The server checks it again.
+  const lender = keyReusable ? undefined : others.find(storedForThis);
   const forced = message?.forceFor !== undefined && sameForm(message.forceFor, form);
 
   /**
@@ -175,13 +183,13 @@ function SlotEditor({
     if (needsBaseUrl && baseUrl === null) return "请填写接口地址，例如 https://api.example.com/v1";
     if (requireModel && !/^[\x20-\x7e]{1,100}$/.test(model))
       return "请填写模型名称（英文、数字和符号，最多 100 个字符）";
-    if (!apiKey && !keyReusable)
+    if (!apiKey && !keyReusable && !lender)
       return saved ? "换了服务商或接口地址，需要重新填写 Key" : "请填写 Key";
     return {
       provider,
       baseUrl: provider === "openai_compatible" ? baseUrl : null,
       model,
-      ...(apiKey ? { apiKey } : {}),
+      ...(apiKey ? { apiKey } : lender ? { keyFrom: lender.slot } : {}),
     };
   }
 
@@ -449,7 +457,9 @@ function SlotEditor({
               placeholder={
                 saved?.keyHint && keyReusable
                   ? `已保存 ····${saved.keyHint}，留空则沿用`
-                  : "API Key"
+                  : lender
+                    ? `沿用「${slotInfo[lender.slot].title}」里的 Key${lender.keyHint ? ` ····${lender.keyHint}` : ""}，留空即可`
+                    : "API Key"
               }
               onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
             />
@@ -638,7 +648,13 @@ export function ProvidersSection() {
         onClose={() => setOpen(null)}
       >
         {open ? (
-          <SlotEditor key={open} slot={open} saved={editing} onDone={() => setOpen(null)} />
+          <SlotEditor
+            key={open}
+            slot={open}
+            saved={editing}
+            others={slots.flatMap((other) => (other === open ? [] : (stored(other) ?? [])))}
+            onDone={() => setOpen(null)}
+          />
         ) : null}
       </Sheet>
     </section>
