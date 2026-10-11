@@ -390,7 +390,7 @@ test("saved notes stay up while a rewrite nobody asked for here is written, then
   await wait(1_200);
   expect(notes.look().text).toContain("转录更新了，正在重写笔记，写完自动替换");
   expect(notes.buttons()).toContain("编辑");
-  expect(notes.buttons()).toContain("复制 Markdown");
+  expect(notes.buttons()).toContain("复制笔记");
   await notes.poll(readyAt(2));
   await wait(300);
   for (const seen of notes.since()) {
