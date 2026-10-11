@@ -27,7 +27,7 @@ const slotInfo: Record<ProviderSlot, { title: string; hint: string; icon: IconNa
     hint: "主服务失败时才用，可以不配。",
     icon: "settings_backup_restore",
   },
-  llm: { title: "LLM（写笔记）", hint: "不配就只转录，不生成笔记。", icon: "edit_note" },
+  llm: { title: "写笔记的模型", hint: "不配就只转录，不生成笔记。", icon: "edit_note" },
 };
 
 const purposeOf = (slot: ProviderSlot): VendorUse => (slot === "llm" ? "llm" : "asr");
@@ -638,7 +638,7 @@ export function ProvidersSection() {
         })}
       </div>
       <p className="settings-foot">
-        备用语音识别只在主服务失败时使用；不配 LLM 就只转录，不生成笔记。
+        备用语音识别只在主服务失败时使用；不配写笔记的模型就只转录，不生成笔记。
       </p>
 
       <Sheet
