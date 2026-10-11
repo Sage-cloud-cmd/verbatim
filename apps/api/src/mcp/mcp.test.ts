@@ -316,6 +316,63 @@ test("the tool a conversation about a new video starts with is listed first", as
   expect(result.tools).toHaveLength(11);
 });
 
+describe("what a client keeps from the tool list cannot turn a later release into failures", () => {
+  test("no tool lists anything about what is in its answer, only that it is an object", async () => {
+    const response = await endpoint()(
+      post(
+        { jsonrpc: "2.0", id: 1, method: "tools/list" },
+        { authorization: "Bearer alice-token" },
+      ),
+    );
+    const { result } = (await response.json()) as {
+      result: { tools: { name: string; outputSchema?: Record<string, unknown> }[] };
+    };
+    expect(result.tools).toHaveLength(11);
+    for (const { name, outputSchema = {} } of result.tools) {
+      // Each of these is what a client that checks answers against its kept copy (the Python
+      // SDK does) would refuse a new field, a new value or a dropped field with.
+      expect([name, outputSchema.type]).toEqual([name, "object"]);
+      expect([name, outputSchema.additionalProperties === false]).toEqual([name, false]);
+      expect([name, Object.keys((outputSchema.properties as object | undefined) ?? {})]).toEqual([
+        name,
+        [],
+      ]);
+      expect([name, outputSchema.required ?? []]).toEqual([name, []]);
+    }
+  });
+
+  test("an answer outside the contract fails where answers are checked; in production it is logged and still given", async () => {
+    // A video on a platform the contract has never heard of.
+    const over = (checkOutputs: boolean) =>
+      mcpEndpoint({
+        library: fakeLibrary([fakeVideo("alice", "a1", { platform: "kuaishou" as never })]),
+        tokens: fakeTokens({ "alice-token": "alice" }),
+        uploadLinks: noUploadLinks,
+        pipeline: fakePipeline(),
+        publicOrigin: "https://verbatim.example.com",
+        defaultWaitSeconds: 0,
+        checkOutputs,
+      });
+    const logged: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void logged.push(args.map(String).join(" "));
+    try {
+      expect((await callTool(over(true), "list_videos", {})).isError).toBe(true);
+      logged.length = 0;
+      const given = await callTool(over(false), "list_videos", {});
+      expect(given.isError).toBeFalsy();
+      expect(given.structuredContent).toMatchObject({ videos: [{ video_id: "a1" }] });
+    } finally {
+      console.error = original;
+    }
+    // The line names the tool and the field, never what was in it.
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("list_videos answered outside its contract");
+    expect(logged[0]).toContain("platform");
+    expect(logged[0]).not.toContain("kuaishou");
+  });
+});
+
 describe("authentication", () => {
   test("no token is 401 with a Bearer challenge", async () => {
     const response = await endpoint()(post({ jsonrpc: "2.0", id: 1, method: "tools/list" }));

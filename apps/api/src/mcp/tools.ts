@@ -73,6 +73,11 @@ export type ToolContext = {
   clock?: WaitClock | undefined;
   /** Aborts when the server is told to stop: calls that are holding on answer at once. */
   stopping?: AbortSignal | undefined;
+  /**
+   * False in production: an answer outside the contract is logged and still given. Anywhere else
+   * (the default) it is a failure, so that tests and development catch it.
+   */
+  checkOutputs?: boolean | undefined;
 };
 
 /** What belongs to one call rather than to the person making it. */

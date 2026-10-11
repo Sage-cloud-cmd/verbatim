@@ -31,6 +31,8 @@ export type McpDeps = {
    * then answer at once with what they know, instead of keeping the shutdown waiting for them.
    */
   stopping?: AbortSignal | undefined;
+  /** See `ToolContext.checkOutputs`. */
+  checkOutputs?: boolean | undefined;
 };
 
 const REQUESTS_PER_MINUTE = 120;
@@ -185,6 +187,7 @@ export function mcpEndpoint(deps: McpDeps): (request: Request) => Promise<Respon
     defaultWaitSeconds: deps.defaultWaitSeconds,
     clock: deps.clock,
     stopping: deps.stopping,
+    checkOutputs: deps.checkOutputs,
   });
   // 2026-07-28 clients: one exchange per request, in the default `auto` mode. A call answers with
   // a single JSON body unless its tool reports progress (transcribe_video and get_video_status do,

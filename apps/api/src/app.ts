@@ -74,6 +74,7 @@ export function createApp(deps: AppDeps): Hono {
     publicOrigin: deps.publicOrigin,
     defaultWaitSeconds: deps.mcpWaitSeconds,
     stopping: deps.stopping,
+    checkOutputs: deps.checkResponses,
   });
   app.all("/mcp", (c) => mcp(c.req.raw));
 
