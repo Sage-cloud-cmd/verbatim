@@ -111,9 +111,11 @@ installTheme();
 const builds = installBuildReload({
   running: runningBuild(),
   uploading: () => uploadsNow().progress !== null || uploadsNow().held !== null,
+  // One turn later: the router puts the new address into the browser's history in a microtask
+  // after announcing it, and a reload before that would open the page being left.
   onNavigated: (listener) =>
     router.subscribe("onBeforeLoad", ({ pathChanged }) => {
-      if (pathChanged) listener();
+      if (pathChanged) setTimeout(listener);
     }),
 });
 installWorker(builds.shellReady);
