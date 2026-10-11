@@ -211,15 +211,17 @@ function SlotEditor({
    * otherwise a web page at the typed address usually means the API path (`/v1`) was left off.
    */
   function failureText({ reason, providerMessage }: ProviderRefusal): string {
+    // With a listed vendor there is no 接口地址 on the form to blame: its name is used instead.
+    const described = describeTestFailure(reason, vendor?.name);
     if (providerMessage !== undefined) {
       // It did answer, so "unreadable" or "unreachable" would misdescribe it; its words do not.
       if (reason === "invalid_response" || reason === "unreachable")
         return `服务商返回：${providerMessage}`;
-      return `${describeTestFailure(reason)}。服务商返回：${providerMessage}`;
+      return `${described}。服务商返回：${providerMessage}`;
     }
     if (needsBaseUrl && reason === "invalid_response")
       return "接口地址返回的不是 API 数据：请确认填的是 API 地址（通常以 /v1 结尾），不是网站首页";
-    return describeTestFailure(reason);
+    return described;
   }
 
   /**
