@@ -157,3 +157,51 @@ test("nor does it wait on the page for the next visit", async () => {
   await composer.render(createElement(Composer, { limits: LIMITS, activeJobs: 0 }));
   expect(composer.error()?.textContent ?? null).toBeNull();
 });
+
+/** A phone: touch is the pointer, and the clipboard holds `copied` for 粘贴 to read. */
+function onAPhone(copied: string) {
+  const scope = globalThis as unknown as {
+    matchMedia: (query: string) => { matches: boolean };
+    navigator: object;
+  };
+  const media = scope.matchMedia;
+  scope.matchMedia = (query) => ({
+    ...media(query),
+    matches: query.includes("pointer: coarse") ? true : media(query).matches,
+  });
+  const clipboard = Object.getOwnPropertyDescriptor(scope.navigator, "clipboard");
+  Object.defineProperty(scope.navigator, "clipboard", {
+    configurable: true,
+    get: () => ({ readText: async () => copied }),
+  });
+  return () => {
+    scope.matchMedia = media;
+    if (clipboard) Object.defineProperty(scope.navigator, "clipboard", clipboard);
+  };
+}
+
+test("on a phone the tap after 粘贴 does not send what was just pasted", async () => {
+  const restore = onAPhone("https://www.bilibili.com/video/BV1xx411c7mD");
+  try {
+    page.api.answer("POST /api/videos", { json: TAKEN });
+    const composer = await openComposer();
+    const button = () => composer.container.querySelector(".composer-go")?.textContent;
+    expect(button()).toBe("粘贴");
+    await page.fire(composer.container.querySelector(".composer-go") as Element, "click");
+    // The same place now says 转录; a double tap lands on it a moment after the first.
+    expect(composer.field().value).toBe("https://www.bilibili.com/video/BV1xx411c7mD");
+    expect(button()).toBe("转录");
+    await page.wait(150);
+    await composer.send();
+    await page.wait(100);
+    expect(page.api.calls.filter((c) => c.route === "POST /api/videos")).toHaveLength(0);
+
+    // A person who has looked at it sends it as before.
+    await page.wait(400);
+    await composer.send();
+    await page.wait(100);
+    expect(page.api.calls.filter((c) => c.route === "POST /api/videos")).toHaveLength(1);
+  } finally {
+    restore();
+  }
+});
