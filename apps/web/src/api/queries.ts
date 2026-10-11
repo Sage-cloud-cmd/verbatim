@@ -12,6 +12,7 @@ import type {
   LibrarySort,
   Me,
   Segment,
+  TextSoFar,
   VideoDetail,
   VideoPage,
   VideoSummary,
@@ -328,6 +329,39 @@ export const transcriptQuery = (id: string) =>
     },
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: 30 * 60_000,
+  });
+
+/** How often a video being transcribed is asked what more has been recognised. */
+const TEXT_SO_FAR_POLL_MS = 2_000;
+
+/**
+ * What a video being transcribed has had recognised so far, read on from where the page stands:
+ * each request asks only for what is new, and `fold` adds the answer to what is held (the rules
+ * are the caller's: see `foldTextSoFar`). Asked again every two seconds while the page is visible.
+ *
+ * It is the state of one stretch of transcribing and of nothing else: `stretch` keeps one
+ * stretch's text from showing under the next, and nothing is kept once the page lets go of it.
+ * It must never be saved across page loads.
+ */
+export const textSoFarQuery = <Held extends { next: number }>(
+  id: string,
+  stretch: number,
+  fold: (held: Held | undefined, answer: TextSoFar) => Held,
+) =>
+  queryOptions({
+    queryKey: ["text-so-far", id, stretch] as const,
+    queryFn: async ({ client, queryKey, signal }): Promise<Held> => {
+      const held = client.getQueryData<Held>(queryKey);
+      const answer = await api(
+        "getTextSoFar",
+        { params: { id }, query: { after: held?.next ?? 0 } },
+        { signal },
+      );
+      return fold(held, answer);
+    },
+    refetchInterval: TEXT_SO_FAR_POLL_MS,
+    staleTime: 0,
+    gcTime: 0,
   });
 
 /** Notes, or null while none exist yet (the server answers `not_found`). */
