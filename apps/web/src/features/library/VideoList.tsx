@@ -57,7 +57,7 @@ function useGenerateNotes() {
       toast.error(
         describeError(e, {
           conflict: "现在不能生成笔记：转录还没完成，或笔记已在生成",
-          validation_failed: "还没有配置 LLM，请先到设置里填写",
+          validation_failed: "还没有配置写笔记的模型，请先到设置里填写",
           limit_reached: "操作太频繁，请稍后再试",
         }),
       );
