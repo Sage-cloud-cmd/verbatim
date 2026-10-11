@@ -5,21 +5,42 @@ import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiError } from "./api/client";
+import { discardEarly } from "./api/early";
 import { retryRead } from "./api/errors";
-import { keys } from "./api/queries";
+import { keepQueries, loadKept } from "./api/persist";
+import { shelf } from "./api/persistStore";
+import { forgetWhoIsSignedIn, keys } from "./api/queries";
 import { markServerDown, markServerUp, markSessionExpired } from "./components/status";
 import { installDeleteFlush } from "./features/library/deleteQueue";
 import { noteLocation } from "./features/library/returnTo";
+import { uploadsNow } from "./features/library/uploads";
 import { installBuildReload } from "./lib/newBuild";
 import { installTheme } from "./lib/theme";
 import { routeTree } from "./routeTree.gen";
+import { installWorker, runningBuild } from "./sw/register";
 
-/** A 401 after we knew who the person was means the session ended: stop and ask to sign in. */
+/**
+ * A 401 after we knew who the person was means the session ended: stop and ask to sign in. When
+ * all the page shows is what the browser kept from last time (the server has not confirmed any
+ * of it during this visit), it is taken away and the login page opens instead.
+ */
 function onError(error: unknown) {
   if (!(error instanceof ApiError) || error.code !== "unauthorized") return;
+  const fromLastTime = keeper.unconfirmed();
+  void keeper.forget();
   if (!queryClient.getQueryData(keys.me)) return;
   if (router.state.location.pathname === "/login") return;
-  markSessionExpired();
+  if (!fromLastTime) {
+    markSessionExpired();
+    return;
+  }
+  const here = router.state.location.href;
+  // After the query that failed has finished reporting: this empties the cache it is in.
+  queueMicrotask(() => {
+    discardEarly();
+    forgetWhoIsSignedIn(queryClient);
+    void router.navigate({ to: "/login", search: { redirect: here, expired: true } });
+  });
 }
 
 const queryClient = new QueryClient({
@@ -73,12 +94,42 @@ router.subscribe("onResolved", ({ toLocation }) =>
   noteLocation(toLocation.state.__TSR_index, toLocation.pathname, toLocation.search),
 );
 
+// What the page shows is kept in the browser for the next visit to open on (api/persist.ts).
+const keeper = keepQueries(queryClient, shelf, {
+  // Who is signed in decided which pages may be shown: decided again for the person it is now.
+  onOtherPerson: () => void router.invalidate(),
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") void keeper.flush();
+});
+window.addEventListener("pagehide", () => void keeper.flush());
+
 installDeleteFlush(queryClient);
 installTheme();
-installBuildReload();
+// The worker says when the browser holds another build; the tab moves to it when that costs
+// the person nothing (lib/newBuild.ts).
+const builds = installBuildReload({
+  running: runningBuild(),
+  uploading: () => uploadsNow().progress !== null || uploadsNow().held !== null,
+  onLibrary: () => router.state.location.pathname === "/",
+  // One turn later: the router puts the new address into the browser's history in a microtask
+  // after announcing it, and a reload before that would open the page being left.
+  onNavigated: (listener) =>
+    router.subscribe("onBeforeLoad", ({ pathChanged }) => {
+      if (pathChanged) setTimeout(listener);
+    }),
+});
+installWorker(builds.shellReady);
 
-const root = document.getElementById("root");
-if (root) {
+// What was kept from last time goes in before the first page is decided on, so that it opens on
+// the library or the video at once instead of on a wait for the server. Reading it takes a few
+// milliseconds; a browser that does not answer is not waited for.
+const KEPT_WAIT_MS = 300;
+const waited = new Promise<null>((resolve) => setTimeout(resolve, KEPT_WAIT_MS, null));
+void Promise.race([loadKept(shelf), waited]).then((kept) => {
+  if (kept) keeper.restore(kept);
+  const root = document.getElementById("root");
+  if (!root) return;
   createRoot(root).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
@@ -86,4 +137,4 @@ if (root) {
       </QueryClientProvider>
     </StrictMode>,
   );
-}
+});

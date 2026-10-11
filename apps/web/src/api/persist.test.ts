@@ -1,0 +1,582 @@
+// What the browser keeps of the page between visits, run against the mock API: every query here
+// is the app's own, answered by the mock through the contract, so what is kept and put back has
+// the shapes the pages really hold.
+import { afterEach, expect, test } from "bun:test";
+import { type InfiniteData, QueryClient } from "@tanstack/react-query";
+import type { Limits, VideoDetail } from "@verbatim/contract";
+import { createMockApp } from "../../mock/app";
+import { seedUsers } from "../../mock/fixtures";
+import { keepQueries, loadKept, type Shelf, type Snapshot } from "./persist";
+import {
+  categoriesQuery,
+  forgetWhoIsSignedIn,
+  keys,
+  type ListPage,
+  limitsQuery,
+  meQuery,
+  notesQuery,
+  providersQuery,
+  type TranscriptData,
+  tokensQuery,
+  transcriptQuery,
+  usersQuery,
+  videoQuery,
+  videosQuery,
+  whoIsSignedIn,
+} from "./queries";
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+const DAY = 24 * 3_600_000;
+/** Lets what was started without being waited for (the keeper's own writes) finish. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** A server (the mock) and a browser's cookie for it; `fetch` goes there from now on. */
+function server() {
+  const app = createMockApp();
+  let cookie = "";
+  const asked: string[] = [];
+  let reachable = true;
+  globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
+    asked.push(input);
+    if (!reachable) throw new TypeError("Failed to fetch");
+    const headers = { ...(init.headers as Record<string, string>), cookie };
+    return app.fetch(new Request(`http://mock.test${input}`, { ...init, headers }));
+  }) as unknown as typeof fetch;
+  return {
+    asked,
+    async signIn(role: "admin" | "member") {
+      const user = seedUsers().find((u) => u.role === role && !u.disabled);
+      const answer = await app.fetch(
+        new Request("http://mock.test/api/auth/sign-in/email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: user?.email, password: user?.password }),
+        }),
+      );
+      cookie = (answer.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+      return user?.id ?? "";
+    },
+    /** The server forgets the session: every request from now on is refused. */
+    endSession() {
+      cookie = "";
+    },
+    unplug() {
+      reachable = false;
+    },
+  };
+}
+
+/** A shelf in memory that copies in and out, as a browser's storage does. */
+function memoryShelf() {
+  let lying: unknown;
+  let writes = 0;
+  const shelf: Shelf = {
+    read: async () => structuredClone(lying),
+    async update(change) {
+      const next = change(structuredClone(lying));
+      if (next !== undefined) writes++;
+      if (next === null) lying = undefined;
+      else if (next !== undefined) lying = structuredClone(next);
+    },
+  };
+  return {
+    shelf,
+    lying: () => lying as Snapshot | undefined,
+    /** How many times something was written or taken away. */
+    writes: () => writes,
+    put(value: unknown) {
+      lying = value;
+    },
+  };
+}
+
+/** A tab: its own queries, kept on `shelf`. */
+function tab(shelf: Shelf | null, now: () => number = Date.now) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const others: string[] = [];
+  const keeper = keepQueries(client, shelf, { onOtherPerson: () => others.push("other"), now });
+  return { client, keeper, others };
+}
+
+const list = videosQuery(undefined, "newest");
+
+let changes = 0;
+/** Something the page shows changes, as it does all the time (here: one of the limits). */
+function change(client: QueryClient) {
+  client.setQueryData<Limits>(keys.limits, (old) =>
+    old ? { ...old, maxDurationMs: old.maxDurationMs + ++changes } : old,
+  );
+}
+
+/** Opens the library and one video with notes, as a visit would; the video's id. */
+async function visit(client: QueryClient): Promise<string> {
+  await client.fetchQuery(meQuery);
+  await Promise.all([
+    client.fetchQuery(limitsQuery),
+    client.fetchQuery(categoriesQuery),
+    client.fetchInfiniteQuery({ ...list, pages: 2 }),
+  ]);
+  const pages = client.getQueryData(list.queryKey)?.pages ?? [];
+  const withNotes = pages.flatMap((p) => p.items).find((v) => v.notes.state === "ready");
+  if (!withNotes) throw new Error("the mock has no video with notes on its first pages");
+  await Promise.all([
+    client.fetchQuery(videoQuery(withNotes.id)),
+    client.fetchQuery(notesQuery(withNotes.id)),
+  ]);
+  await settled();
+  return withNotes.id;
+}
+
+/** A visit by `role` in a first tab, written to the shelf. */
+async function visited(role: "admin" | "member" = "admin") {
+  const world = server();
+  const owner = await world.signIn(role);
+  const store = memoryShelf();
+  const first = tab(store.shelf);
+  const videoId = await visit(first.client);
+  await first.keeper.flush();
+  return { world, owner, store, first, videoId };
+}
+
+test("the next visit opens on what the last one showed, and asks for all of it again", async () => {
+  const { world, owner, store, first, videoId } = await visited();
+  const before = first.client;
+  expect(before.getQueryData(list.queryKey)?.pages).toHaveLength(2);
+
+  const next = tab(store.shelf);
+  const kept = await loadKept(store.shelf);
+  expect(kept?.owner).toBe(owner);
+  world.asked.length = 0;
+  if (kept) next.keeper.restore(kept);
+  const after = next.client;
+
+  for (const key of [keys.me, keys.limits, keys.categories, keys.video(videoId)]) {
+    expect([key, after.getQueryData(key)]).toEqual([key, before.getQueryData(key)]);
+  }
+  const notes: unknown = before.getQueryData(keys.notes(videoId));
+  expect(notes).toMatchObject({ markdown: expect.any(String) });
+  expect<unknown>(after.getQueryData(keys.notes(videoId))).toEqual(notes);
+  // The list comes back as its first page only, as a fresh visit would fetch it.
+  const firstPage = before.getQueryData(list.queryKey)?.pages[0];
+  expect(firstPage?.items.length).toBeGreaterThan(0);
+  expect<unknown>(after.getQueryData(list.queryKey)).toEqual({
+    pages: [firstPage],
+    pageParams: [undefined],
+  });
+
+  // Last known, not current: each one is out of date however recently it was fetched, with the
+  // time it was really fetched at.
+  for (const key of [keys.me, keys.limits, keys.categories, list.queryKey, keys.video(videoId)]) {
+    const state = after.getQueryState(key);
+    expect([key, state?.status, state?.isInvalidated]).toEqual([key, "success", true]);
+    expect(state?.dataUpdatedAt).toBe(before.getQueryState(key)?.dataUpdatedAt ?? 0);
+  }
+  // Who is signed in is known without asking, so the first page is drawn at once.
+  expect((await whoIsSignedIn(after))?.id).toBe(owner);
+  expect(world.asked).toEqual([]);
+
+  // Until the server has confirmed it, the page knows it is showing last time's.
+  expect(next.keeper.unconfirmed()).toBe(true);
+  await after.fetchQuery(meQuery);
+  expect(next.keeper.unconfirmed()).toBe(false);
+});
+
+test("only what the first screens show is kept: no keys, no tokens, no admin lists, no transcripts", async () => {
+  const { store, first, videoId } = await visited();
+  await Promise.all([
+    first.client.fetchQuery(providersQuery),
+    first.client.fetchQuery(tokensQuery),
+    first.client.fetchQuery(usersQuery),
+    first.client.fetchQuery(transcriptQuery(videoId)),
+  ]);
+  expect(first.client.getQueryData(keys.providers)).toBeDefined();
+  const transcript = first.client.getQueryData<TranscriptData>(keys.transcript(videoId));
+  expect(transcript?.segments.length).toBeGreaterThan(0);
+  first.client.setQueryData(keys.search("特征"), { hits: [] });
+  await first.keeper.flush();
+
+  const kinds = new Set(store.lying()?.queries.map((q) => q.kind));
+  expect([...kinds].sort()).toEqual(["categories", "limits", "list", "me", "notes", "video"]);
+  const next = tab(store.shelf);
+  const kept = await loadKept(store.shelf);
+  if (kept) next.keeper.restore(kept);
+  expect(next.client.getQueryCache().getAll()).toHaveLength(kept?.queries.length ?? -1);
+  for (const key of [keys.providers, keys.tokens, keys.users, keys.transcript(videoId)]) {
+    expect([key, next.client.getQueryData(key)]).toEqual([key, undefined]);
+  }
+});
+
+/** A video like `video`, under another id, last fetched at `at`. */
+function another(client: QueryClient, video: VideoDetail, id: string, at: number) {
+  client.setQueryData(keys.video(id), { ...video, id }, { updatedAt: at });
+}
+
+test("of many lists and videos, the ones looked at last are kept", async () => {
+  const { store, first, videoId } = await visited();
+  const { client } = first;
+  const video = client.getQueryData<VideoDetail>(keys.video(videoId));
+  const page = client.getQueryData(list.queryKey);
+  if (!video || !page) throw new Error("nothing was fetched");
+  const t = Date.now() + 1_000;
+  // Twenty videos opened one after the other (v19 last), every other one with notes.
+  for (let i = 0; i < 20; i++) {
+    another(client, video, `v${i}`, t + i);
+    if (i % 2 === 0) client.setQueryData(keys.notes(`v${i}`), null, { updatedAt: t + i });
+  }
+  // Six more lists, the hashtag ones viewed last.
+  const sorts = ["oldest", "longest", "recent_transcript"] as const;
+  sorts.forEach((sort, i) => {
+    client.setQueryData(keys.videoList(undefined, sort), page, { updatedAt: t + i });
+    client.setQueryData(keys.videoList("#数学", sort), page, { updatedAt: t + 10 + i });
+  });
+  await first.keeper.flush();
+
+  const queries = store.lying()?.queries ?? [];
+  const ids = (kind: string) => queries.flatMap((q) => (q.kind === kind && "id" in q ? q.id : []));
+  expect(ids("video")).toEqual(["v19", "v18", "v17", "v16", "v15", "v14", "v13", "v12", "v11", "v10", "v9", "v8"]); // biome-ignore format: one row reads better
+  // Notes stay with their video, and go with it.
+  expect(ids("notes")).toEqual(["v18", "v16", "v14", "v12", "v10", "v8"]);
+  const lists = queries.flatMap((q) => (q.kind === "list" ? `${q.category} ${q.sort}` : []));
+  expect(lists).toEqual([
+    "#数学 recent_transcript",
+    "#数学 longest",
+    "#数学 oldest",
+    "null recent_transcript",
+  ]);
+});
+
+test("what is kept stays within its size: the latest videos that fit", async () => {
+  const { store, first, videoId } = await visited();
+  const { client } = first;
+  const video = client.getQueryData<VideoDetail>(keys.video(videoId));
+  if (!video) throw new Error("nothing was fetched");
+  const long = { ...video, notesDraft: "字".repeat(40_000), notesThinking: "想".repeat(20_000) };
+  const t = Date.now() + 1_000;
+  for (let i = 0; i < 12; i++) another(client, long, `big${i}`, t + i);
+  await first.keeper.flush();
+
+  const snapshot = store.lying();
+  const kept = snapshot?.queries.flatMap((q) => (q.kind === "video" ? q.id : [])) ?? [];
+  // Twelve of these would be some 720 000 characters: the latest nine fit.
+  expect(kept).toEqual(["big11", "big10", "big9", "big8", "big7", "big6", "big5", "big4", "big3"]);
+  expect(JSON.stringify(snapshot).length).toBeLessThan(620_000);
+  // The lists and who is signed in are not what gives way.
+  expect(snapshot?.queries.filter((q) => q.kind === "me" || q.kind === "list")).toHaveLength(2);
+});
+
+test("a shelf that cannot be read, or holds something else, opens nothing", async () => {
+  const { store, owner } = await visited();
+  const good = store.lying();
+  if (!good) throw new Error("nothing was written");
+  expect((await loadKept(store.shelf))?.owner).toBe(owner);
+
+  const me = good.queries.find((q) => q.kind === "me");
+  const refused: [string, unknown][] = [
+    ["nothing there", undefined],
+    ["not a snapshot", "snapshot"],
+    ["not a snapshot", 7],
+    ["another layout", { ...good, v: good.v + 1 }],
+    ["no owner", { ...good, owner: undefined }],
+    ["no list of queries", { ...good, queries: "me" }],
+    ["no time", { ...good, confirmedAt: "yesterday" }],
+    ["nobody named as signed in", { ...good, queries: good.queries.filter((q) => q !== me) }],
+    // The person it names is not the person it belongs to.
+    ["someone else's", { ...good, owner: "u_someone_else" }],
+    ["a damaged me", { ...good, queries: [{ ...me, data: { id: owner } }] }],
+  ];
+  for (const [why, lying] of refused) {
+    store.put(lying);
+    expect([why, await loadKept(store.shelf)]).toEqual([why, null]);
+  }
+  const broken: Shelf = { read: () => Promise.reject(new Error("closed")), update: async () => {} };
+  expect(await loadKept(broken)).toBeNull();
+  expect(await loadKept(null)).toBeNull();
+});
+
+test("a snapshot from longer ago than a session lasts opens nothing", async () => {
+  const { store, owner } = await visited();
+  const at = store.lying()?.confirmedAt ?? 0;
+  expect((await loadKept(store.shelf, at + 6 * DAY))?.owner).toBe(owner);
+  expect(await loadKept(store.shelf, at + 8 * DAY)).toBeNull();
+});
+
+test("an entry that no longer fits the contract is left out; the rest opens", async () => {
+  const { store, videoId } = await visited();
+  const good = store.lying();
+  if (!good) throw new Error("nothing was written");
+  const damaged = good.queries.map((q) => {
+    // A video from before a field was added, a list in an order that no longer exists.
+    if (q.kind === "video") return { ...q, data: { ...(q.data as object), media: undefined } };
+    if (q.kind === "list") return { ...q, sort: "shortest" };
+    if (q.kind === "limits") return { ...q, at: "noon" };
+    return q;
+  });
+  store.put({ ...good, queries: [...damaged, { kind: "providers", at: 1, data: [] }, null] });
+  const next = tab(store.shelf);
+  const kept = await loadKept(store.shelf);
+  if (kept) next.keeper.restore(kept);
+  expect(next.client.getQueryData(keys.me)).toBeDefined();
+  expect(next.client.getQueryData(keys.categories)).toBeDefined();
+  expect(next.client.getQueryData(keys.notes(videoId))).toBeDefined();
+  expect(next.client.getQueryData(keys.video(videoId))).toBeUndefined();
+  expect(next.client.getQueryData(keys.limits)).toBeUndefined();
+  expect(next.client.getQueryData(list.queryKey)).toBeUndefined();
+  expect(next.client.getQueryCache().getAll()).toHaveLength(3);
+
+  // A video kept under one id that is another video is not that video.
+  const swapped = good.queries.map((q) => (q.kind === "video" ? { ...q, id: "v_other" } : q));
+  store.put({ ...good, queries: swapped });
+  const restorable = await loadKept(store.shelf);
+  expect(restorable?.queries.some((q) => q.key[0] === "video")).toBe(false);
+});
+
+test("nothing is written before the server has said who is signed in", async () => {
+  const { store } = await visited();
+  const before = JSON.stringify(store.lying());
+  const next = tab(store.shelf);
+  const kept = await loadKept(store.shelf);
+  if (kept) next.keeper.restore(kept);
+  // Shown from last time and changed in the page, but not confirmed by anyone.
+  next.client.setQueryData(keys.limits, { changed: true });
+  next.client.removeQueries({ queryKey: keys.categories });
+  await settled();
+  await next.keeper.flush();
+  expect(JSON.stringify(store.lying())).toBe(before);
+
+  // Once the server has, the page's changes are written.
+  await next.client.fetchQuery(meQuery);
+  await settled();
+  await next.keeper.flush();
+  expect(store.lying()?.queries.some((q) => q.kind === "categories")).toBe(false);
+});
+
+test("signing out takes everything out of the browser, and the open tab cannot put it back", async () => {
+  const { store, first } = await visited();
+  expect(store.lying()?.queries.length).toBeGreaterThan(4);
+  // What `forgetKept` does on the click.
+  await store.shelf.update(() => null);
+  expect(store.lying()).toBeUndefined();
+
+  // The tab still holds the person's data and goes on changing it while the server answers.
+  change(first.client);
+  await settled();
+  await first.keeper.flush();
+  expect(store.lying()).toBeUndefined();
+  expect(await loadKept(store.shelf)).toBeNull();
+
+  // The server has answered: the page is emptied for the login page. Still nothing lies there.
+  change(first.client);
+  forgetWhoIsSignedIn(first.client);
+  await settled();
+  await first.keeper.flush();
+  expect(store.lying()).toBeUndefined();
+});
+
+test("when signing out did not go through, what the page shows is kept again", async () => {
+  const { store, first, owner } = await visited();
+  await store.shelf.update(() => null);
+  // The server says once more who is signed in (the sign-out path asks it).
+  await first.client.invalidateQueries({ queryKey: keys.me });
+  await first.client.fetchQuery(meQuery);
+  await settled();
+  await first.keeper.flush();
+  expect(store.lying()?.owner).toBe(owner);
+  expect(store.lying()?.queries.length).toBeGreaterThan(4);
+});
+
+test("a session the server no longer knows leaves nothing of the person in the browser", async () => {
+  const { world, store, first } = await visited();
+  world.endSession();
+  const refused = await first.client
+    .fetchQuery({ ...limitsQuery, staleTime: 0 })
+    .catch((error: unknown) => error);
+  expect(refused).toMatchObject({ code: "unauthorized" });
+  // What main.tsx does with that error.
+  await first.keeper.forget();
+  expect(store.lying()).toBeUndefined();
+
+  change(first.client);
+  await settled();
+  await first.keeper.flush();
+  expect(store.lying()).toBeUndefined();
+});
+
+test("a page that opened on nothing and is refused clears what still lay in the browser", async () => {
+  const { world, store } = await visited();
+  // Too old to open on, say: the page starts empty, and the server knows no session.
+  world.endSession();
+  const next = tab(store.shelf);
+  await next.client.fetchQuery(meQuery).catch(() => undefined);
+  await next.keeper.forget();
+  expect(store.lying()).toBeUndefined();
+});
+
+test("each time the server confirms who is signed in, what is kept is good for another week", async () => {
+  const world = server();
+  const owner = await world.signIn("admin");
+  const store = memoryShelf();
+  let clock = Date.parse("2026-10-01T08:00:00Z");
+  const first = tab(store.shelf, () => clock);
+  await visit(first.client);
+  await first.keeper.flush();
+  expect(store.lying()?.confirmedAt).toBe(clock);
+  expect(await loadKept(store.shelf, clock + 8 * DAY)).toBeNull();
+
+  // Five days on they come back; nothing has changed on the server.
+  clock += 5 * DAY;
+  await first.client.fetchQuery({ ...meQuery, staleTime: 0 });
+  await settled();
+  expect((await loadKept(store.shelf, clock + 6 * DAY))?.owner).toBe(owner);
+  expect(store.lying()?.queries.length).toBeGreaterThan(4);
+});
+
+test("a video taken out of the page (deleted) is no longer kept", async () => {
+  const { store, first, videoId } = await visited();
+  const ids = () => store.lying()?.queries.flatMap((q) => ("id" in q ? `${q.kind} ${q.id}` : []));
+  expect(ids()).toEqual([`video ${videoId}`, `notes ${videoId}`]);
+  first.client.removeQueries({ queryKey: keys.video(videoId) });
+  await settled();
+  await first.keeper.flush();
+  expect(ids()).toEqual([]);
+});
+
+test("answers that change nothing are not written again", async () => {
+  const { store, first, videoId } = await visited();
+  const before = store.writes();
+  // A video polled while it is worked on, answering the same each time.
+  const { client } = first;
+  for (let i = 0; i < 3; i++) {
+    await client.fetchQuery({ ...videoQuery(videoId), staleTime: 0 });
+    await settled();
+    await first.keeper.flush();
+  }
+  expect(store.writes()).toBe(before);
+  // One that does change is.
+  change(client);
+  await settled();
+  await first.keeper.flush();
+  expect(store.writes()).toBe(before + 1);
+});
+
+test("someone else signing in finds nothing of the person before", async () => {
+  const { world, store, first, owner, videoId } = await visited("admin");
+  expect(JSON.stringify(store.lying())).toContain(videoId);
+  // The login page: sign in, empty the page, ask who this is.
+  const member = await world.signIn("member");
+  expect(member).not.toBe(owner);
+  first.client.clear();
+  await first.client.fetchQuery(meQuery);
+  await settled();
+  // From the moment the server has named them, before anything of theirs is written.
+  expect(store.lying()).toMatchObject({ owner: member, queries: [] });
+  await first.keeper.flush();
+
+  expect(store.lying()?.owner).toBe(member);
+  expect(JSON.stringify(store.lying())).not.toContain(videoId);
+  expect(store.lying()?.queries.map((q) => q.kind)).toEqual(["me"]);
+  // Nothing was dropped behind the login page's back: it had emptied the page itself.
+  expect(first.others).toEqual([]);
+});
+
+test("a page opened on one person's data drops all of it when the server names another", async () => {
+  const { world, store, owner, videoId } = await visited("admin");
+  const member = await world.signIn("member");
+  const next = tab(store.shelf);
+  const kept = await loadKept(store.shelf);
+  if (kept) next.keeper.restore(kept);
+  expect(next.client.getQueryData(keys.video(videoId))).toBeDefined();
+
+  const me = await next.client.fetchQuery(meQuery);
+  expect(me.id).toBe(member);
+  await settled();
+  expect(next.others).toEqual(["other"]);
+  for (const key of [keys.limits, keys.categories, list.queryKey, keys.video(videoId)]) {
+    expect([key, next.client.getQueryData(key)]).toEqual([key, undefined]);
+  }
+  expect(next.client.getQueryData(meQuery.queryKey)?.id).toBe(member);
+  await next.keeper.flush();
+  expect(store.lying()?.owner).toBe(member);
+  expect(JSON.stringify(store.lying())).not.toContain(videoId);
+  expect(JSON.stringify(store.lying())).not.toContain(owner);
+});
+
+test("a tab left open as one person cannot write into, or wipe, the next person's snapshot", async () => {
+  const { world, store, first } = await visited("admin");
+  // Another tab: the member signs in there and the shelf becomes theirs.
+  const member = await world.signIn("member");
+  const second = tab(store.shelf);
+  await second.client.fetchQuery(meQuery);
+  await second.client.fetchQuery(limitsQuery);
+  await settled();
+  await second.keeper.flush();
+  const theirs = JSON.stringify(store.lying());
+  expect(store.lying()?.owner).toBe(member);
+
+  // The first tab still holds the admin's data, and something in it changes.
+  change(first.client);
+  await settled();
+  await first.keeper.flush();
+  expect(JSON.stringify(store.lying())).toBe(theirs);
+  // Its own session ending is no reason to remove what is the member's.
+  await first.keeper.forget();
+  expect(JSON.stringify(store.lying())).toBe(theirs);
+});
+
+test("a video the server says is gone is not kept; one it could not be asked about is", async () => {
+  const { world, store, first, videoId } = await visited();
+  const { client } = first;
+  const kept = () => store.lying()?.queries.some((q) => q.kind === "video" && q.id === videoId);
+  expect(kept()).toBe(true);
+
+  // The connection drops: the last known video stays.
+  world.unplug();
+  await client.invalidateQueries({ queryKey: keys.video(videoId), refetchType: "none" });
+  await client.fetchQuery(videoQuery(videoId)).catch(() => undefined);
+  expect(client.getQueryState(keys.video(videoId))?.status).toBe("error");
+  change(client);
+  await settled();
+  await first.keeper.flush();
+  expect(kept()).toBe(true);
+
+  // The server answers that there is no such video.
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ error: { code: "not_found", message: "视频不存在" } }), {
+      status: 404,
+      headers: { "Content-Type": "application/json" },
+    })) as unknown as typeof fetch;
+  await client.fetchQuery(videoQuery(videoId)).catch(() => undefined);
+  expect(client.getQueryData(keys.video(videoId))).toBeDefined();
+  await settled();
+  await first.keeper.flush();
+  expect(kept()).toBe(false);
+});
+
+test("what is kept is held in the page for the whole visit, so a later write still has it", async () => {
+  const { client } = tab(memoryShelf().shelf);
+  // A video put back from the shelf and not opened during this visit has nothing reading it: by
+  // default the page drops such a query after five minutes, and the next write would lose it.
+  // (Asked of the client's settings: under `bun test` nothing is ever dropped.)
+  const forever = Number.POSITIVE_INFINITY;
+  const held = [keys.me, keys.limits, keys.categories, list.queryKey, keys.video("v"), keys.notes("v")]; // biome-ignore format: one row reads better
+  for (const key of held) {
+    expect([key, client.getQueryDefaults(key).gcTime]).toEqual([key, forever]);
+  }
+  // What is not kept is dropped as before: a transcript is megabytes.
+  expect(client.getQueryDefaults(keys.transcript("v")).gcTime).toBeUndefined();
+  expect(client.getQueryDefaults(keys.search("q")).gcTime).toBeUndefined();
+});
+
+test("after signing out the login page opens without asking the server who is signed in", async () => {
+  const { world, first } = await visited();
+  const { client } = first;
+  world.asked.length = 0;
+  forgetWhoIsSignedIn(client);
+  expect(await whoIsSignedIn(client)).toBeNull();
+  expect(world.asked).toEqual([]);
+  expect(client.getQueryData(keys.me)).toBeUndefined();
+  expect(client.getQueryData<InfiniteData<ListPage>>(list.queryKey)).toBeUndefined();
+});

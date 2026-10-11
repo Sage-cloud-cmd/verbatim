@@ -1,9 +1,13 @@
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin } from "vite";
-// Both without imports of their own, so the config loads them as they are.
+import { build, defineConfig, type Plugin } from "vite";
+// All without imports of their own, so the config loads them as they are.
 import { earlyScript } from "./src/api/earlyScript.ts";
 import { PAGE_SIZE, TRANSCRIPT_LIMIT } from "./src/api/sizes.ts";
+import { BUILD_META } from "./src/sw/shell.ts";
+import { SERVICE_WORKER } from "./src/sw/switch.ts";
 
 // `/api` and `/mcp` go to the mock API by default; point VERBATIM_API at apps/api once it runs.
 // `/downloads` (the extension zip and extension.json) is static in production; the mock serves it.
@@ -33,6 +37,61 @@ function earlyRequests(): Plugin {
   };
 }
 
+/**
+ * What a production build adds for the service worker. index.html gets the build's id: a hash of
+ * the page and of every file name in the build (each carries a hash of its content), so it
+ * changes exactly when something a browser would load does. And /sw.js is built: the worker
+ * (src/sw/sw.ts), or with the switch off the one that removes it (src/sw/retire.ts). The worker is
+ * bundled on its own, into one file without imports: a worker script cannot share the page's.
+ */
+function serviceWorker(): Plugin {
+  let root = "";
+  return {
+    name: "verbatim:service-worker",
+    apply: "build",
+    configResolved(config) {
+      root = config.root;
+    },
+    transformIndexHtml: {
+      order: "post",
+      handler(html, { bundle }) {
+        const names = Object.keys(bundle ?? {}).sort();
+        const id = createHash("sha256").update(html).update(names.join("\n")).digest("hex");
+        return [
+          {
+            tag: "meta",
+            attrs: { name: BUILD_META, content: id.slice(0, 16) },
+            injectTo: "head-prepend",
+          },
+        ];
+      },
+    },
+    async generateBundle() {
+      const built = await build({
+        configFile: false,
+        root,
+        logLevel: "warn",
+        publicDir: false,
+        build: {
+          write: false,
+          rolldownOptions: {
+            input: resolve(root, "src/sw", SERVICE_WORKER ? "sw.ts" : "retire.ts"),
+            output: { format: "iife", entryFileNames: "sw.js" },
+          },
+        },
+      });
+      const outputs = (Array.isArray(built) ? built : [built]).flatMap((one) =>
+        "output" in one ? one.output : [],
+      );
+      const [script, ...rest] = outputs;
+      if (script?.type !== "chunk" || rest.length > 0) {
+        throw new Error("the service worker must build to exactly one file");
+      }
+      this.emitFile({ type: "asset", fileName: "sw.js", source: script.code });
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     tanstackRouter({
@@ -46,6 +105,7 @@ export default defineConfig({
     }),
     react(),
     earlyRequests(),
+    serviceWorker(),
   ],
   build: {
     rolldownOptions: {

@@ -1,0 +1,335 @@
+// What the page last showed, kept in the browser so the next visit opens on it at once instead
+// of on a spinner: who is signed in, the lists of the library as last viewed (first page each),
+// the category counts, the limits, and the videos opened lately with their notes. It is put back
+// before the first page is drawn, marked as out of date, and everything asks the server again
+// straight away; the answers replace it in place.
+//
+// It belongs to one person. What is kept carries its owner's id, is written only by a tab the
+// server has told who is signed in, and goes when that person signs out, when the server no
+// longer knows the session, and when the server names somebody else. Nothing is kept that the
+// page does not show anyway: no tokens, no provider settings, nothing of the admin pages.
+// Transcripts are not kept here either: asked for by revision, the browser's own cache has them.
+
+import type { InfiniteData, Query, QueryClient, QueryKey } from "@tanstack/react-query";
+import { LibraryCategory, LibrarySort, type Me, routes } from "@verbatim/contract";
+import { z } from "zod";
+import { isApiError } from "./errors";
+import { keys, type ListPage } from "./queries";
+
+/** Goes up when what is kept changes shape in a way old code would misread. */
+const VERSION = 1;
+/** Sessions last a week: past that the server will not know this one, so nothing is opened on. */
+const MAX_AGE_MS = 7 * 24 * 3_600_000;
+const MAX_LISTS = 4;
+const MAX_VIDEOS = 12;
+/** For everything kept together, measured as JSON. */
+const MAX_CHARS = 600_000;
+/** Changes are written this long after the first of them, together. */
+const WRITE_AFTER_MS = 1_000;
+
+/** A video, or its notes. */
+type KeptOfVideo = { kind: "video" | "notes"; at: number; id: string; data: unknown };
+type Kept =
+  | { kind: "me" | "limits" | "categories"; at: number; data: unknown }
+  /** `data`: the first page of the list in this category and order. */
+  | { kind: "list"; at: number; category: string | null; sort: string; data: unknown }
+  | KeptOfVideo;
+
+/** As it lies in the browser. `confirmedAt`: when the server last said `owner` is signed in. */
+export type Snapshot = { v: number; owner: string; confirmedAt: number; queries: Kept[] };
+
+/** Where the one snapshot lies (IndexedDB in the browser: ./persistStore.ts). */
+export type Shelf = {
+  read(): Promise<unknown>;
+  /**
+   * Reads what lies there and writes what `change` makes of it, as one step no other tab can
+   * come between. `undefined` leaves it as it is; `null` takes it away.
+   */
+  update(change: (lying: unknown) => Snapshot | null | undefined): Promise<void>;
+};
+
+/** A snapshot found fit to open on: whose it is, and what goes back into the page. */
+export type Restorable = { owner: string; queries: { key: QueryKey; data: unknown; at: number }[] };
+
+const [VIDEO] = keys.video("");
+const [NOTES] = keys.notes("");
+/** What is kept is also held in the page for the whole visit, so a later write still has it. */
+const HELD: QueryKey[] = [keys.me, keys.limits, keys.videos, [VIDEO], [NOTES]];
+
+/** A list's place in the library, as its query key carries it. */
+const ListKey = z.object({ category: LibraryCategory.nullable(), sort: LibrarySort });
+
+const isPresent = <T>(value: T | null | undefined): value is T => value != null;
+
+/** The entry for one of the page's queries, or null when it is not one that is kept. */
+function entryOf(query: Query): Kept | null {
+  const { data, dataUpdatedAt: at, status, error } = query.state;
+  if (data === undefined) return null;
+  // The server's last word was something else than this (gone, refused): not to be opened on.
+  if (status === "error" && !isApiError(error, "network")) return null;
+  const key = query.queryKey;
+  const [head, second, third] = key;
+  if (key.length === 1) {
+    if (head === keys.me[0]) return { kind: "me", at, data };
+    if (head === keys.limits[0]) return { kind: "limits", at, data };
+  }
+  if (key.length === 2) {
+    if (head === keys.categories[0] && second === keys.categories[1]) {
+      return { kind: "categories", at, data };
+    }
+    if (typeof second !== "string") return null;
+    if (head === VIDEO) return { kind: "video", at, id: second, data };
+    if (head === NOTES) return { kind: "notes", at, id: second, data };
+  }
+  if (key.length === 3 && head === keys.videoLists[0] && second === keys.videoLists[1]) {
+    const where = ListKey.safeParse(third);
+    const first = (data as Partial<InfiniteData<ListPage>>).pages?.[0];
+    if (where.success && first) return { kind: "list", at, ...where.data, data: first };
+  }
+  return null;
+}
+
+const sizes = new WeakMap<object, number>();
+/** How much one entry's data takes, as JSON. Remembered: unchanged data is the same object. */
+function sizeOf(entry: Kept): number {
+  const { data } = entry;
+  if (typeof data !== "object" || data === null) return 8;
+  let size = sizes.get(data);
+  if (size === undefined) {
+    size = JSON.stringify(data).length;
+    sizes.set(data, size);
+  }
+  return size;
+}
+
+/**
+ * What of the page's queries is kept, within the limits: the lists viewed last, the videos
+ * opened last (each with its notes), as many as fit.
+ */
+function pick(client: QueryClient): Kept[] {
+  const found = client.getQueryCache().getAll().map(entryOf).filter(isPresent);
+  const newestFirst = (a: Kept, b: Kept) => b.at - a.at;
+  const kept = found.filter(
+    (e) => e.kind === "me" || e.kind === "limits" || e.kind === "categories",
+  );
+  kept.push(
+    ...found
+      .filter((e) => e.kind === "list")
+      .sort(newestFirst)
+      .slice(0, MAX_LISTS),
+  );
+  let room = MAX_CHARS - kept.reduce((sum, entry) => sum + sizeOf(entry), 0);
+  const ofVideos = found.filter((e): e is KeptOfVideo => e.kind === "video" || e.kind === "notes");
+  const videos = ofVideos.filter((e) => e.kind === "video").sort(newestFirst);
+  for (const video of videos.slice(0, MAX_VIDEOS)) {
+    const notes = ofVideos.find((e) => e.kind === "notes" && e.id === video.id);
+    const group = [video, notes].filter(isPresent);
+    room -= group.reduce((sum, entry) => sum + sizeOf(entry), 0);
+    if (room < 0) break;
+    kept.push(...group);
+  }
+  return kept;
+}
+
+function parsed<S extends z.ZodType>(schema: S, value: unknown): z.output<S> | undefined {
+  const result = schema.safeParse(value);
+  return result.success ? result.data : undefined;
+}
+
+/**
+ * One kept entry as the query it goes back into, checked against the contract like an answer
+ * from the server: what was written by an older build, or damaged, is left out.
+ */
+function restorable(entry: unknown): Restorable["queries"][number] | null {
+  if (typeof entry !== "object" || entry === null) return null;
+  const { kind, at, data, id, category, sort } = entry as Record<string, unknown>;
+  if (typeof at !== "number") return null;
+  const query = (key: QueryKey, value: unknown) =>
+    value === undefined ? null : { key, data: value, at };
+  switch (kind) {
+    case "me":
+      return query(keys.me, parsed(routes.me.response, data));
+    case "limits":
+      return query(keys.limits, parsed(routes.limits.response, data));
+    case "categories":
+      return query(keys.categories, parsed(routes.libraryCategories.response, data));
+    case "list": {
+      const where = parsed(ListKey, { category, sort });
+      const page = parsed(routes.listVideos.response, data);
+      if (!where || !page) return null;
+      const list: InfiniteData<ListPage> = {
+        pages: [{ ...page, sort: where.sort }],
+        pageParams: [undefined],
+      };
+      return query(keys.videoList(where.category ?? undefined, where.sort), list);
+    }
+    case "video": {
+      const video = parsed(routes.getVideo.response, data);
+      return typeof id === "string" && video?.id === id ? query(keys.video(id), video) : null;
+    }
+    case "notes": {
+      if (typeof id !== "string") return null;
+      // No notes yet is an answer too.
+      return query(keys.notes(id), data === null ? null : parsed(routes.getNotes.response, data));
+    }
+    default:
+      return null;
+  }
+}
+
+/** Whose snapshot lies there; null when none does, or one this build does not read. */
+function ownerOf(lying: unknown): string | null {
+  if (typeof lying !== "object" || lying === null) return null;
+  const { v, owner } = lying as Record<string, unknown>;
+  return v === VERSION && typeof owner === "string" ? owner : null;
+}
+
+/**
+ * What lies on the shelf, if it is fit to open on: readable, not too old, and naming as signed
+ * in the same person it belongs to. Entries that do not pass are left out one by one.
+ */
+function accept(lying: unknown, now: number): Restorable | null {
+  const owner = ownerOf(lying);
+  if (owner === null) return null;
+  const { confirmedAt, queries } = lying as Record<string, unknown>;
+  if (typeof confirmedAt !== "number" || now - confirmedAt > MAX_AGE_MS) return null;
+  if (!Array.isArray(queries)) return null;
+  const good = queries.map(restorable).filter(isPresent);
+  const me = good.find((query) => query.key === keys.me)?.data as Me | undefined;
+  return me?.id === owner ? { owner, queries: good } : null;
+}
+
+/** Reads the shelf; null when there is nothing fit to open on, or no shelf to read. */
+export async function loadKept(shelf: Shelf | null, now = Date.now()): Promise<Restorable | null> {
+  if (!shelf) return null;
+  try {
+    return accept(await shelf.read(), now);
+  } catch {
+    return null;
+  }
+}
+
+export type Keeper = {
+  /** Puts a snapshot into the page, as last known: every query in it asks again when read. */
+  restore(snapshot: Restorable): void;
+  /** The page shows what was kept, and the server has not said yet who is signed in. */
+  unconfirmed(): boolean;
+  /**
+   * The server no longer knows the session: what is kept of this person is taken out of the
+   * browser. It stays out until the server says again who is signed in.
+   */
+  forget(): Promise<void>;
+  /** Writes now what was waiting to be written (the tab is being put away). */
+  flush(): Promise<void>;
+};
+
+/**
+ * Keeps `client`'s queries on `shelf` from now on. `onOtherPerson`: the server named somebody
+ * else than the person whose data the page holds. That data is dropped and asked for again
+ * here; whatever else the page worked out from who was signed in is the caller's to redo.
+ */
+export function keepQueries(
+  client: QueryClient,
+  shelf: Shelf | null,
+  { onOtherPerson, now = Date.now }: { onOtherPerson: () => void; now?: () => number },
+): Keeper {
+  /** Whose data the page holds; null when nobody's. */
+  let shown: string | null = null;
+  /** What the page holds was put back from the shelf, and the server has not spoken yet. */
+  let fromLastTime = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let written: Kept[] = [];
+
+  for (const queryKey of HELD) {
+    client.setQueryDefaults(queryKey, { gcTime: Number.POSITIVE_INFINITY });
+  }
+
+  const write = (change: Parameters<Shelf["update"]>[0]): Promise<void> =>
+    shelf ? shelf.update(change).catch(() => undefined) : Promise.resolve();
+
+  async function save(): Promise<void> {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    const owner = shown;
+    if (owner === null) return;
+    const queries = pick(client);
+    const same =
+      queries.length === written.length && queries.every((q, i) => q.data === written[i]?.data);
+    if (same) return;
+    written = queries;
+    // Only into this person's own snapshot. One that was taken away (signed out, the session
+    // ended) or is another person's by now stays as it is, until the server speaks again.
+    await write((lying) =>
+      ownerOf(lying) === owner ? { ...(lying as Snapshot), queries } : undefined,
+    );
+  }
+
+  /** Nothing is written of a page the server has not told who is signed in during this visit. */
+  function schedule() {
+    if (timer !== null || shown === null || fromLastTime) return;
+    timer = setTimeout(() => void save(), WRITE_AFTER_MS);
+  }
+
+  /** The query that says who is signed in. */
+  const isMe = (query: Query) => query.queryKey.length === 1 && query.queryKey[0] === keys.me[0];
+
+  function serverSays(me: Me) {
+    if (shown !== null && shown !== me.id) {
+      // What the page holds is another person's: all of it goes at once and is asked for again,
+      // as the person the server names.
+      void client.resetQueries({ predicate: (query) => !isMe(query) });
+      onOtherPerson();
+    }
+    shown = me.id;
+    fromLastTime = false;
+    // Whatever the shelf holds now (it may have been emptied since), the next write is a full one.
+    written = [];
+    const confirmedAt = now();
+    // This person's snapshot is theirs for another while; anybody else's makes way for an empty
+    // one of this person's.
+    void write((lying) =>
+      ownerOf(lying) === me.id
+        ? { ...(lying as Snapshot), confirmedAt }
+        : { v: VERSION, owner: me.id, confirmedAt, queries: [] },
+    );
+    schedule();
+  }
+
+  client.getQueryCache().subscribe((event) => {
+    const who = isMe(event.query);
+    if (event.type === "removed") {
+      // The page was emptied (signed out, about to sign in): it holds nobody's data now.
+      if (who) {
+        shown = null;
+        fromLastTime = false;
+      }
+      schedule();
+    }
+    if (event.type !== "updated") return;
+    const { action } = event;
+    // An answer from the server, not something the page put there itself.
+    if (who && action.type === "success" && !action.manual) {
+      serverSays(event.query.state.data as Me);
+    } else if (action.type === "success" || action.type === "error" || action.type === "setState") {
+      schedule();
+    }
+  });
+
+  return {
+    restore(snapshot) {
+      for (const { key, data, at } of snapshot.queries) {
+        client.setQueryData(key, data, { updatedAt: at });
+      }
+      void client.invalidateQueries({ refetchType: "none" });
+      shown = snapshot.owner;
+      fromLastTime = true;
+    },
+    unconfirmed: () => fromLastTime,
+    forget() {
+      const owner = shown;
+      // Another person's snapshot (they signed in from another tab since) is theirs to keep.
+      return write((lying) => (owner === null || ownerOf(lying) === owner ? null : undefined));
+    },
+    flush: () => (timer === null ? Promise.resolve() : save()),
+  };
+}
