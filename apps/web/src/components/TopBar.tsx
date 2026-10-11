@@ -6,7 +6,7 @@ import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import type { Me } from "@verbatim/contract";
 import { createContext, type ReactNode, use, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { backFrom } from "../features/library/returnTo";
+import { backFrom, lastUsedLibrary } from "../features/library/returnTo";
 import { Icon } from "./Icon";
 import { Logo } from "./Logo";
 import { Menu, MenuItem } from "./Menu";
@@ -41,6 +41,7 @@ export function TopBar({
   const [actions, setActions] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const section = useRouterState({ select: (s) => sectionOf(s.location.pathname) });
+  const inLibrary = useRouterState({ select: (s) => s.location.pathname === "/" });
   const rightRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const accountId = useId();
@@ -58,7 +59,13 @@ export function TopBar({
         </div>
 
         <nav className="tb-nav glass" aria-label="主导航">
-          <Link to="/" className="tb-tab" data-active={section === "library"}>
+          {/* From another page it leads back to the category and order last used; on the library itself it starts over with all of it. */}
+          <Link
+            to="/"
+            search={inLibrary ? {} : lastUsedLibrary()}
+            className="tb-tab"
+            data-active={section === "library"}
+          >
             视频库
           </Link>
           <Link to="/settings" className="tb-tab" data-active={section === "settings"}>
