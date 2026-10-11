@@ -65,7 +65,11 @@
 .add-chip .icon {
   font-size: 19px;
 }
-.add-chip:active {
+/* Full of its kind: it cannot be pressed, and looks it. */
+.add-chip:disabled {
+  opacity: 0.45;
+}
+.add-chip:active:not(:disabled) {
   transform: scale(0.92);
 }
 
