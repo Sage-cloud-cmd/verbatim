@@ -10,6 +10,7 @@ import { Icon } from "../../components/Icon";
 import { toast } from "../../components/toast";
 import { formatBytes, platformLabel } from "../../lib/format";
 import {
+  audioByDefault,
   biliEmbedUrl,
   canSwitchToAudio,
   choosePlayback,
@@ -40,15 +41,21 @@ function MediaSurface({
 }: SurfaceProps & { src: string; play: boolean }) {
   const ref = useRef<HTMLAudioElement>(null);
   const initial = useRef({ ms: initialMs, play });
+  /** In seconds: where the audio was told to be before it knew how long it is. */
+  const wanted = useRef<number | null>(null);
   useEffect(() => {
     const audio = ref.current;
     if (!audio) return;
-    if (initial.current.ms) audio.currentTime = initial.current.ms / 1000;
+    const go = (ms: number) => {
+      wanted.current = ms / 1000;
+      audio.currentTime = ms / 1000;
+    };
+    if (initial.current.ms) go(initial.current.ms);
     if (initial.current.play) void audio.play().catch(() => undefined);
     onControl({
       kind: "media",
       seek: (ms) => {
-        audio.currentTime = ms / 1000;
+        go(ms);
         void audio.play().catch(() => undefined);
         return "done";
       },
@@ -64,6 +71,13 @@ function MediaSurface({
         controls
         preload="metadata"
         src={src}
+        onLoadedMetadata={(e) => {
+          // Some browsers drop a position they are given before the audio's length is known.
+          const audio = e.currentTarget;
+          const at = wanted.current;
+          wanted.current = null;
+          if (at !== null && Math.abs(audio.currentTime - at) > 1) audio.currentTime = at;
+        }}
         onTimeUpdate={(e) => onPosition(e.currentTarget.currentTime * 1000)}
         onError={onFail}
       />
@@ -402,6 +416,37 @@ function DeleteAudio({ video }: { video: VideoDetail }) {
   );
 }
 
+/** Where this browser keeps which of the two players the viewer last chose. */
+const CHOICE_KEY = "verbatim:player";
+
+/** True: our audio; false: the platform's player; null: never chosen (or storage is closed). */
+function readChoice(): boolean | null {
+  try {
+    const stored = localStorage.getItem(CHOICE_KEY);
+    return stored === "audio" ? true : stored === "embed" ? false : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeChoice(audio: boolean): void {
+  try {
+    localStorage.setItem(CHOICE_KEY, audio ? "audio" : "embed");
+  } catch {
+    // Storage is closed (private browsing): the choice lasts for this page.
+  }
+}
+
+/**
+ * Whether this viewer is on our audio wherever a video has any: they chose it, or never chose and
+ * the platform's player cannot jump. The page asks before it draws a platform's player from a
+ * list's summary, which does not say whether there is audio: that player would be swapped away
+ * a moment later.
+ */
+export function wantsAudio(video: VideoDetail): boolean {
+  return readChoice() ?? audioByDefault(video);
+}
+
 export function Player({
   video,
   initialMs,
@@ -413,7 +458,8 @@ export function Player({
   onControl: (control: PlayerControl | null) => void;
   onPosition: (ms: number) => void;
 }) {
-  const [preferAudio, setPreferAudio] = useState(false);
+  const [choice, setChoice] = useState(readChoice);
+  const preferAudio = choice ?? audioByDefault(video);
   const [failed, setFailed] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   /** Where the person is: the last position a player reported or a timestamp asked for. */
@@ -491,7 +537,16 @@ export function Player({
         {playback.kind === "bilibili" ? <span>B 站播放器跳转时会重新加载。</span> : null}
         {playback.kind === "douyin" ? <span>抖音播放器不支持跳转，请手动拖动进度条。</span> : null}
         {canSwitchToAudio(video) ? (
-          <button type="button" className="player-switch" onClick={() => setPreferAudio((v) => !v)}>
+          <button
+            type="button"
+            className="player-switch"
+            onClick={() => {
+              // The other player takes over where this one is, and stays the choice from now on.
+              setStart({ ms: last.current, play: false });
+              setChoice(!preferAudio);
+              writeChoice(!preferAudio);
+            }}
+          >
             {preferAudio ? "改用原站播放器" : "改用音频播放（可精确跳转）"}
           </button>
         ) : null}

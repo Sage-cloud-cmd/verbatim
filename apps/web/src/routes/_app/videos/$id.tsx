@@ -14,6 +14,7 @@ import {
   Player,
   type PlayerControl,
   unsupportedSeekMessage,
+  wantsAudio,
 } from "../../../features/detail/Player";
 import { type ScrollRequest, Transcript } from "../../../features/detail/Transcript";
 import { paneScrollTarget, playerKnown, videoView } from "../../../features/detail/view";
@@ -179,10 +180,11 @@ function VideoPage({ id, t }: { id: string; t: number | undefined }) {
       </div>
 
       <div className="detail-player">
-        {playerKnown(view) ? (
+        {playerKnown(view) && (view.complete || !wantsAudio(v)) ? (
           <Player video={v} initialMs={t} onControl={onControl} onPosition={setPosition} />
         ) : (
           // Our own audio, or the note that there is none: known once the video has answered.
+          // A viewer who is on the audio wherever there is some waits for that answer too.
           <section className="player" aria-label="播放器" aria-busy="true">
             <div className="audio-card">
               <Icon name="headphones" />

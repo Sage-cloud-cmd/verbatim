@@ -317,3 +317,107 @@ test("a timestamp clicked over audio that did not load tries again and plays fro
   expect(audioOf(player)?.currentTime).toBe(95);
   expect(audioOf(player)?.plays).toBe(1);
 });
+
+// ---------------------------------------------------------------- the platform's player or the audio
+
+const TO_AUDIO = "改用音频播放（可精确跳转）";
+const TO_EMBED = "改用原站播放器";
+const frameOf = (player: { container: HTMLElement }) => player.container.querySelector("iframe");
+
+/** This browser's storage, which a test can also close (private browsing). */
+function browserStorage() {
+  const held = new Map<string, string>();
+  const storage = {
+    closed: false,
+    getItem(key: string) {
+      if (storage.closed) throw new Error("storage is closed");
+      return held.get(key) ?? null;
+    },
+    setItem(key: string, value: string) {
+      if (storage.closed) throw new Error("storage is closed");
+      held.set(key, value);
+    },
+  };
+  return storage;
+}
+let storage = browserStorage();
+beforeEach(() => {
+  storage = browserStorage();
+  scope.localStorage = storage;
+  scope.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+});
+afterEach(() => {
+  delete scope.localStorage;
+  delete scope.ResizeObserver;
+});
+
+test("the other player takes over where the person was, not at 00:00", async () => {
+  const player = await openPlayer(kept(BILI));
+  await player.seek(248_000);
+  await player.press(TO_AUDIO);
+  expect(frameOf(player)).toBeNull();
+  expect(audioOf(player)?.currentTime).toBe(248);
+
+  await player.seek(300_000);
+  await player.press(TO_EMBED);
+  expect(audioOf(player)).toBeNull();
+  expect(frameOf(player)?.getAttribute("src")).toContain("t=300");
+});
+
+test("audio told where to be before it knows its length is told again once it does", async () => {
+  const player = await openPlayer(kept(BILI));
+  await player.seek(248_000);
+  await player.press(TO_AUDIO);
+  const audio = audioOf(player) as HTMLAudioElement;
+  // What a browser that dropped the position reports.
+  audio.currentTime = 0;
+  await page.fire(audio, "loadedmetadata");
+  expect(audio.currentTime).toBe(248);
+
+  // From then on the position is the listener's own: it is not pulled back.
+  audio.currentTime = 12;
+  await page.fire(audio, "loadedmetadata");
+  expect(audio.currentTime).toBe(12);
+});
+
+test("which player was chosen is remembered in this browser, for every video that has both", async () => {
+  const first = await openPlayer(kept(BILI));
+  expect(frameOf(first)).not.toBeNull();
+  await first.press(TO_AUDIO);
+
+  const next = await openPlayer(kept(YOUTUBE));
+  expect(audioOf(next)).not.toBeNull();
+  expect(next.text()).not.toContain("正在载入 YouTube 播放器");
+  await next.press(TO_EMBED);
+
+  const later = await openPlayer(kept(BILI));
+  expect(frameOf(later)).not.toBeNull();
+  expect(audioOf(later)).toBeNull();
+});
+
+test("with this browser's storage closed the choice still works, for this page", async () => {
+  storage.closed = true;
+  const player = await openPlayer(kept(BILI));
+  await player.press(TO_AUDIO);
+  expect(audioOf(player)).not.toBeNull();
+});
+
+test("Douyin, whose player cannot jump, opens on the kept audio until the person chooses otherwise", async () => {
+  const DOUYIN = video("douyin", "https://www.douyin.com/video/7300000000000000000");
+  const player = await openPlayer(kept(DOUYIN));
+  expect(audioOf(player)).not.toBeNull();
+  expect(frameOf(player)).toBeNull();
+  expect(await player.seek(95_000)).toBe("done");
+
+  // The other platforms' players can jump: they stay first.
+  expect(frameOf(await openPlayer(kept(BILI)))).not.toBeNull();
+  // Without kept audio there is only Douyin's own player.
+  expect(frameOf(await openPlayer(DOUYIN))).not.toBeNull();
+
+  await player.press(TO_EMBED);
+  expect(frameOf(player)).not.toBeNull();
+  expect(frameOf(await openPlayer(kept(DOUYIN)))).not.toBeNull();
+});
