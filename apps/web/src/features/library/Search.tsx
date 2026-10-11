@@ -115,9 +115,13 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (v: st
     if (value !== text.trim()) setText(value);
   }
 
+  const input = useRef<HTMLInputElement>(null);
+
+  // Clearing is for typing something else: the cursor stays in the box.
   function clear() {
     setText("");
     onChange("");
+    input.current?.focus();
   }
 
   return (
@@ -127,11 +131,21 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (v: st
         搜索标题和转录
       </label>
       <input
+        ref={input}
         id="library-search"
         type="search"
+        enterKeyHint="search"
         placeholder="搜索标题和转录内容"
         value={text}
         maxLength={200}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          // The Enter that picks a pinyin candidate (Safari sends it with keyCode 229, after
+          // the composition has ended) is not a search.
+          if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+          // On a phone this closes the keyboard, so the results are not left behind it.
+          e.currentTarget.blur();
+        }}
         onChange={(e) => {
           setText(e.target.value);
           // Browsers differ in whether the last input of a composition comes before its end.
