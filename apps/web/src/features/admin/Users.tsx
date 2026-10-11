@@ -10,7 +10,7 @@ import { ErrorNote } from "../../components/common";
 import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { Menu, MenuItem } from "../../components/Menu";
-import { Field, Sheet } from "../../components/Sheet";
+import { Field, Sheet, useSheetGuard } from "../../components/Sheet";
 import { initialOf } from "../../components/TopBar";
 import { toast } from "../../components/toast";
 import { formatDateTime, truncate } from "../../lib/format";
@@ -80,27 +80,47 @@ function inviteMessage(email: string, password: string): string {
   ].join("\n");
 }
 
-/** Right after creating: the message to send, which is the only place the password shows again. */
-function UserCreated({
-  email,
-  password,
+/** What to send someone whose password was reset: where to sign in and with what. */
+function resetMessage(email: string, password: string): string {
+  return [
+    "你的 Verbatim 密码已经重设。",
+    `网址：${window.location.origin}`,
+    `邮箱：${email}`,
+    `新密码：${password}`,
+    "登录后请在「设置 → 账号」里改成你自己的密码。",
+  ].join("\n");
+}
+
+/**
+ * A password on its only showing, inside the message to send to its owner. Until the message has
+ * been copied, closing the sheet asks first (`unsaved` says what would be lost); the screen's own
+ * button is the person saying they have it.
+ */
+function PasswordMessage({
+  done,
+  message,
+  warning,
+  unsaved,
   onDone,
 }: {
-  email: string;
-  password: string;
+  done: string;
+  message: string;
+  warning: string;
+  unsaved: string;
   onDone: () => void;
 }) {
   const id = useId();
-  const message = inviteMessage(email, password);
+  const [copied, setCopied] = useState(false);
+  useSheetGuard(copied ? null : unsaved);
   return (
     <div className="sheet-form">
       <p className="note note-ok">
         <Icon name="check_circle" />
-        <span className="note-text">已创建 {truncate(email, 40)}。</span>
+        <span className="note-text">{done}</span>
       </p>
-      <Field label="发给对方的话" htmlFor={`${id}-invite`}>
+      <Field label="发给对方的话" htmlFor={`${id}-message`}>
         <textarea
-          id={`${id}-invite`}
+          id={`${id}-message`}
           className="input invite-text"
           readOnly
           rows={8}
@@ -110,9 +130,7 @@ function UserCreated({
       </Field>
       <p className="note note-warn">
         <Icon name="warning" />
-        <span className="note-text">
-          初始密码只在这里显示这一次，关掉后就看不到了。请现在复制发给对方。
-        </span>
+        <span className="note-text">{warning}</span>
       </p>
       <div className="sheet-actions">
         <button type="button" className="btn btn-gray" onClick={onDone}>
@@ -123,9 +141,31 @@ function UserCreated({
           label="复制"
           toastText="已复制，发给对方就行"
           className="btn btn-primary"
+          onCopied={() => setCopied(true)}
         />
       </div>
     </div>
+  );
+}
+
+/** Right after creating: the message to send, which is the only place the password shows again. */
+function UserCreated({
+  email,
+  password,
+  onDone,
+}: {
+  email: string;
+  password: string;
+  onDone: () => void;
+}) {
+  return (
+    <PasswordMessage
+      done={`已创建 ${truncate(email, 40)}。`}
+      message={inviteMessage(email, password)}
+      warning="初始密码只在这里显示这一次，关掉后就看不到了。请现在复制发给对方。"
+      unsaved="初始密码只显示这一次，现在还没有复制。"
+      onDone={onDone}
+    />
   );
 }
 
@@ -220,12 +260,13 @@ function ResetPasswordForm({ user, onDone }: { user: AdminUser; onDone: () => vo
   const id = useId();
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** The password the server holds now, once the reset has gone through. */
+  const [saved, setSaved] = useState<string | null>(null);
   const reset = useMutation({
-    mutationFn: () => api("setUserPassword", { params: { id: user.id }, body: { password } }),
-    onSuccess: () => {
-      toast.success("密码已重设，请把新密码告诉对方");
-      onDone();
-    },
+    mutationFn: (next: string) =>
+      api("setUserPassword", { params: { id: user.id }, body: { password: next } }),
+    // The sheet stays: this is the only place the new password can still be read and copied.
+    onSuccess: (_, next) => setSaved(next),
     onError: (e) =>
       setError(
         describeError(e, {
@@ -234,6 +275,16 @@ function ResetPasswordForm({ user, onDone }: { user: AdminUser; onDone: () => vo
         }),
       ),
   });
+  if (saved !== null)
+    return (
+      <PasswordMessage
+        done={`已重设 ${truncate(user.email, 40)} 的密码，对方要用新密码重新登录。`}
+        message={resetMessage(user.email, saved)}
+        warning="新密码只在这里显示这一次，关掉后就看不到了。请现在复制发给对方。"
+        unsaved="新密码只显示这一次，现在还没有复制。"
+        onDone={onDone}
+      />
+    );
   return (
     <form
       className="sheet-form"
@@ -242,7 +293,7 @@ function ResetPasswordForm({ user, onDone }: { user: AdminUser; onDone: () => vo
         setError(null);
         const problem = passwordProblem(password, user);
         if (problem) return setError(problem);
-        reset.mutate();
+        reset.mutate(password);
       }}
     >
       <fieldset disabled={reset.isPending}>
@@ -368,8 +419,12 @@ function UserRow({
             {isMe && !user.disabled ? <small>不能停用自己</small> : null}
           </span>
         </MenuItem>
-        <MenuItem icon="key" onSelect={onResetPassword}>
-          重设密码
+        {/* Resetting your own password here would sign you out with a password nobody kept. */}
+        <MenuItem icon="key" disabled={isMe} onSelect={onResetPassword}>
+          <span className="menu-item-text">
+            重设密码
+            {isMe ? <small>改自己的密码请到 设置 → 账号</small> : null}
+          </span>
         </MenuItem>
         <span className="menu-sep" />
         <MenuItem icon="delete" danger disabled={isMe} onSelect={onDelete}>
