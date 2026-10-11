@@ -121,9 +121,12 @@ async function openSettings() {
   };
   const field = (name: "vendor" | "url" | "key" | "model") =>
     need(sheet()?.querySelector<HTMLInputElement>(`[id$="-${name}"]`), `${name} field`);
+  /** A button by its words, or by its name where it is only an icon. */
   const button = (label: string, within: Element | null = sheet()) =>
     need(
-      [...(within?.querySelectorAll("button") ?? [])].find((b) => text(b) === label),
+      [...(within?.querySelectorAll("button") ?? [])].find(
+        (b) => text(b) === label || b.getAttribute("aria-label") === label,
+      ),
       `button 「${label}」`,
     );
   const row = (title: string) =>
@@ -158,6 +161,13 @@ async function openSettings() {
       await page.fire(select, "change");
     },
     value: (name: "url" | "key" | "model") => field(name).value,
+    /** The key field as the browser classes it, and the grey words in it while it is empty. */
+    keyField: () => ({
+      type: field("key").getAttribute("type"),
+      placeholder: field("key").getAttribute("placeholder") ?? "",
+    }),
+    /** Whether what was typed as the key shows as dots. */
+    keyHidden: () => field("key").classList.contains("key-masked"),
     has: (label: string) =>
       [...(sheet()?.querySelectorAll("button") ?? [])].some((b) => text(b) === label),
     press: (label: string) => page.fire(button(label), "click"),
@@ -289,6 +299,24 @@ test("a write that ends after its panel was closed shows in the list and leaves 
   await api.sent("DELETE", "/llm")[0]?.answer({ slots: [saved] });
   expect(settings.row("LLM（写笔记）")).toContain("未配置");
   expect(settings.panel()).toBe("语音识别（备用）");
+});
+
+test("the key is not a password field, and stays hidden until the eye is pressed", async () => {
+  server([setting("asr_primary", {})]);
+  const settings = await openSettings();
+  await settings.open("语音识别（主）");
+  // To a password field the browser offers the login password, and asks to save the key as one.
+  expect(settings.keyField().type).not.toBe("password");
+  // Nothing typed: the words about the stored key are not hidden with it.
+  expect(settings.keyField().placeholder).toContain("····7Q2k");
+  expect(settings.keyHidden()).toBe(false);
+
+  await settings.type("key", "sk-first-0123456789abcd");
+  expect(settings.keyHidden()).toBe(true);
+  await settings.press("显示 Key");
+  expect(settings.keyHidden()).toBe(false);
+  await settings.press("隐藏 Key");
+  expect(settings.keyHidden()).toBe(true);
 });
 
 test("an address typed without https:// and a key pasted with blanks around it are sent as meant", async () => {
