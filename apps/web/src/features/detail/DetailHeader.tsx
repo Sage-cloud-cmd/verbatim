@@ -1,10 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import type { ExportFormat, VideoDetail } from "@verbatim/contract";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { api, saveFile } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { applySummary } from "../../api/queries";
 import { TitleTags } from "../../components/common";
+import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { Menu, MenuItem } from "../../components/Menu";
 import { TopBarActions, TopBarBack, TopBarMenu, useLeaveForLibrary } from "../../components/TopBar";
@@ -19,6 +21,8 @@ import {
 } from "../../lib/format";
 import { useClamped } from "../../lib/useClamped";
 import { scheduleDelete } from "../library/deleteQueue";
+import { backFrom } from "../library/returnTo";
+import { hasUnsavedNotes } from "./Notes";
 
 const formats: { format: ExportFormat; label: string }[] = [
   { format: "md", label: "Markdown（笔记 + 转录）" },
@@ -49,6 +53,8 @@ function languageName(code: string): string {
 export function DetailBar({ video }: { video: VideoDetail }) {
   const queryClient = useQueryClient();
   const leave = useLeaveForLibrary();
+  const router = useRouter();
+  const [asking, setAsking] = useState(false);
   const exportRef = useRef<HTMLButtonElement>(null);
   const exportMenu = useId();
   const exporter = useMutation({
@@ -67,6 +73,20 @@ export function DetailBar({ video }: { video: VideoDetail }) {
   function remove() {
     scheduleDelete(queryClient, video.id, video.title);
     leave();
+  }
+  // A notes edit that is not saved goes with the video, so that is asked first.
+  function askThenRemove() {
+    if (hasUnsavedNotes(queryClient, video.id)) setAsking(true);
+    else remove();
+  }
+  // Once the question is answered, the notes must not ask their own "leave without saving?" on
+  // the way out: the same way back as `leave`, past that blocker.
+  function removeAfterAsking() {
+    setAsking(false);
+    scheduleDelete(queryClient, video.id, video.title);
+    const target = backFrom(router.state.location.state.__TSR_index);
+    if (target.kind === "history") router.history.back({ ignoreBlocker: true });
+    else void router.navigate({ to: "/", search: target.search, ignoreBlocker: true });
   }
 
   const exportItems = (
@@ -107,7 +127,7 @@ export function DetailBar({ video }: { video: VideoDetail }) {
           className="icon-btn danger tb-delete"
           aria-label="删除视频"
           title="删除"
-          onClick={remove}
+          onClick={askThenRemove}
         >
           <Icon name="delete" />
         </button>
@@ -115,10 +135,19 @@ export function DetailBar({ video }: { video: VideoDetail }) {
       <TopBarMenu>
         {exportItems}
         <span className="menu-sep" />
-        <MenuItem icon="delete" danger onSelect={remove}>
+        <MenuItem icon="delete" danger onSelect={askThenRemove}>
           删除视频
         </MenuItem>
       </TopBarMenu>
+      <ConfirmDialog
+        open={asking}
+        title="删除这个视频？"
+        body="笔记还有没保存的修改，删除视频会一起丢掉。"
+        confirmLabel="删除"
+        icon="delete"
+        onConfirm={removeAfterAsking}
+        onClose={() => setAsking(false)}
+      />
     </>
   );
 }
