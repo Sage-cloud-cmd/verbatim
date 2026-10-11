@@ -34,6 +34,15 @@ export function readLinkCode(place: Place = window): string | null {
 }
 
 /**
+ * Whether the tab was opened with no link at all: nothing after `/u`, and no code kept from
+ * before. That is not a damaged link. The page was reached without its link, as when a chat app's
+ * 「在浏览器打开」 hands another browser the address bar's `/u`, the code long moved out of it.
+ */
+export function openedWithoutLink(place: Place = window): boolean {
+  return place.location.hash.length <= 1 && readLinkCode(place) === null;
+}
+
+/**
  * Moves the code from the address bar into this tab's sessionStorage, where a reload still finds
  * it: iOS Safari may reload the page after a big video is picked from the photo library. Nothing
  * to do (and safe to call again) once the fragment is gone.

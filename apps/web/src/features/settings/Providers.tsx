@@ -6,7 +6,7 @@ import type {
   ProviderSlot,
   ProviderTestResult,
 } from "@verbatim/contract";
-import { type Vendor, type VendorUse, vendorOf, vendorsFor } from "@verbatim/core";
+import { typedBaseUrl, type Vendor, type VendorUse, vendorOf, vendorsFor } from "@verbatim/core";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeTestFailure, isApiError } from "../../api/errors";
@@ -14,6 +14,7 @@ import { keys, providersQuery } from "../../api/queries";
 import { ErrorNote, LongText } from "../../components/common";
 import { Icon, type IconName } from "../../components/Icon";
 import { Field, Sheet, useSheetGuard } from "../../components/Sheet";
+import { markSessionExpired } from "../../components/status";
 import { toast } from "../../components/toast";
 import { formatRelative } from "../../lib/format";
 
@@ -121,22 +122,34 @@ async function unlessAborted<T>(signal: AbortSignal, request: Promise<T>): Promi
 function SlotEditor({
   slot,
   saved,
+  others,
   onDone,
 }: {
   slot: ProviderSlot;
   saved: ProviderSetting | undefined;
+  /** What the person's other slots have stored, in the list's order. */
+  others: ProviderSetting[];
   onDone: () => void;
 }) {
   const queryClient = useQueryClient();
   const id = useId();
   const [form, setForm] = useState<Form>(() => formFrom(slot, saved));
+  // A pasted key brings the space, tab or line break around it along; only those is no key.
+  const apiKey = form.apiKey.trim();
   // A long key pasted in is a chore to fetch again: Esc and the close button ask first.
-  useSheetGuard(form.apiKey !== "" ? "刚填的 Key 还没有保存。" : null);
+  useSheetGuard(apiKey !== "" ? "刚填的 Key 还没有保存。" : null);
   const [busy, setBusy] = useState<Busy>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** The eye: the typed key in plain sight, to see what was pasted. */
+  const [showKey, setShowKey] = useState(false);
   const info = slotInfo[slot];
+  /**
+   * The address and model left under each choice of the menu while this panel is open: looking at
+   * another vendor and coming back (to 「其他」 above all) finds them as they were typed.
+   */
+  const leftUnder = useRef(new Map<string, Pick<Form, "baseUrl" | "model">>());
   /**
    * What this editor is waiting for. 取消 aborts it, and so does the editor going away: an answer
    * that comes late must not save what the person walked away from, nor close the panel they
@@ -150,10 +163,16 @@ function SlotEditor({
   const provider = vendor?.provider ?? "openai_compatible";
   // Only an address the person typed is shown and checked; a listed vendor's is fixed.
   const needsBaseUrl = vendor === null;
-  const baseUrl = vendor ? vendor.baseUrl : form.baseUrl.trim();
+  // A typed one is taken the way people write it: `api.example.com/v1` means https.
+  const baseUrl = vendor ? vendor.baseUrl : typedBaseUrl(form.baseUrl);
+  /** Whether a stored setting is for exactly what the form points at (the server's own rule). */
+  const storedForThis = (stored: ProviderSetting) =>
+    stored.provider === provider && (stored.baseUrl ?? "") === (baseUrl?.replace(/\/+$/, "") ?? "");
   // A stored key is reused only while provider and base URL are unchanged.
-  const keyReusable =
-    saved !== undefined && saved.provider === provider && (saved.baseUrl ?? "") === (baseUrl ?? "");
+  const keyReusable = saved !== undefined && storedForThis(saved);
+  // One key per vendor: with none of this slot's to reuse, the key another slot has stored for
+  // the same vendor is offered, so it is not pasted a second time. The server checks it again.
+  const lender = keyReusable ? undefined : others.find(storedForThis);
   const forced = message?.forceFor !== undefined && sameForm(message.forceFor, form);
 
   /**
@@ -162,22 +181,16 @@ function SlotEditor({
    */
   function draft(requireModel = true): ProviderDraft | string {
     const model = form.model.trim();
-    if (needsBaseUrl) {
-      try {
-        new URL(baseUrl ?? "");
-      } catch {
-        return "请填写完整的接口地址，例如 https://api.example.com/v1";
-      }
-    }
+    if (needsBaseUrl && baseUrl === null) return "请填写接口地址，例如 https://api.example.com/v1";
     if (requireModel && !/^[\x20-\x7e]{1,100}$/.test(model))
       return "请填写模型名称（英文、数字和符号，最多 100 个字符）";
-    if (!form.apiKey && !keyReusable)
+    if (!apiKey && !keyReusable && !lender)
       return saved ? "换了服务商或接口地址，需要重新填写 Key" : "请填写 Key";
     return {
       provider,
       baseUrl: provider === "openai_compatible" ? baseUrl : null,
       model,
-      ...(form.apiKey ? { apiKey: form.apiKey } : {}),
+      ...(apiKey ? { apiKey } : lender ? { keyFrom: lender.slot } : {}),
     };
   }
 
@@ -189,6 +202,9 @@ function SlotEditor({
     try {
       await action(controller.signal);
     } catch (e) {
+      // Signed out meanwhile: a sentence in the form is a dead end, so the page stops and asks to
+      // sign in again, as it does for every other request.
+      if (isApiError(e, "unauthorized")) markSessionExpired();
       // Cancelled, or the panel is gone: there is nothing to report and nobody to report it to.
       if (!controller.signal.aborted) setMessage({ tone: "error", text: errorText(e) });
     } finally {
@@ -212,15 +228,17 @@ function SlotEditor({
    * otherwise a web page at the typed address usually means the API path (`/v1`) was left off.
    */
   function failureText({ reason, providerMessage }: ProviderRefusal): string {
+    // With a listed vendor there is no 接口地址 on the form to blame: its name is used instead.
+    const described = describeTestFailure(reason, vendor?.name);
     if (providerMessage !== undefined) {
       // It did answer, so "unreadable" or "unreachable" would misdescribe it; its words do not.
       if (reason === "invalid_response" || reason === "unreachable")
         return `服务商返回：${providerMessage}`;
-      return `${describeTestFailure(reason)}。服务商返回：${providerMessage}`;
+      return `${described}。服务商返回：${providerMessage}`;
     }
     if (needsBaseUrl && reason === "invalid_response")
       return "接口地址返回的不是 API 数据：请确认填的是 API 地址（通常以 /v1 结尾），不是网站首页";
-    return describeTestFailure(reason);
+    return described;
   }
 
   /**
@@ -378,7 +396,8 @@ function SlotEditor({
   }
 
   return (
-    <form className="sheet-form" onSubmit={save}>
+    // noValidate: what is wrong is said by this form, in one way, not by the browser's own bubble.
+    <form className="sheet-form" noValidate onSubmit={save}>
       <fieldset disabled={busy !== null}>
         <Field label="服务商" htmlFor={`${id}-vendor`}>
           <div className="select">
@@ -387,8 +406,13 @@ function SlotEditor({
               className="input"
               value={form.vendor}
               onChange={(e) => {
+                leftUnder.current.set(form.vendor, { baseUrl: form.baseUrl, model: form.model });
                 // The key stays: it may have been pasted before the vendor was picked.
-                setForm({ ...formFor(slot, saved, e.target.value), apiKey: form.apiKey });
+                setForm({
+                  ...formFor(slot, saved, e.target.value),
+                  ...leftUnder.current.get(e.target.value),
+                  apiKey: form.apiKey,
+                });
                 setModels([]);
                 setMessage(null);
               }}
@@ -411,6 +435,7 @@ function SlotEditor({
               type="url"
               placeholder="https://api.example.com/v1"
               autoComplete="off"
+              autoCapitalize="none"
               spellCheck={false}
               value={form.baseUrl}
               onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
@@ -418,17 +443,41 @@ function SlotEditor({
           </Field>
         ) : null}
         <Field label="Key" htmlFor={`${id}-key`}>
-          <input
-            id={`${id}-key`}
-            className="input"
-            type="password"
-            autoComplete="off"
-            value={form.apiKey}
-            placeholder={
-              saved?.keyHint && keyReusable ? `已保存 ····${saved.keyHint}，留空则沿用` : "API Key"
-            }
-            onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
-          />
+          <div className="field-row">
+            {/* Not a password field: to those the browser offers the saved login password, and
+                after a save it asks to keep the key as this site's password. A text field hidden
+                by CSS instead, and marked as none of a password manager's business. */}
+            <input
+              id={`${id}-key`}
+              className={form.apiKey !== "" && !showKey ? "input key-masked" : "input"}
+              type="text"
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              data-1p-ignore
+              data-lpignore="true"
+              value={form.apiKey}
+              placeholder={
+                saved?.keyHint && keyReusable
+                  ? `已保存 ····${saved.keyHint}，留空则沿用`
+                  : lender
+                    ? `沿用「${slotInfo[lender.slot].title}」里的 Key${lender.keyHint ? ` ····${lender.keyHint}` : ""}，留空即可`
+                    : "API Key"
+              }
+              onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
+            />
+            <button
+              type="button"
+              className="field-button"
+              aria-label={showKey ? "隐藏 Key" : "显示 Key"}
+              title={showKey ? "隐藏 Key" : "显示 Key"}
+              aria-pressed={showKey}
+              onClick={() => setShowKey((shown) => !shown)}
+            >
+              <Icon name={showKey ? "visibility_off" : "visibility"} />
+            </button>
+          </div>
         </Field>
         <Field label="模型" htmlFor={`${id}-model`}>
           <div className="field-row">
@@ -438,6 +487,7 @@ function SlotEditor({
               value={form.model}
               placeholder="模型名称"
               autoComplete="off"
+              autoCapitalize="none"
               spellCheck={false}
               onChange={(e) => setForm({ ...form, model: e.target.value })}
             />
@@ -602,7 +652,13 @@ export function ProvidersSection() {
         onClose={() => setOpen(null)}
       >
         {open ? (
-          <SlotEditor key={open} slot={open} saved={editing} onDone={() => setOpen(null)} />
+          <SlotEditor
+            key={open}
+            slot={open}
+            saved={editing}
+            others={slots.flatMap((other) => (other === open ? [] : (stored(other) ?? [])))}
+            onDone={() => setOpen(null)}
+          />
         ) : null}
       </Sheet>
     </section>
