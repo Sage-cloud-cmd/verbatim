@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { VideoDetail } from "@verbatim/contract";
 import { formatTimestamp, timestampLink } from "@verbatim/core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, routeUrl } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { afterAudioChange } from "../../api/queries";
@@ -33,16 +33,18 @@ type SurfaceProps = {
 function MediaSurface({
   src,
   initialMs,
+  play,
   onControl,
   onPosition,
   onFail,
-}: SurfaceProps & { src: string }) {
+}: SurfaceProps & { src: string; play: boolean }) {
   const ref = useRef<HTMLAudioElement>(null);
-  const initial = useRef(initialMs);
+  const initial = useRef({ ms: initialMs, play });
   useEffect(() => {
     const audio = ref.current;
     if (!audio) return;
-    if (initial.current) audio.currentTime = initial.current / 1000;
+    if (initial.current.ms) audio.currentTime = initial.current.ms / 1000;
+    if (initial.current.play) void audio.play().catch(() => undefined);
     onControl({
       kind: "media",
       seek: (ms) => {
@@ -65,6 +67,38 @@ function MediaSurface({
         onTimeUpdate={(e) => onPosition(e.currentTarget.currentTime * 1000)}
         onError={onFail}
       />
+    </div>
+  );
+}
+
+/**
+ * Our own audio that did not load: a dropped connection, a restart during a release, a format
+ * this browser cannot play. The audio is still on the server, so the card stays and offers to
+ * try again; a timestamp is as good a reason to as the button, and then plays from there.
+ */
+function MediaRetry({
+  onControl,
+  onRetry,
+}: Pick<SurfaceProps, "onControl"> & { onRetry: (ms?: number) => void }) {
+  useEffect(() => {
+    onControl({
+      kind: "media",
+      seek: (ms) => {
+        onRetry(ms);
+        return "done";
+      },
+    });
+    return () => onControl(null);
+  }, [onControl, onRetry]);
+  return (
+    <div className="audio-card">
+      <Icon name="headphones" />
+      <span className="audio-note" role="alert">
+        音频没加载出来
+      </span>
+      <button type="button" className="btn btn-card btn-sm" onClick={() => onRetry()}>
+        重试
+      </button>
     </div>
   );
 }
@@ -381,20 +415,64 @@ export function Player({
 }) {
   const [preferAudio, setPreferAudio] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  let playback = choosePlayback(video, preferAudio);
-  const key = `${playback.kind}:${"id" in playback ? playback.id : ""}`;
-  // An embed that could not load falls back to the source link.
-  if (failed === key && playback.kind !== "origin") {
-    playback = video.sourceUrl ? { kind: "origin", url: video.sourceUrl } : { kind: "none" };
-  }
-  const props: SurfaceProps = { initialMs, onControl, onPosition, onFail: () => setFailed(key) };
+  const [attempt, setAttempt] = useState(0);
+  /** Where the person is: the last position a player reported or a timestamp asked for. */
+  const last = useRef(initialMs);
+  /** Where a player that is put up anew begins, and whether it plays at once. */
+  const [start, setStart] = useState({ ms: initialMs, play: false });
+  const report = useCallback(
+    (ms: number) => {
+      last.current = ms;
+      onPosition(ms);
+    },
+    [onPosition],
+  );
+  const register = useCallback(
+    (control: PlayerControl | null) => {
+      const seek = (ms: number) => {
+        last.current = ms;
+        return control?.seek(ms) ?? "unsupported";
+      };
+      onControl(control && { ...control, seek });
+    },
+    [onControl],
+  );
+  const retry = useCallback((ms?: number) => {
+    setStart({ ms: ms ?? last.current, play: ms !== undefined });
+    setFailed(null);
+    setAttempt((n) => n + 1);
+  }, []);
+
+  const chosen = choosePlayback(video, preferAudio);
+  const key = `${chosen.kind}:${"id" in chosen ? chosen.id : ""}`;
+  // Our own audio that could not load is still there to try again; an embed that could not falls
+  // back to the source link.
+  const broken = failed === key && chosen.kind === "media";
+  const fellBack = failed === key && !broken && chosen.kind !== "origin";
+  const playback: Playback = !fellBack
+    ? chosen
+    : video.sourceUrl
+      ? { kind: "origin", url: video.sourceUrl }
+      : { kind: "none" };
+  const props: SurfaceProps = {
+    initialMs: start.ms,
+    onControl: register,
+    onPosition: report,
+    onFail: () => {
+      setStart({ ms: last.current, play: false });
+      setFailed(key);
+    },
+  };
 
   return (
     <section className="player" aria-label="播放器">
-      {playback.kind === "media" ? (
+      {broken ? (
+        <MediaRetry onControl={register} onRetry={retry} />
+      ) : playback.kind === "media" ? (
         <MediaSurface
-          key={key}
+          key={`${key}${attempt}`}
           src={routeUrl("getMedia", { params: { id: video.id } })}
+          play={start.play}
           {...props}
         />
       ) : playback.kind === "bilibili" ? (
@@ -409,7 +487,7 @@ export function Player({
         <NoneSurface key={key} ready={video.transcript.state === "ready"} {...props} />
       )}
       <div className="player-foot">
-        {failed === key ? <span>播放器加载失败，已改为原站链接。</span> : null}
+        {fellBack ? <span>播放器加载失败，已改为原站链接。</span> : null}
         {playback.kind === "bilibili" ? <span>B 站播放器跳转时会重新加载。</span> : null}
         {playback.kind === "douyin" ? <span>抖音播放器不支持跳转，请手动拖动进度条。</span> : null}
         {canSwitchToAudio(video) ? (
