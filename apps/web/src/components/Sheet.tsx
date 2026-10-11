@@ -25,6 +25,22 @@ export function useSheetGuard(reason: string | null) {
   useEffect(() => (reason ? guard(reason) : undefined), [guard, reason]);
 }
 
+/**
+ * Inside a sheet: whether this content is still the one on the page. A request answered after
+ * the sheet was closed (or closed and opened again, which is new content) has nobody waiting for
+ * it: it must not close or fill in whatever is open by then, only say what happened.
+ */
+export function useStillOpen(): () => boolean {
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  return useCallback(() => open.current, []);
+}
+
 const always = () => true;
 
 /**

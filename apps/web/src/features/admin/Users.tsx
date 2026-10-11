@@ -10,7 +10,7 @@ import { ErrorNote } from "../../components/common";
 import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { Menu, MenuItem } from "../../components/Menu";
-import { Field, Sheet, useSheetGuard } from "../../components/Sheet";
+import { Field, Sheet, useSheetGuard, useStillOpen } from "../../components/Sheet";
 import { initialOf } from "../../components/TopBar";
 import { toast } from "../../components/toast";
 import { formatDateTime, truncate } from "../../lib/format";
@@ -179,12 +179,17 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
   const [created, setCreated] = useState<{ email: string; password: string } | null>(null);
   // Three fields typed for someone else are a chore to redo; once created, the next screen guards.
   useSheetGuard(!created && (email || name || password) ? "刚填的内容还没有保存。" : null);
+  const stillOpen = useStillOpen();
   const create = useMutation({
     mutationFn: () =>
       api("createUser", { body: { email: email.trim(), name: name.trim(), password } }),
     onSuccess: (user) => {
-      setCreated({ email: user.email, password });
       void queryClient.invalidateQueries({ queryKey: keys.users });
+      if (stillOpen()) return setCreated({ email: user.email, password });
+      // Closed while the request was on its way: the account exists, with a password nobody saw.
+      toast.error(
+        `已创建 ${truncate(user.email, 40)}，但面板已经关了，初始密码没有显示。请在列表里给这个用户「重设密码」。`,
+      );
     },
     onError: (e) =>
       setError(
@@ -245,15 +250,16 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
             <span className="note-text">{error}</span>
           </p>
         ) : null}
-        <div className="sheet-actions">
-          <button type="button" className="btn btn-gray" onClick={onDone}>
-            取消
-          </button>
-          <button type="submit" className="btn btn-primary">
-            {create.isPending ? "创建中…" : "新建用户"}
-          </button>
-        </div>
       </fieldset>
+      {/* Outside the fieldset: 取消 has to work while the request is on its way. */}
+      <div className="sheet-actions">
+        <button type="button" className="btn btn-gray" onClick={onDone}>
+          取消
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={create.isPending}>
+          {create.isPending ? "创建中…" : "新建用户"}
+        </button>
+      </div>
     </form>
   );
 }
@@ -264,11 +270,18 @@ function ResetPasswordForm({ user, onDone }: { user: AdminUser; onDone: () => vo
   const [error, setError] = useState<string | null>(null);
   /** The password the server holds now, once the reset has gone through. */
   const [saved, setSaved] = useState<string | null>(null);
+  const stillOpen = useStillOpen();
   const reset = useMutation({
     mutationFn: (next: string) =>
       api("setUserPassword", { params: { id: user.id }, body: { password: next } }),
-    // The sheet stays: this is the only place the new password can still be read and copied.
-    onSuccess: (_, next) => setSaved(next),
+    onSuccess: (_, next) => {
+      // The sheet stays: this is the only place the new password can still be read and copied.
+      if (stillOpen()) return setSaved(next);
+      // Closed while the request was on its way: the password did change, and nobody saw it.
+      toast.error(
+        `${truncate(user.email, 40)} 的密码已经重设，但面板已经关了，新密码没有显示。请再重设一次。`,
+      );
+    },
     onError: (e) =>
       setError(
         describeError(e, {
@@ -314,15 +327,16 @@ function ResetPasswordForm({ user, onDone }: { user: AdminUser; onDone: () => vo
             <span className="note-text">{error}</span>
           </p>
         ) : null}
-        <div className="sheet-actions">
-          <button type="button" className="btn btn-gray" onClick={onDone}>
-            取消
-          </button>
-          <button type="submit" className="btn btn-primary">
-            {reset.isPending ? "保存中…" : "重设密码"}
-          </button>
-        </div>
       </fieldset>
+      {/* Outside the fieldset: 取消 has to work while the request is on its way. */}
+      <div className="sheet-actions">
+        <button type="button" className="btn btn-gray" onClick={onDone}>
+          取消
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={reset.isPending}>
+          {reset.isPending ? "保存中…" : "重设密码"}
+        </button>
+      </div>
     </form>
   );
 }

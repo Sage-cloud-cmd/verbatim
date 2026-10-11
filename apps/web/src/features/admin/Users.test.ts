@@ -144,6 +144,60 @@ test("a new user's initial password is not thrown away without asking", async ()
   expect(admin.sheetOpen()).toBe(false);
 });
 
+test("a reset answered after its sheet was cancelled says so and leaves the open sheet alone", async () => {
+  const admin = await openAdmin();
+  const answer = page.api.hold(`POST /api/admin/users/${friend.id}/password`);
+  await admin.choose(friend, "重设密码");
+  await admin.press("随机生成");
+  await admin.submit();
+  // Still on its way: 取消 is there to press, and closes the sheet.
+  await admin.press("取消");
+  expect(admin.sheetOpen()).toBe(false);
+
+  await admin.press("新建用户", admin.container);
+  const typed = admin.sheet().querySelector("input") as HTMLInputElement;
+  await page.type(typed, "someone@example.com");
+  await answer({ status: 204 });
+  // The sheet opened since is neither closed nor turned into the other form's result.
+  expect(admin.sheet().querySelector("input")).toBe(typed);
+  expect(typed.value).toBe("someone@example.com");
+  expect(admin.message()).toBeNull();
+  // The password did change and nobody saw it.
+  expect(page.toasts().join()).toContain(`${friend.email} 的密码已经重设`);
+  expect(page.toasts().join()).toContain("请再重设一次");
+});
+
+test("a reset that fails after its sheet was cancelled changes nothing and says nothing", async () => {
+  const admin = await openAdmin();
+  const answer = page.api.hold(`POST /api/admin/users/${friend.id}/password`);
+  await admin.choose(friend, "重设密码");
+  await admin.press("随机生成");
+  await admin.submit();
+  await admin.press("取消");
+  await answer({ status: 404, json: { error: { code: "not_found", message: "用户不存在" } } });
+  expect(admin.sheetOpen()).toBe(false);
+  expect(page.toasts()).toEqual([]);
+});
+
+test("a user created after the sheet was cancelled is reported, with what to do about the password", async () => {
+  const admin = await openAdmin();
+  const created = person("late", "小吴", "member");
+  const answer = page.api.hold("POST /api/admin/users");
+  await admin.press("新建用户", admin.container);
+  const [email, name] = admin.sheet().querySelectorAll("input");
+  await page.type(email as Element, created.email);
+  await page.type(name as Element, created.name);
+  await admin.press("随机生成");
+  await admin.submit();
+  await admin.press("取消");
+  expect(admin.sheetOpen()).toBe(false);
+
+  await answer({ json: created });
+  expect(admin.sheetOpen()).toBe(false);
+  expect(page.toasts().join()).toContain(`已创建 ${created.email}`);
+  expect(page.toasts().join()).toContain("重设密码");
+});
+
 test("an admin cannot reset their own password from the list", async () => {
   const admin = await openAdmin();
   const own = admin.menuItem(me, "重设密码");
