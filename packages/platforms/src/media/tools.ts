@@ -75,24 +75,57 @@ async function run(
   }
 }
 
+/**
+ * What ffprobe makes of a file: its duration from the container and whether it already is what
+ * `normalizeAudio` writes, going by its contents, never its name: an MP3 file holding nothing but
+ * one 16 kHz mono stream at a constant 64 kbps. (A variable-bitrate file averages some other
+ * figure, and its chunks could not be cut without re-encoding: seeking in one is approximate.)
+ */
+export type MediaProbe = { durationMs: number; normalized: boolean };
+
+const PROBE_ENTRIES =
+  "format=format_name,duration:stream=codec_type,codec_name,sample_rate,channels,bit_rate";
+
+/** Null when ffprobe cannot read the file as media. */
+export async function probeMedia(
+  tools: MediaTools,
+  path: string,
+  signal: AbortSignal,
+): Promise<MediaProbe | null> {
+  try {
+    const { stdout } = await run(
+      [tools.ffprobe, "-v", "error", "-show_entries", PROBE_ENTRIES, "-of", "json", path],
+      { timeoutMs: 60_000, signal, maxStdout: 256 * 1024 },
+    );
+    const parsed = JSON.parse(new TextDecoder().decode(stdout)) as {
+      format?: { format_name?: unknown; duration?: unknown };
+      streams?: Record<string, unknown>[];
+    };
+    const seconds = Number(parsed.format?.duration);
+    if (!Number.isFinite(seconds) || seconds <= 0) return null;
+    const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
+    const only = streams.length === 1 ? streams[0] : undefined;
+    const normalized =
+      parsed.format?.format_name === "mp3" &&
+      only?.codec_type === "audio" &&
+      only.codec_name === "mp3" &&
+      Number(only.sample_rate) === 16_000 &&
+      only.channels === 1 &&
+      Number(only.bit_rate) === 64_000;
+    return { durationMs: Math.round(seconds * 1000), normalized };
+  } catch (error) {
+    if (error instanceof JobFailure) throw error;
+    return null;
+  }
+}
+
 /** Duration from the container, or null when ffprobe cannot read the file as media. */
 export async function probeDurationMs(
   tools: MediaTools,
   path: string,
   signal: AbortSignal,
 ): Promise<number | null> {
-  try {
-    const { stdout } = await run(
-      [tools.ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", path],
-      { timeoutMs: 60_000, signal, maxStdout: 64 * 1024 },
-    );
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(stdout));
-    const seconds = Number((parsed as { format?: { duration?: unknown } }).format?.duration);
-    return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : null;
-  } catch (error) {
-    if (error instanceof JobFailure) throw error;
-    return null;
-  }
+  return (await probeMedia(tools, path, signal))?.durationMs ?? null;
 }
 
 /**
@@ -177,18 +210,22 @@ export async function grabFrame(
 }
 
 /**
- * One pass, three thresholds. `silent`: at least 0.3 s below -35 dBFS, where ordinary speech
- * pauses sit. `quiet`: at least 0.2 s below -25 dBFS, and `soft`: at least 0.15 s below -20 dBFS,
- * the fallback cut points for speech over background music (in a 35-minute talk over music:
- * 7 pauses, 215 quiet moments, 1 195 soft ones; without the last, one cut in six of its 2-minute
- * chunks landed mid-word). The named filter instances tag their log lines.
+ * One pass, four thresholds. `dead`: at least 0.5 s below -50 dBFS, where there is no sound to
+ * speak of; only this is ever left out of what is recognised. The other three are cut points
+ * and nothing more. `silent`: at least 0.3 s below -35 dBFS, where ordinary speech pauses sit
+ * (and where quiet speech sits too: a recording peaking at -37 dBFS is "silent" throughout, which
+ * is why it is not skipped). `quiet`: at least 0.2 s below -25 dBFS, and `soft`: at least 0.15 s
+ * below -20 dBFS, the fallback cut points for speech over background music (in a 35-minute talk
+ * over music: 7 pauses, 215 quiet moments, 1 195 soft ones; without the last, one cut in six of
+ * its 2-minute chunks landed mid-word). The named filter instances tag their log lines.
  */
 const SILENCE_GRAPH =
-  "[0:a:0]asplit=3[a][b][c];" +
-  "[a]silencedetect@silent=noise=-35dB:d=0.3[x];" +
-  "[b]silencedetect@quiet=noise=-25dB:d=0.2[y];" +
-  "[c]silencedetect@soft=noise=-20dB:d=0.15[z];" +
-  "[x][y][z]amix=inputs=3";
+  "[0:a:0]asplit=4[a][b][c][d];" +
+  "[a]silencedetect@dead=noise=-50dB:d=0.5[w];" +
+  "[b]silencedetect@silent=noise=-35dB:d=0.3[x];" +
+  "[c]silencedetect@quiet=noise=-25dB:d=0.2[y];" +
+  "[d]silencedetect@soft=noise=-20dB:d=0.15[z];" +
+  "[w][x][y][z]amix=inputs=4";
 
 export async function detectSilences(
   tools: MediaTools,
@@ -205,6 +242,7 @@ export async function detectSilences(
     { timeoutMs: 60_000 + durationMs / 20, signal, maxStdout: 64 * 1024 },
   ).catch(toolFailure("静音检测失败"));
   return {
+    dead: parseSilences(stderr, "dead", durationMs),
     silent: parseSilences(stderr, "silent", durationMs),
     quiet: parseSilences(stderr, "quiet", durationMs),
     soft: parseSilences(stderr, "soft", durationMs),

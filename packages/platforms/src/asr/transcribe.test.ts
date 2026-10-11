@@ -1,4 +1,14 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  type Mock,
+  spyOn,
+  test,
+} from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -154,7 +164,11 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     };
   }
 
-  const run = (fetch: typeof globalThis.fetch, signal = new AbortController().signal) => {
+  const run = (
+    fetch: typeof globalThis.fetch,
+    signal = new AbortController().signal,
+    input = audio,
+  ) => {
     const progress: number[] = [];
     const done = transcribe(
       {
@@ -165,7 +179,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
         diarizeTimeScale: 0.001,
         retryTimeScale: 0.001,
       },
-      audio,
+      input,
       credentials,
       signal,
       (n) => progress.push(n),
@@ -174,6 +188,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
   };
 
   const GENERATION = `${DS}/api/v1/services/aigc/multimodal-generation/generation`;
+  const generations = (seen: Seen[]) => seen.filter((s) => s.url === GENERATION).length;
   const spoken = [
     { ...hello, speaker: 0 },
     { ...bye, speaker: 1 },
@@ -324,9 +339,126 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     expect(seen.length).toBe(count);
   });
 
+  describe("sound nobody speaks in", () => {
+    const SILICONFLOW: Credentials = {
+      provider: "siliconflow",
+      baseUrl: null,
+      model: "FunAudioLLM/SenseVoiceSmall",
+      apiKey: KEY,
+    };
+    // 百炼's answer to audio it hears no voice in, and the same said with a 200.
+    const refusal = () =>
+      Response.json({ code: "CLIENT_ERROR", message: "no speech" }, { status: 400 });
+    const wordless = () => Response.json({ output: { text: "", sentence: { words: [] } } });
+
+    let twoChunks = { path: "", durationMs: 0 };
+    let warn: Mock<typeof console.warn>;
+    beforeAll(async () => {
+      // 70 s of tone, a pause, 60 s of tone: two chunks for 百炼, the second one the shorter.
+      const graph =
+        "sine=f=440:d=70[a];anullsrc=r=44100:cl=mono:d=1[b];sine=f=660:d=60[c];" +
+        "[a][b][c]concat=n=3:v=0:a=1[out]";
+      const made = Bun.spawnSync([
+        tools.ffmpeg,
+        ...["-v", "error", "-filter_complex", graph, "-map", "[out]", join(dir, "two.wav")],
+      ]);
+      expect(made.exitCode).toBe(0);
+      const work = join(dir, "two");
+      await Bun.write(join(work, ".keep"), "");
+      const prepared = await prepareAudio(
+        tools,
+        join(dir, "two.wav"),
+        work,
+        600_000,
+        new AbortController().signal,
+      );
+      twoChunks = { path: prepared.audioPath, durationMs: prepared.durationMs };
+    });
+    beforeEach(() => {
+      warn = spyOn(console, "warn").mockImplementation(() => {});
+    });
+    afterEach(() => warn.mockRestore());
+
+    /**
+     * 百炼 answering each of the two chunks its own way (null: with the usual words), told apart
+     * by what was uploaded for them: the second chunk is the smallest upload of the three (the
+     * whole file goes up too, for the speakers).
+     */
+    function twoAnswers(first: (() => Response) | null, second: (() => Response) | null) {
+      const route = bailian({ statuses: ["RUNNING"] });
+      const sizes = new Map<string, number>();
+      return fakeFetch(async (request) => {
+        if (request.url.startsWith(OSS)) {
+          const form = request.body as FormData;
+          sizes.set(String(form.get("key")), (form.get("file") as File).size);
+        }
+        if (request.url === GENERATION) {
+          while (sizes.size < 3) await Bun.sleep(1);
+          const mine = sizes.get(/oss:\/\/([^"]+)/.exec(String(request.body))?.[1] ?? "");
+          const answer = mine === Math.min(...sizes.values()) ? second : first;
+          if (answer) return answer();
+        }
+        return route(request);
+      });
+    }
+
+    test.each([
+      ["refuses a chunk with 400 CLIENT_ERROR", refusal],
+      ["answers a chunk without words", wordless],
+    ])("百炼 %s: that chunk is empty, the rest is the transcript", async (_, answer) => {
+      const { fetch, seen } = twoAnswers(null, answer);
+      const result = await run(fetch, undefined, twoChunks).done;
+      result.speakers?.cancel();
+      expect(result.segments).toStrictEqual(plain);
+      expect(generations(seen)).toBe(2);
+      // One log line: how many chunks were empty, of how many.
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toMatch(/^百炼有 1 段没有识别出文字（共 2 段）/);
+    });
+
+    test("百炼 refuses one chunk and finds no words in the other: the refusal is the failure", async () => {
+      const { fetch } = twoAnswers(refusal, wordless);
+      await expect(run(fetch, undefined, twoChunks).done).rejects.toMatchObject({
+        code: "asr_failed",
+        detail: "百炼返回 HTTP 400（CLIENT_ERROR）",
+      });
+    });
+
+    test("another kind of 400 fails the transcript even when other chunks have words", async () => {
+      const invalid = () => Response.json({ code: "InvalidParameter" }, { status: 400 });
+      const { fetch } = twoAnswers(null, invalid);
+      await expect(run(fetch, undefined, twoChunks).done).rejects.toMatchObject({
+        code: "asr_failed",
+        detail: "百炼返回 HTTP 400（InvalidParameter）",
+      });
+    });
+
+    test("百炼 finds no words in any chunk: no segments, and the speakers are called off", async () => {
+      const { fetch, seen } = fakeFetch(bailian({ statuses: ["RUNNING"], generation: wordless }));
+      const result = await run(fetch).done;
+      expect(result.segments).toEqual([]);
+      expect(result.speakers).toBeUndefined();
+      const count = seen.length;
+      await Bun.sleep(50);
+      expect(seen.length).toBe(count);
+    });
+
+    test("OpenAI-compatible: empty text for every chunk is no segments too, not a failure", async () => {
+      const { fetch, seen } = fakeFetch(() => Response.json({ text: "" }));
+      const result = await transcribe(
+        { fetch, userAgent: "test", tools, concurrency: 4 },
+        twoChunks,
+        SILICONFLOW,
+        new AbortController().signal,
+        () => {},
+      );
+      expect(result.segments).toEqual([]);
+      expect(seen.length).toBeGreaterThan(1);
+    });
+  });
+
   describe("too many requests", () => {
     const throttled = () => Response.json({ code: "Throttling.RateQuota" }, { status: 429 });
-    const generations = (seen: Seen[]) => seen.filter((s) => s.url === GENERATION).length;
 
     test("a chunk told to slow down is given time and tried again, not failed", async () => {
       // The audio is one chunk. It is refused through two whole rounds of quick retries (3
@@ -340,6 +472,28 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       expect(result.segments.map((s) => s.text)).toEqual(["你好。", "再见。"]);
       expect(generations(seen)).toBe(7);
     });
+
+    test.each([
+      ["answers 503", () => new Response("busy", { status: 503 })],
+      [
+        "drops the connection",
+        () => {
+          throw new TypeError("socket closed");
+        },
+      ],
+    ] as [string, () => Response][])(
+      "a provider that %s for a while is waited for in the same way",
+      async (_, failing) => {
+        let failures = 6;
+        const route = bailian();
+        const { fetch, seen } = fakeFetch((request) =>
+          request.url === GENERATION && failures-- > 0 ? failing() : route(request),
+        );
+        const result = await run(fetch).done;
+        expect(result.segments.map((s) => s.text)).toEqual(["你好。", "再见。"]);
+        expect(generations(seen)).toBe(7);
+      },
+    );
 
     test("patience runs out: after the waits the transcript fails as a provider failure", async () => {
       const { fetch, seen } = fakeFetch(bailian({ generation: throttled }));
@@ -441,6 +595,35 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     expect(first?.startMs).toBe(0);
     expect(second?.endMs).toBe(audio.durationMs);
     expect(first?.endMs).toBe(second?.startMs as number);
+  });
+
+  test("a recording quieter than a pause is sent whole, not taken for silence", async () => {
+    // The same audio 20 dB down: its loudest moment is under the level of an ordinary pause.
+    const made = Bun.spawnSync([
+      tools.ffmpeg,
+      ...["-v", "error", "-y", "-i", join(dir, "in.wav"), "-af", "volume=-20dB"],
+      join(dir, "hushed.wav"),
+    ]);
+    expect(made.exitCode).toBe(0);
+    const work = join(dir, "hushed");
+    await Bun.write(join(work, ".keep"), "");
+    const hushed = await prepareAudio(
+      tools,
+      join(dir, "hushed.wav"),
+      work,
+      60_000,
+      new AbortController().signal,
+    );
+    const { fetch, seen } = fakeFetch(() => Response.json({ text: "你好呀。" }));
+    const result = await transcribe(
+      { fetch, userAgent: "test", tools, concurrency: 4 },
+      { path: hushed.audioPath, durationMs: hushed.durationMs },
+      { provider: "siliconflow", baseUrl: null, model: "FunAudioLLM/SenseVoiceSmall", apiKey: KEY },
+      new AbortController().signal,
+      () => {},
+    );
+    expect(seen).toHaveLength(1);
+    expect(result.segments).toEqual([{ startMs: 0, endMs: hushed.durationMs, text: "你好呀。" }]);
   });
 
   test("an unsafe typed address fails before any audio is sent", async () => {

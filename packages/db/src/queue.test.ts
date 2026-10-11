@@ -58,6 +58,22 @@ test("workers take jobs oldest first, each job exactly once, and positions match
   expect(findJob(db, early)?.leaseOwner).toBe("w1");
 });
 
+test("a worker asks for the kinds it has room for; a transcription's place counts transcriptions only", () => {
+  const notes = addJob("u1", 1_000, "notes");
+  const first = addJob("u2", 2_000);
+  const second = addJob("u1", 3_000);
+  // The notes job ahead of them takes no transcription slot, so it holds no place in their line.
+  expect([...queuePositions(db)]).toEqual([
+    [first, 1],
+    [second, 2],
+  ]);
+  expect(claimNextJob(db, "w", LEASE, 5_000, [])).toBeNull();
+  expect(claimNextJob(db, "w", LEASE, 5_000, ["transcribe"])?.id).toBe(first);
+  expect(claimNextJob(db, "w", LEASE, 5_000, ["notes"])?.id).toBe(notes);
+  expect(claimNextJob(db, "w", LEASE, 5_000, ["notes"])).toBeNull();
+  expect(claimNextJob(db, "w", LEASE, 5_000, ["notes", "transcribe"])?.id).toBe(second);
+});
+
 test("jobs of disabled accounts wait without holding a queue position", () => {
   addUser("off", true);
   addJob("off", 1_000);
