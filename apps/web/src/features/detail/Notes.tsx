@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
 import type { Notes as NotesData, VideoDetail } from "@verbatim/contract";
-import { Component, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { Component, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeJobError, isApiError, isSettingsProblem } from "../../api/errors";
 import { applySummary, keys, notesQuery } from "../../api/queries";
@@ -15,6 +15,33 @@ import { Markdown } from "./Markdown";
 import { Thinking } from "./Thinking";
 
 type Draft = { text: string; baseRevision: number };
+
+// An edit that is not saved yet is also kept in this tab's storage, so that a reload, a tab the
+// phone threw out, or having to sign in again does not lose it. It goes when it is saved or given
+// up; closing the tab ends it.
+const keptKey = (videoId: string) => `verbatim:notes-draft:${videoId}`;
+
+function readKept(videoId: string): Draft | null {
+  try {
+    const kept: unknown = JSON.parse(sessionStorage.getItem(keptKey(videoId)) ?? "null");
+    if (typeof kept !== "object" || kept === null) return null;
+    const { text, baseRevision } = kept as Record<string, unknown>;
+    return typeof text === "string" && typeof baseRevision === "number"
+      ? { text, baseRevision }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function keep(videoId: string, draft: Draft | null): void {
+  try {
+    if (draft) sessionStorage.setItem(keptKey(videoId), JSON.stringify(draft));
+    else sessionStorage.removeItem(keptKey(videoId));
+  } catch {
+    // Storage is closed or full: the edit lives in the page only.
+  }
+}
 
 /** What the notes area remembers of a notes job from one poll to the next. */
 type Run = {
@@ -203,7 +230,25 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       .then(() => queryClient.invalidateQueries({ queryKey }));
   }, [finished, queryClient, video.id]);
 
+  // An edit kept from before this page was opened goes back into the editor as soon as the notes
+  // are here. Based on notes that have changed since, it is never put over them unasked: the
+  // editor opens on the question it asks whenever a save meets newer notes.
+  const [restored, setRestored] = useState(false);
+  const [lookedForKept, setLookedForKept] = useState(false);
+  if (!lookedForKept && notes.data) {
+    setLookedForKept(true);
+    const kept = readKept(video.id);
+    if (kept && kept.text !== notes.data.markdown) {
+      setDraft(kept);
+      setRestored(true);
+      setConflict(kept.baseRevision !== notes.data.revision);
+    }
+  }
+
   const dirty = draft !== null && draft.text !== notes.data?.markdown;
+  useEffect(() => {
+    if (draft) keep(video.id, dirty ? draft : null);
+  }, [draft, dirty, video.id]);
   const leaving = useBlocker({
     shouldBlockFn: () => dirty,
     enableBeforeUnload: () => dirty,
@@ -218,8 +263,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       }),
     onSuccess: (saved) => {
       queryClient.setQueryData<NotesData | null>(keys.notes(video.id), saved);
-      setDraft(null);
-      setConflict(false);
+      stopEditing();
       void queryClient.invalidateQueries({ queryKey: keys.video(video.id) });
       toast.success("笔记已保存");
     },
@@ -252,10 +296,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
 
   async function reloadLatest() {
     const result = await notes.refetch();
-    if (result.data) {
-      setDraft(null);
-      setConflict(false);
-    }
+    if (result.data) stopEditing();
   }
 
   async function overwriteWithMine() {
@@ -280,8 +321,11 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
     }
   }
 
+  /** Out of the editor for good: saved, given up, or replaced by the latest. The kept copy goes too. */
   function stopEditing() {
+    keep(video.id, null);
     setDraft(null);
+    setRestored(false);
     setConflict(false);
     setConfirmCancel(false);
   }
@@ -523,6 +567,20 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
                   用我的版本覆盖
                 </button>
               </div>
+            </div>
+          ) : null}
+          {restored && !conflict ? (
+            <div className="note note-ok">
+              <Icon name="history" />
+              <span className="note-text">这是上次没保存的修改，已经恢复。</span>
+              <button
+                type="button"
+                className="btn btn-card btn-sm"
+                onClick={() => setConfirmCancel(true)}
+                disabled={save.isPending}
+              >
+                放弃
+              </button>
             </div>
           ) : null}
           <label className="sr-only" htmlFor="notes-draft">
