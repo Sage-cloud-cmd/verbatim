@@ -160,19 +160,21 @@ async function openNotes(first: VideoDetail) {
     (container) => commits.push(look(container)),
   );
   await page.settle();
-  const buttons = () => [...view.container.querySelectorAll("button")];
+  const buttons = (within = "") => [...view.container.querySelectorAll(`${within} button`)];
   const named = (el: Element) => el.getAttribute("aria-label") ?? el.textContent ?? "";
   return {
     container: view.container,
     look: () => look(view.container),
     /** The buttons on the page, by what they are called. */
     buttons: () => buttons().map(named),
-    /** A click on the button called `name`. */
-    async press(name: string) {
-      const button = buttons().find((el) => named(el) === name);
+    /** A click on the button called `name`; `within`: inside what (a selector). */
+    async press(name: string, within = "") {
+      const button = buttons(within).find((el) => named(el) === name);
       if (!button) throw new Error(`no button called ${name}`);
       await page.fire(button, "click");
     },
+    /** What the question the page has stopped to ask says; null when it asks nothing. */
+    asked: () => view.container.querySelector("dialog[open] .dialog-body")?.textContent ?? null,
     /** Every state the page went through since the last call. */
     since: () => commits.splice(0),
     /** The next answer from the video poll. */
@@ -342,6 +344,7 @@ test("the line over held notes does not claim the transcript changed when it did
 test("a regeneration pressed on this page is written out in the open, as before", async () => {
   const { server, notes } = await openSaved();
   await notes.press("重新生成");
+  await notes.press("重新生成", "dialog");
   expect(server.sent).toEqual(["POST /api/videos/v1/notes/regenerate"]);
 
   await notes.poll(queued());
@@ -366,4 +369,22 @@ test("the reader keeps their place when the rewritten notes take the old ones' p
   expect(notes.look().saved).toContain("整理后的定稿多了这一段");
   // Halfway through the new ones, which are several times as long.
   expect((layout.scrolled - NOTES_TOP) / heightOf(reading())).toBeCloseTo(0.5, 2);
+});
+
+// ------------------------------------------------------------------------- 重新生成
+
+test("重新生成 asks first, and says what is lost: the notes as they are, or the person's own edits", async () => {
+  const { server, notes } = await openSaved();
+  await notes.press("重新生成");
+  expect(server.sent).toEqual([]);
+  expect(notes.asked()).toBe("会用新生成的版本替换现在的笔记，旧版本不保留。");
+  await notes.press("取消", "dialog");
+  expect(notes.asked()).toBeNull();
+  expect(server.sent).toEqual([]);
+
+  const edited = await openSaved({ ...saved(OLD, 1), edited: true });
+  await edited.notes.press("重新生成");
+  expect(edited.notes.asked()).toBe("你改过这份笔记。重新生成会用 AI 的新版本覆盖你的修改。");
+  await edited.notes.press("覆盖并重新生成", "dialog");
+  expect(edited.server.sent).toEqual(["POST /api/videos/v1/notes/regenerate"]);
 });

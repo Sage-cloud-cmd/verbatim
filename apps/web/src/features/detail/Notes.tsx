@@ -264,9 +264,11 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
     if (result.data) save.mutate({ text: draft.text, baseRevision: result.data.revision });
   }
 
+  // The notes there are go for good (no history, no undo), and the button is a bare icon next to
+  // 编辑 and 复制: it asks first. With no notes yet (a first generation failed) nothing is lost.
   function askRegenerate() {
-    if (notes.data?.edited) setConfirmRegenerate(true);
-    else regenerate.mutate();
+    if (notes.data === null) regenerate.mutate();
+    else setConfirmRegenerate(true);
   }
 
   async function copy(markdown: string) {
@@ -554,8 +556,12 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       <ConfirmDialog
         open={confirmRegenerate}
         title="重新生成笔记？"
-        body="你改过这份笔记。重新生成会用 AI 的新版本覆盖你的修改。"
-        confirmLabel="覆盖并重新生成"
+        body={
+          notes.data?.edited
+            ? "你改过这份笔记。重新生成会用 AI 的新版本覆盖你的修改。"
+            : "会用新生成的版本替换现在的笔记，旧版本不保留。"
+        }
+        confirmLabel={notes.data?.edited ? "覆盖并重新生成" : "重新生成"}
         icon="autorenew"
         busy={regenerate.isPending}
         onConfirm={() => regenerate.mutate()}
