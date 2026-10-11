@@ -126,7 +126,11 @@ function LibraryPage() {
               onPick={pick}
               onSort={order}
             />
-          ) : null}
+          ) : (
+            // The counts come a beat after the cards: their place is kept, so the cards do not
+            // drop by a bar's height when they arrive.
+            <div className="cats cats-reserve" aria-hidden="true" />
+          )}
           <VideoList
             maxActive={limits?.maxActiveJobsPerUser}
             category={category}
