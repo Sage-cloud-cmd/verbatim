@@ -7,6 +7,8 @@ import { api } from "../../../api/client";
 import { describeError, isApiError } from "../../../api/errors";
 import { keys } from "../../../api/queries";
 import { Icon, type IconName } from "../../../components/Icon";
+import { markSessionExpired } from "../../../components/status";
+import { toast } from "../../../components/toast";
 import {
   browserGuideFor,
   oldFolderNote,
@@ -17,6 +19,7 @@ import { currentBrowser } from "../../../lib/browser";
 import { type ExtensionPresence, pairExtension } from "../../../lib/extension";
 import { useExtensionPresence, useExtensionRelease } from "../../../lib/useExtension";
 import { useReducedMotion } from "../../../lib/useMediaQuery";
+import { createExtensionToken, extensionTokenName } from "./-pairing";
 import "../../../features/connect/connect.css";
 
 export const Route = createFileRoute("/_app/connect/extension")({
@@ -78,12 +81,14 @@ function ConnectExtensionPage() {
   }, [presence, outdated]);
 
   const runPair = useCallback(async () => {
-    const name = `浏览器扩展 · ${new Date().toLocaleDateString("zh-CN")}`;
+    const name = extensionTokenName(env);
     setPair({ kind: "token", name });
     let tokenId: string | null = null;
     try {
-      const created = await api("createToken", { body: { name, kind: "extension" } });
+      const { created, replaced } = await createExtensionToken(api, name);
       tokenId = created.info.id;
+      // A token went to make room: say which, in case another browser was still using it.
+      if (replaced) toast.info(`扩展令牌已满 5 个，已自动删掉最久没用的「${replaced.name}」`);
       setPair({ kind: "pairing" });
       const ok = await pairExtension(created.token);
       if (ok) {
@@ -93,6 +98,8 @@ function ConnectExtensionPage() {
       }
       setPair({ kind: "refused", silent: ok === null });
     } catch (e) {
+      // Signed out meanwhile: the page stops and asks to sign in, as it does everywhere else.
+      if (isApiError(e, "unauthorized")) markSessionExpired();
       setPair(
         isApiError(e, "limit_reached")
           ? { kind: "limit" }
@@ -105,7 +112,7 @@ function ConnectExtensionPage() {
     // The extension did not take the token: do not leave an unused credential behind.
     if (tokenId) await api("deleteToken", { params: { id: tokenId } }).catch(() => undefined);
     void queryClient.invalidateQueries({ queryKey: keys.tokens });
-  }, [queryClient, recheck]);
+  }, [queryClient, recheck, env]);
 
   // Installed but not connected: connect straight away, once (pairing creates a token, so not
   // twice under StrictMode's double effects, nor again after a refusal: that waits for 重试).

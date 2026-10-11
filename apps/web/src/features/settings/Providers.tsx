@@ -14,6 +14,7 @@ import { keys, providersQuery } from "../../api/queries";
 import { ErrorNote, LongText } from "../../components/common";
 import { Icon, type IconName } from "../../components/Icon";
 import { Field, Sheet, useSheetGuard } from "../../components/Sheet";
+import { markSessionExpired } from "../../components/status";
 import { toast } from "../../components/toast";
 import { formatRelative } from "../../lib/format";
 
@@ -201,6 +202,9 @@ function SlotEditor({
     try {
       await action(controller.signal);
     } catch (e) {
+      // Signed out meanwhile: a sentence in the form is a dead end, so the page stops and asks to
+      // sign in again, as it does for every other request.
+      if (isApiError(e, "unauthorized")) markSessionExpired();
       // Cancelled, or the panel is gone: there is nothing to report and nobody to report it to.
       if (!controller.signal.aborted) setMessage({ tone: "error", text: errorText(e) });
     } finally {
