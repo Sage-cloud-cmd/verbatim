@@ -1,9 +1,10 @@
 import { and, desc, eq, gt, gte, isNotNull, sql } from "drizzle-orm";
 import type { Conn } from "./open";
-import { jobs, transcripts, videos } from "./schema";
+import { jobs, transcripts, uploadLinks, uploads, videos } from "./schema";
 
 // Read-only looks at work in progress, for callers that hold on for it (the MCP tools): how long
-// a job has been going and how fast comparable ones went. Nothing here writes.
+// a job has been going, how fast comparable ones went, whether a file is on its way through an
+// upload link. Nothing here writes.
 
 /** Where a video's latest transcribe job stands in time. */
 export type JobClock = {
@@ -94,4 +95,24 @@ export function recentTranscriptionRuns(
     .orderBy(desc(jobs.finishedAt), desc(jobs.id))
     .limit(query.limit)
     .all();
+}
+
+/**
+ * How long ago the page behind an upload link started sending its file. Null before it has
+ * started, and again once the upload has become a video (or was cleared away): the upload's row
+ * is there only while the file is on its way. Scoped by the link's owner.
+ */
+export function uploadLinkTransferMs(
+  conn: Conn,
+  userId: string,
+  linkId: string,
+  now = Date.now(),
+): number | null {
+  const row = conn
+    .select({ createdAt: uploads.createdAt })
+    .from(uploadLinks)
+    .innerJoin(uploads, eq(uploads.id, uploadLinks.uploadId))
+    .where(and(eq(uploadLinks.id, linkId), eq(uploadLinks.userId, userId)))
+    .get();
+  return row ? Math.max(0, now - row.createdAt.getTime()) : null;
 }

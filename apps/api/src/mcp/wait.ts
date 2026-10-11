@@ -203,6 +203,33 @@ export async function awaitTranscript(options: {
   }
 }
 
+/**
+ * Reads every second until `settled` says a reading needs no more waiting, or `waitSeconds` have
+ * passed, and gives the last reading either way. With `waitSeconds: 0` it reads once and never
+ * sleeps. Whatever `read` throws is passed on. For waits that have nothing to estimate: something
+ * a person does (an upload arriving), not something the server does.
+ */
+export async function pollUntil<T>(options: {
+  read: () => Promise<T>;
+  settled: (reading: T) => boolean;
+  waitSeconds: number;
+  signal?: AbortSignal | undefined;
+  clock?: WaitClock | undefined;
+  /** Sees every reading, in order, before any decision is taken on it. */
+  onRead?: ((reading: T) => void | Promise<void>) | undefined;
+}): Promise<T> {
+  const clock = options.clock ?? systemClock;
+  const deadline = clock.now() + options.waitSeconds * 1000;
+  for (;;) {
+    if (options.signal?.aborted) throw new WaitAborted();
+    const reading = await options.read();
+    await options.onRead?.(reading);
+    const now = clock.now();
+    if (options.settled(reading) || now >= deadline) return reading;
+    await clock.sleep(Math.min(POLL_INTERVAL_MS, deadline - now), options.signal);
+  }
+}
+
 export type ProgressUpdate = { progress: number; message: string };
 export type SendProgress = (update: ProgressUpdate) => Promise<void>;
 
