@@ -14,6 +14,7 @@ import { UPLOAD_ACCEPT } from "../../lib/audio/prepare";
 import { formatBytes, truncate } from "../../lib/format";
 import { useMediaQuery } from "../../lib/useMediaQuery";
 import { ImportHint } from "../mobile/ImportHint";
+import { clearUploadError } from "./uploads";
 import { useUpload } from "./useUpload";
 
 /**
@@ -91,6 +92,8 @@ export function Composer({
     mutationFn: (url: string) => api("createVideo", { body: { kind: "url", url } }),
     onSuccess: (result, url) => {
       if (holds(url)) setText("");
+      // A link that went through: the word about the last file is old news.
+      upload.clearError();
       announce(result);
       // The card is there with the answer; the lists catch up behind it.
       if (result.reused) applySummary(queryClient, result.video);
@@ -147,6 +150,7 @@ export function Composer({
       if (pasted !== "") {
         setText(pasted);
         setError(null);
+        upload.clearError();
         return;
       }
     } catch {
@@ -161,6 +165,13 @@ export function Composer({
   }
   const pick = useRef(pickFile);
   pick.current = pickFile;
+
+  // The error belongs to the visit: it does not wait on the page for the next one.
+
+  // The error belongs to the visit: it does not wait on the page for the next one.
+
+  // The error belongs to the visit: it does not wait on the page for the next one.
+  useEffect(() => clearUploadError, []);
 
   // A file can be dropped anywhere on the page, which also keeps the browser from opening it.
   useEffect(() => {
@@ -233,6 +244,8 @@ export function Composer({
             onChange={(e) => {
               setText(e.target.value);
               setError(null);
+              // Going on to a link: the word about the last file would only stay in the way.
+              upload.clearError();
             }}
           />
           {touch && text === "" ? (

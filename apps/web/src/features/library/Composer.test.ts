@@ -8,10 +8,13 @@ beforeEach(() => {
   jest.useFakeTimers();
 });
 afterEach(async () => {
+  // The upload belongs to the tab, not to a test: nothing of it is left for the next one.
+  await page.settle(() => uploads.dismissUpload());
   await page.finish();
   jest.useRealTimers();
 });
 afterAll(page.close);
+const uploads = (await import(untyped("./uploads.ts"))) as { dismissUpload: () => void };
 const { Composer } = (await import(untyped("./Composer.tsx"))) as {
   Composer: FunctionComponent<{
     limits: { maxActiveJobsPerUser: number; maxUploadBytes: number } | undefined;
@@ -31,11 +34,18 @@ async function openComposer() {
     /** Types into the link box and presses Enter. */
     async submit(text: string) {
       await page.type(field(), text);
-      await page.fire(view.container.querySelector("form.composer-row") as Element, "submit");
+      await this.send();
     },
+    /** Presses Enter with whatever is in the box. */
+    send: () => page.fire(view.container.querySelector("form.composer-row") as Element, "submit"),
     error: () => view.container.querySelector(".composer .note-error"),
+    /** A file dropped on the page; an empty one is refused on the spot. */
+    drop: (file: File) =>
+      page.fire(page.window, "drop", { dataTransfer: { types: ["Files"], files: [file] } }),
   };
 }
+
+const EMPTY = () => new File([], "empty.mp4", { type: "video/mp4" });
 
 test("the server's sentence about 小鹅通 and YouTube links every place it points to", async () => {
   // The words of EXTENSION_ONLY in apps/api/src/library/library.ts.
@@ -97,4 +107,53 @@ test("a server error that says nothing but its own code is not shown as that cod
   const shown = composer.error()?.textContent ?? "";
   expect(shown).not.toContain("conflict");
   expect(shown).toContain("状态已经变了");
+});
+
+const TAKEN = {
+  video: {
+    id: "v1",
+    title: "B 站视频",
+    platform: "bilibili",
+    sourceUrl: "https://www.bilibili.com/video/BV1xx411c7mD",
+    durationMs: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    transcript: { state: "queued", position: 1 },
+    notes: { state: "waiting" },
+    coverUrl: null,
+  },
+  reused: false,
+};
+
+test("the word about a file that did not go up goes away once a link is typed", async () => {
+  const composer = await openComposer();
+  await composer.drop(EMPTY());
+  expect(composer.error()?.textContent).toContain("这是一个空文件");
+
+  await page.type(composer.field(), "https://www.bilibili.com/video/BV1xx411c7mD");
+  expect(composer.error()?.textContent ?? null).toBeNull();
+});
+
+test("nor does it outlast a link that went through", async () => {
+  page.api.answer("POST /api/videos", { json: TAKEN });
+  const composer = await openComposer();
+  // The link is in the box first; the file that fails comes after, with nothing typed since.
+  await page.type(composer.field(), "https://www.bilibili.com/video/BV1xx411c7mD");
+  await composer.drop(EMPTY());
+  expect(composer.error()?.textContent).toContain("这是一个空文件");
+
+  await composer.send();
+  await page.wait(100);
+  expect(composer.error()?.textContent ?? null).toBeNull();
+});
+
+test("nor does it wait on the page for the next visit", async () => {
+  const composer = await openComposer();
+  await composer.drop(EMPTY());
+  expect(composer.error()?.textContent).toContain("这是一个空文件");
+
+  // Another page takes the place, then the library comes back.
+  await composer.render(createElement("p", null, "别的页面"));
+  expect(composer.error()?.textContent ?? null).toBeNull();
+  await composer.render(createElement(Composer, { limits: LIMITS, activeJobs: 0 }));
+  expect(composer.error()?.textContent ?? null).toBeNull();
 });
