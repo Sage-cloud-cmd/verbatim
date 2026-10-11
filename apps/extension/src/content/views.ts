@@ -225,7 +225,7 @@ export function notesView(input: NotesInput, actions: ViewActions): Node[] {
       return [
         empty(
           null,
-          "还没有配置 LLM，所以没有生成笔记。",
+          "还没有配置写笔记的模型，所以没有生成笔记。",
           button("去设置", actions.settings, { class: "btn primary" }),
         ),
       ];

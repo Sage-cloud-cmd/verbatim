@@ -108,7 +108,14 @@ export type Held = {
   etaSeconds: number | null;
   etaBasis: McpEtaBasis | null;
   ageSeconds: number | null;
+  /** The server was told to stop while the transcript was still being waited for. */
+  serverStopping?: boolean;
 };
+
+/** One signal that aborts when either does: what a sleep should wake for. */
+function either(a: AbortSignal | undefined, b: AbortSignal | undefined): AbortSignal | undefined {
+  return a && b ? AbortSignal.any([a, b]) : (a ?? b);
+}
 
 /** How long the transcript still needs, and what says so. */
 type Estimate = { seconds: number; basis: Exclude<McpEtaBasis, "recheck"> };
@@ -162,6 +169,11 @@ export async function awaitTranscript(options: {
   facts: (video: VideoDetail) => Facts;
   waitSeconds: number;
   signal?: AbortSignal | undefined;
+  /**
+   * Aborts when the server is told to stop. The call then answers at once with one last reading,
+   * as if its time were up: a server that is stopping does not keep its callers, or itself, waiting.
+   */
+  stop?: AbortSignal | undefined;
   clock?: WaitClock | undefined;
   /** Sees every reading, in order, before any decision is taken on it. */
   onRead?: ((video: VideoDetail) => void | Promise<void>) | undefined;
@@ -198,8 +210,46 @@ export async function awaitTranscript(options: {
       return { ...held, next: "later", ...estimate };
     }
     const now = clock.now();
-    if (now >= deadline) return { ...held, next: "wait", ...estimate };
-    await clock.sleep(Math.min(POLL_INTERVAL_MS, deadline - now), options.signal);
+    const stopping = options.stop?.aborted === true;
+    if (now >= deadline || stopping) {
+      return { ...held, next: "wait", ...estimate, serverStopping: stopping };
+    }
+    await clock.sleep(
+      Math.min(POLL_INTERVAL_MS, deadline - now),
+      either(options.signal, options.stop),
+    );
+  }
+}
+
+/**
+ * Reads every second until `settled` says a reading needs no more waiting, or `waitSeconds` have
+ * passed, and gives the last reading either way. With `waitSeconds: 0` it reads once and never
+ * sleeps. Whatever `read` throws is passed on. For waits that have nothing to estimate: something
+ * a person does (an upload arriving), not something the server does.
+ */
+export async function pollUntil<T>(options: {
+  read: () => Promise<T>;
+  settled: (reading: T) => boolean;
+  waitSeconds: number;
+  signal?: AbortSignal | undefined;
+  /** As in `awaitTranscript`: a server told to stop gives the reading it has. */
+  stop?: AbortSignal | undefined;
+  clock?: WaitClock | undefined;
+  /** Sees every reading, in order, before any decision is taken on it. */
+  onRead?: ((reading: T) => void | Promise<void>) | undefined;
+}): Promise<T> {
+  const clock = options.clock ?? systemClock;
+  const deadline = clock.now() + options.waitSeconds * 1000;
+  for (;;) {
+    if (options.signal?.aborted) throw new WaitAborted();
+    const reading = await options.read();
+    await options.onRead?.(reading);
+    const now = clock.now();
+    if (options.settled(reading) || now >= deadline || options.stop?.aborted) return reading;
+    await clock.sleep(
+      Math.min(POLL_INTERVAL_MS, deadline - now),
+      either(options.signal, options.stop),
+    );
   }
 }
 

@@ -12,7 +12,7 @@ export const ORIGIN = "http://localhost:5320";
 
 /** A full API over an in-memory database and a temp data directory. Call `cleanup()` after. */
 export function testServer(
-  options: { platforms?: Platforms; limits?: Partial<ServerLimits> } = {},
+  options: { platforms?: Platforms; limits?: Partial<ServerLimits>; mcpWaitSeconds?: number } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "verbatim-api-"));
   const limits: ServerLimits = {
@@ -31,8 +31,9 @@ export function testServer(
     publicOrigin: ORIGIN,
     trustedOrigins: [],
     limits,
-    // Tests that reach /mcp through the app must not sit waiting for a worker that is not there.
-    mcpWaitSeconds: 0,
+    // Tests that reach /mcp through the app must not sit waiting for a worker that is not there,
+    // unless waiting is what they are about.
+    mcpWaitSeconds: options.mcpWaitSeconds ?? 0,
     checkResponses: true,
   };
   const server = createServer(config, options.platforms ?? fakePlatforms());

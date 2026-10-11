@@ -69,7 +69,7 @@ export function UploadCard({
 function uploadStatus(u: UploadProgress, percent: number): string {
   if (u.phase === "extracting") return `正在提取声音… ${percent}%`;
   if (u.phase === "preparing") return "准备上传…";
-  if (u.phase === "creating") return "正在创建任务…";
+  if (u.phase === "creating") return "正在提交…";
   if (u.from !== null) {
     return `只传声音 ${formatBytes(u.from)} → ${formatBytes(u.total)} · ${percent}%`;
   }
