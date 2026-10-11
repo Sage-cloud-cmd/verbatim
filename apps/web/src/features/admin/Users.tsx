@@ -357,14 +357,19 @@ function UserRow({
   const queryClient = useQueryClient();
   const menuId = useId();
   const moreRef = useRef<HTMLButtonElement>(null);
+  /** Disabling signs the person out everywhere, so it is asked about first. */
+  const [confirmDisable, setConfirmDisable] = useState(false);
   const update = useMutation({
     mutationFn: (body: { role?: Role; disabled?: boolean }) =>
       api("updateUser", { params: { id: user.id }, body }),
-    onSuccess: (next) => {
+    onSuccess: (next, body) => {
       queryClient.setQueryData(keys.users, (old: { users: AdminUser[] } | undefined) =>
         old ? { users: old.users.map((u) => (u.id === next.id ? next : u)) } : old,
       );
+      // Who may see 管理 hangs on the role: the navigation asks again who this person is.
+      if (body.role) void queryClient.invalidateQueries({ queryKey: keys.me });
     },
+    onSettled: () => setConfirmDisable(false),
     onError: (e) => {
       toast.error(describeError(e, adminErrors));
       void queryClient.invalidateQueries({ queryKey: keys.users });
@@ -419,16 +424,23 @@ function UserRow({
         <span className="menu-label user-menu-email" title={user.email}>
           {user.email}
         </span>
+        {/* Giving up your own admin role would lock you out of this page on the spot. */}
         <MenuItem
           icon={user.role === "admin" ? "person" : "shield_person"}
+          disabled={isMe && user.role === "admin"}
           onSelect={() => update.mutate({ role: user.role === "admin" ? "member" : "admin" })}
         >
-          {user.role === "admin" ? "改为成员" : "设为管理员"}
+          <span className="menu-item-text">
+            {user.role === "admin" ? "改为成员" : "设为管理员"}
+            {isMe && user.role === "admin" ? <small>不能把自己改为成员</small> : null}
+          </span>
         </MenuItem>
         <MenuItem
           icon={user.disabled ? "check_circle" : "block"}
           disabled={isMe && !user.disabled}
-          onSelect={() => update.mutate({ disabled: !user.disabled })}
+          onSelect={() =>
+            user.disabled ? update.mutate({ disabled: false }) : setConfirmDisable(true)
+          }
         >
           <span className="menu-item-text">
             {user.disabled ? "启用" : "停用"}
@@ -450,6 +462,22 @@ function UserRow({
           </span>
         </MenuItem>
       </Menu>
+      <ConfirmDialog
+        open={confirmDisable}
+        title="停用这个用户？"
+        body={
+          <>
+            <span className="ellipsis dialog-subject" title={user.email}>
+              {user.email}
+            </span>
+            他会立刻在所有设备上被退出登录，之后不能再登录。视频和笔记都保留，随时可以重新启用。
+          </>
+        }
+        confirmLabel="停用"
+        busy={update.isPending}
+        onConfirm={() => update.mutate({ disabled: true })}
+        onClose={() => setConfirmDisable(false)}
+      />
     </div>
   );
 }
