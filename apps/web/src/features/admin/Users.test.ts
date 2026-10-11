@@ -1,0 +1,115 @@
+import { afterAll, afterEach, beforeEach, expect, jest, test } from "bun:test";
+import type { AdminUser } from "@verbatim/contract";
+import { createElement, type FunctionComponent } from "react";
+import { openFormPage } from "../../testing/formPage";
+import { untyped } from "../../testing/page";
+
+const page = await openFormPage((ms) => jest.advanceTimersByTime(ms));
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+afterEach(async () => {
+  await page.finish();
+  jest.useRealTimers();
+});
+afterAll(page.close);
+const { UsersAdmin } = (await import(untyped("./Users.tsx"))) as { UsersAdmin: FunctionComponent };
+
+const person = (id: string, name: string, role: AdminUser["role"]): AdminUser => ({
+  id,
+  email: `${id}@example.com`,
+  name,
+  role,
+  disabled: false,
+  createdAt: "2026-10-01T00:00:00.000Z",
+});
+const me = person("owner", "阿东", "admin");
+const friend = person("lyyh", "小陈", "member");
+
+/** The admin page, signed in as `me`, with `friend` as the only other person. */
+async function openAdmin() {
+  page.api.answer("GET /api/me", {
+    json: { id: me.id, email: me.email, name: me.name, role: "admin" },
+  });
+  page.api.answer("GET /api/admin/users", { json: { users: [me, friend] } });
+  const view = await page.show(createElement(UsersAdmin));
+  const all = (selector: string, within: Element = view.container) => [
+    ...within.querySelectorAll<HTMLElement>(selector),
+  ];
+  const row = (who: AdminUser) => {
+    const found = all(".user").find((el) => el.textContent?.includes(who.email));
+    if (!found) throw new Error(`no row for ${who.email}`);
+    return found;
+  };
+  const sheet = () => {
+    const open = view.container.querySelector<HTMLElement>("dialog.sheet[open]");
+    if (!open) throw new Error("no sheet is open");
+    return open;
+  };
+  const button = (label: string, within: Element) => {
+    const found = all("button", within).find((b) => b.textContent?.includes(label));
+    if (!found) throw new Error(`no button says 「${label}」`);
+    return found as HTMLButtonElement;
+  };
+  return {
+    ...view,
+    sheet,
+    sheetOpen: () => view.container.querySelector("dialog.sheet[open]") !== null,
+    /** An entry of a person's ⋯ menu. */
+    menuItem: (who: AdminUser, label: string) => button(label, row(who)),
+    choose: (who: AdminUser, label: string) => page.fire(button(label, row(who)), "click"),
+    press: (label: string, within: Element = sheet()) => page.fire(button(label, within), "click"),
+    /** What the sheet's "send this to them" box holds. */
+    message: () => {
+      const box = sheet().querySelector("textarea");
+      return box ? box.value || box.defaultValue : null;
+    },
+    /** The question a guarded sheet asks before it closes; null while nothing is asked. */
+    asked: () =>
+      all("dialog.dialog[open]")
+        .map((d) => d.textContent ?? "")
+        .join("") || null,
+    answer: (label: string) => {
+      const [question] = all("dialog.dialog[open]");
+      if (!question) throw new Error("nothing is being asked");
+      return page.fire(button(label, question), "click");
+    },
+  };
+}
+
+test("a reset password stays on screen, with a way to copy it, until the admin has it", async () => {
+  const admin = await openAdmin();
+  page.api.answer(`POST /api/admin/users/${friend.id}/password`, { status: 204 });
+  await admin.choose(friend, "重设密码");
+  await admin.press("随机生成");
+  const password = admin.sheet().querySelector("input")?.value ?? "";
+  expect(password).toHaveLength(14);
+
+  await page.fire(admin.sheet().querySelector("form") as Element, "submit");
+  // The sheet did not close: the message to send holds who it is for and the new password.
+  expect(admin.sheetOpen()).toBe(true);
+  expect(admin.message()).toContain(friend.email);
+  expect(admin.message()).toContain(password);
+  expect(admin.sheet().textContent).toContain("只在这里显示这一次");
+
+  // Not copied yet: the close button asks instead of throwing the password away.
+  await page.fire(admin.sheet().querySelector(".sheet-close") as Element, "click");
+  expect(admin.asked()).toContain("新密码只显示这一次");
+  await admin.answer("取消");
+  expect(admin.message()).toContain(password);
+
+  await admin.press("复制");
+  expect(page.clipboard.texts.at(-1)).toContain(password);
+  await page.fire(admin.sheet().querySelector(".sheet-close") as Element, "click");
+  expect(admin.asked()).toBeNull();
+  expect(admin.sheetOpen()).toBe(false);
+});
+
+test("an admin cannot reset their own password from the list", async () => {
+  const admin = await openAdmin();
+  const own = admin.menuItem(me, "重设密码");
+  // It would sign them out with a password nobody kept.
+  expect(own.disabled).toBe(true);
+  expect(own.textContent).toContain("改自己的密码请到 设置 → 账号");
+  expect(admin.menuItem(friend, "重设密码").disabled).toBe(false);
+});
