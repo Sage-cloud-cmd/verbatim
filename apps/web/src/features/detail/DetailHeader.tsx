@@ -191,7 +191,9 @@ function Rename({ video, onDone }: { video: VideoDetail; onDone: () => void }) {
         onChange={(e) => setTitle(e.target.value.replace(/\s*[\r\n]+\s*/g, " "))}
         onKeyDown={(e) => {
           if (e.key === "Escape") onDone();
-          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+          // Enter that picks a candidate of a Chinese input method is not "save": Chrome marks
+          // it `isComposing`, Safari ends the composition first and reports keyCode 229 instead.
+          if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
             e.preventDefault();
             e.currentTarget.form?.requestSubmit();
           }

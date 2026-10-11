@@ -8,8 +8,9 @@ afterAll(page.close);
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 const { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } =
   await import("@tanstack/react-router");
-const { DetailBar } = (await import(untyped("./DetailHeader.tsx"))) as {
+const { DetailBar, VideoHeading } = (await import(untyped("./DetailHeader.tsx"))) as {
   DetailBar: FunctionComponent<{ video: VideoDetail }>;
+  VideoHeading: FunctionComponent<{ video: VideoDetail }>;
 };
 const { Notes } = (await import(untyped("./Notes.tsx"))) as {
   Notes: FunctionComponent<{ video: VideoDetail; onSeek: (ms: number) => void }>;
@@ -232,4 +233,49 @@ test("a kept edit that is the saved notes by now is nothing to lose", async () =
   await video.pressDelete();
   expect(video.asked()).toBeNull();
   expect(video.at()).toBe("/");
+});
+
+test("Enter that only picks a candidate of a Chinese input method does not save the new title", async () => {
+  const renamed: string[] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return Response.json({});
+    const { title } = JSON.parse(String(init.body)) as { title: string };
+    renamed.push(title);
+    return Response.json({ ...VIDEO, title });
+  }) as unknown as typeof fetch;
+  // linkedom's text box has no `form` and its form no requestSubmit, and nothing here measures
+  // the heading.
+  elements.requestSubmit = function (this: HTMLFormElement) {
+    const { Event: DomEvent } = page.window as unknown as { Event: typeof Event };
+    this.dispatchEvent(new DomEvent("submit", { bubbles: true, cancelable: true }));
+  };
+  scope.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  try {
+    const client = new QueryClient();
+    const view = await page.mount(
+      createElement(QueryClientProvider, { client }, createElement(VideoHeading, { video: VIDEO })),
+    );
+    await page.fire(view.container.querySelector("button[aria-label='改名']") as Element, "click");
+    const area = view.container.querySelector("textarea") as HTMLTextAreaElement;
+    Object.defineProperty(area, "form", { get: () => area.closest("form") });
+    ownValue(area)?.set?.call(area, "新的标题");
+    await page.fire(area, "input");
+
+    // Safari: the composition has ended by the time the key arrives, and only keyCode says so.
+    await page.fire(area, "keydown", { key: "Enter", keyCode: 229, isComposing: false });
+    await wait(100);
+    expect(renamed).toEqual([]);
+
+    // Enter on its own saves, as before.
+    await page.fire(area, "keydown", { key: "Enter", keyCode: 13, isComposing: false });
+    await wait(100);
+    expect(renamed).toEqual(["新的标题"]);
+  } finally {
+    delete elements.requestSubmit;
+    delete scope.ResizeObserver;
+  }
 });
