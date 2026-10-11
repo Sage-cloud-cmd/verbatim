@@ -1,5 +1,5 @@
 import type { SegmentInput } from "@verbatim/contract";
-import type { Credentials, Progress, Recognized, SpeakersLater } from "@verbatim/core";
+import type { Credentials, PartialText, Progress, Recognized, SpeakersLater } from "@verbatim/core";
 import { providerFailure, throwIfAborted } from "../failures";
 import { type PlannedChunk, planChunks } from "../media/chunks";
 import { detectSilences, extractMp3, extractPcm, type MediaTools } from "../media/tools";
@@ -180,6 +180,49 @@ function noteEmptyChunks(label: string, found: readonly (readonly unknown[])[]):
 }
 
 /**
+ * The sentences that are settled once the words of the audio up to some chunk are in and more
+ * chunks are to come: cut as the final ones are, all but the last. The last one may go on into
+ * the next chunk (a cut in mid-sentence), or take in what follows it; every sentence before it
+ * comes out the same however many words follow. That holds because word times never go
+ * backwards: `sentencesFromWords` then only ever changes its last sentence when words are added.
+ */
+export function settledSentences(words: readonly Word[]): SegmentInput[] {
+  return sentencesFromWords(words).slice(0, -1);
+}
+
+/**
+ * Follows the chunks as they come back, in whatever order, and hands `onPartial` the text of the
+ * unbroken run of finished chunks from the start of the audio each time that text grows. Chunks
+ * that are in but have an unfinished one before them wait for it. `sentencesOf` gives the
+ * sentences of such a run that later chunks will not change. Nothing is handed over once every
+ * chunk is in: that text is the transcript, about to be returned.
+ */
+function textSoFar<R>(
+  total: number,
+  sentencesOf: (run: readonly R[]) => SegmentInput[],
+  onPartial: PartialText | undefined,
+): (index: number, found: R) => void {
+  if (onPartial === undefined) return () => {};
+  const waiting = new Map<number, R>();
+  const run: R[] = [];
+  let given = 0;
+  return (index, found) => {
+    waiting.set(index, found);
+    const before = run.length;
+    while (waiting.has(run.length)) {
+      const next = waiting.get(run.length) as R;
+      waiting.delete(run.length);
+      run.push(next);
+    }
+    if (run.length === before || run.length === total) return;
+    const sentences = sentencesOf(run);
+    if (sentences.length <= given) return;
+    given = sentences.length;
+    onPartial(sentences);
+  };
+}
+
+/**
  * Cuts the normalised audio at silences, recognises the chunks side by side and returns sentences
  * in order. Only chunks that are dead silence throughout are never sent: what is merely quiet may
  * be speech (see `Silences`). A provider that is having a bad moment (too many requests, a 5xx, a
@@ -194,6 +237,9 @@ function noteEmptyChunks(label: string, found: readonly (readonly unknown[])[]):
  * longer than the text (measured: a 12-minute video's text in under a minute, its speakers in
  * almost three). The text does not wait for it: if the job is done when the chunks are, the
  * sentences carry speakers; if not, they come back without and `speakers` delivers them later.
+ *
+ * While chunks are still out, `onPartial` is handed what can already be read: the text of the
+ * chunks that are in, as far as they reach from the start without a gap (see `PartialText`).
  */
 export async function transcribe(
   ctx: TranscribeContext,
@@ -201,6 +247,7 @@ export async function transcribe(
   credentials: Credentials,
   signal: AbortSignal,
   onProgress: Progress,
+  onPartial?: PartialText,
 ): Promise<Recognized> {
   throwIfAborted(signal);
   const engine = engineFor(ctx, audio, credentials);
@@ -220,25 +267,33 @@ export async function transcribe(
   // Every request goes through the gate, the retries too: once the provider has said "too many"
   // (or answered 5xx), half as many are in flight, whichever chunks they belong to.
   const gate = new Gate(width);
-  const runAll = <R>(run: (chunk: PlannedChunk, signal: AbortSignal) => Promise<R>) =>
-    runPool(
+  const runAll = <R>(
+    run: (chunk: PlannedChunk, signal: AbortSignal) => Promise<R>,
+    sentencesOf: (run: readonly R[]) => SegmentInput[],
+  ) => {
+    const arrived = textSoFar(chunks.length, sentencesOf, onPartial);
+    return runPool(
       chunks,
       () => width,
       signal,
-      async (chunk, _, chunkSignal) => {
+      async (chunk, index, chunkSignal) => {
         const found = await withPatience(gate, chunkSignal, ctx.retryTimeScale ?? 1, () =>
           run(chunk, chunkSignal),
         );
         done++;
         onProgress(Math.min(99, Math.floor((done * 100) / chunks.length)));
+        arrived(index, found);
         return found;
       },
     );
+  };
   const beside =
     engine.kind === "words" && engine.diarize !== null ? startBeside(engine.diarize, signal) : null;
   try {
     if (engine.kind === "words") {
-      const found = await runAll(engine.run);
+      const found = await runAll(engine.run, (run) =>
+        settledSentences(run.flatMap((chunk) => chunk.words)),
+      );
       throwIfAborted(signal);
       const perChunk = found.map((chunk) => chunk.words);
       const words = perChunk.flat();
@@ -257,7 +312,8 @@ export async function transcribe(
         result.segments = sentencesFromWords(assignSpeakers(words, turns));
       }
     } else {
-      const found = await runAll(engine.run);
+      // Each chunk's sentences are its own: none reaches into the next.
+      const found = await runAll(engine.run, (run) => run.flat());
       noteEmptyChunks(label, found);
       result.segments = found.flat();
     }
