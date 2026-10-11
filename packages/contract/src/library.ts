@@ -282,8 +282,8 @@ export type TextSoFarQuery = z.infer<typeof TextSoFarQuery>;
  *
  * It is not the transcript. It has no revision and no speakers, nothing searches, exports or
  * summarises it, and the video's state does not change because of it. It ends with the attempt
- * that produced it: when the transcript is stored (read that instead), and equally when the
- * transcription fails or starts over. It is then simply empty.
+ * that produced it: when the transcript is stored (`transcriptRevision` then says so: read that
+ * instead), and equally when the transcription fails or starts over. It is then simply empty.
  *
  * Read it in steps: each answer holds the sentences after the position the caller sent (`after`)
  * and the position to send next. A position is not a count and means nothing to the caller.
@@ -301,6 +301,13 @@ export const TextSoFar = z.object({
   coveredMs: Milliseconds,
   /** The video's length when it is known (it is, once its audio is fetched). */
   durationMs: Milliseconds.nullable(),
+  /**
+   * The revision of the transcript the video has, null while it has none. With no `segments`
+   * left, this is how a caller tells the two ways the text can end: a number, and the transcript
+   * has taken its place (keep what is on screen until that is read); null, and the attempt was
+   * given up (what is on screen goes).
+   */
+  transcriptRevision: z.number().int().positive().nullable(),
 });
 export type TextSoFar = z.infer<typeof TextSoFar>;
 
