@@ -270,11 +270,14 @@ export function VideoList({
   category,
   sort,
   onPickTag,
+  onShowAll,
 }: {
   maxActive: number | undefined;
   category: LibraryCategory | undefined;
   sort: LibrarySort;
   onPickTag: (tag: string) => void;
+  /** Leaves the category for the whole library. */
+  onShowAll: () => void;
 }) {
   const list = useInfiniteQuery(videosQuery(category, sort));
   // While a card here is being worked on, one small request every second and a half asks how
@@ -335,7 +338,17 @@ export function VideoList({
         </div>
       ) : null}
       {shown === 0 && !list.hasNextPage ? (
-        <p className="shelf-empty">这个分类下还没有视频。</p>
+        category === "active" || category === "failed" ? (
+          // What was here finished or was retried, so it left this category: that is not "none".
+          <div className="shelf-empty">
+            <p>这里的都处理完了</p>
+            <button type="button" className="btn btn-card" onClick={onShowAll}>
+              看全部
+            </button>
+          </div>
+        ) : (
+          <p className="shelf-empty">这个分类下还没有视频。</p>
+        )
       ) : (
         <div className="card-grid shelf-cards" aria-busy={list.isPlaceholderData}>
           {videos.map((v) => (

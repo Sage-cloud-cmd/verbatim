@@ -132,6 +132,7 @@ function LibraryPage() {
             category={category}
             sort={sort}
             onPickTag={pickTag}
+            onShowAll={() => pick(undefined)}
           />
         </div>
       )}
