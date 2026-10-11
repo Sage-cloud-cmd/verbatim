@@ -319,6 +319,25 @@ test("the key is not a password field, and stays hidden until the eye is pressed
   expect(settings.keyHidden()).toBe(true);
 });
 
+test("a failed test names the listed vendor, and the address only under 「其他」", async () => {
+  const api = server();
+  const settings = await openSettings();
+  await settings.open("LLM（写笔记）");
+  await settings.choose("deepseek");
+  await settings.type("key", "sk-good-0123456789abcd");
+  await settings.type("model", "deepseek-chat");
+  await settings.press("测试");
+  await api.sent("POST", "/llm/test")[0]?.answer({ ok: false, reason: "unreachable" });
+  expect(settings.note()).toBe("测试失败：连不上 DeepSeek");
+
+  await settings.choose("other");
+  await settings.type("url", "https://api.example.com/v1");
+  await settings.type("model", "gpt-x");
+  await settings.press("测试");
+  await api.sent("POST", "/llm/test")[1]?.answer({ ok: false, reason: "unreachable" });
+  expect(settings.note()).toBe("测试失败：连不上接口地址");
+});
+
 test("an address typed without https:// and a key pasted with blanks around it are sent as meant", async () => {
   const api = server();
   const settings = await openSettings();
