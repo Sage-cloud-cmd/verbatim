@@ -2,7 +2,7 @@
 // banner under the top bar and retries on its own; an expired session stops the page with a
 // dialog. Module-level stores so the query cache in main.tsx can raise them.
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { type SyntheticEvent, useEffect, useState, useSyncExternalStore } from "react";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 
@@ -79,10 +79,20 @@ function Retrying() {
   );
 }
 
+/**
+ * Esc is refused, but a browser can still close a modal dialog over the page's head (Chrome: Esc
+ * again right after a refused one). Without a session the page behind is dead and this dialog is
+ * the only way on, so while the session is expired it comes straight back up.
+ */
+function stayUp(event?: SyntheticEvent<HTMLDialogElement>) {
+  const dialog = event?.currentTarget;
+  if (dialog && !dialog.open && sessionExpired.get()) dialog.showModal();
+}
+
 export function SessionExpiredDialog({ onSignIn }: { onSignIn: () => void }) {
   const expired = useSessionExpired();
   return (
-    <Dialog open={expired} title="登录已过期" icon="lock_clock" tone="warn" onClose={() => {}}>
+    <Dialog open={expired} title="登录已过期" icon="lock_clock" tone="warn" onClose={stayUp}>
       <p className="dialog-body">请重新登录。登录后会回到现在这一页。</p>
       <div className="dialog-actions">
         <button type="button" className="btn btn-primary" onClick={onSignIn}>
