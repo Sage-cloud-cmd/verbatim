@@ -29,15 +29,25 @@ const serverWorded = new Set<ErrorCode>([
 ]);
 
 /**
- * A Chinese sentence for any error: the server's own words for `serverWorded` codes, otherwise
- * `overrides` (context-specific wording per code), otherwise a default.
+ * The server had nothing to say: a `DomainError` thrown without words carries its code as its
+ * message, and showing a person the literal "conflict" helps no one.
+ */
+const sayingNothing = (error: ApiError): boolean => {
+  const message = error.message.trim();
+  return message === "" || message.toLowerCase() === error.code;
+};
+
+/**
+ * A Chinese sentence for any error: the server's own words for `serverWorded` codes (when it
+ * had some), otherwise `overrides` (context-specific wording per code), otherwise a default.
  */
 export function describeError(
   error: unknown,
   overrides: Partial<Record<ErrorCode, string>> = {},
 ): string {
   if (error instanceof ApiError) {
-    if (error.fromServer && serverWorded.has(error.code)) return error.message;
+    if (error.fromServer && serverWorded.has(error.code) && !sayingNothing(error))
+      return error.message;
     return overrides[error.code] ?? defaults[error.code];
   }
   if (error instanceof DOMException && error.name === "AbortError") return "已取消";
