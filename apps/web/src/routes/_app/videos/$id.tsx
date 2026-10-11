@@ -71,10 +71,19 @@ function VideoPage({ id, t }: { id: string; t: number | undefined }) {
     control.current = c;
   }, []);
 
+  // "There is nothing to play" is said once on a page; the douyin player's note carries the time
+  // to drag to, which is new each time.
+  const toldNoPlayer = useRef(false);
   const seek = useCallback((ms: number) => {
     setPosition(ms);
     const result = control.current?.seek(ms) ?? "unsupported";
-    if (result === "unsupported") toast.info(unsupportedSeekMessage(control.current?.kind, ms));
+    if (result !== "unsupported") return;
+    const kind = control.current?.kind;
+    if (kind !== "douyin") {
+      if (toldNoPlayer.current) return;
+      toldNoPlayer.current = true;
+    }
+    toast.info(unsupportedSeekMessage(kind, ms));
   }, []);
 
   // On a narrow screen 转录 and 笔记 take turns in one scrolling page: each keeps its own place,
