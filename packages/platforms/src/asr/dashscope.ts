@@ -1,6 +1,13 @@
 import type { Credentials } from "@verbatim/core";
-import { HttpFailure, invalidResponse } from "../failures";
-import { type CallPolicy, callProvider, type Fetch, isRecord, parseJson } from "../net/http";
+import { HttpFailure, invalidResponse, isRetryable } from "../failures";
+import {
+  type CallPolicy,
+  callProvider,
+  type Fetch,
+  isRecord,
+  parseJson,
+  withRetry,
+} from "../net/http";
 import type { Word } from "./sentences";
 
 /** 阿里云百炼 native API. The model below returns per-word timestamps. */
@@ -58,7 +65,7 @@ export function aliyunUrl(value: unknown, { query = false } = {}): string {
  * Uploads audio to 百炼's temporary OSS space and returns its `oss://` address, usable only with
  * `model` (the policy binds the file to the model it was asked for). The key goes only to the
  * policy request; the OSS upload is authorised by the policy's signature. The object gets a random
- * name: no filename, title or user id leaves the server.
+ * name, a new one for each attempt: no filename, title or user id leaves the server.
  */
 export async function upload(
   ctx: DashscopeContext,
@@ -96,27 +103,40 @@ export async function upload(
   };
   if (value("x_oss_object_acl") !== "private") throw invalidResponse();
   const host = aliyunUrl(data.upload_host);
-  const name = `${crypto.randomUUID().replaceAll("-", "")}.${format}`;
-  const key = `${value("upload_dir").replace(/\/+$/, "")}/${name}`;
-  const form = new FormData();
-  form.append("OSSAccessKeyId", value("oss_access_key_id"));
-  form.append("Signature", value("signature"));
-  form.append("policy", value("policy"));
-  form.append("x-oss-object-acl", value("x_oss_object_acl"));
-  form.append("x-oss-forbid-overwrite", value("x_oss_forbid_overwrite"));
-  form.append("key", key);
-  form.append("success_action_status", "200");
-  // OSS requires the file to be the last field.
+  const dir = value("upload_dir").replace(/\/+$/, "");
+  const signed: [string, string][] = [
+    ["OSSAccessKeyId", value("oss_access_key_id")],
+    ["Signature", value("signature")],
+    ["policy", value("policy")],
+    ["x-oss-object-acl", value("x_oss_object_acl")],
+    ["x-oss-forbid-overwrite", value("x_oss_forbid_overwrite")],
+  ];
   const type = format === "mp3" ? "audio/mpeg" : "audio/wav";
-  form.append("file", new Blob([audio], { type }), name);
-  await callProvider({
-    fetch: ctx.fetch,
-    url: host,
-    init: { method: "POST", body: form, headers: { "User-Agent": ctx.userAgent } },
-    policy,
-    signal,
-    secret: credentials.apiKey,
-  });
+  let key = "";
+  // Every attempt stores under a name of its own. The policy forbids overwriting, so if an
+  // attempt was stored and only its answer got lost, a retry under the same name is refused
+  // (`409 FileAlreadyExists`) and the upload would fail although the file is there.
+  await withRetry(
+    { attempts: policy.attempts, delaysMs: policy.delaysMs, signal, retryable: isRetryable },
+    () => {
+      const name = `${crypto.randomUUID().replaceAll("-", "")}.${format}`;
+      key = `${dir}/${name}`;
+      const form = new FormData();
+      for (const [field, text] of signed) form.append(field, text);
+      form.append("key", key);
+      form.append("success_action_status", "200");
+      // OSS requires the file to be the last field.
+      form.append("file", new Blob([audio], { type }), name);
+      return callProvider({
+        fetch: ctx.fetch,
+        url: host,
+        init: { method: "POST", body: form, headers: { "User-Agent": ctx.userAgent } },
+        policy: { ...policy, attempts: 1 },
+        signal,
+        secret: credentials.apiKey,
+      });
+    },
+  );
   return `oss://${key}`;
 }
 
@@ -160,12 +180,13 @@ async function recognize(
 
 /**
  * Words from one chunk's response, moved to absolute time. Word times (ms, relative to the chunk)
- * must never go backwards; ends up to `END_SLACK_MS` past the chunk are clamped to it. A chunk
- * with more than 5 s of speech, or with text, must come with words.
+ * must never go backwards; ends up to `END_SLACK_MS` past the chunk are clamped to it. No words
+ * and no text is a chunk nobody speaks in (music, applause, room tone), however long it is; text
+ * without words is a broken response.
  */
 export function wordsFromResponse(
   payload: unknown,
-  chunk: { startMs: number; endMs: number; speechMs: number },
+  chunk: { startMs: number; endMs: number },
 ): Word[] {
   const output = isRecord(payload) && isRecord(payload.output) ? payload.output : null;
   const sentence = output && isRecord(output.sentence) ? output.sentence : null;
@@ -173,9 +194,7 @@ export function wordsFromResponse(
   if (output === null || typeof output.text !== "string" || !Array.isArray(words)) {
     throw invalidResponse();
   }
-  if (words.length === 0 && (chunk.speechMs > 5_000 || output.text.trim() !== "")) {
-    throw invalidResponse();
-  }
+  if (words.length === 0 && output.text.trim() !== "") throw invalidResponse();
   const durationMs = chunk.endMs - chunk.startMs;
   const result: Word[] = [];
   let previous = 0;
@@ -199,18 +218,41 @@ export function wordsFromResponse(
   return result;
 }
 
+/**
+ * 百炼's answer to audio it hears no voice in (a second of silence, for one): `400 CLIENT_ERROR`.
+ * It says the same to a request it will not take for another reason, so one such answer means
+ * "nobody speaks here" only next to other chunks of the same audio that did come with words.
+ */
+function heardNoVoice(error: unknown): error is HttpFailure {
+  const problem = error instanceof HttpFailure ? error.problem : null;
+  return problem?.kind === "status" && problem.status === 400 && problem.code === "CLIENT_ERROR";
+}
+
+/**
+ * What one chunk came to: its words, or none. `refused` is 百炼's `400 CLIENT_ERROR` when that
+ * is why there are none (see `heardNoVoice`), kept for the caller to fail with if no chunk of the
+ * audio has words.
+ */
+export type ChunkWords = { words: Word[]; refused: HttpFailure | null };
+
 /** One chunk of MP3 through upload and recognition. */
 export async function transcribeDashscopeChunk(
   ctx: DashscopeContext,
   credentials: Credentials,
   mp3: Uint8Array,
-  chunk: { startMs: number; endMs: number; speechMs: number },
+  chunk: { startMs: number; endMs: number },
   policy: CallPolicy,
   signal: AbortSignal,
-): Promise<Word[]> {
+): Promise<ChunkWords> {
   const resource = await upload(ctx, credentials, credentials.model, mp3, "mp3", policy, signal);
-  const payload = await recognize(ctx, credentials, resource, "mp3", policy, signal);
-  return wordsFromResponse(payload, chunk);
+  let payload: unknown;
+  try {
+    payload = await recognize(ctx, credentials, resource, "mp3", policy, signal);
+  } catch (error) {
+    if (heardNoVoice(error)) return { words: [], refused: error };
+    throw error;
+  }
+  return { words: wordsFromResponse(payload, chunk), refused: null };
 }
 
 /**
@@ -236,9 +278,6 @@ export async function probeDashscope(
   try {
     await recognize(ctx, credentials, resource, "wav", policy, signal);
   } catch (error) {
-    const problem = error instanceof HttpFailure ? error.problem : null;
-    const clientError =
-      problem?.kind === "status" && problem.status === 400 && problem.code === "CLIENT_ERROR";
-    if (!clientError) throw error;
+    if (!heardNoVoice(error)) throw error;
   }
 }

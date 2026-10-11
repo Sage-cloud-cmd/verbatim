@@ -38,6 +38,8 @@ export function button(
   node.disabled = options.disabled ?? false;
   node.addEventListener("click", (event) => {
     if (!event.isTrusted || node.disabled) return;
+    // A mouse click leaves focus on the page, so its own keys (space to pause) keep working.
+    if (event.detail > 0) node.blur();
     onClick(event);
   });
   return node;

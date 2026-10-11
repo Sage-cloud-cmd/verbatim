@@ -1,8 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { describeError, isApiError } from "../../../api/errors";
-import { limitsQuery, videoQuery } from "../../../api/queries";
+import { cachedSummary, limitsQuery, loadVideoPage, videoQuery } from "../../../api/queries";
 import { ErrorNote, Loading } from "../../../components/common";
 import { Icon } from "../../../components/Icon";
 import { Segmented } from "../../../components/Segmented";
@@ -14,10 +14,13 @@ import {
   Player,
   type PlayerControl,
   unsupportedSeekMessage,
+  wantsAudio,
 } from "../../../features/detail/Player";
 import { type ScrollRequest, Transcript } from "../../../features/detail/Transcript";
+import { paneScrollTarget, playerKnown, videoView } from "../../../features/detail/view";
 import { undoDelete, usePendingDeletes } from "../../../features/library/deleteQueue";
 import { useRetry } from "../../../features/library/VideoList";
+import { useMediaQuery } from "../../../lib/useMediaQuery";
 import "../../../features/detail/detail.css";
 
 type DetailSearch = { t?: number };
@@ -28,43 +31,31 @@ const panes = [
   { value: "notes", label: "笔记" },
 ] as const;
 
+/** Below this width the page is one column (detail.css) and shows one of the two at a time. */
+const NARROW = "(max-width: 1079px)";
+
 export const Route = createFileRoute("/_app/videos/$id")({
   validateSearch: (search: Record<string, unknown>): DetailSearch => {
     const t = Number(search.t);
     return Number.isFinite(t) && t >= 0 ? { t: Math.floor(t) } : {};
   },
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(videoQuery(params.id)),
+  // Nothing is waited for: the page opens at once on what a list already knows about the video,
+  // while the video, its notes and its transcript are fetched side by side.
+  loader: ({ context, params, preload }) => {
+    loadVideoPage(context.queryClient, params.id, !preload);
+  },
   component: DetailPage,
-  pendingComponent: () => (
-    <main className="message-page">
-      <TopBarBack to="/" label="返回视频库" />
-      <Loading />
-    </main>
-  ),
-  errorComponent: ({ error, reset }) => (
-    <main className="message-page">
-      <TopBarBack to="/" label="返回视频库" />
-      {isApiError(error, "not_found") ? (
-        <>
-          <span className="message-page-icon">
-            <Icon name="video_library" />
-          </span>
-          <h1>视频不存在</h1>
-          <p>可能已被删除，或者链接不对。</p>
-        </>
-      ) : (
-        <ErrorNote message={describeError(error)} onRetry={reset} />
-      )}
-      <Link to="/" className="btn btn-card">
-        回到视频库
-      </Link>
-    </main>
-  ),
 });
 
 function DetailPage() {
   const { id } = Route.useParams();
   const { t } = Route.useSearch();
+  // Another video is another page: nothing of the last one's place or text carries over.
+  return <VideoPage key={id} id={id} t={t} />;
+}
+
+function VideoPage({ id, t }: { id: string; t: number | undefined }) {
+  const queryClient = useQueryClient();
   const video = useQuery(videoQuery(id));
   const limits = useQuery(limitsQuery).data;
   const retry = useRetry(limits?.maxActiveJobsPerUser);
@@ -86,22 +77,80 @@ function DetailPage() {
     if (result === "unsupported") toast.info(unsupportedSeekMessage(control.current?.kind, ms));
   }, []);
 
-  // A timestamp in the notes also brings that paragraph of the transcript into view.
+  // On a narrow screen 转录 and 笔记 take turns in one scrolling page: each keeps its own place,
+  // so switching to the other and back returns to the line that was being read.
+  const narrow = useMediaQuery(NARROW);
+  const switchBar = useRef<HTMLDivElement>(null);
+  const places = useRef<Partial<Record<Pane, number>>>({});
+  const arriving = useRef<{ pane: Pane; top: number } | null>(null);
+  const shown = useRef(pane);
+  shown.current = pane;
+  const show = useCallback((next: Pane, toItsPlace = true) => {
+    if (next === shown.current) return;
+    places.current[shown.current] = window.scrollY;
+    const bar = switchBar.current;
+    // Where the two begin: under the switch once it has stuck below the top bar.
+    const above = bar?.previousElementSibling?.getBoundingClientRect().bottom ?? 0;
+    const stuckAt = bar ? Number.parseFloat(getComputedStyle(bar).top) || 0 : 0;
+    const paneTop = window.scrollY + above - stuckAt;
+    arriving.current = toItsPlace
+      ? { pane: next, top: paneScrollTarget(places.current[next], window.scrollY, paneTop) }
+      : null;
+    setPane(next);
+  }, []);
+  // Once the other one is on the page (before it is painted), the page goes to its place.
+  useLayoutEffect(() => {
+    const place = arriving.current;
+    arriving.current = null;
+    if (place?.pane === pane) window.scrollTo({ top: place.top, behavior: "instant" });
+  }, [pane]);
+
+  // A timestamp in the notes also brings that paragraph of the transcript into view; on a narrow
+  // screen, where the transcript is behind the notes, it comes forward at that paragraph.
   const seekFromNotes = useCallback(
     (ms: number) => {
       seek(ms);
-      setScrollRequest((r) => ({ ms, seq: (r?.seq ?? 0) + 1, smooth: true }));
+      const behind = window.matchMedia(NARROW).matches;
+      setScrollRequest((r) => ({ ms, seq: (r?.seq ?? 0) + 1, smooth: !behind }));
+      if (behind) show("transcript", false);
     },
-    [seek],
+    [seek, show],
   );
 
-  if (!video.data) return null;
-  const v = video.data;
+  // Until the video itself has answered, the page is drawn from what a list holds about it.
+  const view = videoView(video.data, video.data ? undefined : cachedSummary(queryClient, id));
+
+  if (video.isLoadingError || !view) {
+    return (
+      <main className="message-page">
+        <TopBarBack label="返回视频库" />
+        {!video.isLoadingError ? (
+          <Loading />
+        ) : isApiError(video.error, "not_found") ? (
+          <>
+            <span className="message-page-icon">
+              <Icon name="video_library" />
+            </span>
+            <h1>视频不存在</h1>
+            <p>可能已被删除，或者链接不对。</p>
+          </>
+        ) : (
+          <ErrorNote message={describeError(video.error)} onRetry={() => void video.refetch()} />
+        )}
+        {video.isLoadingError ? (
+          <Link to="/" className="btn btn-card">
+            回到视频库
+          </Link>
+        ) : null}
+      </main>
+    );
+  }
+  const v = view.video;
 
   if (pendingDeletes.has(v.id)) {
     return (
       <main className="message-page">
-        <TopBarBack to="/" label="返回视频库" />
+        <TopBarBack label="返回视频库" />
         <span className="message-page-icon">
           <Icon name="delete" />
         </span>
@@ -122,7 +171,7 @@ function DetailPage() {
   ) : null;
 
   return (
-    <main className="detail" data-pane={pane}>
+    <main className="detail" data-pane={pane} aria-busy={!view.complete}>
       <DetailBar video={v} />
 
       <div className="detail-top">
@@ -131,14 +180,25 @@ function DetailPage() {
       </div>
 
       <div className="detail-player">
-        <Player video={v} initialMs={t} onControl={onControl} onPosition={setPosition} />
+        {playerKnown(view) && (view.complete || !wantsAudio(v)) ? (
+          <Player video={v} initialMs={t} onControl={onControl} onPosition={setPosition} />
+        ) : (
+          // Our own audio, or the note that there is none: known once the video has answered.
+          // A viewer who is on the audio wherever there is some waits for that answer too.
+          <section className="player" aria-label="播放器" aria-busy="true">
+            <div className="audio-card">
+              <Icon name="headphones" />
+              <Loading label="正在载入音频…" />
+            </div>
+          </section>
+        )}
       </div>
 
-      <div className="detail-switch">
+      <div className="detail-switch" ref={switchBar}>
         <Segmented
           options={panes}
           value={pane}
-          onChange={setPane}
+          onChange={show}
           label="转录或笔记"
           variant="glass"
         />
@@ -146,7 +206,8 @@ function DetailPage() {
 
       <div className="detail-card detail-transcript">
         <Transcript
-          video={v}
+          view={view}
+          visible={!narrow || pane === "transcript"}
           activeMs={position}
           scrollRequest={scrollRequest}
           onSeek={seek}

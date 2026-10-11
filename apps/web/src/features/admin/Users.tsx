@@ -10,7 +10,7 @@ import { ErrorNote } from "../../components/common";
 import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { Menu, MenuItem } from "../../components/Menu";
-import { Field, Sheet } from "../../components/Sheet";
+import { Field, Sheet, useSheetGuard, useStillOpen } from "../../components/Sheet";
 import { initialOf } from "../../components/TopBar";
 import { toast } from "../../components/toast";
 import { formatDateTime, truncate } from "../../lib/format";
@@ -80,27 +80,47 @@ function inviteMessage(email: string, password: string): string {
   ].join("\n");
 }
 
-/** Right after creating: the message to send, which is the only place the password shows again. */
-function UserCreated({
-  email,
-  password,
+/** What to send someone whose password was reset: where to sign in and with what. */
+function resetMessage(email: string, password: string): string {
+  return [
+    "你的 Verbatim 密码已经重设。",
+    `网址：${window.location.origin}`,
+    `邮箱：${email}`,
+    `新密码：${password}`,
+    "登录后请在「设置 → 账号」里改成你自己的密码。",
+  ].join("\n");
+}
+
+/**
+ * A password on its only showing, inside the message to send to its owner. Until the message has
+ * been copied, closing the sheet asks first (`unsaved` says what would be lost); the screen's own
+ * button is the person saying they have it.
+ */
+function PasswordMessage({
+  done,
+  message,
+  warning,
+  unsaved,
   onDone,
 }: {
-  email: string;
-  password: string;
+  done: string;
+  message: string;
+  warning: string;
+  unsaved: string;
   onDone: () => void;
 }) {
   const id = useId();
-  const message = inviteMessage(email, password);
+  const [copied, setCopied] = useState(false);
+  useSheetGuard(copied ? null : unsaved);
   return (
     <div className="sheet-form">
       <p className="note note-ok">
         <Icon name="check_circle" />
-        <span className="note-text">已创建 {truncate(email, 40)}。</span>
+        <span className="note-text">{done}</span>
       </p>
-      <Field label="发给对方的话" htmlFor={`${id}-invite`}>
+      <Field label="发给对方的话" htmlFor={`${id}-message`}>
         <textarea
-          id={`${id}-invite`}
+          id={`${id}-message`}
           className="input invite-text"
           readOnly
           rows={8}
@@ -110,9 +130,7 @@ function UserCreated({
       </Field>
       <p className="note note-warn">
         <Icon name="warning" />
-        <span className="note-text">
-          初始密码只在这里显示这一次，关掉后就看不到了。请现在复制发给对方。
-        </span>
+        <span className="note-text">{warning}</span>
       </p>
       <div className="sheet-actions">
         <button type="button" className="btn btn-gray" onClick={onDone}>
@@ -123,9 +141,31 @@ function UserCreated({
           label="复制"
           toastText="已复制，发给对方就行"
           className="btn btn-primary"
+          onCopied={() => setCopied(true)}
         />
       </div>
     </div>
+  );
+}
+
+/** Right after creating: the message to send, which is the only place the password shows again. */
+function UserCreated({
+  email,
+  password,
+  onDone,
+}: {
+  email: string;
+  password: string;
+  onDone: () => void;
+}) {
+  return (
+    <PasswordMessage
+      done={`已创建 ${truncate(email, 40)}。`}
+      message={inviteMessage(email, password)}
+      warning="初始密码只在这里显示这一次，关掉后就看不到了。请现在复制发给对方。"
+      unsaved="初始密码只显示这一次，现在还没有复制。"
+      onDone={onDone}
+    />
   );
 }
 
@@ -137,12 +177,19 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ email: string; password: string } | null>(null);
+  // Three fields typed for someone else are a chore to redo; once created, the next screen guards.
+  useSheetGuard(!created && (email || name || password) ? "刚填的内容还没有保存。" : null);
+  const stillOpen = useStillOpen();
   const create = useMutation({
     mutationFn: () =>
       api("createUser", { body: { email: email.trim(), name: name.trim(), password } }),
     onSuccess: (user) => {
-      setCreated({ email: user.email, password });
       void queryClient.invalidateQueries({ queryKey: keys.users });
+      if (stillOpen()) return setCreated({ email: user.email, password });
+      // Closed while the request was on its way: the account exists, with a password nobody saw.
+      toast.error(
+        `已创建 ${truncate(user.email, 40)}，但面板已经关了，初始密码没有显示。请在列表里给这个用户「重设密码」。`,
+      );
     },
     onError: (e) =>
       setError(
@@ -203,15 +250,16 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
             <span className="note-text">{error}</span>
           </p>
         ) : null}
-        <div className="sheet-actions">
-          <button type="button" className="btn btn-gray" onClick={onDone}>
-            取消
-          </button>
-          <button type="submit" className="btn btn-primary">
-            {create.isPending ? "创建中…" : "新建用户"}
-          </button>
-        </div>
       </fieldset>
+      {/* Outside the fieldset: 取消 has to work while the request is on its way. */}
+      <div className="sheet-actions">
+        <button type="button" className="btn btn-gray" onClick={onDone}>
+          取消
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={create.isPending}>
+          {create.isPending ? "创建中…" : "新建用户"}
+        </button>
+      </div>
     </form>
   );
 }
@@ -220,11 +268,19 @@ function ResetPasswordForm({ user, onDone }: { user: AdminUser; onDone: () => vo
   const id = useId();
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** The password the server holds now, once the reset has gone through. */
+  const [saved, setSaved] = useState<string | null>(null);
+  const stillOpen = useStillOpen();
   const reset = useMutation({
-    mutationFn: () => api("setUserPassword", { params: { id: user.id }, body: { password } }),
-    onSuccess: () => {
-      toast.success("密码已重设，请把新密码告诉对方");
-      onDone();
+    mutationFn: (next: string) =>
+      api("setUserPassword", { params: { id: user.id }, body: { password: next } }),
+    onSuccess: (_, next) => {
+      // The sheet stays: this is the only place the new password can still be read and copied.
+      if (stillOpen()) return setSaved(next);
+      // Closed while the request was on its way: the password did change, and nobody saw it.
+      toast.error(
+        `${truncate(user.email, 40)} 的密码已经重设，但面板已经关了，新密码没有显示。请再重设一次。`,
+      );
     },
     onError: (e) =>
       setError(
@@ -234,6 +290,16 @@ function ResetPasswordForm({ user, onDone }: { user: AdminUser; onDone: () => vo
         }),
       ),
   });
+  if (saved !== null)
+    return (
+      <PasswordMessage
+        done={`已重设 ${truncate(user.email, 40)} 的密码，对方要用新密码重新登录。`}
+        message={resetMessage(user.email, saved)}
+        warning="新密码只在这里显示这一次，关掉后就看不到了。请现在复制发给对方。"
+        unsaved="新密码只显示这一次，现在还没有复制。"
+        onDone={onDone}
+      />
+    );
   return (
     <form
       className="sheet-form"
@@ -242,7 +308,7 @@ function ResetPasswordForm({ user, onDone }: { user: AdminUser; onDone: () => vo
         setError(null);
         const problem = passwordProblem(password, user);
         if (problem) return setError(problem);
-        reset.mutate();
+        reset.mutate(password);
       }}
     >
       <fieldset disabled={reset.isPending}>
@@ -261,15 +327,16 @@ function ResetPasswordForm({ user, onDone }: { user: AdminUser; onDone: () => vo
             <span className="note-text">{error}</span>
           </p>
         ) : null}
-        <div className="sheet-actions">
-          <button type="button" className="btn btn-gray" onClick={onDone}>
-            取消
-          </button>
-          <button type="submit" className="btn btn-primary">
-            {reset.isPending ? "保存中…" : "重设密码"}
-          </button>
-        </div>
       </fieldset>
+      {/* Outside the fieldset: 取消 has to work while the request is on its way. */}
+      <div className="sheet-actions">
+        <button type="button" className="btn btn-gray" onClick={onDone}>
+          取消
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={reset.isPending}>
+          {reset.isPending ? "保存中…" : "重设密码"}
+        </button>
+      </div>
     </form>
   );
 }
@@ -290,14 +357,19 @@ function UserRow({
   const queryClient = useQueryClient();
   const menuId = useId();
   const moreRef = useRef<HTMLButtonElement>(null);
+  /** Disabling signs the person out everywhere, so it is asked about first. */
+  const [confirmDisable, setConfirmDisable] = useState(false);
   const update = useMutation({
     mutationFn: (body: { role?: Role; disabled?: boolean }) =>
       api("updateUser", { params: { id: user.id }, body }),
-    onSuccess: (next) => {
+    onSuccess: (next, body) => {
       queryClient.setQueryData(keys.users, (old: { users: AdminUser[] } | undefined) =>
         old ? { users: old.users.map((u) => (u.id === next.id ? next : u)) } : old,
       );
+      // Who may see 管理 hangs on the role: the navigation asks again who this person is.
+      if (body.role) void queryClient.invalidateQueries({ queryKey: keys.me });
     },
+    onSettled: () => setConfirmDisable(false),
     onError: (e) => {
       toast.error(describeError(e, adminErrors));
       void queryClient.invalidateQueries({ queryKey: keys.users });
@@ -352,24 +424,35 @@ function UserRow({
         <span className="menu-label user-menu-email" title={user.email}>
           {user.email}
         </span>
+        {/* Giving up your own admin role would lock you out of this page on the spot. */}
         <MenuItem
           icon={user.role === "admin" ? "person" : "shield_person"}
+          disabled={isMe && user.role === "admin"}
           onSelect={() => update.mutate({ role: user.role === "admin" ? "member" : "admin" })}
         >
-          {user.role === "admin" ? "改为成员" : "设为管理员"}
+          <span className="menu-item-text">
+            {user.role === "admin" ? "改为成员" : "设为管理员"}
+            {isMe && user.role === "admin" ? <small>不能把自己改为成员</small> : null}
+          </span>
         </MenuItem>
         <MenuItem
           icon={user.disabled ? "check_circle" : "block"}
           disabled={isMe && !user.disabled}
-          onSelect={() => update.mutate({ disabled: !user.disabled })}
+          onSelect={() =>
+            user.disabled ? update.mutate({ disabled: false }) : setConfirmDisable(true)
+          }
         >
           <span className="menu-item-text">
             {user.disabled ? "启用" : "停用"}
             {isMe && !user.disabled ? <small>不能停用自己</small> : null}
           </span>
         </MenuItem>
-        <MenuItem icon="key" onSelect={onResetPassword}>
-          重设密码
+        {/* Resetting your own password here would sign you out with a password nobody kept. */}
+        <MenuItem icon="key" disabled={isMe} onSelect={onResetPassword}>
+          <span className="menu-item-text">
+            重设密码
+            {isMe ? <small>改自己的密码请到 设置 → 账号</small> : null}
+          </span>
         </MenuItem>
         <span className="menu-sep" />
         <MenuItem icon="delete" danger disabled={isMe} onSelect={onDelete}>
@@ -379,6 +462,22 @@ function UserRow({
           </span>
         </MenuItem>
       </Menu>
+      <ConfirmDialog
+        open={confirmDisable}
+        title="停用这个用户？"
+        body={
+          <>
+            <span className="ellipsis dialog-subject" title={user.email}>
+              {user.email}
+            </span>
+            他会立刻在所有设备上被退出登录，之后不能再登录。视频和笔记都保留，随时可以重新启用。
+          </>
+        }
+        confirmLabel="停用"
+        busy={update.isPending}
+        onConfirm={() => update.mutate({ disabled: true })}
+        onClose={() => setConfirmDisable(false)}
+      />
     </div>
   );
 }

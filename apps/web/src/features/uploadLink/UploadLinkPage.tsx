@@ -8,12 +8,14 @@ import { Logo } from "../../components/Logo";
 import { UploadCard } from "../../components/UploadCard";
 import { UPLOAD_ACCEPT } from "../../lib/audio/prepare";
 import { formatBytes, transcriptIcon, transcriptLabel, transcriptTone } from "../../lib/format";
-import { hideLinkCode, readLinkCode } from "./code";
+import { hideLinkCode, openedWithoutLink, readLinkCode } from "./code";
 import { useLinkUpload } from "./useLinkUpload";
 
 type Link =
   | { kind: "loading" }
-  /** No code, a damaged one, or one the server does not know. */
+  /** Opened without any link: the code did not come along (see `openedWithoutLink`). */
+  | { kind: "missing" }
+  /** A damaged code, or one the server does not know. */
   | { kind: "invalid" }
   /** The server was not reached, or answered with something else than the link. */
   | { kind: "unreachable" }
@@ -31,6 +33,8 @@ async function fetchLink(client: UploadLinkClient): Promise<UploadLinkInfo | nul
 
 export function UploadLinkPage() {
   const [code, setCode] = useState(() => readLinkCode());
+  // Asked before the code leaves the address bar below: afterwards every tab looks bare.
+  const [bare, setBare] = useState(() => openedWithoutLink());
   const [link, setLink] = useState<Link>({ kind: "loading" });
   const client = useMemo(() => (code ? createUploadLinkClient(code) : null), [code]);
 
@@ -41,6 +45,7 @@ export function UploadLinkPage() {
     const onHash = () => {
       if (window.location.hash.length <= 1) return;
       setCode(readLinkCode());
+      setBare(false);
       hideLinkCode();
     };
     window.addEventListener("hashchange", onHash);
@@ -49,7 +54,7 @@ export function UploadLinkPage() {
 
   const load = useCallback(async () => {
     if (!client) {
-      setLink({ kind: "invalid" });
+      setLink({ kind: bare ? "missing" : "invalid" });
       return;
     }
     setLink({ kind: "loading" });
@@ -59,7 +64,7 @@ export function UploadLinkPage() {
     } catch {
       setLink({ kind: "unreachable" });
     }
-  }, [client]);
+  }, [client, bare]);
   useEffect(() => void load(), [load]);
 
   /** After a failed step: has the link been used or run out meanwhile? Then the page says so. */
@@ -83,6 +88,10 @@ export function UploadLinkPage() {
             <span className="spinner" />
             正在打开上传链接…
           </p>
+        ) : link.kind === "missing" ? (
+          <Message icon="link_off" title="上传链接没有带过来">
+            换一个浏览器打开时，链接不会跟着过来。请回到 DeepTutor，重新点一次那个链接。
+          </Message>
         ) : link.kind === "invalid" ? (
           <Message icon="link_off" title="这个链接打不开">
             可能复制不完整。回到 DeepTutor 再要一个。

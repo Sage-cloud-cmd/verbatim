@@ -70,6 +70,11 @@ export type MockVideo = {
   script?: readonly Line[];
   segments: Segment[];
   transcriptRevision: number;
+  /**
+   * The text is ready but the voices are still being told apart: `ticks` counts up once the video
+   * has been looked at (`seen`), then the segments are replaced with their speakers.
+   */
+  speakersPending?: { seen: boolean; ticks: number };
   notes: MockNotes | null;
   notesJob: NotesJob | null;
   /** When the server kept the audio after transcription; null when it has none. */
@@ -260,6 +265,10 @@ export function makeSegments(durationMs: number, lines: readonly Line[]): Segmen
   return segments;
 }
 
+/** A script as it reads before its speakers are told apart. */
+export const withoutSpeakers = (lines: readonly Line[]): string[] =>
+  lines.map((line) => (typeof line === "string" ? line : line[1]));
+
 export function linesFor(platform: Platform, language: string | null): readonly string[] {
   return platform === "youtube" || language === "en" ? enLines : zhLines;
 }
@@ -410,6 +419,8 @@ type SeedVideo = {
   original?: boolean;
   /** What is said, when it is not the default lecture for the platform and language. */
   script?: readonly Line[];
+  /** The script's speakers are not told apart yet: the text reads without them for now. */
+  speakersPending?: boolean;
   /** Markdown appended to the generated notes (long-text stress cases). */
   notesExtra?: string;
   notesModel?: string;
@@ -418,8 +429,9 @@ type SeedVideo = {
 
 function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
   const ready = seed.transcript.phase === "ready";
+  const lines = seed.script ?? linesFor(seed.platform, seed.language);
   const segments = ready
-    ? makeSegments(seed.durationMs, seed.script ?? linesFor(seed.platform, seed.language))
+    ? makeSegments(seed.durationMs, seed.speakersPending ? withoutSpeakers(lines) : lines)
     : [];
   const id = randomId("v");
   let notes: MockNotes | null = null;
@@ -469,6 +481,7 @@ function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
     original: seed.original ?? (!ready && seed.platform !== "youtube"),
     script: seed.script,
     cover: seed.cover ?? null,
+    ...(ready && seed.speakersPending ? { speakersPending: { seen: false, ticks: 0 } } : {}),
   };
 }
 
@@ -678,6 +691,21 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       ageMs: 2 * DAY + HOUR,
       language: "zh",
       script: interviewLines,
+      transcript: { phase: "ready" },
+      notes: "ai",
+      media: true,
+    },
+    {
+      // Text ready, speakers still being told apart: they arrive a few ticks after the video is
+      // first opened, as a new revision.
+      title: "圆桌：读博这几年学到的事 #学习方法",
+      platform: "web",
+      sourceUrl: "https://media.example.com/podcast/roundtable-phd.mp3",
+      durationMs: 76_000,
+      ageMs: 2 * DAY + 2 * HOUR,
+      language: "zh",
+      script: interviewLines,
+      speakersPending: true,
       transcript: { phase: "ready" },
       notes: "ai",
       media: true,

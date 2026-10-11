@@ -7,7 +7,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import type { SegmentInput, TranscriptOrigin } from "@verbatim/contract";
 import {
   audioMime,
@@ -27,6 +27,7 @@ import {
   finishJob,
   loadCredentials,
   mediaRetentionMs,
+  providerRow,
   recordTranscript,
   saveMediaFile,
   settleSpeakers,
@@ -39,10 +40,11 @@ import { type JobContext, LeaseLost } from "../context";
 import { saveCover } from "../covers";
 
 /**
- * Where the worker reads a video's audio from: the platform itself (Bilibili, public links), else
- * the original file, else the audio kept after an earlier transcription. Douyin is the other way
- * round: what the server already holds first (an extension import, the audio kept last time), and
- * Douyin itself only without it, so that transcribing again does not ask Douyin again.
+ * Where the worker reads a video's audio from: what the server already holds (an original still
+ * waiting, the audio an attempt that failed left behind, the audio kept after an earlier
+ * transcription), and the platform only without it. Transcribing again therefore never asks the
+ * platform again: that spares Douyin's small daily budget, saves the download everywhere, and
+ * keeps a video transcribable after its uploader has deleted it.
  */
 export function mediaInput(
   db: Db,
@@ -51,16 +53,13 @@ export function mediaInput(
   retentionMs: number | null,
   now: number,
 ): MediaInput {
-  const { platform, sourceUrl, sourceKey } = video;
-  const fetched = platform === "bilibili" || platform === "web" || platform === "douyin";
-  const source: MediaInput | null =
-    fetched && sourceUrl && sourceKey
-      ? { kind: "source", source: { platform, canonicalUrl: sourceUrl, sourceKey } }
-      : null;
-  if (source && platform !== "douyin") return source;
   const audio = storedAudio(db, paths, video.id, retentionMs, now);
   if (audio) return { kind: "file", ...audio };
-  if (source) return source;
+  const { platform, sourceUrl, sourceKey } = video;
+  const fetched = platform === "bilibili" || platform === "web" || platform === "douyin";
+  if (fetched && sourceUrl && sourceKey) {
+    return { kind: "source", source: { platform, canonicalUrl: sourceUrl, sourceKey } };
+  }
   throw new JobFailure("source_unavailable", noAudioReason(platform));
 }
 
@@ -82,31 +81,60 @@ type Speech = {
   speakers?: SpeakersLater;
 };
 
-/** `asr_primary`, then `asr_backup` if the primary fails (or is not set). */
+/** A person's speech-recognition slots, in the order they are tried. */
+const ASR_SLOTS = ["asr_primary", "asr_backup"] as const;
+
+function noRecognizer(): JobFailure {
+  return new JobFailure("asr_not_configured", "请先在设置里配置语音识别服务");
+}
+
+/**
+ * `asr_primary`, then `asr_backup` if the primary fails (or is not set). Each slot's key is
+ * decrypted for its own call only.
+ */
 async function recognizeSpeech(
   ctx: JobContext,
   audio: { path: string; durationMs: number },
 ): Promise<Speech> {
   const { db, box, job } = ctx;
-  const slots = [
-    loadCredentials(db, box, job.userId, "asr_primary"),
-    loadCredentials(db, box, job.userId, "asr_backup"),
-  ].filter((c): c is Credentials => c !== null);
-  if (slots.length === 0) {
-    throw new JobFailure("asr_not_configured", "请先在设置里配置语音识别服务");
-  }
-  let lastError: unknown;
-  for (const credentials of slots) {
+  // What is thrown if the slots were emptied while the media was being fetched.
+  let failure: unknown = noRecognizer();
+  for (const slot of ASR_SLOTS) {
+    const credentials = loadCredentials(db, box, job.userId, slot);
+    if (credentials === null) continue;
     try {
       return await ctx.platforms.transcribe(audio, credentials, ctx.signal, (p) =>
         ctx.progress("transcribing", p),
       );
     } catch (error) {
       if (ctx.signal.aborted) throw error;
-      lastError = redactKey(error, credentials);
+      failure = redactKey(error, credentials);
     }
   }
-  throw lastError;
+  throw failure;
+}
+
+/**
+ * Audio that was fetched from a platform for a transcription that then did not come about
+ * (recognition failed, the job ran out of time or was handed back): moved to `sources/<videoId>/`,
+ * where an original waits for another try, so that the next attempt reads it instead of going to
+ * the platform again. From there it is used, counted and cleaned up like any original. A video
+ * deleted meanwhile keeps nothing. Never throws: the failure in hand is what the job reports.
+ */
+function keepForRetry(ctx: JobContext, videoId: string, audioPath: string): void {
+  try {
+    if (!existsSync(audioPath) || !videoById(ctx.db, videoId)) return;
+    const dir = join(ctx.paths.sources, videoId);
+    mkdirSync(dir, { recursive: true });
+    const target = join(dir, basename(audioPath));
+    try {
+      renameSync(audioPath, target);
+    } catch {
+      copyFileSync(audioPath, target);
+    }
+  } catch {
+    // The disk or the database would not have it: the next attempt fetches again.
+  }
 }
 
 /**
@@ -207,9 +235,15 @@ async function addSpeakers(
  * neither holds the text back. Returns where the time went, for the log.
  */
 export async function runTranscribe(ctx: JobContext): Promise<string> {
-  const { db, job, settings } = ctx;
+  const { db, job } = ctx;
   const video = videoById(db, job.videoId);
   if (!video) throw new JobFailure("canceled", "视频已被删除");
+  // Asked before anything is fetched. Every transcription needs a recognizer: no source hands
+  // over subtitles today (the ones the extension reads are stored without a job). Finding out
+  // only after the download would waste it, and for Douyin one of the day's few requests.
+  if (!ASR_SLOTS.some((slot) => providerRow(db, job.userId, slot) !== undefined)) {
+    throw noRecognizer();
+  }
   const input = mediaInput(db, video, ctx.paths, mediaRetentionMs(db), ctx.now());
 
   const startedAt = performance.now();
@@ -217,6 +251,24 @@ export async function runTranscribe(ctx: JobContext): Promise<string> {
   const fetched = await ctx.platforms.fetchMedia(input, ctx.workDir, ctx.signal, (p) =>
     ctx.progress("fetching", p),
   );
+  try {
+    return await transcribeFetched(ctx, video, fetched, startedAt);
+  } catch (error) {
+    // A file the server already held is still where it was; what came from the platform is not
+    // thrown away with the job's scratch space.
+    if (input.kind === "source") keepForRetry(ctx, video.id, fetched.audioPath);
+    throw error;
+  }
+}
+
+/** Everything after the fetch (see `runTranscribe`). */
+async function transcribeFetched(
+  ctx: JobContext,
+  video: VideoRow,
+  fetched: FetchedMedia,
+  startedAt: number,
+): Promise<string> {
+  const { db, job, settings } = ctx;
   if (fetched.durationMs > settings.maxDurationMs) {
     throw new JobFailure(
       "media_too_long",

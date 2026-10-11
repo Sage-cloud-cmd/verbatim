@@ -7,6 +7,7 @@ import {
   type DataPaths,
   type Db,
   finishJob,
+  type JobKind,
   type JobRow,
   type JobStage,
   recordHeartbeat,
@@ -34,7 +35,12 @@ export type WorkerDeps = {
   log?: (message: string) => void;
 };
 
-type Running = { controller: AbortController; done: Promise<void>; shutdown: boolean };
+type Running = {
+  kind: JobKind;
+  controller: AbortController;
+  done: Promise<void>;
+  shutdown: boolean;
+};
 /** Work a finished job left running (see `JobContext.afterwards`). */
 type Following = { controller: AbortController; done: Promise<void> };
 
@@ -48,9 +54,10 @@ function seconds(ms: number): string {
 }
 
 /**
- * The queue consumer: claims up to `concurrency` jobs, renews their leases while they run,
- * aborts them at the wall-clock limit, and records the outcome. A job whose lease is lost
- * (the queue gave it to someone else) is abandoned without writing anything.
+ * The queue consumer: claims up to `concurrency` transcriptions and `notesConcurrency` notes
+ * jobs, renews their leases while they run, aborts them at the wall-clock limit, and records the
+ * outcome. A job whose lease is lost (the queue gave it to someone else) is abandoned without
+ * writing anything.
  */
 export function createWorker(deps: WorkerDeps) {
   const { db, settings } = deps;
@@ -59,14 +66,20 @@ export function createWorker(deps: WorkerDeps) {
   const running = new Map<string, Running>();
   const following = new Set<Following>();
   const timers: ReturnType<typeof setInterval>[] = [];
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
   let started = false;
+  /** Shutting down: no more jobs are claimed. Running ones may still be finishing (see `stop`). */
   let stopping = false;
+  /** The wait for running jobs is over: they are handed back, and what they left running ends. */
+  let halting = false;
+  /** The shutdown in progress, and what ends its wait for running jobs at once. */
+  let stopped: { done: Promise<void>; hurry: () => void } | null = null;
   let ticking = false;
 
   /** Starts `work` beside the queue; it is over when its promise settles, whichever way. */
   function afterwards(what: string, work: (signal: AbortSignal) => Promise<void>): void {
     const controller = new AbortController();
-    if (stopping) controller.abort(new Error("worker stopping"));
+    if (halting) controller.abort(new Error("worker stopping"));
     const entry: Following = { controller, done: Promise.resolve() };
     entry.done = Promise.resolve()
       .then(() => work(controller.signal))
@@ -121,24 +134,27 @@ export function createWorker(deps: WorkerDeps) {
       controller.abort(new Error("timed out"));
     }, settings.jobTimeoutMs);
     const workDir = join(deps.paths.work, job.id);
-    mkdirSync(workDir, { recursive: true });
-    const ctx: JobContext = {
-      db,
-      platforms: deps.platforms,
-      paths: deps.paths,
-      box: deps.box,
-      settings,
-      job,
-      signal: controller.signal,
-      workDir,
-      progress: progressReporter(job),
-      now,
-      log,
-      afterwards: (work) => afterwards(`what job ${job.id} left running`, work),
-    };
     const startedAt = performance.now();
     const took = () => seconds(performance.now() - startedAt);
+    // From here on the lease is being renewed: whatever goes wrong, starting the job included (a
+    // full disk refuses the scratch directory), must end in the `finally` below. A job that
+    // slipped past it would be renewed for ever and stay "running" with nobody working on it.
     try {
+      mkdirSync(workDir, { recursive: true });
+      const ctx: JobContext = {
+        db,
+        platforms: deps.platforms,
+        paths: deps.paths,
+        box: deps.box,
+        settings,
+        job,
+        signal: controller.signal,
+        workDir,
+        progress: progressReporter(job),
+        now,
+        log,
+        afterwards: (work) => afterwards(`what job ${job.id} left running`, work),
+      };
       const summary = await (job.kind === "transcribe" ? runTranscribe(ctx) : runNotes(ctx));
       log(`job ${job.id} (${job.kind}) succeeded in ${took()}${summary ? `: ${summary}` : ""}`);
     } catch (error) {
@@ -165,16 +181,32 @@ export function createWorker(deps: WorkerDeps) {
     requeueExpiredLeases(db, now());
   }
 
+  /**
+   * The kinds of job there is room for. Each kind has slots of its own, so that notes (which only
+   * wait on their model) never queue behind other videos' transcriptions, and a burst of notes
+   * never keeps a transcription waiting.
+   */
+  function kindsWithRoom(): JobKind[] {
+    const slots: Record<JobKind, number> = {
+      transcribe: settings.concurrency,
+      notes: settings.notesConcurrency,
+    };
+    for (const entry of running.values()) slots[entry.kind]--;
+    return (Object.keys(slots) as JobKind[]).filter((kind) => slots[kind] > 0);
+  }
+
   /** Claims jobs until the worker is full. */
   function claim(): number {
     if (stopping || ticking) return 0;
     ticking = true;
     try {
       let claimed = 0;
-      while (running.size < settings.concurrency && !stopping) {
-        const job = claimNextJob(db, settings.workerId, settings.leaseMs, now());
+      while (!stopping) {
+        const kinds = kindsWithRoom();
+        const job = claimNextJob(db, settings.workerId, settings.leaseMs, now(), kinds);
         if (!job) break;
         const entry: Running = {
+          kind: job.kind,
           controller: new AbortController(),
           done: Promise.resolve(),
           shutdown: false,
@@ -227,6 +259,8 @@ export function createWorker(deps: WorkerDeps) {
    * Gives covers to videos that have none yet — transcribed before covers existed, imported with
    * subtitles (no fetch), or whose cover failed the first time: the known source, else wherever
    * the platform keeps it. A round at a time; one that gets nothing waits `COVER_RETRY_MS`.
+   * Never rejects: it runs unawaited beside the queue, where a rejection nobody handles would
+   * take the whole worker down. A round that cannot even start (a busy database) is one log line.
    */
   function fillCovers(): Promise<void> {
     filling ??= (async () => {
@@ -250,9 +284,13 @@ export function createWorker(deps: WorkerDeps) {
           rmSync(dir, { recursive: true, force: true });
         }
       }
-    })().finally(() => {
-      filling = null;
-    });
+    })()
+      .catch((error) => {
+        log(`cover round failed: ${(error as Error)?.message ?? error}`);
+      })
+      .finally(() => {
+        filling = null;
+      });
     return filling;
   }
 
@@ -262,6 +300,34 @@ export function createWorker(deps: WorkerDeps) {
     } catch (error) {
       log(`cleanup failed: ${(error as Error)?.message ?? error}`);
     }
+  }
+
+  /** See `stop`. `hurried` settles when the wait for running jobs is to end at once. */
+  async function shutDown(drainMs: number, hurried: Promise<void>): Promise<void> {
+    stopping = true;
+    for (const timer of timers) clearInterval(timer);
+    coversController.abort(new Error("worker stopping"));
+    await filling;
+    if (drainMs > 0 && running.size > 0) {
+      log(`stopping: up to ${seconds(drainMs)} for ${running.size} running job(s) to finish`);
+      let timeUp: ReturnType<typeof setTimeout> | undefined;
+      const waited = new Promise<void>((resolve) => {
+        timeUp = setTimeout(resolve, drainMs);
+      });
+      const finished = Promise.all([...running.values()].map((r) => r.done));
+      await Promise.race([finished, waited, hurried]);
+      clearTimeout(timeUp);
+    }
+    // Alive until here: the leases of the jobs that were finishing were being renewed all along.
+    clearInterval(heartbeat);
+    halting = true;
+    for (const entry of running.values()) {
+      entry.shutdown = true;
+      entry.controller.abort(new Error("worker stopping"));
+    }
+    await Promise.all([...running.values()].map((r) => r.done));
+    for (const entry of following) entry.controller.abort(new Error("worker stopping"));
+    await Promise.all([...following].map((r) => r.done));
   }
 
   return {
@@ -277,7 +343,7 @@ export function createWorker(deps: WorkerDeps) {
       tick();
       timers.push(setInterval(() => safely("poll", claim), settings.pollEveryMs));
       timers.push(setInterval(() => safely("sweep", sweep), settings.sweepEveryMs));
-      timers.push(setInterval(() => safely("heartbeat", beat), settings.heartbeatEveryMs));
+      heartbeat = setInterval(() => safely("heartbeat", beat), settings.heartbeatEveryMs);
       timers.push(setInterval(housekeep, settings.cleanupEveryMs));
       void fillCovers();
       timers.push(setInterval(() => void fillCovers(), settings.coverEveryMs));
@@ -294,21 +360,23 @@ export function createWorker(deps: WorkerDeps) {
     },
 
     /**
-     * Stops claiming, hands running jobs back to the queue so another worker resumes them, and
-     * calls off what finished jobs left running.
+     * Stops claiming at once. Running jobs get up to `drainMs` to finish on their own (a job
+     * handed back starts over: it fetches again, and recognises again what was already paid
+     * for); what is still running then is aborted and handed back to the queue for another
+     * worker, and what finished jobs left running is called off. With no `drainMs` nothing is
+     * waited for. Asking again while it waits (a second signal) ends the wait.
      */
-    async stop(): Promise<void> {
-      stopping = true;
-      for (const timer of timers) clearInterval(timer);
-      coversController.abort(new Error("worker stopping"));
-      await filling;
-      for (const entry of running.values()) {
-        entry.shutdown = true;
-        entry.controller.abort(new Error("worker stopping"));
+    stop(options: { drainMs?: number } = {}): Promise<void> {
+      if (stopped === null) {
+        let hurry = () => {};
+        const hurried = new Promise<void>((resolve) => {
+          hurry = resolve;
+        });
+        stopped = { done: shutDown(options.drainMs ?? 0, hurried), hurry };
+      } else {
+        stopped.hurry();
       }
-      await Promise.all([...running.values()].map((r) => r.done));
-      for (const entry of following) entry.controller.abort(new Error("worker stopping"));
-      await Promise.all([...following].map((r) => r.done));
+      return stopped.done;
     },
   };
 }

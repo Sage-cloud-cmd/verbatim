@@ -4,6 +4,7 @@ import { createAdmin } from "./admin";
 import { createApp } from "./app";
 import { createAuth } from "./auth";
 import type { ApiConfig } from "./config";
+import { createImportDownloads } from "./library/import-downloads";
 import { createLibrary } from "./library/library";
 import { createProviders } from "./providers";
 import { createSignInGuard } from "./sign-in-guard";
@@ -25,7 +26,8 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
     trustedOrigins,
   });
   const signInGuard = createSignInGuard();
-  const library = createLibrary({ db, platforms, paths, limits: config.limits });
+  const downloads = createImportDownloads({ db, platforms, paths });
+  const library = createLibrary({ db, platforms, paths, limits: config.limits, downloads });
   const tokens = createTokens(db);
   const uploads = createUploads({ db, paths, limits: config.limits });
   const uploadLinks = createUploadLinks({ db, library, uploads, limits: config.limits });
@@ -52,6 +54,8 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
     db,
     auth,
     library,
+    /** Audio being downloaded for extension imports: work that outlives its request. */
+    downloads,
     tokens,
     uploadLinks,
     paths,
