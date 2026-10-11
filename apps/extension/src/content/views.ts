@@ -1,20 +1,29 @@
 import type { JobError, Notes, NotesState, TranscriptState } from "@verbatim/contract";
 import { formatTimestamp, isSettingsProblem, type Paragraph, speakerLabel } from "@verbatim/core";
 import type { VideoPage } from "../capture/pages";
-import { failureText, importHint, NO_AUDIO_HINT, transcriptStatus } from "../lib/labels";
-import type { VideoAction } from "../lib/messages";
+import {
+  failureText,
+  HAND_OVER_AGAIN_HINT,
+  importHint,
+  type Problem,
+  problemText,
+  SLOW_RETRYING,
+  SPEAKERS_PENDING,
+  transcriptStatus,
+} from "../lib/labels";
 import { button, h } from "./dom";
 import { renderMarkdown, type Seek, stampButton, tidyDraftTail } from "./markdown";
+import type { Busy } from "./model";
 
 // What the panel's body shows in each state, built fresh from plain inputs. The panel decides
 // when to build again; these only build.
-
-export type Busy = VideoAction | "import" | null;
 
 export type ViewActions = {
   connect: () => void;
   manual: () => void;
   retryLookup: () => void;
+  /** Read the transcript and the notes again now. */
+  retryReads: () => void;
   importPage: () => void;
   settings: () => void;
   retry: () => void;
@@ -100,23 +109,44 @@ export function problemView(message: string, unauthorized: boolean, actions: Vie
   ];
 }
 
+/** A lookup that ran into its deadline: it is being made again, and can be made again now. */
+export function slowView(actions: ViewActions): Node[] {
+  return [empty(null, `${SLOW_RETRYING}…`, button("重试", actions.retryLookup, { class: "btn" }))];
+}
+
+/**
+ * `stage`: what is going on while the page is being handed over (`importStageText`), null when it
+ * is not.
+ */
 export function importView(
   page: VideoPage,
-  importing: boolean,
+  stage: string | null,
   error: string | null,
   actions: ViewActions,
 ): Node[] {
+  const importing = stage !== null;
   const label = importing ? "正在交给 Verbatim…" : error ? "再试一次" : "交给 Verbatim";
-  const slow = importing && (page.platform === "douyin" || page.platform === "xiaoe");
   return [
     empty(
       "这个视频还不在 Verbatim 里",
       importHint(page.platform),
       button(label, actions.importPage, { class: "btn primary", disabled: importing }),
-      slow ? h("p", { class: "sub", text: "服务器正在下载音频，可能要一会儿" }) : null,
+      stage === null ? null : h("p", { class: "sub", attrs: { role: "status" }, text: stage }),
       error ? h("p", { class: "error-text", text: error }) : null,
     ),
   ];
+}
+
+/** A read that failed: why, or that it is being tried again, and a way to try it now. */
+function readProblem(problem: Problem, actions: ViewActions): HTMLElement {
+  const slow = problem.transient === "slow";
+  return row(
+    h("p", {
+      class: slow ? "sub" : "error-text",
+      text: slow ? `${SLOW_RETRYING}…` : problemText(problem),
+    }),
+    button("重试", actions.retryReads, { class: "btn quiet" }),
+  );
 }
 
 /** Stage and bar while the transcript is queued, fetched or transcribed; nothing otherwise. */
@@ -158,7 +188,7 @@ export type NotesInput = {
   /** The notes as last read: the current version, or the previous one while new ones are made. */
   notes: Notes | null;
   /** Reading the notes failed. */
-  problem: string | null;
+  problem: Problem | null;
   busy: Busy;
   error: string | null;
   /** Asking before regenerating over the person's own edits. */
@@ -253,7 +283,9 @@ export function notesView(input: NotesInput, actions: ViewActions): Node[] {
       }
       if (errorLine) nodes.push(errorLine);
       if (!notes) {
-        nodes.push(empty(null, input.problem ?? "正在读取笔记…"));
+        nodes.push(
+          input.problem ? readProblem(input.problem, actions) : empty(null, "正在读取笔记…"),
+        );
         return nodes;
       }
       nodes.push(markdown(notes.markdown));
@@ -285,12 +317,19 @@ export type TranscriptInput = {
   state: TranscriptState;
   /** There is a transcript to read (perhaps the previous one, while transcribing again). */
   readable: boolean;
-  /** The server has audio to transcribe from again (`VideoDetail.transcribeAgain`). */
-  transcribeAgain: boolean;
+  /**
+   * The server has audio to transcribe from again (`VideoDetail.transcribeAgain`); null until the
+   * video's record has been read, when no button is offered that might have to be taken back.
+   */
+  transcribeAgain: boolean | null;
   /** Paragraphs read so far; null until the transcript has been read. */
   paragraphs: readonly Paragraph[] | null;
-  problem: string | null;
+  problem: Problem | null;
+  /** The text is complete, but who says what is still being worked out. */
+  speakersPending: boolean;
   busy: Busy;
+  /** What is going on while the page is handed over again (`importStageText`). */
+  stage: string | null;
   error: string | null;
 };
 
@@ -308,21 +347,32 @@ export function transcriptTop(input: TranscriptInput, actions: ViewActions): Nod
     );
   }
   if (state.state === "failed") {
-    const retry = input.transcribeAgain
-      ? failureActions(state.error, "重新转录", actions.retry, input.busy === "retry", actions)
-      : [];
+    // No audio on the server to transcribe from again: the page itself can hand it over again.
+    const retry =
+      input.transcribeAgain === null
+        ? []
+        : input.transcribeAgain
+          ? failureActions(state.error, "重新转录", actions.retry, input.busy === "retry", actions)
+          : [
+              button("重新交给 Verbatim", actions.importPage, {
+                disabled: input.busy === "import",
+              }),
+            ];
     nodes.push(note("error", failureText("转录", state.error), state.error.detail, ...retry));
-    if (!input.transcribeAgain) nodes.push(h("p", { class: "sub", text: NO_AUDIO_HINT }));
+    if (input.stage !== null) {
+      nodes.push(h("p", { class: "sub", attrs: { role: "status" }, text: input.stage }));
+    } else if (input.transcribeAgain === false) {
+      nodes.push(h("p", { class: "sub", text: HAND_OVER_AGAIN_HINT }));
+    }
   }
   if (input.error) nodes.push(h("p", { class: "error-text", text: input.error }));
   if (input.readable && input.paragraphs === null) {
-    nodes.push(
-      input.problem
-        ? h("p", { class: "error-text", text: input.problem })
-        : empty(null, "正在读取原文…"),
-    );
+    nodes.push(input.problem ? readProblem(input.problem, actions) : empty(null, "正在读取原文…"));
   } else if (input.paragraphs?.length === 0 && state.state === "ready") {
     nodes.push(empty(null, "这个视频没有识别出文字。"));
+  } else if (input.speakersPending && input.paragraphs !== null) {
+    // So that the text re-flowing a little later, with names on it, is no surprise.
+    nodes.push(h("p", { class: "sub", attrs: { role: "status" }, text: SPEAKERS_PENDING }));
   }
   return nodes;
 }

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { VideoDetail } from "@verbatim/contract";
 import { formatTimestamp, timestampLink } from "@verbatim/core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, routeUrl } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { afterAudioChange } from "../../api/queries";
@@ -10,6 +10,7 @@ import { Icon } from "../../components/Icon";
 import { toast } from "../../components/toast";
 import { formatBytes, platformLabel } from "../../lib/format";
 import {
+  audioByDefault,
   biliEmbedUrl,
   canSwitchToAudio,
   choosePlayback,
@@ -33,20 +34,28 @@ type SurfaceProps = {
 function MediaSurface({
   src,
   initialMs,
+  play,
   onControl,
   onPosition,
   onFail,
-}: SurfaceProps & { src: string }) {
+}: SurfaceProps & { src: string; play: boolean }) {
   const ref = useRef<HTMLAudioElement>(null);
-  const initial = useRef(initialMs);
+  const initial = useRef({ ms: initialMs, play });
+  /** In seconds: where the audio was told to be before it knew how long it is. */
+  const wanted = useRef<number | null>(null);
   useEffect(() => {
     const audio = ref.current;
     if (!audio) return;
-    if (initial.current) audio.currentTime = initial.current / 1000;
+    const go = (ms: number) => {
+      wanted.current = ms / 1000;
+      audio.currentTime = ms / 1000;
+    };
+    if (initial.current.ms) go(initial.current.ms);
+    if (initial.current.play) void audio.play().catch(() => undefined);
     onControl({
       kind: "media",
       seek: (ms) => {
-        audio.currentTime = ms / 1000;
+        go(ms);
         void audio.play().catch(() => undefined);
         return "done";
       },
@@ -62,6 +71,13 @@ function MediaSurface({
         controls
         preload="metadata"
         src={src}
+        onLoadedMetadata={(e) => {
+          // Some browsers drop a position they are given before the audio's length is known.
+          const audio = e.currentTarget;
+          const at = wanted.current;
+          wanted.current = null;
+          if (at !== null && Math.abs(audio.currentTime - at) > 1) audio.currentTime = at;
+        }}
         onTimeUpdate={(e) => onPosition(e.currentTarget.currentTime * 1000)}
         onError={onFail}
       />
@@ -69,15 +85,69 @@ function MediaSurface({
   );
 }
 
+/**
+ * Our own audio that did not load: a dropped connection, a restart during a release, a format
+ * this browser cannot play. The audio is still on the server, so the card stays and offers to
+ * try again; a timestamp is as good a reason to as the button, and then plays from there.
+ */
+function MediaRetry({
+  onControl,
+  onRetry,
+}: Pick<SurfaceProps, "onControl"> & { onRetry: (ms?: number) => void }) {
+  useEffect(() => {
+    onControl({
+      kind: "media",
+      seek: (ms) => {
+        onRetry(ms);
+        return "done";
+      },
+    });
+    return () => onControl(null);
+  }, [onControl, onRetry]);
+  return (
+    <div className="audio-card">
+      <Icon name="headphones" />
+      <span className="audio-note" role="alert">
+        音频没加载出来
+      </span>
+      <button type="button" className="btn btn-card btn-sm" onClick={() => onRetry()}>
+        重试
+      </button>
+    </div>
+  );
+}
+
+/** How long a jump may stay unanswered before the same timestamp loads it again. */
+const BILI_LOAD_MS = 5_000;
+
 function BiliSurface({ id, initialMs, onControl }: SurfaceProps & { id: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const [initialSrc] = useState(() => biliEmbedUrl(id, (initialMs ?? 0) / 1000, false));
+  // What the frame element is created with; it changes only when the element has to be swapped.
+  const [src, setSrc] = useState(() => biliEmbedUrl(id, (initialMs ?? 0) / 1000, false));
+  /** The jump the frame is loading right now. */
+  const loading = useRef<{ url: string; since: number } | null>(null);
   useEffect(() => {
     onControl({
       kind: "bilibili",
       seek: (ms) => {
-        // No JS API: reload the embed at the new time.
-        if (frame.current) frame.current.src = biliEmbedUrl(id, ms / 1000, true);
+        // No JS API: the embed is loaded again at the new time. The same timestamp clicked again
+        // while that is still loading would only start the load over.
+        const url = biliEmbedUrl(id, ms / 1000, true);
+        const now = performance.now();
+        const jump = loading.current;
+        if (jump?.url === url && now - jump.since < BILI_LOAD_MS) return "done";
+        loading.current = { url, since: now };
+        // Not `frame.src = url`: on a frame that has loaded, that adds a history entry, and Back
+        // would step through every jump before leaving the page. Replacing the frame's location
+        // (allowed across origins) does not; neither does a new frame element's first load,
+        // which is the way out if the location cannot be reached.
+        try {
+          const page = frame.current?.contentWindow;
+          if (!page) throw new Error("the frame has no window yet");
+          page.location.replace(url);
+        } catch {
+          setSrc(url);
+        }
         return "done";
       },
     });
@@ -85,7 +155,16 @@ function BiliSurface({ id, initialMs, onControl }: SurfaceProps & { id: string }
   }, [id, onControl]);
   return (
     <div className="frame-box">
-      <iframe ref={frame} src={initialSrc} title="B 站播放器" allow="autoplay; fullscreen" />
+      <iframe
+        key={src}
+        ref={frame}
+        src={src}
+        title="B 站播放器"
+        allow="autoplay; fullscreen"
+        onLoad={() => {
+          loading.current = null;
+        }}
+      />
     </div>
   );
 }
@@ -101,13 +180,31 @@ function YouTubeSurface({
   const initial = useRef(initialMs);
   const callbacks = useRef({ onPosition, onFail });
   callbacks.current = { onPosition, onFail };
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const container = mount.current;
     if (!container) return;
     let disposed = false;
     let player: YouTubePlayer | null = null;
+    /** The player once it answers; until then a jump waits in `wanted`. */
+    let playing: YouTubePlayer | null = null;
+    let wanted: number | null = null;
     let timer = 0;
+    const go = (to: YouTubePlayer, ms: number) => {
+      to.seekTo(ms / 1000, true);
+      to.playVideo();
+    };
+    // The player takes jumps from the start: a timestamp clicked while it loads is where it
+    // begins, rather than something the page has to explain away.
+    onControl({
+      kind: "youtube",
+      seek: (ms) => {
+        if (playing) go(playing, ms);
+        else wanted = ms;
+        return "done";
+      },
+    });
     void loadYouTubeApi().then((api) => {
       if (disposed) return;
       if (!api) {
@@ -117,7 +214,6 @@ function YouTubeSurface({
       // YT.Player replaces the element it is given; hand it one React does not own.
       const seat = document.createElement("div");
       container.append(seat);
-      let ready = false;
       player = new api.Player(seat, {
         videoId: id,
         width: "100%",
@@ -130,16 +226,10 @@ function YouTubeSurface({
         events: {
           onReady: () => {
             if (disposed || !player) return;
-            ready = true;
             const current = player;
-            onControl({
-              kind: "youtube",
-              seek: (ms) => {
-                current.seekTo(ms / 1000, true);
-                current.playVideo();
-                return "done";
-              },
-            });
+            playing = current;
+            setReady(true);
+            if (wanted !== null) go(current, wanted);
             timer = window.setInterval(
               () => callbacks.current.onPosition((Number(current.getCurrentTime()) || 0) * 1000),
               500,
@@ -147,7 +237,8 @@ function YouTubeSurface({
           },
           onError: (event) => {
             // 100/101/150: the video cannot be embedded at all.
-            if (!ready || [100, 101, 150].includes(Number(event.data))) callbacks.current.onFail();
+            if (!playing || [100, 101, 150].includes(Number(event.data)))
+              callbacks.current.onFail();
           },
         },
       });
@@ -165,7 +256,17 @@ function YouTubeSurface({
     };
   }, [id, onControl]);
 
-  return <div ref={mount} className="frame-box" />;
+  return (
+    <div className="frame-box">
+      {ready ? null : (
+        <p className="frame-note" role="status">
+          <span className="spinner small" aria-hidden="true" />
+          正在载入 YouTube 播放器…
+        </p>
+      )}
+      <div ref={mount} />
+    </div>
+  );
 }
 
 function DouyinSurface({ id, onControl }: SurfaceProps & { id: string }) {
@@ -207,26 +308,46 @@ function DouyinSurface({ id, onControl }: SurfaceProps & { id: string }) {
 function OriginSurface({
   video,
   url,
+  initialMs,
   onControl,
 }: SurfaceProps & { video: VideoDetail; url: string }) {
+  /** The last time asked for: where the link opens the original, if its links carry a time. */
+  const [at, setAt] = useState(initialMs);
   useEffect(() => {
+    // A timestamp never leaves the page by itself: the text is highlighted as under any player,
+    // and going to the original site stays the person's own press on the link.
     onControl({
       kind: "origin",
       seek: (ms) => {
-        const link = timestampLink(video.platform, video.sourceUrl, ms);
-        if (!link) return "unsupported";
-        window.open(link, "_blank", "noopener,noreferrer");
+        setAt(ms);
         return "done";
       },
     });
     return () => onControl(null);
-  }, [video.platform, video.sourceUrl, onControl]);
+  }, [onControl]);
+  const site = platformLabel[video.platform];
+  const linkAt = (ms: number) => timestampLink(video.platform, url, ms) ?? url;
+  // Told by asking for two times, not by comparing with `url`, which may hold a time already.
+  const carriesTime = linkAt(1_000) !== linkAt(2_000);
   return (
     <div className="player-card">
       <Icon name="open_in_new" />
-      <p>这里不能直接播放，点时间戳会在原站打开对应位置（如果原站支持）。</p>
-      <a className="btn btn-card" href={url} target="_blank" rel="noopener noreferrer">
-        在{platformLabel[video.platform]}打开原视频 ↗
+      <p>
+        {carriesTime
+          ? "这里不能直接播放。点时间戳会高亮对应的文字，下面的链接也跟着换到那个时间。"
+          : "这里不能直接播放。点时间戳会高亮对应的文字。"}
+      </p>
+      <a
+        className="btn btn-card"
+        href={carriesTime && at !== undefined ? linkAt(at) : url}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {carriesTime && at !== undefined
+          ? `在 ${site} 打开 ${formatTimestamp(at)} ↗`
+          : carriesTime
+            ? `在 ${site} 打开原视频 ↗`
+            : `在${site}打开原视频 ↗`}
       </a>
     </div>
   );
@@ -295,6 +416,37 @@ function DeleteAudio({ video }: { video: VideoDetail }) {
   );
 }
 
+/** Where this browser keeps which of the two players the viewer last chose. */
+const CHOICE_KEY = "verbatim:player";
+
+/** True: our audio; false: the platform's player; null: never chosen (or storage is closed). */
+function readChoice(): boolean | null {
+  try {
+    const stored = localStorage.getItem(CHOICE_KEY);
+    return stored === "audio" ? true : stored === "embed" ? false : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeChoice(audio: boolean): void {
+  try {
+    localStorage.setItem(CHOICE_KEY, audio ? "audio" : "embed");
+  } catch {
+    // Storage is closed (private browsing): the choice lasts for this page.
+  }
+}
+
+/**
+ * Whether this viewer is on our audio wherever a video has any: they chose it, or never chose and
+ * the platform's player cannot jump. The page asks before it draws a platform's player from a
+ * list's summary, which does not say whether there is audio: that player would be swapped away
+ * a moment later.
+ */
+export function wantsAudio(video: VideoDetail): boolean {
+  return readChoice() ?? audioByDefault(video);
+}
+
 export function Player({
   video,
   initialMs,
@@ -306,22 +458,67 @@ export function Player({
   onControl: (control: PlayerControl | null) => void;
   onPosition: (ms: number) => void;
 }) {
-  const [preferAudio, setPreferAudio] = useState(false);
+  const [choice, setChoice] = useState(readChoice);
+  const preferAudio = choice ?? audioByDefault(video);
   const [failed, setFailed] = useState<string | null>(null);
-  let playback = choosePlayback(video, preferAudio);
-  const key = `${playback.kind}:${"id" in playback ? playback.id : ""}`;
-  // An embed that could not load falls back to the source link.
-  if (failed === key && playback.kind !== "origin") {
-    playback = video.sourceUrl ? { kind: "origin", url: video.sourceUrl } : { kind: "none" };
-  }
-  const props: SurfaceProps = { initialMs, onControl, onPosition, onFail: () => setFailed(key) };
+  const [attempt, setAttempt] = useState(0);
+  /** Where the person is: the last position a player reported or a timestamp asked for. */
+  const last = useRef(initialMs);
+  /** Where a player that is put up anew begins, and whether it plays at once. */
+  const [start, setStart] = useState({ ms: initialMs, play: false });
+  const report = useCallback(
+    (ms: number) => {
+      last.current = ms;
+      onPosition(ms);
+    },
+    [onPosition],
+  );
+  const register = useCallback(
+    (control: PlayerControl | null) => {
+      const seek = (ms: number) => {
+        last.current = ms;
+        return control?.seek(ms) ?? "unsupported";
+      };
+      onControl(control && { ...control, seek });
+    },
+    [onControl],
+  );
+  const retry = useCallback((ms?: number) => {
+    setStart({ ms: ms ?? last.current, play: ms !== undefined });
+    setFailed(null);
+    setAttempt((n) => n + 1);
+  }, []);
+
+  const chosen = choosePlayback(video, preferAudio);
+  const key = `${chosen.kind}:${"id" in chosen ? chosen.id : ""}`;
+  // Our own audio that could not load is still there to try again; an embed that could not falls
+  // back to the source link.
+  const broken = failed === key && chosen.kind === "media";
+  const fellBack = failed === key && !broken && chosen.kind !== "origin";
+  const playback: Playback = !fellBack
+    ? chosen
+    : video.sourceUrl
+      ? { kind: "origin", url: video.sourceUrl }
+      : { kind: "none" };
+  const props: SurfaceProps = {
+    initialMs: start.ms,
+    onControl: register,
+    onPosition: report,
+    onFail: () => {
+      setStart({ ms: last.current, play: false });
+      setFailed(key);
+    },
+  };
 
   return (
     <section className="player" aria-label="播放器">
-      {playback.kind === "media" ? (
+      {broken ? (
+        <MediaRetry onControl={register} onRetry={retry} />
+      ) : playback.kind === "media" ? (
         <MediaSurface
-          key={key}
+          key={`${key}${attempt}`}
           src={routeUrl("getMedia", { params: { id: video.id } })}
+          play={start.play}
           {...props}
         />
       ) : playback.kind === "bilibili" ? (
@@ -336,11 +533,20 @@ export function Player({
         <NoneSurface key={key} ready={video.transcript.state === "ready"} {...props} />
       )}
       <div className="player-foot">
-        {failed === key ? <span>播放器加载失败，已改为原站链接。</span> : null}
+        {fellBack ? <span>播放器加载失败，已改为原站链接。</span> : null}
         {playback.kind === "bilibili" ? <span>B 站播放器跳转时会重新加载。</span> : null}
         {playback.kind === "douyin" ? <span>抖音播放器不支持跳转，请手动拖动进度条。</span> : null}
         {canSwitchToAudio(video) ? (
-          <button type="button" className="player-switch" onClick={() => setPreferAudio((v) => !v)}>
+          <button
+            type="button"
+            className="player-switch"
+            onClick={() => {
+              // The other player takes over where this one is, and stays the choice from now on.
+              setStart({ ms: last.current, play: false });
+              setChoice(!preferAudio);
+              writeChoice(!preferAudio);
+            }}
+          >
             {preferAudio ? "改用原站播放器" : "改用音频播放（可精确跳转）"}
           </button>
         ) : null}

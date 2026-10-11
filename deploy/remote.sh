@@ -75,6 +75,10 @@ fi
 # --- this release ------------------------------------------------------------------
 cd "${RELEASE}"
 /usr/local/bin/bun install --frozen-lockfile --production --silent
+# Pages opened before this release keep finding the code they have not loaded yet.
+if [[ -e /opt/verbatim/current ]]; then
+  bash "${DEPLOY}/carry-assets.sh" "$(readlink -f /opt/verbatim/current)" "${RELEASE}"
+fi
 chmod -R a+rX "${RELEASE}"
 
 ln -sfn "${RELEASE}" /opt/verbatim/current.next

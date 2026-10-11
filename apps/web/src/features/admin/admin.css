@@ -70,6 +70,12 @@
   line-height: 1.65;
   resize: none;
 }
+/* iOS zooms the page when a field with smaller text takes the focus. */
+@media (max-width: 719px) {
+  .invite-text {
+    font-size: 16px;
+  }
+}
 
 /* ------------------------------------------------------------------ table (wide) */
 

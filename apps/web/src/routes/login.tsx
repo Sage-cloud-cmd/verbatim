@@ -2,7 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { authClient, describeAuthError } from "../api/auth";
-import { meQuery } from "../api/queries";
+import { discardEarly } from "../api/early";
+import { whoIsSignedIn } from "../api/queries";
 import { Icon } from "../components/Icon";
 import { initialOf } from "../components/TopBar";
 import { TranscriptDemo } from "../features/login/TranscriptDemo";
@@ -20,7 +21,7 @@ export const Route = createFileRoute("/login")({
   }),
   // Already signed in: go straight to where they wanted to be.
   beforeLoad: async ({ context, search }) => {
-    const me = await context.queryClient.fetchQuery(meQuery).catch(() => null);
+    const me = await whoIsSignedIn(context.queryClient).catch(() => null);
     if (me) throw redirect({ href: safeRedirect(search.redirect) });
   },
   component: LoginPage,
@@ -76,11 +77,19 @@ function LoginPage() {
       if (result.error) {
         const code = result.error.code;
         const message = describeAuthError(result.error, "登录失败，请稍后再试。");
-        if (code === "INVALID_EMAIL_OR_PASSWORD") return fail(message, "password");
+        if (code === "INVALID_EMAIL_OR_PASSWORD")
+          return fail(`${message}忘了密码请联系管理员重设。`, "password");
         if (code === "BANNED_USER") return fail(message, "email", true);
         if (code === "INVALID_EMAIL") return fail(message, "email");
         return fail(message, null);
       }
+      // Signed in: what was asked for before belongs to nobody now. The page being entered is
+      // got ready while the welcome shows (who this is, its code, its first data), not after.
+      discardEarly();
+      queryClient.clear();
+      // An address rather than a typed route, as `navigate` below takes it.
+      const entering = { href: destination } as Parameters<typeof router.preloadRoute>[0];
+      void router.preloadRoute(entering).catch(() => undefined);
       setPhase({ kind: "done", name: result.data.user.name.trim() || email.trim() });
     } catch {
       fail("网络连接失败，请检查网络后重试。", null);
@@ -98,15 +107,12 @@ function LoginPage() {
     }
     if (phase.kind === "entering") {
       const timer = window.setTimeout(
-        () => {
-          queryClient.clear();
-          void router.navigate({ href: destination, replace: true });
-        },
+        () => void router.navigate({ href: destination, replace: true }),
         reduced ? 0 : ENTER_MS,
       );
       return () => window.clearTimeout(timer);
     }
-  }, [phase, reduced, queryClient, router, destination]);
+  }, [phase, reduced, router, destination]);
 
   function edit(field: Field, value: string) {
     (field === "email" ? setEmail : setPassword)(value);

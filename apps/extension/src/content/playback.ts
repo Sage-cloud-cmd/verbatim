@@ -59,6 +59,15 @@ export function seekPage(ms: number): boolean {
   return true;
 }
 
+/** Pauses the page's video, or plays it: what space does on every supported site. */
+export function togglePlayback(): boolean {
+  const video = pageVideo();
+  if (!video) return false;
+  if (video.paused || video.ended) void video.play().catch(() => undefined);
+  else video.pause();
+  return true;
+}
+
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
 /**

@@ -3,8 +3,14 @@ import { intFromEnv, newId, type RuntimeConfig, runtimeConfig } from "@verbatim/
 
 export type WorkerSettings = {
   workerId: string;
-  /** Jobs run at once (`WORKER_CONCURRENCY`, 1 to 4). */
+  /** Transcriptions run at once (`WORKER_CONCURRENCY`, 1 to 4). */
   concurrency: number;
+  /**
+   * Notes written at once (`WORKER_NOTES_CONCURRENCY`, 1 to 4), beside the transcriptions: a
+   * notes job only waits on its model, and must not wait for a transcription slot behind other
+   * videos.
+   */
+  notesConcurrency: number;
   /** Wall-clock limit per job; the job is aborted and fails with `timed_out`. */
   jobTimeoutMs: number;
   maxDurationMs: number;
@@ -21,6 +27,13 @@ export type WorkerSettings = {
   coverEveryMs: number;
 };
 
+/**
+ * How long running jobs get to finish when the worker is told to stop (a release restarts it):
+ * most transcriptions are done within one to four minutes. `TimeoutStopSec` in
+ * `deploy/verbatim-worker.service` must stay above this, or systemd kills the worker mid-wait.
+ */
+export const SHUTDOWN_DRAIN_MS = 240_000;
+
 export type WorkerConfig = RuntimeConfig & { settings: WorkerSettings };
 
 export function workerConfig(env: Record<string, string | undefined> = process.env): WorkerConfig {
@@ -30,6 +43,7 @@ export function workerConfig(env: Record<string, string | undefined> = process.e
     settings: {
       workerId: `${hostname()}:${process.pid}:${newId().slice(0, 6)}`,
       concurrency: intFromEnv(env, "WORKER_CONCURRENCY", 2, 1, 4),
+      notesConcurrency: intFromEnv(env, "WORKER_NOTES_CONCURRENCY", 2, 1, 4),
       jobTimeoutMs: intFromEnv(env, "VERBATIM_JOB_TIMEOUT_MINUTES", 90) * 60_000,
       maxDurationMs: runtime.maxDurationMs,
       leaseMs: 90_000,

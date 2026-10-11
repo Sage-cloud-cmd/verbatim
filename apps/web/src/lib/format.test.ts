@@ -2,13 +2,42 @@ import { expect, test } from "bun:test";
 import {
   exportFilename,
   notesWritingLabel,
+  ringShare,
   shortTitle,
   splitHashtags,
   thinkingTitle,
   tidyDraftTail,
   titleSize,
+  transcriptLabel,
   truncate,
 } from "./format";
+
+test("a card's ring never shrinks on the way from queued to done", () => {
+  const steps = [
+    { state: "queued", position: 1 },
+    { state: "fetching" },
+    { state: "transcribing", progress: 0 },
+    { state: "transcribing", progress: 12 },
+    { state: "transcribing", progress: 40 },
+    { state: "transcribing", progress: 100 },
+    { state: "ready" },
+  ] as const;
+  const shares = steps.map(ringShare);
+  expect(shares).toEqual(shares.toSorted((a, b) => a - b));
+  // Empty while waiting, the real figure once it is past the fetching arc, full at the end.
+  expect(shares[0]).toBe(0);
+  expect(shares[4]).toBe(40);
+  expect(shares.at(-1)).toBe(100);
+});
+
+test("while the worker is not running, a place in the queue is not shown as a wait that will end", () => {
+  const queued = { state: "queued", position: 2 } as const;
+  expect(transcriptLabel(queued)).toBe("排队中 · 第 2 位");
+  expect(transcriptLabel(queued, true)).toBe("转录服务暂时没在运行");
+  // Only the queue is renamed: what is known to be so stays as it is.
+  expect(transcriptLabel({ state: "ready" }, true)).toBe("已转录");
+  expect(transcriptLabel({ state: "transcribing", progress: 40 }, true)).toBe("转录中 40%");
+});
 
 const BILIBILI =
   "北大学霸：小时候不理解妈妈，给我安排各种学习，长大了才发现，妈妈让我学的东西最终都反哺到我成长当中#家庭教育 #育儿经验分享 #智慧父母 #家长必看 #教育规划";

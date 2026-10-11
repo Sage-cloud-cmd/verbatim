@@ -47,6 +47,15 @@ export function describeError(
 export const isApiError = (error: unknown, code: ErrorCode): error is ApiError =>
   error instanceof ApiError && error.code === code;
 
+/**
+ * Whether a failed read is asked again straight away, after `failures` tries: only when the
+ * server was not reached at all (an answer of 4xx or 5xx will not change by asking again), twice
+ * at most, and not after waiting out the time limit: by then the page says it cannot reach the
+ * server and keeps trying from there.
+ */
+export const retryRead = (failures: number, error: unknown): boolean =>
+  isApiError(error, "network") && !error.timedOut && failures < 2;
+
 // Job failures are worded in core, so the extension says the same thing.
 export { describeJobError, isSettingsProblem } from "@verbatim/core";
 
@@ -59,4 +68,14 @@ const testFailures: Record<ProviderTestFailure, string> = {
   invalid_response: "服务商返回了无法识别的内容",
 };
 
-export const describeTestFailure = (reason: ProviderTestFailure) => testFailures[reason];
+/**
+ * Why a test or a model list did not work. `vendor`: the listed vendor's name when one was chosen.
+ * Its address is fixed and not on the form, so the words blame the model or name the vendor
+ * instead of an 接口地址 the person never typed.
+ */
+export function describeTestFailure(reason: ProviderTestFailure, vendor?: string): string {
+  if (vendor !== undefined && reason === "not_found") return "模型不存在";
+  if (vendor !== undefined && reason === "unreachable")
+    return `连不上${/^[A-Za-z]/.test(vendor) ? " " : ""}${vendor}`;
+  return testFailures[reason];
+}

@@ -15,11 +15,15 @@ export async function bilibiliPageStep(
   try {
     const page = new URL(location.href);
     const match = /^\/video\/(?:(BV[0-9A-Za-z]{10})|av(\d{1,15}))\/?$/i.exec(page.pathname);
+    // A playlist page (watch later, favourites) names its video in the query instead.
+    const listed = /^\/(?:list|festival)\//.test(page.pathname)
+      ? (page.searchParams.get("bvid") ?? "")
+      : "";
+    const bvid = (match?.[1] ?? listed).toLowerCase();
     const sameVideo =
-      match !== null &&
       (expected.bvid !== null
-        ? (match[1] ?? "").toLowerCase() === expected.bvid.toLowerCase()
-        : Number(match[2]) === expected.aid) &&
+        ? bvid !== "" && bvid === expected.bvid.toLowerCase()
+        : match !== null && Number(match[2]) === expected.aid) &&
       Number(page.searchParams.get("p") ?? "1") === expected.p;
     if (!sameVideo) return null;
 
@@ -104,13 +108,16 @@ export function readYoutubePlayer(videoId: string): unknown {
     return response?.videoDetails?.videoId === videoId ? response : null;
   };
   let response: Response | null = null;
-  try {
-    const player = document.getElementById("movie_player") as unknown as {
-      getPlayerResponse?: () => unknown;
-    } | null;
-    response = pick(player?.getPlayerResponse?.());
-  } catch {
-    response = null;
+  // The watch page's player, then the one a short plays in.
+  for (const id of ["movie_player", "shorts-player"]) {
+    try {
+      const player = document.getElementById(id) as unknown as {
+        getPlayerResponse?: () => unknown;
+      } | null;
+      response ??= pick(player?.getPlayerResponse?.());
+    } catch {
+      // Not a player, or not ready: the next source may know.
+    }
   }
   response ??= pick(
     (window as unknown as { ytInitialPlayerResponse?: unknown }).ytInitialPlayerResponse,

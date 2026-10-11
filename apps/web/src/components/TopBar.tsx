@@ -2,10 +2,11 @@
 // button. Middle: the section tabs. Right: the page's own actions, then the avatar menu.
 // Pages put their pieces in through portals (<TopBarBack>, <TopBarActions>, <TopBarMenu>), so
 // the bar never re-renders a page and a page's buttons keep their own state.
-import { Link, type LinkProps, useRouterState } from "@tanstack/react-router";
+import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import type { Me } from "@verbatim/contract";
 import { createContext, type ReactNode, use, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { backFrom } from "../features/library/returnTo";
 import { Icon } from "./Icon";
 import { Logo } from "./Logo";
 import { Menu, MenuItem } from "./Menu";
@@ -116,12 +117,42 @@ export function TopBar({
   );
 }
 
-/** Replaces the wordmark with a back button. */
-export function TopBarBack({ to, label }: { to: LinkProps["to"]; label: string }) {
+/**
+ * Leaves for the library the way the back arrow does: back in history when the library is the
+ * page before this one (same category, order, search and scroll), else to the library in the
+ * category and order last used.
+ */
+export function useLeaveForLibrary(): () => void {
+  const router = useRouter();
+  return () => {
+    const target = backFrom(router.state.location.state.__TSR_index);
+    if (target.kind === "history") router.history.back();
+    else void router.navigate({ to: "/", search: target.search });
+  };
+}
+
+/** Replaces the wordmark with a back button to the library. */
+export function TopBarBack({ label }: { label: string }) {
   const { left } = use(SlotsContext);
+  const router = useRouter();
+  const index = useRouterState({ select: (s) => s.location.state.__TSR_index });
   if (!left) return null;
+  const target = backFrom(index);
   return createPortal(
-    <Link to={to} className="tb-back" aria-label={label} title={label}>
+    // A link, so it can still be opened in a new tab; a plain click goes back when it can.
+    <Link
+      to="/"
+      search={target.kind === "library" ? target.search : {}}
+      className="tb-back"
+      aria-label={label}
+      title={label}
+      onClick={(event) => {
+        if (target.kind !== "history") return;
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+        event.preventDefault();
+        router.history.back();
+      }}
+    >
       <Icon name="chevron_left" />
     </Link>,
     left,

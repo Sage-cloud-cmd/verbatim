@@ -12,8 +12,12 @@ Environment=HOME=/var/lib/verbatim BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
 ExecStart=/usr/local/bin/bun apps/worker/src/index.ts
 Restart=on-failure
 RestartSec=3
-# On stop the worker hands running jobs back to the queue before exiting.
-TimeoutStopSec=30
+# On stop the worker lets running jobs finish for up to 4 minutes (SHUTDOWN_DRAIN_MS in
+# apps/worker/src/config.ts), then hands what is left back to the queue and exits. The timeout
+# stays above that. KillMode=mixed: only the worker itself gets SIGTERM; with the default, the
+# ffmpeg of every running job would get it too, and those jobs would fail instead of finishing.
+KillMode=mixed
+TimeoutStopSec=270
 
 NoNewPrivileges=true
 ProtectSystem=strict

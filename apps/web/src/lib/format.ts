@@ -114,9 +114,17 @@ export function formatRelative(iso: string, now = Date.now()): string {
   return formatDateTime(iso).slice(0, 10);
 }
 
-export function transcriptLabel(t: TranscriptState): string {
+/** What takes a queue position's place while nothing is working the queue off. */
+export const WORKER_DOWN = "转录服务暂时没在运行";
+
+/**
+ * `workerDown`: the server says its worker is not running. A place in the queue then means
+ * nothing, so the wait is named for what it is instead of 「排队中」 for ever.
+ */
+export function transcriptLabel(t: TranscriptState, workerDown = false): string {
   switch (t.state) {
     case "queued":
+      if (workerDown) return WORKER_DOWN;
       return t.position ? `排队中 · 第 ${t.position} 位` : "排队中";
     case "fetching":
       return "正在获取音频";
@@ -127,6 +135,20 @@ export function transcriptLabel(t: TranscriptState): string {
     case "failed":
       return `转录失败：${describeJobError(t.error.code)}`;
   }
+}
+
+/** How much of a card's ring is drawn while audio is being fetched: a quarter, spinning. */
+const FETCHING_SHARE = 25;
+
+/**
+ * How much of a card's progress ring is filled, 0–100. Fetching has no percentage (its quarter
+ * arc spins); transcribing fills from there, so the arc never shrinks when the first 「转录中 0%」
+ * arrives.
+ */
+export function ringShare(t: TranscriptState): number {
+  if (t.state === "fetching") return FETCHING_SHARE;
+  if (t.state === "transcribing") return Math.max(FETCHING_SHARE, t.progress);
+  return t.state === "ready" ? 100 : 0;
 }
 
 export function notesLabel(n: NotesState): string {

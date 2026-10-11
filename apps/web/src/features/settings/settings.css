@@ -65,7 +65,11 @@
 .add-chip .icon {
   font-size: 19px;
 }
-.add-chip:active {
+/* Full of its kind: it cannot be pressed, and looks it. */
+.add-chip:disabled {
+  opacity: 0.45;
+}
+.add-chip:active:not(:disabled) {
   transform: scale(0.92);
 }
 
@@ -233,6 +237,32 @@ a.group-row:active {
 }
 
 /* ------------------------------------------------------------------ inside the panels */
+
+/* The vendor menu: the system's own menu on a field that looks like the inputs around it. */
+.select {
+  position: relative;
+}
+.select > select {
+  appearance: none;
+  padding-right: 40px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.select > .icon {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  font-size: 20px;
+  color: var(--mute);
+  pointer-events: none;
+}
+
+/* A provider key is typed into a text field (a password field calls up the browser's password
+   manager); this hides it the way a password field would, until the eye is pressed. */
+.key-masked {
+  -webkit-text-security: disc;
+}
 
 .model-chips {
   display: flex;

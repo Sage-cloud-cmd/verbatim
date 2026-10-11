@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { codeFromHash, hideLinkCode, readLinkCode } from "./code";
+import { codeFromHash, hideLinkCode, openedWithoutLink, readLinkCode } from "./code";
 
 const CODE = `${"Ab3_-".repeat(8)}xyz`; // 43 characters of base64url
 const OTHER = "9".repeat(43);
@@ -94,4 +94,16 @@ test("a tab opened without any link has no code", () => {
   expect(readLinkCode(place)).toBeNull();
   hideLinkCode(place);
   expect(replaced).toEqual([]);
+});
+
+test("a tab opened with nothing after /u is told apart from a damaged link and from a kept code", () => {
+  expect(openedWithoutLink(tab("").place)).toBe(true);
+  expect(openedWithoutLink(tab("#").place)).toBe(true);
+  // Copied only in part: a link did come along, and it is the link that is wrong.
+  expect(openedWithoutLink(tab("#copied-only-half").place)).toBe(false);
+  expect(openedWithoutLink(tab(`#${CODE}`).place)).toBe(false);
+  // Reloaded after the code left the address bar: bare to look at, but the tab has its code.
+  const { place } = tab(`#${CODE}`);
+  hideLinkCode(place);
+  expect(openedWithoutLink(place)).toBe(false);
 });

@@ -1,32 +1,28 @@
 import type { VideoDetail } from "@verbatim/contract";
 import { formatTimestamp, type Paragraph, speakerLabel } from "@verbatim/core";
+import type { VideoAction } from "../lib/messages";
 import type { PanelPosition } from "../lib/prefs";
 
 // Decisions the in-page panel makes that do not need a page: kept apart so they can be tested.
 
 export type PanelTab = "notes" | "transcript";
 
+/** What the panel is in the middle of doing for the person. */
+export type Busy = VideoAction | "import" | null;
+
 /**
- * The tab a panel opens on until the person picks one: the notes whenever there are notes to read
- * or being written, else the transcript once there is one (or its failure to act on), else the
- * notes (which say they come after the transcript).
+ * The tab a panel shows a video on. It is chosen once, when the video first appears in an open
+ * panel, and after that only the person changes it — a tab that switches by itself while a video
+ * is being worked on takes the text away from under the reader. So it is the notes when there are
+ * notes to read or being written, and otherwise the transcript: what is there to read now, what
+ * will be there first, or the failure to act on.
  */
-export function defaultTab(
-  video: Pick<VideoDetail, "transcript" | "notes" | "transcriptInfo">,
-  hasPreviousNotes: boolean,
-): PanelTab {
+export function defaultTab(video: Pick<VideoDetail, "notes">, hasPreviousNotes: boolean): PanelTab {
   const notes = video.notes.state;
   if (notes === "ready" || notes === "generating" || (notes === "queued" && hasPreviousNotes)) {
     return "notes";
   }
-  if (
-    video.transcript.state === "ready" ||
-    video.transcript.state === "failed" ||
-    video.transcriptInfo !== null
-  ) {
-    return "transcript";
-  }
-  return "notes";
+  return "transcript";
 }
 
 export const DEFAULT_POSITION: PanelPosition = { right: 16, top: 72 };

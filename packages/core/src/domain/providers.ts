@@ -1,4 +1,4 @@
-import type { ProviderDraft, ProviderKind } from "@verbatim/contract";
+import type { ProviderDraft, ProviderKind, ProviderSlot } from "@verbatim/contract";
 import { DomainError } from "../ports/library";
 
 /** Named providers have fixed endpoints; only `openai_compatible` needs (and keeps) a base URL. */
@@ -8,24 +8,133 @@ export function effectiveBaseUrl(draft: Pick<ProviderDraft, "provider" | "baseUr
   return draft.baseUrl.replace(/\/+$/, "");
 }
 
+/** The draft's own key, or the key stored in `slot` (the slot being edited, or one it borrows from). */
+export type KeySource = { from: "draft" } | { from: "stored"; slot: ProviderSlot };
+
 /**
- * Which key a draft runs with. A draft without a key may reuse the stored one only while the
- * provider and base URL are unchanged, so a stored key is never sent to a different endpoint.
+ * Which key a draft for `slot` runs with, in this order: the one typed into it; the one stored in
+ * the slot itself; the one stored in the slot `keyFrom` names (one key per vendor: the same vendor
+ * in another slot is not pasted again). A stored key counts only while the slot holding it was
+ * stored for exactly the draft's provider and base URL, so a stored key is never sent to a
+ * different endpoint. `storedIn` answers for the slots of the one person asking.
  */
 export function keySource(
-  stored: { provider: ProviderKind; baseUrl: string | null } | null,
-  draft: Pick<ProviderDraft, "provider" | "baseUrl" | "apiKey">,
-): "draft" | "stored" {
-  if (draft.apiKey !== undefined) return "draft";
-  const sameEndpoint =
-    stored !== null &&
-    stored.provider === draft.provider &&
-    stored.baseUrl === effectiveBaseUrl(draft);
-  if (!sameEndpoint) throw new DomainError("validation_failed", "请填写 Key");
-  return "stored";
+  slot: ProviderSlot,
+  draft: Pick<ProviderDraft, "provider" | "baseUrl" | "apiKey" | "keyFrom">,
+  storedIn: (
+    slot: ProviderSlot,
+  ) => { provider: ProviderKind; baseUrl: string | null } | null | undefined,
+): KeySource {
+  if (draft.apiKey !== undefined) return { from: "draft" };
+  const baseUrl = effectiveBaseUrl(draft);
+  const holdsKey = (candidate: ProviderSlot) => {
+    const stored = storedIn(candidate);
+    return stored != null && stored.provider === draft.provider && stored.baseUrl === baseUrl;
+  };
+  if (holdsKey(slot)) return { from: "stored", slot };
+  if (draft.keyFrom !== undefined && holdsKey(draft.keyFrom))
+    return { from: "stored", slot: draft.keyFrom };
+  throw new DomainError("validation_failed", "请填写 Key");
+}
+
+/**
+ * The address somebody typed for an OpenAI-style API, as the URL they mean, or null when it is
+ * not an address. People write it the way it is said, without `https://`; every such API is
+ * served over https, so that is what goes in front. A scheme that was typed stays as it is.
+ * Without one the text must at least name a host with a dot in it: a key pasted into the wrong
+ * field is not sent anywhere as an address.
+ */
+export function typedBaseUrl(typed: string): string | null {
+  const text = typed.trim();
+  const schemed = /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
+  const url = schemed ? text : `https://${text.replace(/^\/+/, "")}`;
+  try {
+    const { hostname } = new URL(url);
+    return schemed || hostname.includes(".") ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The last four characters, or nothing for keys too short to hint at safely. */
 export function keyHint(apiKey: string): string | null {
   return apiKey.length >= 12 ? apiKey.slice(-4) : null;
+}
+
+/** What a settings slot is for: the two speech slots choose from one list, the LLM slot from another. */
+export type VendorUse = "asr" | "llm";
+
+/**
+ * A company whose key people paste into settings. Nearly all of them speak the OpenAI-style API, so
+ * a vendor is only a name for a provider kind plus, for `openai_compatible`, its fixed address:
+ * choosing one saves exactly what typing that address would. Nothing about a vendor is stored.
+ */
+export type Vendor = {
+  id: string;
+  name: string;
+  provider: ProviderKind;
+  /** Where its OpenAI-style API lives; null for the kinds whose endpoints the server knows. */
+  baseUrl: string | null;
+  uses: readonly VendorUse[];
+  /** The model to start from, where one answer is right: 百炼's speech API takes exactly one. */
+  model?: Partial<Record<VendorUse, string>>;
+};
+
+const openAiStyle = (id: string, name: string, baseUrl: string, uses: readonly VendorUse[]) =>
+  ({ id, name, provider: "openai_compatible", baseUrl, uses }) satisfies Vendor;
+
+/**
+ * In menu order. Every address was asked for its model list without a key on 2026-10-10 and
+ * answered as an API (401 JSON, or the list itself). Speech is offered only where the vendor has
+ * `/audio/transcriptions`.
+ */
+export const VENDORS: readonly Vendor[] = [
+  {
+    id: "dashscope",
+    name: "阿里云百炼",
+    provider: "dashscope",
+    baseUrl: null,
+    uses: ["asr", "llm"],
+    model: { asr: "qwen-audio-3.0-asr-flash" },
+  },
+  {
+    id: "siliconflow",
+    name: "硅基流动",
+    provider: "siliconflow",
+    baseUrl: null,
+    uses: ["asr", "llm"],
+  },
+  openAiStyle("deepseek", "DeepSeek", "https://api.deepseek.com/v1", ["llm"]),
+  openAiStyle("volcengine", "火山方舟（豆包）", "https://ark.cn-beijing.volces.com/api/v3", [
+    "llm",
+  ]),
+  openAiStyle("zhipu", "智谱", "https://open.bigmodel.cn/api/paas/v4", ["llm"]),
+  openAiStyle("moonshot", "月之暗面 Kimi", "https://api.moonshot.cn/v1", ["llm"]),
+  openAiStyle("hunyuan", "腾讯混元", "https://api.hunyuan.cloud.tencent.com/v1", ["llm"]),
+  openAiStyle("openai", "OpenAI", "https://api.openai.com/v1", ["asr", "llm"]),
+  openAiStyle("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", ["llm"]),
+  openAiStyle("groq", "Groq", "https://api.groq.com/openai/v1", ["asr", "llm"]),
+  openAiStyle("xai", "xAI", "https://api.x.ai/v1", ["llm"]),
+];
+
+/** The vendors a slot of that use chooses from, in menu order. */
+export function vendorsFor(use: VendorUse): Vendor[] {
+  return VENDORS.filter((vendor) => vendor.uses.includes(use));
+}
+
+/**
+ * Which vendor a setting belongs to, or null for an address somebody typed. A typed address that
+ * is a listed vendor's, character for character (slashes at the end aside), is that vendor: the
+ * same comparison that decides whether a stored key may be reused.
+ */
+export function vendorOf(setting: {
+  provider: ProviderKind;
+  baseUrl: string | null;
+}): Vendor | null {
+  if (setting.provider !== "openai_compatible") {
+    return VENDORS.find((vendor) => vendor.provider === setting.provider) ?? null;
+  }
+  const base = setting.baseUrl?.replace(/\/+$/, "");
+  if (!base) return null;
+  return VENDORS.find((vendor) => vendor.baseUrl === base) ?? null;
 }

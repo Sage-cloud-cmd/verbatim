@@ -1,5 +1,4 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import type { ExportFormat, VideoDetail } from "@verbatim/contract";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { api, saveFile } from "../../api/client";
@@ -8,7 +7,7 @@ import { applySummary } from "../../api/queries";
 import { TitleTags } from "../../components/common";
 import { Icon } from "../../components/Icon";
 import { Menu, MenuItem } from "../../components/Menu";
-import { TopBarActions, TopBarBack, TopBarMenu } from "../../components/TopBar";
+import { TopBarActions, TopBarBack, TopBarMenu, useLeaveForLibrary } from "../../components/TopBar";
 import { showToast, toast } from "../../components/toast";
 import {
   exportFilename,
@@ -31,7 +30,7 @@ const formats: { format: ExportFormat; label: string }[] = [
 /** Back, export and delete in the top bar; on phones export and delete fold into "more". */
 export function DetailBar({ video }: { video: VideoDetail }) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const leave = useLeaveForLibrary();
   const exportRef = useRef<HTMLButtonElement>(null);
   const exportMenu = useId();
   const exporter = useMutation({
@@ -46,9 +45,10 @@ export function DetailBar({ video }: { video: VideoDetail }) {
   });
   const ready = video.transcript.state === "ready";
 
+  // Back where the person came from, as the arrow would: the library keeps its place.
   function remove() {
     scheduleDelete(queryClient, video.id, video.title);
-    void navigate({ to: "/" });
+    leave();
   }
 
   const exportItems = (
@@ -68,7 +68,7 @@ export function DetailBar({ video }: { video: VideoDetail }) {
 
   return (
     <>
-      <TopBarBack to="/" label="返回视频库" />
+      <TopBarBack label="返回视频库" />
       <TopBarActions>
         <button
           ref={exportRef}

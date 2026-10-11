@@ -63,7 +63,7 @@ function SharePage() {
 
   return (
     <main className="share">
-      <TopBarBack to="/" label="返回视频库" />
+      <TopBarBack label="返回视频库" />
       <section className="m-card share-card" aria-live="polite">
         <span className="share-icon" aria-hidden="true">
           <Icon name="link" />
@@ -107,7 +107,7 @@ function SharePage() {
 function NoLink() {
   return (
     <main className="message-page">
-      <TopBarBack to="/" label="返回视频库" />
+      <TopBarBack label="返回视频库" />
       <span className="message-page-icon">
         <Icon name="link_off" />
       </span>
@@ -135,7 +135,7 @@ function PhoneOnlyLink({
   const words = phoneOnly[source];
   return (
     <main className="share">
-      <TopBarBack to="/" label="返回视频库" />
+      <TopBarBack label="返回视频库" />
       <section className="m-card share-card">
         <span className="share-icon" data-tone="mute" aria-hidden="true">
           <Icon name="screen_record" />

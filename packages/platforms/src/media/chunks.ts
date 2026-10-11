@@ -3,16 +3,22 @@
 export type Span = { startMs: number; endMs: number };
 
 /**
- * What `silencedetect` found. `silent`: real pauses, skipped when chunks are cut. `quiet` and then
- * `soft`: ever looser thresholds, used only as cut points when a stretch has no real pause (speech
- * over background music); nothing inside a quiet or soft span is ever skipped.
+ * What `silencedetect` found, by two different questions.
+ *
+ * What may be left out: only `dead` spans, where there is no sound to speak of (digital silence,
+ * an empty stretch of a recording).
+ *
+ * Where a chunk may be cut: in a `silent` span (the level of an ordinary pause), else a `quiet`
+ * one, else a `soft` one — ever looser thresholds for speech over background music. Nothing
+ * inside these is ever left out: by its level a pause can as well be someone speaking quietly,
+ * or a whole recording made too far from the microphone.
  */
-export type Silences = { silent: Span[]; quiet: Span[]; soft: Span[] };
+export type Silences = { dead: Span[]; silent: Span[]; quiet: Span[]; soft: Span[] };
 
-/** A piece of audio sent to a recognizer. `speechMs` excludes the silence inside it. */
+/** A piece of audio sent to a recognizer. `speechMs` is how much of it is not dead silence. */
 export type PlannedChunk = Span & { speechMs: number };
 
-/** Margin kept around speech when a chunk is trimmed to a silence, so soft onsets survive. */
+/** Margin kept around sound when a chunk is trimmed to a dead span, so soft onsets survive. */
 const PAD_MS = 150;
 /** Cuts never produce a chunk shorter than this, unless the audio itself is shorter. */
 const MIN_CHUNK_MS = 1_000;
@@ -53,38 +59,59 @@ function overlap(a: Span, b: Span): number {
 }
 
 /**
- * Where to end a chunk that starts at `pos`: in the longest candidate span of the chunk's
- * second half, else the latest one, else null.
+ * Where a chunk that starts at `pos` could end inside one kind of span. `late`: in the chunk's
+ * second half, in the longest span that reaches into it. `early`: the latest one before that,
+ * which leaves a chunk shorter than half the maximum.
  */
-function cutIn(spans: readonly Span[], pos: number, maxMs: number): number | null {
+type Cuts = { late: number | null; early: number | null };
+
+function cutsIn(spans: readonly Span[], pos: number, maxMs: number): Cuts {
   const earliest = pos + MIN_CHUNK_MS;
+  const half = pos + maxMs / 2;
   const limit = pos + maxMs;
-  let best: { cut: number; length: number } | null = null;
-  let latest: number | null = null;
+  let late: { cut: number; length: number } | null = null;
+  let early: number | null = null;
   for (const span of spans) {
     const from = Math.max(span.startMs, earliest);
     const to = Math.min(span.endMs, limit);
     if (to <= from) continue;
-    const cut = Math.round((from + to) / 2);
-    latest = Math.max(latest ?? cut, cut);
-    if (cut >= pos + maxMs / 2 && (best === null || to - from >= best.length)) {
-      best = { cut, length: to - from };
+    if (to <= half) {
+      early = Math.max(early ?? 0, Math.round((from + to) / 2));
+    } else if (late === null || to - from >= late.length) {
+      late = { cut: Math.round((Math.max(from, half) + to) / 2), length: to - from };
     }
   }
-  return best?.cut ?? latest;
+  return { late: late?.cut ?? null, early };
 }
 
 /**
- * Splits `[0, durationMs]` into chunks of at most `maxMs`, cutting in a real pause when the
- * stretch has one, else in a quiet moment, else in a soft one, else at `maxMs` sharp (which may
- * split a word). Leading and trailing silence is trimmed (keeping `PAD_MS`) and chunks that are
- * silent throughout are dropped. Every millisecond outside a silence lands in exactly one chunk.
+ * Where a chunk that starts at `pos` ends. In its second half whenever any kind of cut point is
+ * there: a real pause, else a quiet moment, else a soft one. Only without one does it end early
+ * (again a pause before a quiet or a soft moment), and with no cut point at all at `maxMs` sharp,
+ * which may split a word. So a pause a few seconds in does not make a chunk of a few seconds
+ * while a later moment would do.
+ */
+function cutAfter(silences: Silences, pos: number, maxMs: number): number {
+  const early: (number | null)[] = [];
+  for (const kind of [silences.silent, silences.quiet, silences.soft]) {
+    const cuts = cutsIn(kind, pos, maxMs);
+    if (cuts.late !== null) return cuts.late;
+    early.push(cuts.early);
+  }
+  return early.find((cut) => cut !== null) ?? pos + maxMs;
+}
+
+/**
+ * Splits `[0, durationMs]` into chunks of at most `maxMs`, cut where `cutAfter` says. Dead
+ * silence at a chunk's start and end is trimmed (keeping `PAD_MS`) and chunks that are dead
+ * throughout are dropped. Every millisecond outside a dead span lands in exactly one chunk:
+ * whatever might be speech is sent, and a chunk of room tone merely comes back without words.
  */
 export function planChunks(durationMs: number, silences: Silences, maxMs: number): PlannedChunk[] {
-  const { silent } = silences;
-  /** Where speech resumes at or after `ms`. */
+  const { dead } = silences;
+  /** Where sound resumes at or after `ms`. */
   const resume = (ms: number) => {
-    const silence = silent.find((s) => s.startMs <= ms && ms < s.endMs);
+    const silence = dead.find((s) => s.startMs <= ms && ms < s.endMs);
     return silence ? Math.max(ms, silence.endMs - PAD_MS) : ms;
   };
 
@@ -95,23 +122,19 @@ export function planChunks(durationMs: number, silences: Silences, maxMs: number
       spans.push({ startMs: pos, endMs: durationMs });
       break;
     }
-    const cut =
-      cutIn(silent, pos, maxMs) ??
-      cutIn(silences.quiet, pos, maxMs) ??
-      cutIn(silences.soft, pos, maxMs) ??
-      pos + maxMs;
+    const cut = cutAfter(silences, pos, maxMs);
     spans.push({ startMs: pos, endMs: cut });
     pos = resume(cut);
   }
 
   const chunks: PlannedChunk[] = [];
   for (const span of spans) {
-    const tail = silent.find((s) => s.startMs < span.endMs && span.endMs <= s.endMs);
+    const tail = dead.find((s) => s.startMs < span.endMs && span.endMs <= s.endMs);
     const endMs = tail
       ? Math.max(span.startMs, Math.min(span.endMs, tail.startMs + PAD_MS))
       : span.endMs;
     const trimmed = { startMs: span.startMs, endMs };
-    const speechMs = endMs - span.startMs - silent.reduce((sum, s) => sum + overlap(s, trimmed), 0);
+    const speechMs = endMs - span.startMs - dead.reduce((sum, s) => sum + overlap(s, trimmed), 0);
     if (speechMs > 0) chunks.push({ ...trimmed, speechMs });
   }
   return chunks;
