@@ -27,6 +27,24 @@ const formats: { format: ExportFormat; label: string }[] = [
   { format: "txt", label: "TXT 纯文本" },
 ];
 
+const languageNames: Record<string, string> = {
+  zh: "中文",
+  en: "英文",
+  ja: "日文",
+  ko: "韩文",
+  yue: "粤语",
+  es: "西班牙文",
+  fr: "法文",
+  de: "德文",
+  ru: "俄文",
+};
+
+/** A transcript language as a person says it; a language not listed shows as its code. */
+function languageName(code: string): string {
+  const main = code.trim().toLowerCase().split(/[-_]/)[0] ?? "";
+  return languageNames[main] ?? code.toUpperCase();
+}
+
 /** Back, export and delete in the top bar; on phones export and delete fold into "more". */
 export function DetailBar({ video }: { video: VideoDetail }) {
   const queryClient = useQueryClient();
@@ -219,7 +237,7 @@ export function VideoHeading({ video }: { video: VideoDetail }) {
           <span className="only-wide">添加于 </span>
           {formatDateTime(video.createdAt)}
         </span>
-        {video.language ? <span>语言 {video.language}</span> : null}
+        {video.language ? <span>语言 {languageName(video.language)}</span> : null}
         {video.sourceUrl ? (
           <a
             href={video.sourceUrl}

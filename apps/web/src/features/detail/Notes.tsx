@@ -323,7 +323,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       toast.error(
         describeError(e, {
           conflict: "现在不能重新生成：转录还没完成，或笔记正在生成",
-          validation_failed: "还没有配置 LLM，请先到设置里填写",
+          validation_failed: "还没有配置写笔记的模型，请先到设置里填写",
           limit_reached: "操作太频繁，请稍后再试",
         }),
       );
@@ -351,7 +351,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
   async function copy(markdown: string) {
     try {
       await navigator.clipboard.writeText(markdown);
-      showToast("已复制 Markdown", { tone: "success", icon: "content_copy" });
+      showToast("已复制", { tone: "success", icon: "content_copy" });
     } catch {
       toast.error("复制失败，请手动选中复制");
     }
@@ -437,8 +437,8 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
             <button
               type="button"
               className="tool-btn"
-              aria-label="复制 Markdown"
-              title="复制 Markdown"
+              aria-label="复制笔记"
+              title="复制笔记"
               onClick={() => void copy(reading.markdown)}
             >
               <Icon name="content_copy" />
@@ -451,17 +451,17 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
 
       {n.state === "unconfigured" ? (
         <div className="notes-empty">
-          <p>还没有配置 LLM，所以不会生成笔记。</p>
+          <p>还没有配置写笔记的模型，所以不会生成笔记。</p>
           <Link to="/settings" hash="providers" className="btn btn-tinted btn-sm">
             <Icon name="key" />
-            去配置 LLM
+            去设置
           </Link>
         </div>
       ) : null}
 
       {n.state === "none" ? (
         <div className="notes-empty">
-          <p>转录完成时还没有配置 LLM，所以还没有笔记。</p>
+          <p>转录完成时还没有配置写笔记的模型，所以还没有笔记。</p>
           <button
             type="button"
             className="btn btn-tinted btn-sm"
