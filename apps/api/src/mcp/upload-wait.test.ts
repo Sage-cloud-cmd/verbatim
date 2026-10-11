@@ -150,6 +150,17 @@ test("nothing uploaded: the whole wait is held, then the user is asked to upload
   expect(result.text).not.toContain("现在就再调用");
 });
 
+test("a server told to stop does not go on waiting for a file", async () => {
+  const link = await linked();
+  const stop = new AbortController();
+  const { clock, slept } = stagedClock({ 1: () => stop.abort() });
+  const ctx = tools(clock, 25);
+  ctx.stopping = stop.signal;
+  const result = await toolHandlers.get_upload_link(ctx, { link_id: link.id });
+  expect(result.structured).toMatchObject({ state: "open", next: "upload" });
+  expect(slept()).toBe(2);
+});
+
 test("a file still arriving at the deadline: call again; one that has been arriving for too long: over to the user", async () => {
   const link = await linked();
   link.start();

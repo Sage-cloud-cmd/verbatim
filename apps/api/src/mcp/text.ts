@@ -114,6 +114,7 @@ export type Verdict = {
   etaSeconds: number | null;
   etaBasis: McpEtaBasis | null;
   ageSeconds: number | null;
+  serverStopping?: boolean;
 };
 
 /** Where the page of transcript in an answer stands (`PageInfo` in the contract). */
@@ -132,7 +133,7 @@ export function nextStepText(
   video: Pick<VideoSummary, "id" | "platform" | "transcript" | "durationMs" | "notes"> & {
     transcribeAgain?: boolean;
   },
-  { next, etaSeconds, etaBasis, ageSeconds }: Verdict,
+  { next, etaSeconds, etaBasis, ageSeconds, serverStopping }: Verdict,
   page: Page | null = null,
 ): string {
   const label = transcriptLabel(video.transcript);
@@ -157,6 +158,10 @@ export function nextStepText(
     }
     case "wait": {
       const eta = etaSeconds === null ? "" : `，预计还要约 ${etaText(etaSeconds)}`;
+      if (serverStopping) {
+        // The server is restarting: the next call may find nobody there for a few seconds.
+        return `还在处理：${label}${eta}。服务器正在重启，这次没有接着等，视频不受影响。下一步：过几秒再调用 ${again}；要是连不上就再试一次，还不行就告诉用户服务器正在更新，请他一两分钟后再问。`;
+      }
       return `还在处理：${label}${eta}。下一步：现在就再调用 ${again}，它会接着等并报告进度。`;
     }
     case "later": {

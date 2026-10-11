@@ -71,6 +71,8 @@ export type ToolContext = {
   defaultWaitSeconds: number;
   /** Time and sleep while holding on; tests replace it so that nothing really waits. */
   clock?: WaitClock | undefined;
+  /** Aborts when the server is told to stop: calls that are holding on answer at once. */
+  stopping?: AbortSignal | undefined;
 };
 
 /** What belongs to one call rather than to the person making it. */
@@ -168,6 +170,7 @@ function holdOn(
     facts: factsReader(ctx.pipeline, ctx.userId),
     waitSeconds,
     signal: call?.signal,
+    stop: ctx.stopping,
     clock: ctx.clock,
     onRead: report
       ? (video) => report(transcriptStage(video.transcript), progressPercent(video.transcript))
@@ -510,6 +513,7 @@ export const toolHandlers: Handlers = {
       settled: (reading) => reading.state !== "open",
       waitSeconds: budget,
       signal: call?.signal,
+      stop: ctx.stopping,
       clock: ctx.clock,
       onRead: report
         ? async (reading) => {
