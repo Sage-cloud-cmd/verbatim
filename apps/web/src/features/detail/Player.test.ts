@@ -7,6 +7,7 @@ import type {} from "./youtubeApi";
 
 const page = await openPage();
 afterAll(page.close);
+const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 type Control = { kind: string; seek: (ms: number) => "done" | "unsupported" };
 const { Player } = (await import(untyped("./Player.tsx"))) as {
   Player: FunctionComponent<{
@@ -27,7 +28,7 @@ afterEach(() => {
 });
 const wait = (ms: number) => page.elapse(ms, (step) => jest.advanceTimersByTime(step));
 
-function video(platform: VideoDetail["platform"], sourceUrl: string): VideoDetail {
+function video(platform: VideoDetail["platform"], sourceUrl: string | null): VideoDetail {
   return {
     id: "v1",
     title: "一个视频",
@@ -50,18 +51,29 @@ function video(platform: VideoDetail["platform"], sourceUrl: string): VideoDetai
 async function openPlayer(of: VideoDetail) {
   let control: Control | null = null;
   const view = await page.mount(
-    createElement(Player, {
-      video: of,
-      initialMs: undefined,
-      onControl: (next) => {
-        control = next;
-      },
-      onPosition: () => {},
-    }),
+    createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      createElement(Player, {
+        video: of,
+        initialMs: undefined,
+        onControl: (next) => {
+          control = next;
+        },
+        onPosition: () => {},
+      }),
+    ),
   );
   return {
     container: view.container,
     text: () => view.container.textContent ?? "",
+    /** A click on the button that reads `name`. */
+    async press(name: string) {
+      const buttons = [...view.container.querySelectorAll("button")];
+      const button = buttons.find((el) => el.textContent === name);
+      if (!button) throw new Error(`no button reads ${name}`);
+      await page.fire(button, "click");
+    },
     /** A click on a timestamp, as the page passes it to the player; null: there is no player. */
     async seek(ms: number) {
       const answers: (string | null)[] = [];
@@ -152,7 +164,9 @@ class FakePlayer {
   calls: string[] = [];
   constructor(
     readonly seat: HTMLElement,
-    readonly options: { events?: { onReady?: () => void } },
+    readonly options: {
+      events?: { onReady?: () => void; onError?: (event: { data?: number }) => void };
+    },
   ) {
     FakePlayer.made.push(this);
   }
@@ -206,4 +220,204 @@ test("a timestamp clicked while the YouTube player loads is where it starts", as
 
   expect(await player.seek(5_000)).toBe("done");
   expect(made?.calls).toEqual(["seekTo 61", "play", "seekTo 5", "play"]);
+});
+
+// ---------------------------------------------------------------- only the source link is left
+
+const scope = globalThis as unknown as Record<string, unknown>;
+/** The tabs the page opens by itself, as `window.open` is asked for them. */
+function watchTabs() {
+  const opened: string[] = [];
+  scope.open = (url: string) => {
+    opened.push(url);
+    return null;
+  };
+  return opened;
+}
+afterEach(() => {
+  delete scope.open;
+});
+const sourceLink = (player: { container: HTMLElement }) =>
+  player.container.querySelector(".player-card a") as HTMLAnchorElement;
+
+test("a timestamp never opens a tab: the link to the original follows it, for the person to press", async () => {
+  const opened = watchTabs();
+  // YouTube answers, but this video may not be played on other sites. Its link, as copied from
+  // YouTube, holds a time already.
+  globalThis.YT = { Player: FakePlayer };
+  const copied = video("youtube", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=0s");
+  const player = await openPlayer(copied);
+  await page.settle(() => FakePlayer.made.at(-1)?.options.events?.onError?.({ data: 150 }));
+  expect(sourceLink(player).getAttribute("href")).toBe(copied.sourceUrl);
+  expect(sourceLink(player).textContent).toBe("在 YouTube 打开原视频 ↗");
+
+  expect(await player.seek(185_000)).toBe("done");
+  expect(opened).toEqual([]);
+  expect(sourceLink(player).textContent).toBe("在 YouTube 打开 03:05 ↗");
+  expect(sourceLink(player).getAttribute("href")).toContain("t=185s");
+
+  expect(await player.seek(42_000)).toBe("done");
+  expect(opened).toEqual([]);
+  expect(sourceLink(player).textContent).toBe("在 YouTube 打开 00:42 ↗");
+  expect(sourceLink(player).getAttribute("href")).toContain("t=42s");
+});
+
+test("a source whose links carry no time keeps its plain link, and promises none", async () => {
+  const opened = watchTabs();
+  const lesson = video("xiaoe", "https://appabc.h5.xiaoeknow.com/p/course/video/v_1");
+  const player = await openPlayer(lesson);
+
+  expect(await player.seek(185_000)).toBe("done");
+  expect(opened).toEqual([]);
+  expect(sourceLink(player).getAttribute("href")).toBe(lesson.sourceUrl);
+  expect(sourceLink(player).textContent).toBe("在小鹅通打开原视频 ↗");
+  expect(player.text()).not.toContain("03:05");
+});
+
+// ---------------------------------------------------------------- the audio the server kept
+
+const kept = (of: VideoDetail): VideoDetail => ({
+  ...of,
+  media: { available: true, expiresAt: "2027-04-06T00:00:00.000Z" },
+});
+const audioOf = (player: { container: HTMLElement }) =>
+  player.container.querySelector("audio") as (HTMLAudioElement & { plays?: number }) | null;
+// linkedom's <audio> is a plain element: enough of one to be told to play.
+const elements = (page.window as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement
+  .prototype as unknown as Record<string, unknown>;
+beforeEach(() => {
+  elements.play = function (this: { plays?: number }) {
+    this.plays = (this.plays ?? 0) + 1;
+    return Promise.resolve();
+  };
+});
+afterEach(() => {
+  delete elements.play;
+});
+
+test("audio that did not load is still offered, with a way to try again, and is not called deleted", async () => {
+  const player = await openPlayer(kept(video("upload", null)));
+  const first = audioOf(player);
+  await page.fire(first as Element, "error");
+  expect(player.text()).toContain("音频没加载出来");
+  expect(player.text()).not.toContain("已经删除");
+  expect(player.text()).not.toContain("已改为原站链接");
+
+  await player.press("重试");
+  expect(audioOf(player)).not.toBeNull();
+  expect(audioOf(player)).not.toBe(first);
+  expect(player.text()).not.toContain("音频没加载出来");
+});
+
+test("a timestamp clicked over audio that did not load tries again and plays from there", async () => {
+  const player = await openPlayer(kept(video("upload", null)));
+  await page.fire(audioOf(player) as Element, "error");
+
+  expect(await player.seek(95_000)).toBe("done");
+  expect(audioOf(player)?.currentTime).toBe(95);
+  expect(audioOf(player)?.plays).toBe(1);
+});
+
+// ---------------------------------------------------------------- the platform's player or the audio
+
+const TO_AUDIO = "改用音频播放（可精确跳转）";
+const TO_EMBED = "改用原站播放器";
+const frameOf = (player: { container: HTMLElement }) => player.container.querySelector("iframe");
+
+/** This browser's storage, which a test can also close (private browsing). */
+function browserStorage() {
+  const held = new Map<string, string>();
+  const storage = {
+    closed: false,
+    getItem(key: string) {
+      if (storage.closed) throw new Error("storage is closed");
+      return held.get(key) ?? null;
+    },
+    setItem(key: string, value: string) {
+      if (storage.closed) throw new Error("storage is closed");
+      held.set(key, value);
+    },
+  };
+  return storage;
+}
+let storage = browserStorage();
+beforeEach(() => {
+  storage = browserStorage();
+  scope.localStorage = storage;
+  scope.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+});
+afterEach(() => {
+  delete scope.localStorage;
+  delete scope.ResizeObserver;
+});
+
+test("the other player takes over where the person was, not at 00:00", async () => {
+  const player = await openPlayer(kept(BILI));
+  await player.seek(248_000);
+  await player.press(TO_AUDIO);
+  expect(frameOf(player)).toBeNull();
+  expect(audioOf(player)?.currentTime).toBe(248);
+
+  await player.seek(300_000);
+  await player.press(TO_EMBED);
+  expect(audioOf(player)).toBeNull();
+  expect(frameOf(player)?.getAttribute("src")).toContain("t=300");
+});
+
+test("audio told where to be before it knows its length is told again once it does", async () => {
+  const player = await openPlayer(kept(BILI));
+  await player.seek(248_000);
+  await player.press(TO_AUDIO);
+  const audio = audioOf(player) as HTMLAudioElement;
+  // What a browser that dropped the position reports.
+  audio.currentTime = 0;
+  await page.fire(audio, "loadedmetadata");
+  expect(audio.currentTime).toBe(248);
+
+  // From then on the position is the listener's own: it is not pulled back.
+  audio.currentTime = 12;
+  await page.fire(audio, "loadedmetadata");
+  expect(audio.currentTime).toBe(12);
+});
+
+test("which player was chosen is remembered in this browser, for every video that has both", async () => {
+  const first = await openPlayer(kept(BILI));
+  expect(frameOf(first)).not.toBeNull();
+  await first.press(TO_AUDIO);
+
+  const next = await openPlayer(kept(YOUTUBE));
+  expect(audioOf(next)).not.toBeNull();
+  expect(next.text()).not.toContain("正在载入 YouTube 播放器");
+  await next.press(TO_EMBED);
+
+  const later = await openPlayer(kept(BILI));
+  expect(frameOf(later)).not.toBeNull();
+  expect(audioOf(later)).toBeNull();
+});
+
+test("with this browser's storage closed the choice still works, for this page", async () => {
+  storage.closed = true;
+  const player = await openPlayer(kept(BILI));
+  await player.press(TO_AUDIO);
+  expect(audioOf(player)).not.toBeNull();
+});
+
+test("Douyin, whose player cannot jump, opens on the kept audio until the person chooses otherwise", async () => {
+  const DOUYIN = video("douyin", "https://www.douyin.com/video/7300000000000000000");
+  const player = await openPlayer(kept(DOUYIN));
+  expect(audioOf(player)).not.toBeNull();
+  expect(frameOf(player)).toBeNull();
+  expect(await player.seek(95_000)).toBe("done");
+
+  // The other platforms' players can jump: they stay first.
+  expect(frameOf(await openPlayer(kept(BILI)))).not.toBeNull();
+  // Without kept audio there is only Douyin's own player.
+  expect(frameOf(await openPlayer(DOUYIN))).not.toBeNull();
+
+  await player.press(TO_EMBED);
+  expect(frameOf(player)).not.toBeNull();
+  expect(frameOf(await openPlayer(kept(DOUYIN)))).not.toBeNull();
 });

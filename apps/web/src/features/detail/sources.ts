@@ -69,6 +69,14 @@ export function choosePlayback(video: VideoDetail, preferAudio: boolean): Playba
   return { kind: "none" };
 }
 
+/**
+ * Which of the two a viewer who has never chosen gets, where both exist: our audio only where the
+ * platform's player cannot jump at all (Douyin's), so that timestamps work from the first click.
+ */
+export function audioByDefault(video: VideoDetail): boolean {
+  return choosePlayback(video, false).kind === "douyin";
+}
+
 /** Whether both an embed and our own audio exist, so the viewer can switch. */
 export function canSwitchToAudio(video: VideoDetail): boolean {
   return video.media.available && choosePlayback(video, false).kind !== "media";
