@@ -1081,40 +1081,64 @@ export function createMockApp(options: MockOptions = {}) {
       return summary(v);
     },
     search: ({ me, query }) => {
+      // Like the server (searchPage in packages/db/src/search.ts): newest video first, spoken
+      // order within a video; across the library the titles come before the lines, within one
+      // video the lines before its title. Pages are cut by position, `total` counts every hit.
       const q = query.q.toLowerCase();
-      const hits: SearchHit[] = [];
-      for (const v of videos.filter((x) => x.ownerId === me.id)) {
-        if (v.title.toLowerCase().includes(q))
-          hits.push({
-            videoId: v.id,
-            title: v.title,
-            platform: v.platform,
-            sourceUrl: v.sourceUrl,
-            coverUrl: coverUrl(v),
-            match: "title",
-            startMs: null,
-            snippet: v.title,
-          });
-        for (const s of v.segments) {
+      const own = videos
+        .filter(
+          (x) => x.ownerId === me.id && (query.videoId === undefined || x.id === query.videoId),
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : -1));
+      const titles: SearchHit[] = own
+        .filter((v) => v.title.toLowerCase().includes(q))
+        .map((v) => ({
+          videoId: v.id,
+          title: v.title,
+          platform: v.platform,
+          sourceUrl: v.sourceUrl,
+          coverUrl: coverUrl(v),
+          match: "title",
+          startMs: null,
+          snippet: v.title,
+        }));
+      const lines: SearchHit[] = own.flatMap((v) =>
+        v.segments.flatMap((s): SearchHit[] => {
           const at = s.text.toLowerCase().indexOf(q);
-          if (at < 0) continue;
+          if (at < 0) return [];
           const from = Math.max(0, at - 20);
           const snippet = `${from > 0 ? "…" : ""}${s.text.slice(from, at + q.length + 30)}`;
-          hits.push({
-            videoId: v.id,
-            title: v.title,
-            platform: v.platform,
-            sourceUrl: v.sourceUrl,
-            coverUrl: coverUrl(v),
-            match: "transcript",
-            startMs: s.startMs,
-            snippet,
-          });
-          if (hits.length >= query.limit) break;
+          return [
+            {
+              videoId: v.id,
+              title: v.title,
+              platform: v.platform,
+              sourceUrl: v.sourceUrl,
+              coverUrl: coverUrl(v),
+              match: "transcript",
+              startMs: s.startMs,
+              snippet,
+            },
+          ];
+        }),
+      );
+      const all = query.videoId === undefined ? [...titles, ...lines] : [...lines, ...titles];
+      let offset = 0;
+      if (query.cursor !== undefined) {
+        try {
+          offset = Number(atob(query.cursor).replace("offset:", ""));
+        } catch {
+          offset = Number.NaN;
         }
-        if (hits.length >= query.limit) break;
+        if (!Number.isSafeInteger(offset) || offset < 0) fail("validation_failed", "cursor 无效");
       }
-      return { hits: hits.slice(0, query.limit) };
+      const hits = all.slice(offset, offset + query.limit);
+      const next = offset + hits.length;
+      return {
+        hits,
+        total: all.length,
+        nextCursor: next < all.length ? btoa(`offset:${next}`) : null,
+      };
     },
 
     createUpload: ({ me, body }) => newUpload(me, body, null),

@@ -13,7 +13,12 @@ export type TitleMatch = {
 };
 export type SegmentMatch = TitleMatch & { startMs: number; text: string };
 
-/** Scoped before LIMIT, with transcript evidence ahead of title-only matches. */
+/**
+ * Scoped before LIMIT. Across the library, title hits come first: a word said all through a
+ * course would otherwise fill every page with its lines and push the videos that are named after
+ * it to the very end. Within one video its lines come first (its own title is no evidence), which
+ * is also the order MCP's `search_videos` promises for a scoped search.
+ */
 export function searchPage(
   conn: Conn,
   userId: string,
@@ -23,6 +28,9 @@ export function searchPage(
   limit: number,
 ) {
   const scope = videoId === undefined ? sql`1 = 1` : sql`v.id = ${videoId}`;
+  const titlesFirst = videoId === undefined;
+  const lineRank = sql.raw(titlesFirst ? "1" : "0");
+  const titleRank = sql.raw(titlesFirst ? "0" : "1");
   const phrase = searchMode(query) === "fts";
   const segmentFrom = phrase
     ? sql`segments_fts JOIN segments s ON s.id = segments_fts.rowid JOIN videos v ON v.id = s.video_id`
@@ -33,11 +41,11 @@ export function searchPage(
   const matches = sql`
     SELECT v.id AS videoId, v.title, v.platform, v.source_url AS sourceUrl, v.cover_at AS coverAt,
            s.start_ms AS startMs, s.text AS snippet, 'transcript' AS match, t.revision AS transcriptRevision,
-           0 AS kind, v.created_at AS created, s.idx AS idx
+           ${lineRank} AS kind, v.created_at AS created, s.idx AS idx
     FROM ${segmentFrom} JOIN transcripts t ON t.video_id = v.id WHERE v.user_id = ${userId} AND ${scope} AND ${segmentWhere}
     UNION ALL
     SELECT v.id, v.title, v.platform, v.source_url, v.cover_at, NULL, v.title, 'title', NULL,
-           1, v.created_at, -1
+           ${titleRank}, v.created_at, -1
     FROM videos v WHERE v.user_id = ${userId} AND ${scope} AND v.title LIKE ${likePattern(query)} ESCAPE '\\'`;
   const total = conn.all<{ n: number }>(sql`SELECT count(*) AS n FROM (${matches})`)[0]?.n ?? 0;
   const hits = conn.all<
