@@ -27,6 +27,7 @@ import { useWorkerDown } from "../../lib/useWorkerDown";
 import { CoverImage } from "./Cover";
 import { scheduleDelete, usePendingDeletes } from "./deleteQueue";
 import { shownTags } from "./shelf";
+import { useLoadMoreInView } from "./useLoadMoreInView";
 
 export function useRetry(maxActive: number | undefined) {
   const queryClient = useQueryClient();
@@ -295,6 +296,11 @@ export function VideoList({
   const pendingDeletes = usePendingDeletes();
   const retry = useRetry(maxActive);
   const generate = useGenerateNotes();
+  // 加载更多 presses itself when it comes into view; after a failed page it waits to be pressed.
+  const more = useLoadMoreInView<HTMLButtonElement>(
+    list.hasNextPage && !list.isFetchingNextPage && !list.isFetchNextPageError,
+    () => void list.fetchNextPage(),
+  );
 
   if (list.isPending) {
     return (
@@ -377,6 +383,7 @@ export function VideoList({
       {list.hasNextPage ? (
         <div className="list-more">
           <button
+            ref={more}
             type="button"
             className="btn btn-card"
             onClick={() => void list.fetchNextPage()}

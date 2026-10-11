@@ -10,6 +10,7 @@ import { ErrorNote, TitleTags } from "../../components/common";
 import { Icon } from "../../components/Icon";
 import { platformLabel, splitHashtags } from "../../lib/format";
 import { CoverImage } from "./Cover";
+import { useLoadMoreInView } from "./useLoadMoreInView";
 
 function useDebounced<T>(value: T, ms: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -191,6 +192,13 @@ export function SearchResults({
   const hits = found?.hits;
   // A count for the term before this one would be a wrong one.
   const counted = behind || !found ? null : found;
+  const more = useLoadMoreInView<HTMLButtonElement>(
+    counted !== null &&
+      search.hasNextPage &&
+      !search.isFetchingNextPage &&
+      !search.isFetchNextPageError,
+    () => void search.fetchNextPage(),
+  );
   return (
     <>
       <h2 className="eyebrow shelf-label">
@@ -241,6 +249,7 @@ export function SearchResults({
       {counted && search.hasNextPage ? (
         <div className="list-more">
           <button
+            ref={more}
             type="button"
             className="btn btn-card"
             onClick={() => void search.fetchNextPage()}

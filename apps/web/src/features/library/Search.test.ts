@@ -11,13 +11,32 @@ globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
   requested.push(String(input instanceof Request ? input.url : input));
   return answering(input, init);
 }) as typeof fetch;
+
+/** The browser's IntersectionObserver as far as a page can tell: it is told when to fire. */
+class Watching {
+  static all: Watching[] = [];
+  gone = false;
+  constructor(readonly callback: (entries: { isIntersecting: boolean }[]) => void) {
+    Watching.all.push(this);
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {
+    this.gone = true;
+  }
+}
+const realObserver = (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver;
+
 beforeEach(() => {
   jest.useFakeTimers();
   requested.length = 0;
+  Watching.all = [];
+  (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = Watching;
 });
 afterEach(async () => {
   await page.finish();
   jest.useRealTimers();
+  (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = realObserver;
 });
 afterAll(async () => {
   globalThis.fetch = answering;
@@ -75,6 +94,23 @@ test("the heading tells how many hits there are, and 加载更多 brings the res
   expect(results.heading()).toBe("搜索结果 · 3 条");
   expect(results.hits()).toHaveLength(3);
   expect(results.more()).toBeUndefined();
+});
+
+test("the rest of the hits load by themselves when 加载更多 scrolls into view", async () => {
+  const pages = [
+    { hits: [hit(1, "title"), hit(2)], total: 3, nextCursor: "next-page" },
+    { hits: [hit(3)], total: 3, nextCursor: null },
+  ];
+  page.api.answer("GET /api/search", () => ({ json: pages.shift() }));
+  const results = await search();
+  expect(results.hits()).toHaveLength(2);
+  expect(requested.filter((url) => url.includes("/api/search"))).toHaveLength(1);
+
+  const watching = Watching.all.filter((watch) => !watch.gone).at(-1);
+  if (!watching) throw new Error("nothing watches 加载更多");
+  await page.settle(() => watching.callback([{ isIntersecting: true }]));
+  expect(requested.at(-1)).toContain("cursor=next-page");
+  expect(results.hits()).toHaveLength(3);
 });
 
 test("a search whose hits all fit has no 加载更多", async () => {
