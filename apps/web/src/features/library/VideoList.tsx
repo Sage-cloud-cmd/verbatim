@@ -27,6 +27,7 @@ import { useWorkerDown } from "../../lib/useWorkerDown";
 import { CoverImage } from "./Cover";
 import { scheduleDelete, usePendingDeletes } from "./deleteQueue";
 import { shownTags } from "./shelf";
+import { useLoadMoreInView } from "./useLoadMoreInView";
 
 export function useRetry(maxActive: number | undefined) {
   const queryClient = useQueryClient();
@@ -57,7 +58,7 @@ function useGenerateNotes() {
       toast.error(
         describeError(e, {
           conflict: "现在不能生成笔记：转录还没完成，或笔记已在生成",
-          validation_failed: "还没有配置 LLM，请先到设置里填写",
+          validation_failed: "还没有配置写笔记的模型，请先到设置里填写",
           limit_reached: "操作太频繁，请稍后再试",
         }),
       );
@@ -67,6 +68,13 @@ function useGenerateNotes() {
 }
 
 type CardAction = "settings" | "retry" | "configure" | "generate" | "retryNotes";
+
+/** The same words as the video's own page: 重新转录 and 重新生成 there are these two. */
+const cardActionLabel: Record<"retry" | "generate" | "retryNotes", string> = {
+  retry: "重新转录",
+  generate: "生成笔记",
+  retryNotes: "重新生成",
+};
 
 /**
  * The line under a card's added time: where the notes stand (or why the transcript failed), as an
@@ -97,7 +105,7 @@ function cardStatus(
     case "none":
       return { icon: "edit_note", text: "还没有笔记", tone: "neutral", actions: ["generate"] };
     case "unconfigured":
-      return { icon: "key", text: "未配置 LLM", tone: "neutral", actions: ["configure"] };
+      return { icon: "key", text: "未配置笔记模型", tone: "neutral", actions: ["configure"] };
     case "ready":
       return {
         icon: notesIcon(n),
@@ -241,7 +249,7 @@ function VideoCard({
           {status.actions.map((action) =>
             action === "settings" || action === "configure" ? (
               <Link key={action} to="/settings" hash="providers" className="card-act">
-                {action === "settings" ? "去设置" : "去配置"}
+                去设置
               </Link>
             ) : (
               <button
@@ -251,7 +259,7 @@ function VideoCard({
                 disabled={action === "retry" ? retrying : generating}
                 onClick={() => (action === "retry" ? onRetry : onGenerate)(video.id)}
               >
-                {action === "generate" ? "生成笔记" : "重试"}
+                {cardActionLabel[action]}
               </button>
             ),
           )}
@@ -270,11 +278,14 @@ export function VideoList({
   category,
   sort,
   onPickTag,
+  onShowAll,
 }: {
   maxActive: number | undefined;
   category: LibraryCategory | undefined;
   sort: LibrarySort;
   onPickTag: (tag: string) => void;
+  /** Leaves the category for the whole library. */
+  onShowAll: () => void;
 }) {
   const list = useInfiniteQuery(videosQuery(category, sort));
   // While a card here is being worked on, one small request every second and a half asks how
@@ -285,6 +296,11 @@ export function VideoList({
   const pendingDeletes = usePendingDeletes();
   const retry = useRetry(maxActive);
   const generate = useGenerateNotes();
+  // 加载更多 presses itself when it comes into view; after a failed page it waits to be pressed.
+  const more = useLoadMoreInView<HTMLButtonElement>(
+    list.hasNextPage && !list.isFetchingNextPage && !list.isFetchNextPageError,
+    () => void list.fetchNextPage(),
+  );
 
   if (list.isPending) {
     return (
@@ -335,7 +351,17 @@ export function VideoList({
         </div>
       ) : null}
       {shown === 0 && !list.hasNextPage ? (
-        <p className="shelf-empty">这个分类下还没有视频。</p>
+        category === "active" || category === "failed" ? (
+          // What was here finished or was retried, so it left this category: that is not "none".
+          <div className="shelf-empty">
+            <p>这里的都处理完了</p>
+            <button type="button" className="btn btn-card" onClick={onShowAll}>
+              看全部
+            </button>
+          </div>
+        ) : (
+          <p className="shelf-empty">这个分类下还没有视频。</p>
+        )
       ) : (
         <div className="card-grid shelf-cards" aria-busy={list.isPlaceholderData}>
           {videos.map((v) => (
@@ -357,6 +383,7 @@ export function VideoList({
       {list.hasNextPage ? (
         <div className="list-more">
           <button
+            ref={more}
             type="button"
             className="btn btn-card"
             onClick={() => void list.fetchNextPage()}

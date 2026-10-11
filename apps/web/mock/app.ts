@@ -412,7 +412,7 @@ export function createMockApp(options: MockOptions = {}) {
 
   function requireCapacity(userId: string) {
     if (activeJobs(userId) >= limits.maxActiveJobsPerUser)
-      fail("limit_reached", `同时最多 ${limits.maxActiveJobsPerUser} 个转录任务`);
+      fail("limit_reached", `同时最多转 ${limits.maxActiveJobsPerUser} 个视频，请等前面的转完`);
   }
 
   function enqueueTranscript(v: MockVideo) {
@@ -565,10 +565,12 @@ export function createMockApp(options: MockOptions = {}) {
       fail("unsupported_source", "只支持 http(s) 链接");
     const host = url.hostname.toLowerCase();
     const is = (domain: string) => host === domain || host.endsWith(`.${domain}`);
-    if (is("xiaoeknow.com") || is("xiaoe-tech.com"))
-      fail("unsupported_source", "小鹅通课程需要在课程页面用浏览器扩展导入");
-    if (is("youtube.com") || is("youtu.be"))
-      fail("unsupported_source", "YouTube 视频需要在视频页面用浏览器扩展导入字幕");
+    // The server's own sentence (EXTENSION_ONLY in apps/api/src/library/library.ts).
+    if (is("xiaoeknow.com") || is("xiaoe-tech.com") || is("youtube.com") || is("youtu.be"))
+      fail(
+        "unsupported_source",
+        "小鹅通和 YouTube 的视频要在电脑上用 Verbatim 浏览器扩展导入；手机上请先录屏再上传。",
+      );
     if (is("bilibili.com") || is("b23.tv")) {
       const bvid =
         /\/video\/(BV[0-9A-Za-z]+)/.exec(url.pathname)?.[1] ?? `BV1${url.pathname.slice(1, 10)}`;
@@ -1072,47 +1074,71 @@ export function createMockApp(options: MockOptions = {}) {
     regenerateNotes: ({ me, params }) => {
       const v = ownVideo(me, params.id);
       if (v.transcript.phase !== "ready") fail("conflict", "转录还没完成");
-      if (!hasLlm(me.id)) fail("validation_failed", "还没有配置 LLM");
+      if (!hasLlm(me.id)) fail("validation_failed", "请先在设置里配置写笔记的模型");
       if (v.notesJob?.phase === "queued" || v.notesJob?.phase === "generating")
         fail("conflict", "笔记正在生成");
       v.notesJob = { phase: "queued", queuedAt: Date.now() };
       return summary(v);
     },
     search: ({ me, query }) => {
+      // Like the server (searchPage in packages/db/src/search.ts): newest video first, spoken
+      // order within a video; across the library the titles come before the lines, within one
+      // video the lines before its title. Pages are cut by position, `total` counts every hit.
       const q = query.q.toLowerCase();
-      const hits: SearchHit[] = [];
-      for (const v of videos.filter((x) => x.ownerId === me.id)) {
-        if (v.title.toLowerCase().includes(q))
-          hits.push({
-            videoId: v.id,
-            title: v.title,
-            platform: v.platform,
-            sourceUrl: v.sourceUrl,
-            coverUrl: coverUrl(v),
-            match: "title",
-            startMs: null,
-            snippet: v.title,
-          });
-        for (const s of v.segments) {
+      const own = videos
+        .filter(
+          (x) => x.ownerId === me.id && (query.videoId === undefined || x.id === query.videoId),
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : -1));
+      const titles: SearchHit[] = own
+        .filter((v) => v.title.toLowerCase().includes(q))
+        .map((v) => ({
+          videoId: v.id,
+          title: v.title,
+          platform: v.platform,
+          sourceUrl: v.sourceUrl,
+          coverUrl: coverUrl(v),
+          match: "title",
+          startMs: null,
+          snippet: v.title,
+        }));
+      const lines: SearchHit[] = own.flatMap((v) =>
+        v.segments.flatMap((s): SearchHit[] => {
           const at = s.text.toLowerCase().indexOf(q);
-          if (at < 0) continue;
+          if (at < 0) return [];
           const from = Math.max(0, at - 20);
           const snippet = `${from > 0 ? "…" : ""}${s.text.slice(from, at + q.length + 30)}`;
-          hits.push({
-            videoId: v.id,
-            title: v.title,
-            platform: v.platform,
-            sourceUrl: v.sourceUrl,
-            coverUrl: coverUrl(v),
-            match: "transcript",
-            startMs: s.startMs,
-            snippet,
-          });
-          if (hits.length >= query.limit) break;
+          return [
+            {
+              videoId: v.id,
+              title: v.title,
+              platform: v.platform,
+              sourceUrl: v.sourceUrl,
+              coverUrl: coverUrl(v),
+              match: "transcript",
+              startMs: s.startMs,
+              snippet,
+            },
+          ];
+        }),
+      );
+      const all = query.videoId === undefined ? [...titles, ...lines] : [...lines, ...titles];
+      let offset = 0;
+      if (query.cursor !== undefined) {
+        try {
+          offset = Number(atob(query.cursor).replace("offset:", ""));
+        } catch {
+          offset = Number.NaN;
         }
-        if (hits.length >= query.limit) break;
+        if (!Number.isSafeInteger(offset) || offset < 0) fail("validation_failed", "cursor 无效");
       }
-      return { hits: hits.slice(0, query.limit) };
+      const hits = all.slice(offset, offset + query.limit);
+      const next = offset + hits.length;
+      return {
+        hits,
+        total: all.length,
+        nextCursor: next < all.length ? btoa(`offset:${next}`) : null,
+      };
     },
 
     createUpload: ({ me, body }) => newUpload(me, body, null),

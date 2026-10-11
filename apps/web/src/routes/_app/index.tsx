@@ -42,7 +42,6 @@ function LibraryPage() {
     .filter((v) => ["queued", "fetching", "transcribing"].includes(v.transcript.state)).length;
   const empty = counts?.total === 0;
   const searching = term !== "";
-  const hits = search.behind ? undefined : search.search.data?.hits.length;
 
   // Like the filters, typing replaces the history entry: going back leaves the library, and
   // coming back to it from a result finds the term and its hits again.
@@ -114,9 +113,6 @@ function LibraryPage() {
         </div>
       ) : searching ? (
         <div className="shelf">
-          <h2 className="eyebrow shelf-label">
-            搜索结果{hits === undefined ? "" : ` · ${hits} 条`}
-          </h2>
           <SearchResults search={search} />
         </div>
       ) : (
@@ -130,12 +126,17 @@ function LibraryPage() {
               onPick={pick}
               onSort={order}
             />
-          ) : null}
+          ) : (
+            // The counts come a beat after the cards: their place is kept, so the cards do not
+            // drop by a bar's height when they arrive.
+            <div className="cats cats-reserve" aria-hidden="true" />
+          )}
           <VideoList
             maxActive={limits?.maxActiveJobsPerUser}
             category={category}
             sort={sort}
             onPickTag={pickTag}
+            onShowAll={() => pick(undefined)}
           />
         </div>
       )}

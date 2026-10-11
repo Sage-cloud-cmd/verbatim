@@ -14,27 +14,44 @@ import { UPLOAD_ACCEPT } from "../../lib/audio/prepare";
 import { formatBytes, truncate } from "../../lib/format";
 import { useMediaQuery } from "../../lib/useMediaQuery";
 import { ImportHint } from "../mobile/ImportHint";
+import { clearUploadError } from "./uploads";
 import { useUpload } from "./useUpload";
 
-/** Where a phrase in a hint or an error leads: the page that installs the extension, or the phone guide. */
+/** How long a submit is ignored after 粘贴: a double tap is quicker than this, a look is not. */
+const PASTE_SETTLE_MS = 400;
+
+/**
+ * Where a phrase in a hint or an error leads: the page that installs the extension, or the phone
+ * guide. Not 「上传」 or 「录屏」 alone: 「上传失败：…」 starts every upload error.
+ */
 const PHRASE_LINKS = [
   { phrase: "浏览器扩展", to: "/connect/extension" },
   { phrase: "手机上怎么用", to: "/mobile" },
+  { phrase: "先录屏再上传", to: "/mobile" },
 ] as const;
 
+/** `text` with every phrase it knows made a link, in the order they stand. */
 function linkPhrases(text: string): ReactNode {
-  for (const { phrase, to } of PHRASE_LINKS) {
-    const at = text.indexOf(phrase);
-    if (at < 0) continue;
-    return (
-      <>
-        {text.slice(0, at)}
-        <Link to={to}>{phrase}</Link>
-        {text.slice(at + phrase.length)}
-      </>
+  const parts: ReactNode[] = [];
+  let from = 0;
+  for (;;) {
+    let next: { at: number; phrase: string; to: "/connect/extension" | "/mobile" } | null = null;
+    for (const link of PHRASE_LINKS) {
+      const at = text.indexOf(link.phrase, from);
+      if (at >= 0 && (next === null || at < next.at)) next = { at, ...link };
+    }
+    if (next === null) break;
+    parts.push(text.slice(from, next.at));
+    parts.push(
+      <Link key={next.at} to={next.to}>
+        {next.phrase}
+      </Link>,
     );
+    from = next.at + next.phrase.length;
   }
-  return text;
+  if (parts.length === 0) return text;
+  parts.push(text.slice(from));
+  return <>{parts}</>;
 }
 
 export function Composer({
@@ -51,6 +68,8 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  /** When 粘贴 last filled the box. */
+  const pastedAt = useRef(Number.NEGATIVE_INFINITY);
 
   function announce({ video, reused }: CreateVideoResponse) {
     const open = {
@@ -58,7 +77,7 @@ export function Composer({
       onClick: () => void navigate({ to: "/videos/$id", params: { id: video.id } }),
     };
     const text = !reused
-      ? "已加入转录队列"
+      ? "已提交，马上开始转录"
       : video.transcript.state === "queued"
         ? "这个视频已在库里，上次转录失败，已重新排队"
         : "这个视频已经在库里了";
@@ -78,6 +97,8 @@ export function Composer({
     mutationFn: (url: string) => api("createVideo", { body: { kind: "url", url } }),
     onSuccess: (result, url) => {
       if (holds(url)) setText("");
+      // A link that went through: the word about the last file is old news.
+      upload.clearError();
       announce(result);
       // The card is there with the answer; the lists catch up behind it.
       if (result.reused) applySummary(queryClient, result.video);
@@ -103,6 +124,9 @@ export function Composer({
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
+    // On touch 粘贴 and 转录 are the same place: a double tap pastes, and its second tap would
+    // send what was just pasted before it could be looked at.
+    if (performance.now() - pastedAt.current < PASTE_SETTLE_MS) return;
     // Enter on an empty field does nothing, as when its button was a disabled 转录 (now 粘贴 on touch).
     if (text.trim() === "") return;
     setError(null);
@@ -134,6 +158,8 @@ export function Composer({
       if (pasted !== "") {
         setText(pasted);
         setError(null);
+        upload.clearError();
+        pastedAt.current = performance.now();
         return;
       }
     } catch {
@@ -148,6 +174,13 @@ export function Composer({
   }
   const pick = useRef(pickFile);
   pick.current = pickFile;
+
+  // The error belongs to the visit: it does not wait on the page for the next one.
+
+  // The error belongs to the visit: it does not wait on the page for the next one.
+
+  // The error belongs to the visit: it does not wait on the page for the next one.
+  useEffect(() => clearUploadError, []);
 
   // A file can be dropped anywhere on the page, which also keeps the browser from opening it.
   useEffect(() => {
@@ -220,6 +253,8 @@ export function Composer({
             onChange={(e) => {
               setText(e.target.value);
               setError(null);
+              // Going on to a link: the word about the last file would only stay in the way.
+              upload.clearError();
             }}
           />
           {touch && text === "" ? (

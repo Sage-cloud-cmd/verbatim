@@ -1,5 +1,6 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import type { SearchHit, SearchResult } from "@verbatim/contract";
 import { formatTimestamp } from "@verbatim/core";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
@@ -9,6 +10,7 @@ import { ErrorNote, TitleTags } from "../../components/common";
 import { Icon } from "../../components/Icon";
 import { platformLabel, splitHashtags } from "../../lib/format";
 import { CoverImage } from "./Cover";
+import { useLoadMoreInView } from "./useLoadMoreInView";
 
 function useDebounced<T>(value: T, ms: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -19,15 +21,37 @@ function useDebounced<T>(value: T, ms: number): T {
   return debounced;
 }
 
+const PAGE_SIZE = 30;
+
+const hitKey = (hit: SearchHit) => `${hit.videoId}-${hit.match}-${hit.startMs ?? "title"}`;
+
 /**
- * Titles and transcripts at once. `typing` while the debounce has not caught up; `behind` while
- * the hits on hand are not for the term asked for (they stay up, dimmed, until its own arrive).
+ * Every page loaded so far as one list, and how many hits the server has in all (the last
+ * page's word: the library may have changed since the first).
+ */
+function collect(pages: SearchResult[]): { hits: SearchHit[]; total: number } {
+  const seen = new Set<string>();
+  const hits = pages
+    .flatMap((page) => page.hits)
+    // Pages are cut by position: a video added in between can show the same hit twice.
+    .filter((hit) => !seen.has(hitKey(hit)) && seen.add(hitKey(hit)));
+  return { hits, total: Math.max(hits.length, pages.at(-1)?.total ?? 0) };
+}
+
+/**
+ * Titles and transcripts at once, a page of hits at a time. `typing` while the debounce has not
+ * caught up; `behind` while the hits on hand are not for the term asked for (they stay up,
+ * dimmed, until its own arrive).
  */
 export function useLibrarySearch(term: string) {
   const q = useDebounced(term.trim(), 300);
-  const search = useQuery({
+  const search = useInfiniteQuery({
     queryKey: keys.search(q),
-    queryFn: ({ signal }) => api("search", { query: { q, limit: 30 } }, { signal }),
+    queryFn: ({ signal, pageParam }) =>
+      api("search", { query: { q, limit: PAGE_SIZE, cursor: pageParam } }, { signal }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    select: (data) => collect(data.pages),
     enabled: q.length > 0,
     staleTime: 30_000,
     // Coming back from a result finds the hits still there.
@@ -92,9 +116,13 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (v: st
     if (value !== text.trim()) setText(value);
   }
 
+  const input = useRef<HTMLInputElement>(null);
+
+  // Clearing is for typing something else: the cursor stays in the box.
   function clear() {
     setText("");
     onChange("");
+    input.current?.focus();
   }
 
   return (
@@ -104,11 +132,21 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (v: st
         搜索标题和转录
       </label>
       <input
+        ref={input}
         id="library-search"
         type="search"
+        enterKeyHint="search"
         placeholder="搜索标题和转录内容"
         value={text}
         maxLength={200}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          // The Enter that picks a pinyin candidate (Safari sends it with keyCode 229, after
+          // the composition has ended) is not a search.
+          if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+          // On a phone this closes the keyboard, so the results are not left behind it.
+          e.currentTarget.blur();
+        }}
         onChange={(e) => {
           setText(e.target.value);
           // Browsers differ in whether the last input of a composition comes before its end.
@@ -139,52 +177,92 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (v: st
   );
 }
 
+/** 「前 30 条，共 120 条」 while the hits shown are not all of them, else just how many there are. */
+const countOf = (shown: number, total: number) =>
+  total > shown ? `前 ${shown} 条，共 ${total} 条` : `${total} 条`;
+
+/** The heading, the hits in a card, and 加载更多 while the server has more. */
 export function SearchResults({
   search: { q, typing, behind, search },
 }: {
   search: LibrarySearch;
 }) {
   // The last hits stay on screen, dimmed, until those for the term now asked for arrive.
-  const hits = search.data?.hits;
+  const found = search.data;
+  const hits = found?.hits;
+  // A count for the term before this one would be a wrong one.
+  const counted = behind || !found ? null : found;
+  const more = useLoadMoreInView<HTMLButtonElement>(
+    counted !== null &&
+      search.hasNextPage &&
+      !search.isFetchingNextPage &&
+      !search.isFetchNextPageError,
+    () => void search.fetchNextPage(),
+  );
   return (
-    <section className="list hits" aria-label="搜索结果" aria-busy={behind}>
-      {search.isError && !typing ? (
-        <div className="list-line">
-          <ErrorNote message={describeError(search.error)} onRetry={() => void search.refetch()} />
-        </div>
-      ) : !hits || (hits.length === 0 && behind) ? (
-        <p className="list-line loading">搜索中…</p>
-      ) : hits.length === 0 ? (
-        <p className="list-line list-quiet">没有找到「{q}」。</p>
-      ) : (
-        hits.map((hit) => (
-          <Link
-            key={`${hit.videoId}-${hit.match}-${hit.startMs ?? "title"}`}
-            to="/videos/$id"
-            params={{ id: hit.videoId }}
-            search={hit.startMs === null ? {} : { t: hit.startMs }}
-            className="hit"
-          >
-            <span className="hit-cover">
-              <CoverImage url={hit.coverUrl} />
-            </span>
-            <span className="hit-body">
-              <HitTitle title={hit.title} term={q} />
-              <span className="hit-meta">
-                <span>{platformLabel[hit.platform]}</span>
-                <span className="hit-at">
-                  {hit.startMs !== null ? formatTimestamp(hit.startMs) : "标题"}
-                </span>
+    <>
+      <h2 className="eyebrow shelf-label">
+        搜索结果{counted ? ` · ${countOf(counted.hits.length, counted.total)}` : ""}
+      </h2>
+      <section className="list hits" aria-label="搜索结果" aria-busy={behind}>
+        {search.isError && !typing && !hits ? (
+          <div className="list-line">
+            <ErrorNote
+              message={describeError(search.error)}
+              onRetry={() => void search.refetch()}
+            />
+          </div>
+        ) : !hits || (hits.length === 0 && behind) ? (
+          <p className="list-line loading">搜索中…</p>
+        ) : hits.length === 0 ? (
+          <p className="list-line list-quiet">没有找到「{q}」。</p>
+        ) : (
+          hits.map((hit) => (
+            <Link
+              key={hitKey(hit)}
+              to="/videos/$id"
+              params={{ id: hit.videoId }}
+              search={hit.startMs === null ? {} : { t: hit.startMs }}
+              className="hit"
+            >
+              <span className="hit-cover">
+                <CoverImage url={hit.coverUrl} />
               </span>
-              {hit.match === "transcript" ? (
-                <span className="hit-snippet">
-                  <Highlight text={hit.snippet} term={q} />
+              <span className="hit-body">
+                <HitTitle title={hit.title} term={q} />
+                <span className="hit-meta">
+                  <span>{platformLabel[hit.platform]}</span>
+                  <span className="hit-at">
+                    {hit.startMs !== null ? formatTimestamp(hit.startMs) : "标题"}
+                  </span>
                 </span>
-              ) : null}
-            </span>
-          </Link>
-        ))
-      )}
-    </section>
+                {hit.match === "transcript" ? (
+                  <span className="hit-snippet">
+                    <Highlight text={hit.snippet} term={q} />
+                  </span>
+                ) : null}
+              </span>
+            </Link>
+          ))
+        )}
+      </section>
+      {counted && search.hasNextPage ? (
+        <div className="list-more">
+          <button
+            ref={more}
+            type="button"
+            className="btn btn-card"
+            onClick={() => void search.fetchNextPage()}
+            disabled={search.isFetchingNextPage}
+          >
+            {search.isFetchingNextPage
+              ? "加载中…"
+              : search.isFetchNextPageError
+                ? "没加载出来 · 点一下再试"
+                : `已显示 ${counted.hits.length} / ${counted.total} · 加载更多`}
+          </button>
+        </div>
+      ) : null}
+    </>
   );
 }

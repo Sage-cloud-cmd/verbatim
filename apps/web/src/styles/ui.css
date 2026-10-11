@@ -484,6 +484,23 @@ mark {
   opacity: 1;
   transform: none;
 }
+/*
+ * Without the Popover API a menu is not hidden by the browser: nothing invisible may be left
+ * there to catch taps (delete, sign out). Components/Menu.tsx loads the polyfill, which marks an
+ * open menu with the class `:popover-open` instead of the pseudo-class, in a rule of its own
+ * (an unknown pseudo-class would void the whole rule).
+ */
+@supports not selector(:popover-open) {
+  .menu {
+    display: none;
+  }
+}
+.menu.\:popover-open {
+  display: flex;
+  flex-direction: column;
+  opacity: 1;
+  transform: none;
+}
 @starting-style {
   .menu:popover-open {
     opacity: 0;

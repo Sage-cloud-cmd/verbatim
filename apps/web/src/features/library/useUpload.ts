@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { CreateVideoResponse, Limits } from "@verbatim/contract";
 import {
   cancelUpload,
+  clearUploadError,
   dismissUpload,
   retryUpload,
   startUpload,
@@ -30,5 +31,6 @@ export function useUpload({
     cancel: cancelUpload,
     retry: () => retryUpload(context),
     dismiss: dismissUpload,
+    clearError: clearUploadError,
   };
 }

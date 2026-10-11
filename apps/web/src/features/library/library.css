@@ -265,6 +265,10 @@
   /* Brought into view under the floating top bar when a card's hashtag is picked. */
   scroll-margin-top: calc(var(--content-top) + 12px);
 }
+/* The bar's place before its counts arrive: a row of chips is 36px plus the padding of .cats-scroll. */
+.cats-reserve {
+  height: 40px;
+}
 /* Scrolls sideways without a scrollbar; the extra padding keeps focus rings unclipped. */
 .cats-scroll {
   flex: 1;
@@ -334,6 +338,10 @@
 .sort-btn:has(+ .menu:popover-open) {
   background: rgba(127, 127, 127, 0.18);
 }
+/* The same where the popover polyfill marks the open menu with a class. */
+.sort-btn:has(+ .menu.\:popover-open) {
+  background: rgba(127, 127, 127, 0.18);
+}
 .sort-btn > .icon {
   font-size: 18px;
 }
@@ -360,6 +368,9 @@
   text-align: center;
   font-size: 15px;
   color: var(--mute);
+}
+.shelf-empty .btn {
+  margin-top: 14px;
 }
 
 .shelf > .list-more {
@@ -643,6 +654,29 @@
 }
 .card-act:disabled {
   opacity: 0.5;
+}
+/*
+ * Under a finger the small text buttons (the status row's actions, the title's hashtags) are
+ * 18 to 19px tall. A larger area around them, nothing moved: it stays inside the gaps between
+ * neighbours (the actions are 8px apart, a tag has 4px to the title above it and 18px of date
+ * below). Only where hashtags wrap onto a second line, which has no gap, do two areas share
+ * 3px, below the text.
+ */
+@media (pointer: coarse) {
+  .card-act,
+  .card-tag {
+    position: relative;
+  }
+  .card-act::after {
+    content: "";
+    position: absolute;
+    inset: -8px -6px;
+  }
+  .card-tag::after {
+    content: "";
+    position: absolute;
+    inset: -3px -6px;
+  }
 }
 
 /* ------------------------------------------------------------------ search hits */
