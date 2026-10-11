@@ -412,7 +412,7 @@ export function createMockApp(options: MockOptions = {}) {
 
   function requireCapacity(userId: string) {
     if (activeJobs(userId) >= limits.maxActiveJobsPerUser)
-      fail("limit_reached", `同时最多 ${limits.maxActiveJobsPerUser} 个转录任务`);
+      fail("limit_reached", `同时最多转 ${limits.maxActiveJobsPerUser} 个视频，请等前面的转完`);
   }
 
   function enqueueTranscript(v: MockVideo) {

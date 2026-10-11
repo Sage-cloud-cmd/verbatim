@@ -68,6 +68,13 @@ function useGenerateNotes() {
 
 type CardAction = "settings" | "retry" | "configure" | "generate" | "retryNotes";
 
+/** The same words as the video's own page: 重新转录 and 重新生成 there are these two. */
+const cardActionLabel: Record<"retry" | "generate" | "retryNotes", string> = {
+  retry: "重新转录",
+  generate: "生成笔记",
+  retryNotes: "重新生成",
+};
+
 /**
  * The line under a card's added time: where the notes stand (or why the transcript failed), as an
  * icon and words in the state's colour, then what can be done about it as text links.
@@ -97,7 +104,7 @@ function cardStatus(
     case "none":
       return { icon: "edit_note", text: "还没有笔记", tone: "neutral", actions: ["generate"] };
     case "unconfigured":
-      return { icon: "key", text: "未配置 LLM", tone: "neutral", actions: ["configure"] };
+      return { icon: "key", text: "未配置笔记模型", tone: "neutral", actions: ["configure"] };
     case "ready":
       return {
         icon: notesIcon(n),
@@ -241,7 +248,7 @@ function VideoCard({
           {status.actions.map((action) =>
             action === "settings" || action === "configure" ? (
               <Link key={action} to="/settings" hash="providers" className="card-act">
-                {action === "settings" ? "去设置" : "去配置"}
+                去设置
               </Link>
             ) : (
               <button
@@ -251,7 +258,7 @@ function VideoCard({
                 disabled={action === "retry" ? retrying : generating}
                 onClick={() => (action === "retry" ? onRetry : onGenerate)(video.id)}
               >
-                {action === "generate" ? "生成笔记" : "重试"}
+                {cardActionLabel[action]}
               </button>
             ),
           )}

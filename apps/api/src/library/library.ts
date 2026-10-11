@@ -126,7 +126,7 @@ export function createLibrary(deps: LibraryDeps): Library {
     if (countActiveTranscriptions(conn, userId) >= limits.maxActiveJobsPerUser) {
       throw new DomainError(
         "limit_reached",
-        `同时最多 ${limits.maxActiveJobsPerUser} 个转录任务，请等前面的完成`,
+        `同时最多转 ${limits.maxActiveJobsPerUser} 个视频，请等前面的转完`,
       );
     }
   }
