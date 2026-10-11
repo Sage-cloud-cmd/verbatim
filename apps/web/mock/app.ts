@@ -1074,7 +1074,7 @@ export function createMockApp(options: MockOptions = {}) {
     regenerateNotes: ({ me, params }) => {
       const v = ownVideo(me, params.id);
       if (v.transcript.phase !== "ready") fail("conflict", "转录还没完成");
-      if (!hasLlm(me.id)) fail("validation_failed", "还没有配置 LLM");
+      if (!hasLlm(me.id)) fail("validation_failed", "请先在设置里配置写笔记的模型");
       if (v.notesJob?.phase === "queued" || v.notesJob?.phase === "generating")
         fail("conflict", "笔记正在生成");
       v.notesJob = { phase: "queued", queuedAt: Date.now() };

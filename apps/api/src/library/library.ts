@@ -510,7 +510,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       if (current.transcript.state !== "ready") {
         throw new DomainError("conflict", "转录还没有完成");
       }
-      if (!hasLlm(db, userId)) throw new DomainError("conflict", "请先在设置里配置 LLM");
+      if (!hasLlm(db, userId)) throw new DomainError("conflict", "请先在设置里配置写笔记的模型");
       db.transaction(
         (tx) => {
           if (isActive(latestJobs(tx, [video.id], "notes").get(video.id))) return;
