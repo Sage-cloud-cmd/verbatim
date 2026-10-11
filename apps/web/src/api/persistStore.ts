@@ -17,7 +17,7 @@ function open(): Promise<IDBDatabase> {
   });
 }
 
-export function browserShelf(): Shelf | null {
+function browserShelf(): Shelf | null {
   if (typeof indexedDB === "undefined") return null;
   let opened: Promise<IDBDatabase> | null = null;
   const database = () => {

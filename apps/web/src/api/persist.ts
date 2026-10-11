@@ -106,7 +106,7 @@ function sizeOf(entry: Kept): number {
  * What of the page's queries is kept, within the limits: the lists viewed last, the videos
  * opened last (each with its notes), as many as fit.
  */
-export function pick(client: QueryClient): Kept[] {
+function pick(client: QueryClient): Kept[] {
   const found = client.getQueryCache().getAll().map(entryOf).filter(isPresent);
   const newestFirst = (a: Kept, b: Kept) => b.at - a.at;
   const kept = found.filter(
@@ -188,7 +188,7 @@ function ownerOf(lying: unknown): string | null {
  * What lies on the shelf, if it is fit to open on: readable, not too old, and naming as signed
  * in the same person it belongs to. Entries that do not pass are left out one by one.
  */
-export function accept(lying: unknown, now: number): Restorable | null {
+function accept(lying: unknown, now: number): Restorable | null {
   const owner = ownerOf(lying);
   if (owner === null) return null;
   const { confirmedAt, queries } = lying as Record<string, unknown>;
