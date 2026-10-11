@@ -25,31 +25,9 @@ const MAX_PER_KIND = 5;
 
 const mcpUrl = () => `${window.location.origin}/mcp`;
 
-function CopyChip({ text, label = "复制" }: { text: string; label?: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1_600);
-        } catch {
-          toast.error("复制失败，请手动选中复制");
-        }
-      }}
-    >
-      <Icon name={copied ? "check" : "content_copy"} />
-      {copied ? "已复制" : label}
-    </button>
-  );
-}
-
 /** Shown once, right after a token is created. */
 function NewToken({ token, kind }: { token: string; kind: TokenKind }) {
   const [steps, setSteps] = useState(true);
-  const [copiedHeader, setCopiedHeader] = useState(false);
   // Until the token (or the header value that carries it) has been copied, closing asks first.
   const [taken, setTaken] = useState(false);
   useSheetGuard(taken ? null : "令牌只显示这一次，现在还没有复制。");
@@ -68,7 +46,7 @@ function NewToken({ token, kind }: { token: string; kind: TokenKind }) {
           <Field label="MCP 地址">
             <div className="copy-row">
               <code>{mcpUrl()}</code>
-              <CopyChip text={mcpUrl()} />
+              <CopyButton text={mcpUrl()} />
             </div>
           </Field>
           <button
@@ -88,22 +66,13 @@ function NewToken({ token, kind }: { token: string; kind: TokenKind }) {
               </li>
               <li>
                 添加请求头 <code>Authorization</code>，值为 <code>Bearer &lt;令牌&gt;</code>。
-                <button
-                  type="button"
+                <CopyButton
+                  text={`Bearer ${token}`}
+                  label="复制请求头的值"
                   className="steps-copy"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(`Bearer ${token}`);
-                      setTaken(true);
-                      setCopiedHeader(true);
-                      window.setTimeout(() => setCopiedHeader(false), 1_600);
-                    } catch {
-                      toast.error("复制失败，请手动选中复制");
-                    }
-                  }}
-                >
-                  {copiedHeader ? "已复制" : "复制请求头的值"}
-                </button>
+                  icon={false}
+                  onCopied={() => setTaken(true)}
+                />
               </li>
               <li>保存后在 DeepTutor 里测试连接，能看到 6 个工具就成功了。</li>
             </ol>
