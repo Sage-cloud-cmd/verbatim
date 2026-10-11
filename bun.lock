@@ -28,7 +28,7 @@
     },
     "apps/extension": {
       "name": "@verbatim/extension",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "dependencies": {
         "@verbatim/contract": "workspace:*",
         "@verbatim/core": "workspace:*",
@@ -41,6 +41,7 @@
     "apps/web": {
       "name": "@verbatim/web",
       "dependencies": {
+        "@oddbird/popover-polyfill": "^0.7.3",
         "@tanstack/react-query": "^5.104.0",
         "@tanstack/react-router": "^1.170.40",
         "@verbatim/contract": "workspace:*",
@@ -254,6 +255,8 @@
     "@noble/hashes": ["@noble/hashes@2.4.0", "", {}, "sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA=="],
 
     "@noble/post-quantum": ["@noble/post-quantum@0.5.4", "", { "dependencies": { "@noble/curves": "~2.0.0", "@noble/hashes": "~2.0.0" } }, "sha512-leww0zzIirrvwaYMPI9fj6aRIlA/c6Y0/lifQQ1YOOyHEr0MNH3yYpjXeiVG+tWdPps4XxGclFWX2INPO3Yo5w=="],
+
+    "@oddbird/popover-polyfill": ["@oddbird/popover-polyfill@0.7.3", "", {}, "sha512-uOY7RLqS1M12u+EzZHQ8vPSh3NjwDlb4qwJ1WDzQ0inZ14+47Vv0NNs+1Lh4PtX1nLiiCbfJyIxPRHsgBTvhvg=="],
 
     "@opentelemetry/semantic-conventions": ["@opentelemetry/semantic-conventions@1.43.0", "", {}, "sha512-eSYWTm620tTk45EKSedaUL8MFYI8hW164hIXsgIHyxu3VobUB3fFCu5t0hQby6OoWRPsG1KkKUG2M5UadiLiVg=="],
 

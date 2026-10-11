@@ -334,6 +334,10 @@
 .sort-btn:has(+ .menu:popover-open) {
   background: rgba(127, 127, 127, 0.18);
 }
+/* The same where the popover polyfill marks the open menu with a class. */
+.sort-btn:has(+ .menu.\:popover-open) {
+  background: rgba(127, 127, 127, 0.18);
+}
 .sort-btn > .icon {
   font-size: 18px;
 }
