@@ -203,6 +203,14 @@ export function dismissUpload(): void {
   set({ error: null, held: null });
 }
 
+/**
+ * Lets go of the last error, the line under the link box, and nothing else: a file held for
+ * another try stays. For when the person has moved on (typed a link, sent one, left the page).
+ */
+export function clearUploadError(): void {
+  if (state.error !== null) set({ error: null });
+}
+
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
