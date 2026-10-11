@@ -115,7 +115,10 @@ export function installBuildReload(page: {
   /** The build this tab runs; null in development. */
   running: string | null;
   uploading: () => boolean;
-  /** Calls `listener` each time the person has just left for another page. */
+  /**
+   * Calls `listener` each time the person has just left for another page, once the address bar
+   * shows that page: a reload then opens where they were going.
+   */
   onNavigated: (listener: () => void) => void;
 }): { shellReady: (build: string) => void } {
   let ready: string | null = null;
