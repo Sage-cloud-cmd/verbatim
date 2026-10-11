@@ -82,3 +82,16 @@ test("the URL keeps only categories and orders the server accepts; defaults stay
   expect(parseLibrarySearch({ category: "家庭教育", sort: "newest" })).toEqual({});
   expect(parseLibrarySearch({ category: "#两个 词", sort: "fastest" })).toEqual({});
 });
+
+test("the search term lives in the URL beside the category, trimmed and never empty", () => {
+  expect(parseLibrarySearch({ q: "  特征值 ", category: "failed" })).toEqual({
+    q: "特征值",
+    category: "failed",
+  });
+  expect(parseLibrarySearch({ q: "   " })).toEqual({});
+  expect(parseLibrarySearch({ q: ["特征"] })).toEqual({});
+  // Typed into the address as digits, the router hands over a number.
+  expect(parseLibrarySearch({ q: 2026 })).toEqual({ q: "2026" });
+  // No longer than the search route accepts.
+  expect(parseLibrarySearch({ q: "长".repeat(300) }).q?.length).toBe(200);
+});

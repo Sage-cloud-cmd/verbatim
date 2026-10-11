@@ -10,6 +10,8 @@ import {
 import type {
   LibraryCategory,
   LibrarySort,
+  Me,
+  Segment,
   VideoDetail,
   VideoPage,
   VideoSummary,
@@ -17,15 +19,15 @@ import type {
 import { isInProgress } from "../lib/format";
 import { api } from "./client";
 import { isApiError } from "./errors";
+import { keepProgress, LIST_POLL_MS, openPollMs, settledIds, summaryOf } from "./progress";
+import { PAGE_SIZE, TRANSCRIPT_LIMIT } from "./sizes";
 
-export const POLL_MS = 3_000;
-/** While notes are being written the page shows the draft, so it follows more closely. */
-export const DRAFT_POLL_MS = 1_000;
-export const PAGE_SIZE = 24;
+export { PAGE_SIZE };
 
 export const keys = {
   me: ["me"] as const,
   limits: ["limits"] as const,
+  health: ["health"] as const,
   /** What the person's videos take on the server. */
   myStorage: ["storage"] as const,
   /** Every list of videos and the category counts: what a change to any video invalidates. */
@@ -34,8 +36,10 @@ export const keys = {
   videoList: (category: LibraryCategory | undefined, sort: LibrarySort) =>
     ["videos", "list", { category: category ?? null, sort }] as const,
   categories: ["videos", "categories"] as const,
+  /** The videos being worked on, as last asked (not a list the page shows: see `followActive`). */
+  activeVideos: ["active-videos"] as const,
   video: (id: string) => ["video", id] as const,
-  transcript: (id: string, revision: number) => ["transcript", id, revision] as const,
+  transcript: (id: string) => ["transcript", id] as const,
   notes: (id: string) => ["notes", id] as const,
   search: (q: string) => ["search", q] as const,
   providers: ["providers"] as const,
@@ -51,10 +55,44 @@ export const meQuery = queryOptions({
   staleTime: 5 * 60_000,
 });
 
+/** How long "nobody is signed in" is taken as still true without asking again. */
+const SIGNED_OUT_MS = 10_000;
+
+/**
+ * Who is signed in, or null when nobody is; anything else that goes wrong is thrown. Asked once:
+ * the answer "nobody" is remembered for a moment, so being sent to the login page does not ask
+ * a second time on arrival.
+ */
+export async function whoIsSignedIn(client: QueryClient): Promise<Me | null> {
+  const state = client.getQueryState(keys.me);
+  if (
+    state?.status === "error" &&
+    isApiError(state.error, "unauthorized") &&
+    Date.now() - state.errorUpdatedAt < SIGNED_OUT_MS
+  )
+    return null;
+  try {
+    return await client.ensureQueryData(meQuery);
+  } catch (error) {
+    if (isApiError(error, "unauthorized")) return null;
+    throw error;
+  }
+}
+
 export const limitsQuery = queryOptions({
   queryKey: keys.limits,
   queryFn: ({ signal }) => api("limits", {}, { signal }),
   staleTime: 30 * 60_000,
+});
+
+/**
+ * Whether the server's worker is running. Asked only while the page shows work waiting or under
+ * way (the caller enables it), every quarter of a minute.
+ */
+export const healthQuery = queryOptions({
+  queryKey: keys.health,
+  queryFn: ({ signal }) => api("health", {}, { signal }),
+  refetchInterval: 15_000,
 });
 
 export const myStorageQuery = queryOptions({
@@ -96,53 +134,200 @@ export const videosQuery = (category: LibraryCategory | undefined, sort: Library
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     // Picking another category or order keeps the current list up, dimmed, until the new one is in.
     placeholderData: keepPreviousData,
-    // Poll while anything in the list is queued or running; stop once all have settled.
-    refetchInterval: (query) =>
-      query.state.data?.pages.some((p) => p.items.some(isInProgress)) ? POLL_MS : false,
+    // Held for the whole visit: coming back from a video, however long it was watched, finds
+    // every loaded page still there (and the scroll position with it) while it refreshes.
+    gcTime: Number.POSITIVE_INFINITY,
+    // Not fetched again on a timer: while videos are worked on, `activeVideosQuery` follows them.
   });
 
-/** How many videos each category holds; polled while anything in the library is running. */
+/**
+ * How many videos each category holds. Refreshed when the page changes something and when a video
+ * finishes, not on a timer.
+ */
 export const categoriesQuery = queryOptions({
   queryKey: keys.categories,
   queryFn: ({ signal }) => api("libraryCategories", {}, { signal }),
-  refetchInterval: (query) => ((query.state.data?.active ?? 0) > 0 ? POLL_MS : false),
+  gcTime: Number.POSITIVE_INFINITY,
 });
 
+/**
+ * One video in full. Asked again every second while it is worked on (see `openPollMs`). Every
+ * answer is also folded into the lists, so a card never lags behind its own page; when the
+ * answer shows the work has ended, the lists and counts are refreshed once.
+ */
 export const videoQuery = (id: string) =>
   queryOptions({
     queryKey: keys.video(id),
-    queryFn: ({ signal }) => api("getVideo", { params: { id } }, { signal }),
-    refetchInterval: (query) => {
-      const video = query.state.data;
-      if (!video || !isInProgress(video)) return false;
-      return video.notes.state === "generating" ? DRAFT_POLL_MS : POLL_MS;
+    queryFn: async ({ client, signal }) => {
+      const video = await api("getVideo", { params: { id } }, { signal });
+      const before = client.getQueryData<VideoDetail>(keys.video(id)) ?? cachedSummary(client, id);
+      patchLists(client, summaryOf(video));
+      if (before && isInProgress(before) && !isInProgress(video))
+        void client.invalidateQueries({ queryKey: keys.videos });
+      return video;
     },
+    refetchInterval: (query) => openPollMs(query.state.data),
   });
 
-/** The whole transcript, following cursors page by page. Keyed by revision so a re-run refetches. */
-export const transcriptQuery = (id: string, revision: number) =>
+/** Every video the held lists show, once each. */
+function listedVideos(client: QueryClient): Map<string, VideoSummary> {
+  const listed = new Map<string, VideoSummary>();
+  for (const [, data] of client.getQueriesData<InfiniteData<ListPage>>({
+    queryKey: keys.videoLists,
+  })) {
+    for (const page of data?.pages ?? []) for (const v of page.items) listed.set(v.id, v);
+  }
+  return listed;
+}
+
+/** A video as a loaded list has it. */
+export function cachedSummary(client: QueryClient, id: string): VideoSummary | undefined {
+  for (const [, data] of client.getQueriesData<InfiniteData<ListPage>>({
+    queryKey: keys.videoLists,
+  })) {
+    for (const page of data?.pages ?? []) {
+      const found = page.items.find((v) => v.id === id);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+/** Puts a fresh summary in place of the old one wherever a held list shows the video. */
+function patchLists(client: QueryClient, summary: VideoSummary) {
+  client.setQueriesData<InfiniteData<ListPage>>({ queryKey: keys.videoLists }, (old) =>
+    old
+      ? {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            items: page.items.map((v) => (v.id === summary.id ? summary : v)),
+          })),
+        }
+      : old,
+  );
+}
+
+/**
+ * What the server answered when asked which videos are being worked on, folded into what the
+ * page holds: each one's state and progress (never less than already shown), and, when a video
+ * the page shows as under way is no longer among them, one refresh of the lists and counts, and
+ * of that video.
+ */
+export function followActive(client: QueryClient, active: readonly VideoSummary[]): void {
+  const shown = listedVideos(client);
+  for (const video of active) {
+    const now = keepProgress(shown.get(video.id), video);
+    client.setQueryData<VideoDetail>(keys.video(video.id), (old) =>
+      old ? { ...old, ...keepProgress(old, video) } : old,
+    );
+    patchLists(client, now);
+  }
+  const done = settledIds([...shown.values()], active);
+  if (done.length === 0) return;
+  void client.invalidateQueries({ queryKey: keys.videos });
+  for (const id of done) void client.invalidateQueries({ queryKey: keys.video(id) });
+}
+
+/**
+ * The videos being worked on, asked for in one request and folded into the lists (see
+ * `followActive`). A list runs it while it shows a video under way.
+ */
+export const activeVideosQuery = queryOptions({
+  queryKey: keys.activeVideos,
+  queryFn: async ({ client, signal }) => {
+    const { items } = await api(
+      "listVideos",
+      { query: { limit: 100, category: "active", sort: "newest" } },
+      { signal },
+    );
+    followActive(client, items);
+    return items;
+  },
+  refetchInterval: LIST_POLL_MS,
+  staleTime: 0,
+  gcTime: 0,
+});
+
+/**
+ * Which revision of a video's transcript there is to read, from what the page already holds: the
+ * video itself when it has been fetched, else what a list said about it. A number: that revision.
+ * null: there is no transcript. undefined: not known (nothing held, or a list from a server that
+ * does not say).
+ */
+export function knownTranscriptRevision(
+  detail: Pick<VideoDetail, "transcriptInfo"> | undefined,
+  summary: Pick<VideoSummary, "transcriptRevision"> | undefined,
+): number | null | undefined {
+  if (detail) return detail.transcriptInfo?.revision ?? null;
+  return summary?.transcriptRevision;
+}
+
+/**
+ * Whether to ask for a transcript, going by the same: yes when one is known to exist; no when
+ * none does; and when it is not known, yes if nothing is held at all (asking is how the page
+ * finds out) or the list says the transcript is finished.
+ */
+export function transcriptReadable(
+  detail: Pick<VideoDetail, "transcriptInfo"> | undefined,
+  summary: Pick<VideoSummary, "transcriptRevision" | "transcript"> | undefined,
+): boolean {
+  const revision = knownTranscriptRevision(detail, summary);
+  if (revision !== undefined) return revision !== null;
+  return !summary || summary.transcript.state === "ready";
+}
+
+const heldRevision = (client: QueryClient, id: string) =>
+  knownTranscriptRevision(
+    client.getQueryData<VideoDetail>(keys.video(id)),
+    cachedSummary(client, id),
+  );
+
+/** A transcript as read: `revision` is null when the video has none (then there are no segments). */
+export type TranscriptData = { revision: number | null; segments: Segment[] };
+
+async function readTranscript(
+  id: string,
+  expectedRevision: number | undefined,
+  signal: AbortSignal,
+): Promise<TranscriptData> {
+  const segments: Segment[] = [];
+  let revision: number | null = expectedRevision ?? null;
+  let cursor: string | undefined;
+  // One request holds any transcript; a cursor is followed all the same.
+  do {
+    const page = await api(
+      "getTranscript",
+      { params: { id }, query: { limit: TRANSCRIPT_LIMIT, expectedRevision, cursor } },
+      { signal },
+    );
+    segments.push(...page.segments);
+    revision = page.revision ?? revision;
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return { revision, segments };
+}
+
+/**
+ * The whole transcript in one request. Asked for by revision whenever the page knows which one
+ * there is (from the video, or from the list it was opened from), so the browser keeps the answer
+ * and opening the video again reads it without the network; when the server has moved on from
+ * that revision, or none is known, it is asked for whatever there is.
+ */
+export const transcriptQuery = (id: string) =>
   queryOptions({
-    queryKey: keys.transcript(id, revision),
-    queryFn: async ({ signal }) => {
-      const first = await api(
-        "getTranscript",
-        { params: { id }, query: { limit: 1000 } },
-        { signal },
-      );
-      const segments = [...first.segments];
-      let cursor = first.nextCursor;
-      while (cursor) {
-        const page = await api(
-          "getTranscript",
-          { params: { id }, query: { limit: 1000, cursor } },
-          { signal },
-        );
-        segments.push(...page.segments);
-        cursor = page.nextCursor;
+    queryKey: keys.transcript(id),
+    queryFn: async ({ client, signal }): Promise<TranscriptData> => {
+      const revision = heldRevision(client, id) ?? undefined;
+      try {
+        return await readTranscript(id, revision, signal);
+      } catch (error) {
+        if (revision === undefined || !isApiError(error, "conflict")) throw error;
+        return readTranscript(id, undefined, signal);
       }
-      return segments;
     },
     staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 30 * 60_000,
   });
 
 /** Notes, or null while none exist yet (the server answers `not_found`). */
@@ -158,6 +343,43 @@ export const notesQuery = (id: string) =>
       }
     },
   });
+
+/** Whether a video in this notes state has notes to read, or notes on their way. */
+export const hasNotes = (video: Pick<VideoSummary, "notes">): boolean =>
+  !["waiting", "unconfigured", "none"].includes(video.notes.state);
+
+/**
+ * Starts what the library reads (the list in this category and order, the counts, the limits),
+ * unless it is held already. Run when the page is opened or about to be: right after signing
+ * in, while the welcome is still showing, so the library is there when it ends.
+ */
+export function loadLibrary(
+  client: QueryClient,
+  category: LibraryCategory | undefined,
+  sort: LibrarySort,
+): void {
+  const list = videosQuery(category, sort);
+  if (!client.getQueryData(list.queryKey)) void client.prefetchInfiniteQuery(list);
+  if (!client.getQueryData(keys.categories)) void client.prefetchQuery(categoriesQuery);
+  if (!client.getQueryData(keys.limits)) void client.prefetchQuery(limitsQuery);
+}
+
+/**
+ * Starts everything a video's page reads, all at once: the video, its notes and its transcript.
+ * Run when the page is opened, and when a link to it is about to be followed (pointer resting on
+ * it, finger down): then only what is known to exist is fetched, and the transcript only by
+ * revision, so nothing is downloaded that the browser would not keep.
+ */
+export function loadVideoPage(client: QueryClient, id: string, opening: boolean): void {
+  const detail = client.getQueryData<VideoDetail>(keys.video(id));
+  const summary = cachedSummary(client, id);
+  const known = detail ?? summary;
+  void client.prefetchQuery(videoQuery(id));
+  if (known ? hasNotes(known) : opening) void client.prefetchQuery(notesQuery(id));
+  const byRevision = typeof knownTranscriptRevision(detail, summary) === "number";
+  if (transcriptReadable(detail, summary) && (opening || byRevision))
+    void client.prefetchQuery(transcriptQuery(id));
+}
 
 export const providersQuery = queryOptions({
   queryKey: keys.providers,
@@ -179,17 +401,7 @@ export function applySummary(client: QueryClient, summary: VideoSummary) {
   client.setQueryData<VideoDetail>(keys.video(summary.id), (old) =>
     old ? { ...old, ...summary } : old,
   );
-  client.setQueriesData<InfiniteData<ListPage>>({ queryKey: keys.videoLists }, (old) =>
-    old
-      ? {
-          ...old,
-          pages: old.pages.map((page) => ({
-            ...page,
-            items: page.items.map((v) => (v.id === summary.id ? summary : v)),
-          })),
-        }
-      : old,
-  );
+  patchLists(client, summary);
   void client.invalidateQueries({ queryKey: keys.videos });
   void client.invalidateQueries({ queryKey: keys.video(summary.id) });
 }
