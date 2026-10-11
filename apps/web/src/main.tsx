@@ -13,6 +13,7 @@ import { noteLocation } from "./features/library/returnTo";
 import { installBuildReload } from "./lib/newBuild";
 import { installTheme } from "./lib/theme";
 import { routeTree } from "./routeTree.gen";
+import { installWorker } from "./sw/register";
 
 /** A 401 after we knew who the person was means the session ended: stop and ask to sign in. */
 function onError(error: unknown) {
@@ -76,6 +77,7 @@ router.subscribe("onResolved", ({ toLocation }) =>
 installDeleteFlush(queryClient);
 installTheme();
 installBuildReload();
+installWorker(() => undefined);
 
 const root = document.getElementById("root");
 if (root) {
