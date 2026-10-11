@@ -26,12 +26,12 @@ const person = (id: string, name: string, role: AdminUser["role"]): AdminUser =>
 const me = person("owner", "阿东", "admin");
 const friend = person("lyyh", "小陈", "member");
 
-/** The admin page, signed in as `me`, with `friend` as the only other person. */
-async function openAdmin() {
+/** The admin page, signed in as `me`; unless told otherwise `friend` is the only other person. */
+async function openAdmin(users: AdminUser[] = [me, friend]) {
   page.api.answer("GET /api/me", {
     json: { id: me.id, email: me.email, name: me.name, role: "admin" },
   });
-  page.api.answer("GET /api/admin/users", { json: { users: [me, friend] } });
+  page.api.answer("GET /api/admin/users", { json: { users } });
   const view = await page.show(createElement(UsersAdmin));
   const all = (selector: string, within: Element = view.container) => [
     ...within.querySelectorAll<HTMLElement>(selector),
@@ -196,6 +196,54 @@ test("a user created after the sheet was cancelled is reported, with what to do 
   expect(admin.sheetOpen()).toBe(false);
   expect(page.toasts().join()).toContain(`已创建 ${created.email}`);
   expect(page.toasts().join()).toContain("重设密码");
+});
+
+const UPDATE = `PATCH /api/admin/users/${friend.id}`;
+const updates = () => page.api.calls.filter((call) => call.route === UPDATE).map((c) => c.body);
+
+test("停用 asks first, and only 停用 in the question signs the person out", async () => {
+  const admin = await openAdmin();
+  page.api.answer(UPDATE, { json: { ...friend, disabled: true } });
+  await admin.choose(friend, "停用");
+  expect(admin.asked()).toContain("停用这个用户");
+  expect(admin.asked()).toContain(friend.email);
+  expect(admin.asked()).toContain("退出登录");
+  await admin.answer("取消");
+  expect(admin.asked()).toBeNull();
+  expect(updates()).toEqual([]);
+
+  await admin.choose(friend, "停用");
+  await admin.answer("停用");
+  expect(updates()).toEqual([{ disabled: true }]);
+  expect(admin.asked()).toBeNull();
+  expect(admin.menuItem(friend, "启用").disabled).toBe(false);
+});
+
+test("启用 takes effect at once: it takes nothing from anyone", async () => {
+  const admin = await openAdmin([me, { ...friend, disabled: true }]);
+  page.api.answer(UPDATE, { json: friend });
+  await admin.choose(friend, "启用");
+  expect(admin.asked()).toBeNull();
+  expect(updates()).toEqual([{ disabled: false }]);
+});
+
+test("an admin cannot give up their own admin role from the list", async () => {
+  const admin = await openAdmin([me, { ...friend, role: "admin" }]);
+  const own = admin.menuItem(me, "改为成员");
+  // The page would stay up and every action on it fail.
+  expect(own.disabled).toBe(true);
+  expect(own.textContent).toContain("不能把自己改为成员");
+  expect(admin.menuItem(friend, "改为成员").disabled).toBe(false);
+});
+
+test("after a role change the page asks again who is signed in", async () => {
+  const admin = await openAdmin();
+  page.api.answer(UPDATE, { json: { ...friend, role: "admin" } });
+  const asked = () => page.api.calls.filter((call) => call.route === "GET /api/me").length;
+  const before = asked();
+  await admin.choose(friend, "设为管理员");
+  expect(updates()).toEqual([{ role: "admin" }]);
+  expect(asked()).toBe(before + 1);
 });
 
 test("an admin cannot reset their own password from the list", async () => {
