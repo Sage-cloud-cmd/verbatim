@@ -5,7 +5,7 @@ import { ToolFailure, toolErrorText } from "./errors";
 import { type ToolCall, type ToolContext, type ToolInput, toolHandlers } from "./tools";
 import { PROGRESS_TOTAL, WaitAborted } from "./wait";
 
-export const SERVER_VERSION = "0.5.0";
+export const SERVER_VERSION = "0.6.0";
 
 /** Tools that only read; the others add to the library, queue work or open an upload link. */
 const readOnly: Record<McpToolName, boolean> = {

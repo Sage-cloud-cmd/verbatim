@@ -3,8 +3,15 @@ import { type McpToolName, mcpTools } from "@verbatim/contract";
 import { groupParagraphs } from "@verbatim/core";
 import { user } from "@verbatim/db";
 import { testServer } from "../testing";
-import { fakeLibrary, fakeSegments, fakeTokens, fakeVideo, noUploadLinks } from "./fake-library";
-import { mcpEndpoint } from "./index";
+import {
+  fakeLibrary,
+  fakePipeline,
+  fakeSegments,
+  fakeTokens,
+  fakeVideo,
+  noUploadLinks,
+} from "./fake-library";
+import { dbPipeline, mcpEndpoint } from "./index";
 import { createRateLimiter } from "./rate-limit";
 import { toolHandlers } from "./tools";
 
@@ -41,6 +48,7 @@ function endpoint() {
     library: library(),
     tokens: fakeTokens({ "alice-token": "alice", "bob-token": "bob" }),
     uploadLinks: noUploadLinks,
+    pipeline: fakePipeline(),
     publicOrigin: "https://verbatim.example.com",
     defaultWaitSeconds: 0,
   });
@@ -137,6 +145,7 @@ test("an invented list cursor gives a safe first-page retry that can traverse th
       library: server.library,
       tokens: fakeTokens({ "alice-token": "alice" }),
       uploadLinks: server.uploadLinks.owner,
+      pipeline: dbPipeline(server.db),
       publicOrigin: "https://v.example.com",
       defaultWaitSeconds: 0,
     });
@@ -192,6 +201,7 @@ test("get_transcript pages cover the whole transcript exactly once and always en
     userId: "alice",
     publicOrigin: "https://v.example.com",
     uploadLinks: noUploadLinks,
+    pipeline: fakePipeline(),
     defaultWaitSeconds: 0,
   };
   const expected = groupParagraphs(segments).map((p) => p.text);
@@ -230,6 +240,7 @@ test("notes times, ranges too, link to where they start only where the platform 
     userId: "alice",
     publicOrigin: "https://v.example.com",
     uploadLinks: noUploadLinks,
+    pipeline: fakePipeline(),
     defaultWaitSeconds: 0,
   };
   const bv = "https://www.bilibili.com/video/BV1bvxxxxxxx";
@@ -247,6 +258,7 @@ test("notes come with the pointer back to the transcript, outside the notes them
     userId: "alice",
     publicOrigin: "https://v.example.com",
     uploadLinks: noUploadLinks,
+    pipeline: fakePipeline(),
     defaultWaitSeconds: 0,
   };
   const result = await toolHandlers.get_video_notes(ctx, { video_id: "a1" });
@@ -267,6 +279,7 @@ test("a transcript with speakers names them and says the numbers are not identit
     userId: "alice",
     publicOrigin: "https://v.example.com",
     uploadLinks: noUploadLinks,
+    pipeline: fakePipeline(),
     defaultWaitSeconds: 0,
   };
   const result = await toolHandlers.get_transcript(ctx, {
@@ -290,6 +303,17 @@ test("a transcript with speakers names them and says the numbers are not identit
   expect(plain.text).toContain("没有标注说话人");
   expect(plain.text).not.toContain("说话人 1");
   expect(plain.structured.paragraphs.every((p) => !("speaker" in p))).toBe(true);
+});
+
+test("the tool a conversation about a new video starts with is listed first", async () => {
+  // A client that gives the model the server's guidance on one tool only (the DeepTutor patch)
+  // puts it on the first tool listed.
+  const response = await endpoint()(
+    post({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { authorization: "Bearer alice-token" }),
+  );
+  const { result } = (await response.json()) as { result: { tools: { name: string }[] } };
+  expect(result.tools[0]?.name).toBe("transcribe_video");
+  expect(result.tools).toHaveLength(11);
 });
 
 describe("authentication", () => {
@@ -339,6 +363,7 @@ test("a notes draft or thinking being written never reaches MCP clients", async 
     ]),
     tokens: fakeTokens({ "alice-token": "alice" }),
     uploadLinks: noUploadLinks,
+    pipeline: fakePipeline(),
     publicOrigin: "https://verbatim.example.com",
     defaultWaitSeconds: 0,
   });

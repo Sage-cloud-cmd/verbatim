@@ -1,6 +1,7 @@
 import type {
   JobError,
   JobErrorCode,
+  McpEtaBasis,
   McpNext,
   McpVideo,
   NotesState,
@@ -100,36 +101,136 @@ export function etaText(seconds: number): string {
  */
 const DOUYIN_NOT_FETCHED = new Set<JobErrorCode>(["download_failed", "source_unavailable"]);
 
-/** The last line of an answer about a transcript: where it stands and the one thing to do next. */
+/** What an estimate rests on, said with it so that nobody takes it for a promise. */
+const basisNote: Record<Exclude<McpEtaBasis, "recheck">, string> = {
+  progress: "按这个视频目前的转录进度估算",
+  history: "按视频时长和最近的转录速度估算",
+  default: "服务器上还没有可参考的转录记录，按保守速度估算",
+};
+
+/** What the wait decided, as `awaitTranscript` reports it (`Held` without the video). */
+export type Verdict = {
+  next: McpNext;
+  etaSeconds: number | null;
+  etaBasis: McpEtaBasis | null;
+  ageSeconds: number | null;
+};
+
+/** Where the page of transcript in an answer stands (`PageInfo` in the contract). */
+type Page = {
+  returned_range: { to_seconds: number } | null;
+  next_from_seconds: number | null;
+  has_more: boolean;
+  transcript_revision: number | null;
+};
+
+/**
+ * The last line of an answer about a transcript: where it stands and the one thing to do next.
+ * `page` is the page of transcript the answer carries above this line, when it carries one.
+ */
 export function nextStepText(
-  video: Pick<VideoSummary, "id" | "platform" | "transcript" | "durationMs">,
-  next: McpNext,
-  etaSeconds: number | null,
+  video: Pick<VideoSummary, "id" | "platform" | "transcript" | "durationMs" | "notes"> & {
+    transcribeAgain?: boolean;
+  },
+  { next, etaSeconds, etaBasis, ageSeconds }: Verdict,
+  page: Page | null = null,
 ): string {
   const label = transcriptLabel(video.transcript);
+  const again = `get_video_status（video_id: \`${video.id}\`）`;
   switch (next) {
-    case "read":
-      return "下一步：用 get_video_context 看材料（需要原话再用 get_transcript），然后回答用户的问题；用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。";
+    case "read": {
+      const ask = "用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。";
+      if (!page) {
+        return `下一步：用 get_transcript 读原文（video_id: \`${video.id}\`），然后回答用户的问题；${ask}`;
+      }
+      if (!page.has_more) return `下一步：上面就是完整原文，直接据此回答用户的问题；${ask}`;
+      const end = formatTimestamp((page.returned_range?.to_seconds ?? 0) * 1000);
+      const length = video.durationMs === null ? "" : `，全长 ${formatTimestamp(video.durationMs)}`;
+      const notes = video.notes.state;
+      const overview =
+        notes === "ready"
+          ? "想先看全貌用 get_video_notes；"
+          : notes === "queued" || notes === "generating"
+            ? "笔记生成后可用 get_video_notes 看全貌；"
+            : "";
+      return `下一步：上面只是原文的第一页（到 ${end}${length}），不要把它当成全文。问题涉及后面的内容或整个视频时，用 get_transcript 接着读（video_id: \`${video.id}\`，from_seconds=${page.next_from_seconds}，expected_revision=${page.transcript_revision ?? "当前版本"}）；${overview}找具体内容用 search_videos（带 video_id）。${ask}`;
+    }
     case "wait": {
       const eta = etaSeconds === null ? "" : `，预计还要约 ${etaText(etaSeconds)}`;
-      return `还在处理：${label}${eta}。下一步：现在就再调用 get_video_status（video_id: \`${video.id}\`），它会等待并报告进度。`;
+      return `还在处理：${label}${eta}。下一步：现在就再调用 ${again}，它会接着等并报告进度。`;
     }
     case "later": {
+      // Always a number (see `Awaited` in the contract): the model repeats it and never makes one up.
+      const wait = etaText(etaSeconds ?? 0);
+      const back = `这一轮不要再等；他回来后调用 ${again}。`;
+      if (etaBasis === "recheck") {
+        const queued = video.transcript.state === "queued";
+        const spent =
+          ageSeconds === null ? "" : `已经${queued ? "等" : "用"}了约 ${etaText(ageSeconds)}，`;
+        const why = queued ? "前面的任务还没有转完" : "比平时久";
+        const tell = queued ? "前面还有视频在转" : "这次转得比平时慢";
+        return `还在处理：${label}，${spent}${why}，估不出还要多久。下一步：告诉用户${tell}，请他大约 ${wait}后再来问，${back}`;
+      }
       const length =
         video.durationMs === null ? "" : `，视频时长 ${formatTimestamp(video.durationMs)}`;
-      const eta = etaSeconds === null ? "，还需要一些时间" : `，预计还要约 ${etaText(etaSeconds)}`;
-      return `还在处理：${label}${length}${eta}。下一步：告诉用户大约要等多久，请他过一会儿回来问；这一轮不要再等。`;
+      const note = etaBasis === null ? "" : `（${basisNote[etaBasis]}）`;
+      return `还在处理：${label}${length}，大约还要 ${wait}${note}。下一步：告诉用户大约还要 ${wait}，请他到时候再来问，${back}`;
     }
-    case "failed": {
-      const state = video.transcript;
-      const upload =
-        video.platform === "douyin" &&
-        state.state === "failed" &&
-        DOUYIN_NOT_FETCHED.has(state.error.code);
-      return upload
-        ? `${label}。下一步：向用户说明原因，并提出可以把视频保存到手机（抖音里点「分享」→「保存本地」；作者关了下载就录屏），再调用 create_upload_link 给他一个上传链接；用户要求重试时才调用 retry_transcription。`
-        : `${label}。下一步：向用户说明原因；用户要求重试时才调用 retry_transcription。`;
-    }
+    case "stalled":
+      return `转录服务现在没有在运行，这个视频（${label}）不会被处理；它留在队列里，服务恢复后会自动转录，不用重新提交。下一步：告诉用户转录服务暂时停了，请他联系站长；这一轮不要再等，也不要重试。`;
+    case "failed":
+      return `${label}。${failedAdvice(video)}`;
+  }
+}
+
+/**
+ * Whether asking for the same transcription again can get anywhere, by why it failed. This only
+ * words the advice: what the library accepts for a retry is the library's business, unchanged.
+ * `needs_fix`: not until the person's speech-recognition service is put right. `no_use`: the
+ * source itself is the obstacle.
+ */
+const retryOutlook: Record<JobErrorCode, "may_help" | "needs_fix" | "no_use"> = {
+  source_unavailable: "no_use",
+  source_unsupported: "no_use",
+  media_too_long: "no_use",
+  media_too_large: "no_use",
+  download_failed: "may_help",
+  asr_not_configured: "needs_fix",
+  asr_auth_failed: "needs_fix",
+  asr_quota_exceeded: "needs_fix",
+  asr_failed: "may_help",
+  llm_not_configured: "may_help",
+  llm_auth_failed: "may_help",
+  llm_quota_exceeded: "may_help",
+  llm_failed: "may_help",
+  timed_out: "may_help",
+  canceled: "may_help",
+  internal: "may_help",
+};
+
+/**
+ * What to do about a transcription that failed: always explain why, and say plainly whether a
+ * retry is worth asking for. `transcribeAgain` (known for a video read in full) is whether the
+ * server can get the audio again at all.
+ */
+export function failedAdvice(
+  video: Pick<VideoSummary, "platform" | "transcript"> & { transcribeAgain?: boolean },
+): string {
+  const state = video.transcript;
+  if (state.state !== "failed") return "下一步：向用户说明情况。";
+  const code = state.error.code;
+  if (video.platform === "douyin" && DOUYIN_NOT_FETCHED.has(code)) {
+    return "下一步：向用户说明原因，并提出可以把视频保存到手机（抖音里点「分享」→「保存本地」；作者关了下载就录屏），再调用 create_upload_link 给他一个上传链接；用户要求重试时才调用 retry_transcription。";
+  }
+  switch (retryOutlook[code]) {
+    case "no_use":
+      return "下一步：向用户说明原因。原样重试不会成功，不要调用 retry_transcription。";
+    case "needs_fix":
+      return "下一步：向用户说明原因。解决之前重试还会失败，不要调用 retry_transcription：要先在 Verbatim 的设置里把语音识别服务配好（Key 有效、额度够），自己处理不了就联系站长。";
+    case "may_help":
+      return video.transcribeAgain === false
+        ? "下一步：向用户说明原因。服务器上已经没有这个视频的音频，也抓不到它的来源，不能直接重试：请用户重新发链接，或用 create_upload_link 重新上传。"
+        : "下一步：向用户说明原因；这类失败再试一次可能成功，但只在用户要求时才调用 retry_transcription，不要自己反复重试。";
   }
 }
 
@@ -140,7 +241,7 @@ export function notesLabel(state: NotesState): string {
     case "unconfigured":
       return "没有配置 LLM，不生成笔记";
     case "none":
-      return "还没有笔记，可以在详情页生成";
+      return "还没有笔记";
     case "queued":
       return "笔记排队中";
     case "generating":
@@ -149,6 +250,29 @@ export function notesLabel(state: NotesState): string {
       return `有 AI 笔记${state.edited ? "（人工改过）" : ""}${state.stale ? "（转录更新过，笔记可能过时）" : ""}`;
     case "failed":
       return `笔记生成失败：${jobErrorText(state.error)}`;
+  }
+}
+
+/**
+ * The notes of a video whose transcript is ready, for a model deciding what to read: where they
+ * stand and what to do about them. Notes that are on their way are never a reason to wait, and
+ * never a reason to ask for them again.
+ */
+export function notesAdvice(state: NotesState): string {
+  switch (state.state) {
+    case "waiting":
+      return "等转录完成后生成";
+    case "unconfigured":
+      return "没有配置 LLM，不会生成笔记；直接用原文";
+    case "none":
+      return "还没有；直接用原文，用户要求时才调用 generate_video_notes";
+    case "queued":
+    case "generating":
+      return "正在生成，不用等：现在直接用原文，过一会儿可用 get_video_notes 读；不要调用 generate_video_notes";
+    case "ready":
+      return `已生成${state.edited ? "（人工改过）" : ""}${state.stale ? "（转录更新过，可能过时）" : ""}，可用 get_video_notes 读（概览和时间目录）`;
+    case "failed":
+      return `生成失败：${jobErrorText(state.error)}；不影响读原文，用户要求时才调用 generate_video_notes 重试`;
   }
 }
 
@@ -216,6 +340,38 @@ export function extensionOnlyPlatform(url: string): "xiaoe" | "youtube" | null {
   if (under("xet.pomoho.com") || under("xiaoe-tech.com") || under("xiaoeknow.com")) return "xiaoe";
   if (under("youtube.com") || host === "youtu.be") return "youtube";
   return null;
+}
+
+/** b23.tv and v.douyin.com: links that name no video until they are followed over the network. */
+export function isShortLink(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "b23.tv" || host === "www.b23.tv" || host === "v.douyin.com";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A short link that led to no video. Mostly the server could not follow it just then; it is not
+ * a source the server cannot fetch, so nobody is sent to record their screen over it.
+ */
+export const SHORT_LINK_HINT =
+  "这个短链接刚才没能解析出视频：多半是服务器一时没连上（短链接要先联网跳转），也可能它指向的不是单个视频。下一步：现在再调用一次 transcribe_video 试试；还是不行，就请用户在 App 或浏览器里打开这个视频，把完整的视频链接复制发来。不用让用户录屏或上传。";
+
+/**
+ * The per-person limit on transcriptions going at once was reached: which limit, and what is
+ * taking the places, so the model can tell the user instead of a bare "try later".
+ */
+export function activeLimitText(active: readonly VideoSummary[]): string {
+  if (active.length === 0) {
+    return '同时转录的视频到了上限（每人排队和正在转的加在一起有上限），这个视频没有提交。下一步：用 list_videos（category: "active"）看还有哪些在转，等其中一个转完再提交；不要现在重试。';
+  }
+  return [
+    `同时转录的视频到了上限（每人排队和正在转的加在一起有上限，现在有 ${active.length} 个），这个视频没有提交。正在占着名额的：`,
+    ...active.map((video) => `- 《${oneLine(video.title)}》${transcriptLabel(video.transcript)}`),
+    '下一步：告诉用户上面这些还在转，等其中一个转完再把链接发来；之后想看进度用 list_videos（category: "active"）。不要现在重试。',
+  ].join("\n");
 }
 
 /** What to do with a link the server cannot fetch, when the library does not have it yet. */

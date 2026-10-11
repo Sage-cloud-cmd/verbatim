@@ -6,6 +6,7 @@ import {
   type TokenAuth,
   type UploadLinks,
 } from "@verbatim/core";
+import type { Pipeline } from "./pipeline";
 
 // Test double for the MCP tests (and a local Inspector run): an in-memory library per person,
 // scoped the way the contract requires. Not used by the server itself.
@@ -162,6 +163,21 @@ export function fakeTokens(tokens: Record<string, string>): TokenAuth {
     async userForToken(kind, token) {
       return kind === "mcp" ? (tokens[token] ?? null) : null;
     },
+  };
+}
+
+/**
+ * A pipeline where everything is as it should be and nothing is known yet: a worker is there, the
+ * job has only just started, and no transcription has finished before. Tests override the parts
+ * they are about.
+ */
+export function fakePipeline(overrides: Partial<Pipeline> = {}): Pipeline {
+  return {
+    workerAlive: () => true,
+    jobClock: () => ({ queuedMs: 0, runningMs: 0 }),
+    requeuedMs: () => null,
+    recentRuns: () => [],
+    ...overrides,
   };
 }
 

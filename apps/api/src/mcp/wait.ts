@@ -1,19 +1,35 @@
-import type { McpNext, TranscriptState, VideoDetail } from "@verbatim/contract";
+import type { McpEtaBasis, McpNext, TranscriptState, VideoDetail } from "@verbatim/contract";
 
 // Holding a tool call open until the transcript is ready, and telling the client how it is going.
 // The worker is another process sharing the database, so the only way to see it move is to read
-// the video again.
+// the video again. What to do when the call stops holding on is decided here, from what the
+// server knows: whether a worker is there at all, how long the job has been going, how long the
+// video is and how fast comparable ones went. Never from the video's length against a threshold,
+// and never by leaving the model to count its calls.
 
 /** How often the video is read while a call holds on. */
 export const POLL_INTERVAL_MS = 1_000;
-/** A transcript further away than this is not worth holding the conversation for. */
+/**
+ * A transcript further away than this is not worth holding the conversation for. Nor is a job
+ * that has gone this far past what was expected of it: nothing says any more when it will end.
+ */
 export const LONG_ETA_SECONDS = 180;
-/** A video longer than this is assumed to take long when its speed cannot be measured. */
-export const LONG_VIDEO_MS = 20 * 60_000;
-/** How long such a video gets to show measurable progress before the call stops waiting. */
-export const LONG_VIDEO_GRACE_SECONDS = 10;
-/** Progress has to be watched for this long before it says anything about speed. */
-export const ETA_MIN_SPAN_SECONDS = 3;
+/**
+ * How far an estimate may be stretched from what it was measured on. A job always spends some
+ * seconds that do not grow with the video (being picked up, fetching, the first chunk), and an
+ * estimate that multiplies those says more about the start-up than about the video: so a past
+ * run speaks for videos up to this many times its length, and a job's own progress for the rest
+ * of it once a quarter is done.
+ */
+export const MAX_STRETCH = 4;
+/** How many of the latest comparable runs the pace is taken from. */
+export const RECENT_RUNS = 5;
+/**
+ * Seconds of audio recognised per second, assumed until one comparable transcription has run on
+ * this server. A fallback, not a measurement: half of what the main engine did when this was
+ * written (40 to 50), so that the first estimates err on the long side.
+ */
+export const DEFAULT_SPEED = 20;
 /** ETAs are rounded up to a multiple of this; anything finer would be false precision. */
 export const ETA_STEP_SECONDS = 5;
 
@@ -47,33 +63,103 @@ export class WaitAborted extends Error {
   }
 }
 
-/** Where a video stood when the call stopped holding on, and what the model should do about it. */
-export type Held = { video: VideoDetail; next: McpNext; etaSeconds: number | null };
+/** One finished speech recognition: how long the audio was, and how long the job ran for it. */
+export type Run = { durationMs: number; elapsedMs: number };
 
-type Sample = { at: number; progress: number };
+/** Seconds of audio per second of running, and whether that was measured or is the fallback. */
+export type Pace = { speed: number; basis: "history" | "default" };
 
 /**
- * Seconds the transcript still needs, from how far its percentage moved while this call watched.
- * Null when it did not move or was not watched long enough. Never guessed from the video's
- * length: a wrong figure is worse than none.
+ * The pace to expect, from finished runs of comparable length: the fastest of them. The slower
+ * ones were held up by something that is not the video (a throttled provider, a slow download,
+ * the wait for speakers that used to be part of the job), and sending someone away over a pace
+ * the server has since beaten is the costlier mistake; a job that does turn out slow is caught
+ * by its own progress and age. Without any run it is `DEFAULT_SPEED`, and says so.
  */
-function measureEta(first: Sample | null, latest: Sample | null): number | null {
-  if (first === null || latest === null) return null;
-  const elapsed = (latest.at - first.at) / 1000;
-  const gained = latest.progress - first.progress;
-  if (gained <= 0 || elapsed < ETA_MIN_SPAN_SECONDS) return null;
-  const seconds = ((100 - latest.progress) / gained) * elapsed;
-  // Zero is reserved for a transcript that is ready; 100% and still saving is "any moment now".
+export function paceFrom(runs: readonly Run[]): Pace {
+  const speeds = runs
+    .filter((run) => run.durationMs > 0 && run.elapsedMs > 0)
+    .map((run) => run.durationMs / run.elapsedMs);
+  if (speeds.length === 0) return { speed: DEFAULT_SPEED, basis: "default" };
+  return { speed: Math.max(...speeds), basis: "history" };
+}
+
+/** What the server can see of a transcription at one moment, beside the video's own state. */
+export type Facts = {
+  /** Whether a worker has been seen lately. Without one nothing queued or running moves. */
+  workerAlive: boolean;
+  /**
+   * Seconds the job has waited in the queue (while queued), or run since a worker took it
+   * (fetching, transcribing); null when that cannot be told.
+   */
+  ageSeconds: number | null;
+  /** The pace to expect for a video of this length; null while the length is unknown. */
+  pace: Pace | null;
+};
+
+/**
+ * Where a video stood when the call stopped holding on, and what the model should do about it.
+ * `etaSeconds` and `etaBasis` are the contract's `eta_seconds` and `eta_basis`; `ageSeconds` is
+ * `Facts.ageSeconds` at that moment, for saying how long a late job has been going.
+ */
+export type Held = {
+  video: VideoDetail;
+  next: McpNext;
+  etaSeconds: number | null;
+  etaBasis: McpEtaBasis | null;
+  ageSeconds: number | null;
+};
+
+/** How long the transcript still needs, and what says so. */
+type Estimate = { seconds: number; basis: Exclude<McpEtaBasis, "recheck"> };
+
+/** Rounded up to the step. Zero is reserved for a transcript that is ready. */
+function roundEta(seconds: number): number {
   return Math.max(ETA_STEP_SECONDS, Math.ceil(seconds / ETA_STEP_SECONDS) * ETA_STEP_SECONDS);
 }
 
 /**
- * Reads the video every second until its transcript is ready or has failed, it is clear the wait
- * would be too long, or `waitSeconds` have passed. With `waitSeconds: 0` it reads once and never
- * sleeps. Whatever `read` throws (a video that is missing or someone else's) is passed on.
+ * How long the transcript still needs, null when nothing says, or that the job is late and
+ * nothing can say any more. Two things can say:
+ * - the video's length at the pace of comparable finished runs, less the time already spent,
+ *   for as long as that leaves anything;
+ * - once a quarter is transcribed, the job's own progress over its own running time: the same
+ *   job measured over all of it, so it does not depend on which seconds a call watched.
+ * Where both speak, the sooner one is taken: progress counts the start-up in with the pace and
+ * so runs long early on, history may be from slower days, and nobody is sent away unless both
+ * agree. A job more than `LONG_ETA_SECONDS` past what history expected of it (past any time at
+ * all while it sits in the queue, or fetches a video whose length is still unknown) is late,
+ * whatever its progress promises. Never a figure from the length alone: without the job's age
+ * there is no estimate.
+ */
+function outlook(video: VideoDetail, facts: Facts): Estimate | "late" | null {
+  const state = video.transcript;
+  const age = facts.ageSeconds;
+  if (age === null) return null;
+  const pace = state.state === "queued" ? null : facts.pace;
+  const expected =
+    pace === null || video.durationMs === null ? 0 : video.durationMs / 1000 / pace.speed;
+  if (age - expected > LONG_ETA_SECONDS) return "late";
+  const byHistory: Estimate | null =
+    pace !== null && expected > age ? { seconds: expected - age, basis: pace.basis } : null;
+  const byProgress: Estimate | null =
+    state.state === "transcribing" && state.progress * MAX_STRETCH >= 100
+      ? { seconds: (age * (100 - state.progress)) / state.progress, basis: "progress" }
+      : null;
+  if (byHistory === null || byProgress === null) return byHistory ?? byProgress;
+  return byHistory.seconds <= byProgress.seconds ? byHistory : byProgress;
+}
+
+/**
+ * Reads the video every second until its transcript is ready or has failed, no worker is there
+ * to make it, it is clear the wait would be too long, or `waitSeconds` have passed. With
+ * `waitSeconds: 0` it reads once and never sleeps. Whatever `read` throws (a video that is
+ * missing or someone else's) is passed on.
  */
 export async function awaitTranscript(options: {
   read: () => Promise<VideoDetail>;
+  /** What is known about the job behind a reading that is neither ready nor failed. */
+  facts: (video: VideoDetail) => Facts;
   waitSeconds: number;
   signal?: AbortSignal | undefined;
   clock?: WaitClock | undefined;
@@ -81,40 +167,38 @@ export async function awaitTranscript(options: {
   onRead?: ((video: VideoDetail) => void | Promise<void>) | undefined;
 }): Promise<Held> {
   const clock = options.clock ?? systemClock;
-  const started = clock.now();
-  const deadline = started + options.waitSeconds * 1000;
-  let first: Sample | null = null;
-  let latest: Sample | null = null;
+  const deadline = clock.now() + options.waitSeconds * 1000;
   for (;;) {
     if (options.signal?.aborted) throw new WaitAborted();
     const video = await options.read();
     await options.onRead?.(video);
+    const state = video.transcript.state;
+    if (state === "ready") {
+      return { video, next: "read", etaSeconds: 0, etaBasis: null, ageSeconds: null };
+    }
+    if (state === "failed") {
+      return { video, next: "failed", etaSeconds: null, etaBasis: null, ageSeconds: null };
+    }
+
+    const facts = options.facts(video);
+    const held = { video, ageSeconds: facts.ageSeconds };
+    if (!facts.workerAlive) {
+      return { ...held, next: "stalled", etaSeconds: null, etaBasis: null };
+    }
+    const view = outlook(video, facts);
+    if (view === "late") {
+      // Not an estimate: when to ask again, the same patience the other way round.
+      return { ...held, next: "later", etaSeconds: LONG_ETA_SECONDS, etaBasis: "recheck" };
+    }
+    const estimate = {
+      etaSeconds: view === null ? null : roundEta(view.seconds),
+      etaBasis: view?.basis ?? null,
+    };
+    if (view !== null && view.seconds > LONG_ETA_SECONDS) {
+      return { ...held, next: "later", ...estimate };
+    }
     const now = clock.now();
-    const state = video.transcript;
-    if (state.state === "ready") return { video, next: "read", etaSeconds: 0 };
-    if (state.state === "failed") return { video, next: "failed", etaSeconds: null };
-
-    if (state.state !== "transcribing") {
-      first = latest = null;
-    } else if (latest === null || state.progress < latest.progress) {
-      // The first sight of it, or a retry started over: speed is measured from here.
-      first = latest = { at: now, progress: state.progress };
-    } else {
-      latest = { at: now, progress: state.progress };
-    }
-    const etaSeconds = measureEta(first, latest);
-    const long = video.durationMs !== null && video.durationMs > LONG_VIDEO_MS;
-    const waited = (now - started) / 1000;
-
-    if (etaSeconds !== null && etaSeconds > LONG_ETA_SECONDS) {
-      return { video, next: "later", etaSeconds };
-    }
-    if (etaSeconds === null && long && waited >= LONG_VIDEO_GRACE_SECONDS) {
-      return { video, next: "later", etaSeconds: null };
-    }
-    if (now >= deadline) {
-      return { video, next: etaSeconds === null && long ? "later" : "wait", etaSeconds };
-    }
+    if (now >= deadline) return { ...held, next: "wait", ...estimate };
     await clock.sleep(Math.min(POLL_INTERVAL_MS, deadline - now), options.signal);
   }
 }

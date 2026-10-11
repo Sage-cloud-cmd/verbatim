@@ -6,15 +6,20 @@ import {
 } from "@modelcontextprotocol/server";
 import type { McpToolName } from "@verbatim/contract";
 import type { Library, TokenAuth, UploadLinks } from "@verbatim/core";
+import type { Pipeline } from "./pipeline";
 import { createRateLimiter } from "./rate-limit";
 import { buildMcpServer } from "./server";
 import { reportsProgress, type ToolContext } from "./tools";
 import type { WaitClock } from "./wait";
 
+export { dbPipeline } from "./pipeline";
+
 export type McpDeps = {
   library: Library;
   tokens: TokenAuth;
   uploadLinks: UploadLinks;
+  /** What the waiting tools know about the work behind a video (`dbPipeline(db)` on the server). */
+  pipeline: Pipeline;
   /** e.g. `https://verbatim.example.com`; tool text links to `${publicOrigin}/videos/:id`. */
   publicOrigin: string;
   /** Seconds a call holds on for a transcript when it does not pass `wait_seconds`. */
@@ -169,6 +174,7 @@ export function mcpEndpoint(deps: McpDeps): (request: Request) => Promise<Respon
   const context = (userId: string): ToolContext => ({
     library: deps.library,
     uploadLinks: deps.uploadLinks,
+    pipeline: deps.pipeline,
     userId,
     publicOrigin: deps.publicOrigin,
     defaultWaitSeconds: deps.defaultWaitSeconds,

@@ -4,6 +4,24 @@ import { readySegments, revisionChanged } from "./materials";
 import { detailLink, momentLink, oneLine } from "./text";
 import type { ToolContext, ToolInput, ToolResult } from "./tools";
 
+/** A video this long fits on one page of `get_transcript`: reading it beats guessing at phrases. */
+const ONE_PAGE_MS = 20 * 60_000;
+
+/**
+ * What no hits means, so that it is not read as "never mentioned": the search finds the query
+ * as it was spoken, in one piece, inside one sentence (or in a title). Within one video the way
+ * on is to read: the whole transcript when it is short, the notes' time outline when it is not.
+ */
+async function noHitsText(ctx: ToolContext, videoId: string | undefined): Promise<string> {
+  const what =
+    "没有命中，但这不代表没讲到：这个搜索只认原话里连在一起、出现在同一句内的字词（标题同理），不懂同义词，也不能把几个关键词或一句问话一起搜。换成讲者会直接说出口的一个短词再试";
+  if (videoId === undefined) return `${what}，或用 list_videos 找到视频后读原文。`;
+  const video = await ctx.library.getVideo(ctx.userId, videoId);
+  return video.durationMs !== null && video.durationMs > ONE_PAGE_MS
+    ? `${what}；这个视频较长，也可以先用 get_video_notes 的时间目录定位，再用 get_transcript 读那一段（video_id: \`${videoId}\`）。`
+    : `${what}；这个视频不长，直接用 get_transcript 读全文更可靠（video_id: \`${videoId}\`）。`;
+}
+
 export async function searchVideos(
   ctx: ToolContext,
   input: ToolInput<"search_videos">,
@@ -117,7 +135,7 @@ export async function searchVideos(
         );
     }
   }
-  if (structured.total === 0) lines.push("没有匹配内容，可以换关键词或用 list_videos 查看视频。");
+  if (structured.total === 0) lines.push(await noHitsText(ctx, input.video_id));
   if (structured.next_cursor)
     lines.push(
       "",
