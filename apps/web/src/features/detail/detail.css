@@ -715,6 +715,7 @@
 }
 /* [mm:ss] in the notes: a pale teal chip that jumps the player and the transcript. */
 .ts-chip {
+  position: relative;
   margin-left: 8px;
   padding: 5px 8px;
   border-radius: 9px;
@@ -726,6 +727,15 @@
 }
 .ts-chip:active {
   transform: scale(0.86);
+}
+/* Under a finger the chip (about 21px tall) takes taps on the whole line it sits in: as far as it
+   can reach without taking those meant for a chip on the line above or below. */
+@media (pointer: coarse) {
+  .ts-chip::after {
+    content: "";
+    position: absolute;
+    inset: -5px -6px;
+  }
 }
 /* A section's time range after its heading, as in the user's reference: accent mono digits in
    quiet square brackets, no pill. It jumps the player to where the section starts. */
