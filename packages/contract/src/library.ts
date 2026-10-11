@@ -269,6 +269,41 @@ export const TranscriptPage = z.object({
 });
 export type TranscriptPage = z.infer<typeof TranscriptPage>;
 
+/** `after`: the `next` of the caller's last answer; left out for the first request. */
+export const TextSoFarQuery = z.object({
+  after: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
+});
+export type TextSoFarQuery = z.infer<typeof TextSoFarQuery>;
+
+/**
+ * What has been recognised of a video so far, while its transcription is still running
+ * (`transcript.state` is `transcribing`): sentences from the start of the video, in order and
+ * without a gap, to read in the meantime. The first minutes are there long before the last.
+ *
+ * It is not the transcript. It has no revision and no speakers, nothing searches, exports or
+ * summarises it, and the video's state does not change because of it. It ends with the attempt
+ * that produced it: when the transcript is stored (read that instead), and equally when the
+ * transcription fails or starts over. It is then simply empty.
+ *
+ * Read it in steps: each answer holds the sentences after the position the caller sent (`after`)
+ * and the position to send next. A position is not a count and means nothing to the caller.
+ * `fromStart` says whether `segments` continue what the caller holds (false) or are the text
+ * from its beginning (true): on the first request, and when the text the caller held is gone and
+ * another has begun (the backup recognizer took over). Then the caller drops what it held.
+ */
+export const TextSoFar = z.object({
+  /** In order; `index` counts from the start of the text so far. Never with a `speaker`. */
+  segments: z.array(Segment),
+  /** Send as `after` to get what comes next. 0 while there is nothing. */
+  next: z.number().int().nonnegative(),
+  fromStart: z.boolean(),
+  /** Where the last sentence the caller now holds ends; 0 while there is nothing. */
+  coveredMs: Milliseconds,
+  /** The video's length when it is known (it is, once its audio is fetched). */
+  durationMs: Milliseconds.nullable(),
+});
+export type TextSoFar = z.infer<typeof TextSoFar>;
+
 export const ExportFormat = z.enum(["md", "srt", "vtt", "txt"]);
 export type ExportFormat = z.infer<typeof ExportFormat>;
 export const ExportQuery = z.object({ format: ExportFormat });

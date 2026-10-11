@@ -10,6 +10,8 @@
 // `curl -X POST 'http://127.0.0.1:5311/api/__mock/worker?alive=true'` starts it, `alive=false` stops it.
 // A video whose speakers arrive after its text: the seeded 「圆桌：…」, or submit a link with
 // "speakers" in it (https://media.example.com/speakers-talk.mp3).
+// A long video whose text can be read while it is recognised (36 minutes, about 40 s to finish):
+// submit a link with "long" in it (https://media.example.com/long-lecture.mp3).
 import type { MediaRetentionDays } from "@verbatim/contract";
 import { createMockApp, MOCK_UPLOAD_LINKS } from "./app";
 import { offsiteStates } from "./system";
