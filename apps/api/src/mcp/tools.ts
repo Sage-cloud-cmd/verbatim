@@ -456,7 +456,7 @@ export const toolHandlers: Handlers = {
     if (detail.transcript.state !== "ready") throw notReady(detail);
     if (detail.notes.state === "unconfigured")
       throw new ToolFailure(
-        "尚未配置 LLM，无法生成笔记。请先在 Verbatim 设置中配置自己的 LLM；已有转录可用 get_transcript 阅读。",
+        "尚未配置写笔记的模型，无法生成笔记。请先在 Verbatim 设置中配置写笔记的模型；已有转录可用 get_transcript 阅读。",
       );
     const active = detail.notes.state === "queued" || detail.notes.state === "generating";
     const video = active ? detail : await ctx.library.regenerateNotes(ctx.userId, detail.id);

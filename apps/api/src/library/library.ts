@@ -521,10 +521,11 @@ export function createLibrary(deps: LibraryDeps): Library {
       return summary(db, video);
     },
 
-    async search(userId, query) {
+    async search(userId, query, first = "lines") {
       if (query.videoId !== undefined) owned(userId, query.videoId);
+      // A cursor belongs to one search in one order: handed to another it is refused.
       const scope = createHash("sha256")
-        .update(JSON.stringify([userId, query.q, query.videoId ?? null]))
+        .update(JSON.stringify([userId, query.q, query.videoId ?? null, first]))
         .digest("base64url");
       let offset = 0;
       if (query.cursor !== undefined) {
@@ -542,7 +543,15 @@ export function createLibrary(deps: LibraryDeps): Library {
           throw new DomainError("validation_failed");
         }
       }
-      const result = searchPage(db, userId, query.q, query.videoId, offset, query.limit);
+      const result = searchPage(
+        db,
+        userId,
+        query.q,
+        query.videoId,
+        offset,
+        query.limit,
+        first === "titles" ? "titles_first" : "lines_first",
+      );
       const hits: SearchHit[] = result.hits.map((hit) => ({
         videoId: hit.videoId,
         title: hit.title,
