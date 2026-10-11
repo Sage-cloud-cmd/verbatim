@@ -1,11 +1,21 @@
 import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { Icon, type IconName } from "./Icon";
 
-// Without the Popover API (iOS before 17, Chromium before 114, Firefox before 125) no menu would
-// ever open. Those browsers get the polyfill, loaded only there; until it marks a menu open
-// (`.\:popover-open`), ui.css keeps every menu hidden.
-if (typeof HTMLElement !== "undefined" && !("popover" in HTMLElement.prototype)) {
-  import("@oddbird/popover-polyfill").catch(() => undefined);
+/**
+ * Without the Popover API (iOS before 17, Chromium before 114, Firefox before 125) no menu would
+ * ever open. Those browsers get the polyfill, loaded only there; until it marks a menu open
+ * (`.\:popover-open`), ui.css keeps every menu hidden. `elementPrototype`: where the browser
+ * would have the API. Whether it was asked for is the answer; a polyfill that fails to load
+ * leaves the menus as they were.
+ */
+export function ensurePopovers(elementPrototype: object, load: () => Promise<unknown>): boolean {
+  if ("popover" in elementPrototype) return false;
+  load().catch(() => undefined);
+  return true;
+}
+
+if (typeof HTMLElement !== "undefined") {
+  ensurePopovers(HTMLElement.prototype, () => import("@oddbird/popover-polyfill"));
 }
 
 /**
