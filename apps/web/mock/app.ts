@@ -1064,8 +1064,10 @@ export function createMockApp(options: MockOptions = {}) {
       const v = ownVideo(me, params.id);
       const heard = heardSoFar(v);
       const durationMs = v.durationMs;
+      const transcriptRevision = revisionOf(v);
       if (heard.length === 0) {
-        return { segments: [], next: 0, fromStart: true, coveredMs: 0, durationMs };
+        const nothing = { segments: [], next: 0, fromStart: true, coveredMs: 0 };
+        return { ...nothing, durationMs, transcriptRevision };
       }
       // Each transcription's positions are its own: one from an earlier run is not continued.
       const base = (v.transcriptRevision + 1) * SO_FAR_ROOM;
@@ -1077,6 +1079,7 @@ export function createMockApp(options: MockOptions = {}) {
         fromStart: !continues,
         coveredMs: heard.at(-1)?.endMs ?? 0,
         durationMs,
+        transcriptRevision,
       };
     },
     exportVideo: ({ me, params, query }) => {

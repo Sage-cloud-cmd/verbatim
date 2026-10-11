@@ -82,6 +82,7 @@ test("the owner reads what is recognised so far, and then only what is new", asy
     fromStart: true,
     coveredMs: 15_000,
     durationMs: 36 * 60_000,
+    transcriptRevision: null,
   });
   // Nothing new yet.
   expect(await soFar(alice, `?after=${first.next}`)).toEqual({
@@ -90,6 +91,7 @@ test("the owner reads what is recognised so far, and then only what is new", asy
     fromStart: false,
     coveredMs: 15_000,
     durationMs: 36 * 60_000,
+    transcriptRevision: null,
   });
   appendTextSoFar(server.db, { jobId, workerId: "w", run, from: 3 }, said.slice(3));
   const more = await soFar(alice, `?after=${first.next}`);
@@ -148,12 +150,14 @@ test("when the transcript is stored it is there to read and the text so far is n
     },
     { behavior: "immediate" },
   );
+  // The answer that has no more text says what to read instead.
   expect(await soFar(alice, `?after=${held}`)).toEqual({
     segments: [],
     next: 0,
     fromStart: true,
     coveredMs: 0,
     durationMs: 36 * 60_000,
+    transcriptRevision: 1,
   });
   const transcript = await server.request("/api/videos/v/transcript", { cookie: alice.cookie });
   expect(TranscriptPage.parse(await transcript.json()).segments).toHaveLength(5);
