@@ -77,7 +77,8 @@ function LoginPage() {
       if (result.error) {
         const code = result.error.code;
         const message = describeAuthError(result.error, "登录失败，请稍后再试。");
-        if (code === "INVALID_EMAIL_OR_PASSWORD") return fail(message, "password");
+        if (code === "INVALID_EMAIL_OR_PASSWORD")
+          return fail(`${message}忘了密码请联系管理员重设。`, "password");
         if (code === "BANNED_USER") return fail(message, "email", true);
         if (code === "INVALID_EMAIL") return fail(message, "email");
         return fail(message, null);
