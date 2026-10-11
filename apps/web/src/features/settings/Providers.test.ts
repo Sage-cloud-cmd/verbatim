@@ -290,3 +290,26 @@ test("a write that ends after its panel was closed shows in the list and leaves 
   expect(settings.row("LLM（写笔记）")).toContain("未配置");
   expect(settings.panel()).toBe("语音识别（备用）");
 });
+
+test("an address typed without https:// and a key pasted with blanks around it are sent as meant", async () => {
+  const api = server();
+  const settings = await openSettings();
+  await settings.open("LLM（写笔记）");
+  await settings.choose("other");
+  await settings.type("url", "api.example.com/v1");
+  await settings.type("model", "gpt-x");
+  // Blanks alone are no key at all.
+  await settings.type("key", " \t ");
+  await settings.press("测试");
+  expect(settings.note()).toContain("请填写 Key");
+  expect(api.calls).toEqual([]);
+
+  await settings.type("key", "  sk-good-0123456789abcd\t");
+  await settings.press("测试");
+  expect(api.sent("POST", "/llm/test")[0]?.body).toEqual({
+    provider: "openai_compatible",
+    baseUrl: "https://api.example.com/v1",
+    model: "gpt-x",
+    apiKey: "sk-good-0123456789abcd",
+  });
+});
