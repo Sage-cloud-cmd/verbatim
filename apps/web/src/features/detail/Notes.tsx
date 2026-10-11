@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
 import type { Notes as NotesData, VideoDetail } from "@verbatim/contract";
 import { Component, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -32,6 +32,16 @@ function readKept(videoId: string): Draft | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether this tab holds an edit of the video's notes that is not saved: what leaving the video
+ * (or deleting it) would lose. It is the edit kept above, unless it has become the saved notes.
+ */
+export function hasUnsavedNotes(queryClient: QueryClient, videoId: string): boolean {
+  const kept = readKept(videoId);
+  if (!kept) return false;
+  return kept.text !== queryClient.getQueryData<NotesData | null>(keys.notes(videoId))?.markdown;
 }
 
 function keep(videoId: string, draft: Draft | null): void {
