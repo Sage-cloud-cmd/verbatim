@@ -1,8 +1,16 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { createElement, Fragment, type FunctionComponent, type ReactNode } from "react";
-import { openPage, untyped } from "../testing/page";
+import { openFormPage } from "../testing/formPage";
+import { untyped } from "../testing/page";
 
-const page = await openPage();
+const page = await openFormPage((ms) => jest.advanceTimersByTime(ms));
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+afterEach(async () => {
+  await page.finish();
+  jest.useRealTimers();
+});
 afterAll(page.close);
 const { Sheet, useSheetGuard } = (await import(untyped("./Sheet.tsx"))) as {
   Sheet: FunctionComponent<{
@@ -30,7 +38,8 @@ function Form({ guard }: { guard: string | null }) {
   );
 }
 
-async function openSheet(guard: string | null = null) {
+/** `inApp`: on a page of the app, which can be left for another; otherwise the sheet alone. */
+async function openSheet(guard: string | null = null, inApp = false) {
   let closes = 0;
   const sheet = (open: boolean, reason: string | null) =>
     createElement(
@@ -38,24 +47,34 @@ async function openSheet(guard: string | null = null) {
       { open, title: "语音识别", onClose: () => closes++ },
       createElement(Form, { guard: reason }),
     );
-  const view = await page.mount(sheet(true, guard));
+  const app = inApp ? await page.show(sheet(true, guard)) : null;
+  const view = app ?? (await page.mount(sheet(true, guard)));
   const find = (selector: string) => {
     const found = view.container.querySelector(selector);
     if (!found) throw new Error(`nothing matches ${selector}`);
     return found as HTMLElement;
   };
   const dialog = find("dialog.sheet") as HTMLDialogElement;
-  const question = find("dialog.dialog") as HTMLDialogElement;
   const field = find("input");
+  // About closing the sheet or about leaving the page: whichever is up.
+  const question = () => view.container.querySelector<HTMLDialogElement>("dialog.dialog[open]");
   return {
     dialog,
     closes: () => closes,
     /** What the confirmation says while it is up; null while nobody is being asked. */
-    asked: () => (question.open ? question.textContent : null),
+    asked: () => question()?.textContent ?? null,
     answer: (label: string) => {
-      const button = [...question.querySelectorAll("button")].find((b) => b.textContent === label);
+      const button = [...(question()?.querySelectorAll("button") ?? [])].find(
+        (b) => b.textContent === label,
+      );
       if (!button) throw new Error(`the question has no 「${label}」`);
       return page.fire(button, "click");
+    },
+    /** Where the app is, and going to its other page: back, forward or a link. */
+    path: () => app?.path() ?? null,
+    leave: async () => {
+      if (!app) throw new Error("this sheet is not on a page of the app");
+      await app.leave();
     },
     /** Whether the field the person typed into is still the one on the page. */
     kept: () => view.container.querySelector("input") === field,
@@ -152,4 +171,46 @@ test("an unguarded sheet the browser closed tells the page", async () => {
   const sheet = await openSheet();
   await page.settle(() => sheet.dialog.close());
   expect(sheet.closes()).toBe(1);
+});
+
+test("leaving the page asks first while a sheet holds a guard", async () => {
+  const sheet = await openSheet(SECRET, true);
+  await sheet.leave();
+  expect(sheet.path()).toBe("/");
+  expect(sheet.asked()).toContain(SECRET);
+  expect(sheet.closes()).toBe(0);
+
+  await sheet.answer("取消");
+  expect(sheet.path()).toBe("/");
+  expect(sheet.asked()).toBeNull();
+  expect(sheet.dialog.open).toBe(true);
+  expect(sheet.kept()).toBe(true);
+
+  await sheet.leave();
+  expect(sheet.asked()).toContain(SECRET);
+  await sheet.answer("离开");
+  expect(sheet.path()).toBe("/away");
+  // What the sheet held is given up with the page.
+  expect(sheet.closes()).toBe(1);
+});
+
+test("a sheet that guards nothing lets the page be left", async () => {
+  const sheet = await openSheet(null, true);
+  await sheet.leave();
+  expect(sheet.path()).toBe("/away");
+  expect(sheet.closes()).toBe(0);
+});
+
+test("once the guard is taken away, leaving no longer asks", async () => {
+  const sheet = await openSheet(SECRET, true);
+  await sheet.show(true, null);
+  await sheet.leave();
+  expect(sheet.path()).toBe("/away");
+});
+
+test("a guarded sheet the page has closed no longer holds anyone on the page", async () => {
+  const sheet = await openSheet(SECRET, true);
+  await sheet.show(false);
+  await sheet.leave();
+  expect(sheet.path()).toBe("/away");
 });

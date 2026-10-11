@@ -59,6 +59,9 @@ async function openAdmin() {
     menuItem: (who: AdminUser, label: string) => button(label, row(who)),
     choose: (who: AdminUser, label: string) => page.fire(button(label, row(who)), "click"),
     press: (label: string, within: Element = sheet()) => page.fire(button(label, within), "click"),
+    submit: () => page.fire(sheet().querySelector("form") as Element, "submit"),
+    /** The × in the sheet's corner. */
+    close: () => page.fire(sheet().querySelector(".sheet-close") as Element, "click"),
     /** What the sheet's "send this to them" box holds. */
     message: () => {
       const box = sheet().querySelector("textarea");
@@ -85,7 +88,7 @@ test("a reset password stays on screen, with a way to copy it, until the admin h
   const password = admin.sheet().querySelector("input")?.value ?? "";
   expect(password).toHaveLength(14);
 
-  await page.fire(admin.sheet().querySelector("form") as Element, "submit");
+  await admin.submit();
   // The sheet did not close: the message to send holds who it is for and the new password.
   expect(admin.sheetOpen()).toBe(true);
   expect(admin.message()).toContain(friend.email);
@@ -93,14 +96,50 @@ test("a reset password stays on screen, with a way to copy it, until the admin h
   expect(admin.sheet().textContent).toContain("只在这里显示这一次");
 
   // Not copied yet: the close button asks instead of throwing the password away.
-  await page.fire(admin.sheet().querySelector(".sheet-close") as Element, "click");
+  await admin.close();
   expect(admin.asked()).toContain("新密码只显示这一次");
   await admin.answer("取消");
   expect(admin.message()).toContain(password);
 
   await admin.press("复制");
   expect(page.clipboard.texts.at(-1)).toContain(password);
-  await page.fire(admin.sheet().querySelector(".sheet-close") as Element, "click");
+  await admin.close();
+  expect(admin.asked()).toBeNull();
+  expect(admin.sheetOpen()).toBe(false);
+});
+
+test("a new-user form asks before closing once something is typed, not while it is empty", async () => {
+  const admin = await openAdmin();
+  await admin.press("新建用户", admin.container);
+  await admin.close();
+  expect(admin.asked()).toBeNull();
+  expect(admin.sheetOpen()).toBe(false);
+
+  await admin.press("新建用户", admin.container);
+  await page.type(admin.sheet().querySelector("input") as Element, "friend@example.com");
+  await admin.close();
+  expect(admin.asked()).toContain("刚填的内容还没有保存");
+  expect(admin.sheetOpen()).toBe(true);
+});
+
+test("a new user's initial password is not thrown away without asking", async () => {
+  const admin = await openAdmin();
+  const created = person("friend", "小周", "member");
+  page.api.answer("POST /api/admin/users", { json: created });
+  await admin.press("新建用户", admin.container);
+  const [email, name] = admin.sheet().querySelectorAll("input");
+  await page.type(email as Element, created.email);
+  await page.type(name as Element, created.name);
+  await admin.press("随机生成");
+  const password = admin.sheet().querySelectorAll("input")[2]?.value ?? "";
+  await admin.submit();
+  expect(admin.message()).toContain(password);
+
+  await admin.close();
+  expect(admin.asked()).toContain("初始密码只显示这一次");
+  await admin.answer("取消");
+  await admin.press("复制");
+  await admin.close();
   expect(admin.asked()).toBeNull();
   expect(admin.sheetOpen()).toBe(false);
 });

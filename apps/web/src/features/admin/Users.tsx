@@ -177,6 +177,8 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ email: string; password: string } | null>(null);
+  // Three fields typed for someone else are a chore to redo; once created, the next screen guards.
+  useSheetGuard(!created && (email || name || password) ? "刚填的内容还没有保存。" : null);
   const create = useMutation({
     mutationFn: () =>
       api("createUser", { body: { email: email.trim(), name: name.trim(), password } }),

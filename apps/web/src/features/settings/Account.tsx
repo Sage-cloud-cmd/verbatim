@@ -7,7 +7,7 @@ import { authClient, describeAuthError } from "../../api/auth";
 import { meQuery } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { Segmented } from "../../components/Segmented";
-import { Field, Sheet, Switch } from "../../components/Sheet";
+import { Field, Sheet, Switch, useSheetGuard } from "../../components/Sheet";
 import { initialOf } from "../../components/TopBar";
 import { toast } from "../../components/toast";
 import { currentBrowser } from "../../lib/browser";
@@ -157,6 +157,8 @@ function PasswordForm({
   const [revokeOthers, setRevokeOthers] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Passwords typed blind are a chore to redo: Esc, the close button and leaving ask first.
+  useSheetGuard(current || next || repeat ? "刚填的密码还没有保存。" : null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
