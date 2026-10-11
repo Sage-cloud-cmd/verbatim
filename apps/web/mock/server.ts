@@ -6,6 +6,10 @@
 // `curl -X POST 'http://127.0.0.1:5311/api/__mock/upload-link?state=open'` makes another.
 // MOCK_EXTENSION_LATEST=0.2.3 is the extension version /downloads offers (default 0.2.2); `none`
 // answers like a server without a release, to see the install page's "no package" state.
+// MOCK_WORKER=down starts with the worker stopped (queued videos stay queued, /api/health says so);
+// `curl -X POST 'http://127.0.0.1:5311/api/__mock/worker?alive=true'` starts it, `alive=false` stops it.
+// A video whose speakers arrive after its text: the seeded 「圆桌：…」, or submit a link with
+// "speakers" in it (https://media.example.com/speakers-talk.mp3).
 import type { MediaRetentionDays } from "@verbatim/contract";
 import { createMockApp, MOCK_UPLOAD_LINKS } from "./app";
 import { offsiteStates } from "./system";
@@ -30,6 +34,7 @@ const app = createMockApp({
   offsite,
   mediaRetentionDays,
   extensionLatest: latest === "none" ? null : latest,
+  workerAlive: process.env.MOCK_WORKER !== "down",
 });
 
 setInterval(app.tick, 1500);

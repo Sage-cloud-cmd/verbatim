@@ -47,6 +47,15 @@ export function describeError(
 export const isApiError = (error: unknown, code: ErrorCode): error is ApiError =>
   error instanceof ApiError && error.code === code;
 
+/**
+ * Whether a failed read is asked again straight away, after `failures` tries: only when the
+ * server was not reached at all (an answer of 4xx or 5xx will not change by asking again), twice
+ * at most, and not after waiting out the time limit: by then the page says it cannot reach the
+ * server and keeps trying from there.
+ */
+export const retryRead = (failures: number, error: unknown): boolean =>
+  isApiError(error, "network") && !error.timedOut && failures < 2;
+
 // Job failures are worded in core, so the extension says the same thing.
 export { describeJobError, isSettingsProblem } from "@verbatim/core";
 

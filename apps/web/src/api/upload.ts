@@ -1,7 +1,19 @@
 // Step 2 of a local upload: PUT the raw bytes to the `putPath` the server handed out.
 // XHR rather than fetch because fetch cannot report upload progress.
 // `headers`: only the upload-link page passes one (its code, see ./uploadLink.ts).
-import { ApiError, errorFromBody } from "./client";
+import { ApiError, type ErrorCode, errorFromBody } from "./client";
+
+/**
+ * Failures worth trying again with the same file, without picking (or cutting) it anew: the
+ * network, or the server busy or briefly broken. The upload-link page keeps the same list of its
+ * own (features/uploadLink/useLinkUpload.ts).
+ */
+export const RETRYABLE_UPLOAD: ReadonlySet<ErrorCode> = new Set([
+  "network",
+  "internal",
+  "invalid_response",
+  "limit_reached",
+]);
 
 export function putFile(
   putPath: string,

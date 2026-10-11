@@ -1,4 +1,4 @@
-import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   LibraryCategories,
@@ -7,7 +7,7 @@ import type {
   VideoSummary,
 } from "@verbatim/contract";
 import { type Ref, useEffect, useId, useRef } from "react";
-import { categoriesQuery, keys, type ListPage } from "../../api/queries";
+import { cachedSummary, categoriesQuery, keys } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { Menu, MenuItem } from "../../components/Menu";
 import { useReducedMotion } from "../../lib/useMediaQuery";
@@ -17,15 +17,8 @@ import { categoryChips, sortLabel, withoutDeleted } from "./shelf";
 const SORTS: readonly LibrarySort[] = ["newest", "oldest", "longest"];
 
 /** A video the page still has cached: in a loaded list, or its detail. */
-function cachedSummary(client: QueryClient, id: string): VideoSummary | undefined {
-  for (const [, data] of client.getQueriesData<InfiniteData<ListPage>>({
-    queryKey: keys.videoLists,
-  })) {
-    const found = data?.pages.flatMap((p) => p.items).find((v) => v.id === id);
-    if (found) return found;
-  }
-  return client.getQueryData<VideoSummary>(keys.video(id));
-}
+const cachedVideo = (client: QueryClient, id: string): VideoSummary | undefined =>
+  cachedSummary(client, id) ?? client.getQueryData<VideoSummary>(keys.video(id));
 
 /**
  * The category counts as the page shows them: videos deleted here are taken out at once, while
@@ -39,7 +32,7 @@ export function useLibraryCounts(): LibraryCategories | undefined {
   const deleted: VideoSummary[] = [];
   for (const [id, deletedAt] of pending) {
     if (deletedAt !== null && categories.dataUpdatedAt >= deletedAt) continue;
-    const video = cachedSummary(queryClient, id);
+    const video = cachedVideo(queryClient, id);
     if (video) deleted.push(video);
   }
   return withoutDeleted(categories.data, deleted);

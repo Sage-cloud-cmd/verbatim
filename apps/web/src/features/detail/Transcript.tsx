@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { VideoDetail } from "@verbatim/contract";
 import {
   formatTimestamp,
   groupParagraphs,
@@ -10,25 +9,32 @@ import {
 } from "@verbatim/core";
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { describeError, isSettingsProblem } from "../../api/errors";
-import { transcriptQuery } from "../../api/queries";
+import { knownTranscriptRevision, transcriptQuery, transcriptReadable } from "../../api/queries";
 import { ErrorNote, Loading, LongText, ProgressBar, Tag } from "../../components/common";
 import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
-import { transcriptIcon, transcriptLabel, transcriptTone } from "../../lib/format";
+import { isInProgress, transcriptIcon, transcriptLabel, transcriptTone } from "../../lib/format";
 import { useReducedMotion } from "../../lib/useMediaQuery";
+import { useWorkerDown } from "../../lib/useWorkerDown";
+import { readPlace, restorePlace } from "./readingPlace";
+import type { VideoView } from "./view";
 
 /** Ask the transcript to bring `ms` into view; a new `seq` asks again for the same spot. */
 export type ScrollRequest = { ms: number; seq: number; smooth: boolean };
 
 export function Transcript({
-  video,
+  view,
+  visible,
   activeMs,
   scrollRequest,
   onSeek,
   onRetry,
   retrying,
 }: {
-  video: VideoDetail;
+  /** The video, or the list's summary of it while the video itself is still being fetched. */
+  view: VideoView;
+  /** False while the notes are shown in its place (narrow screens). */
+  visible: boolean;
   /** Where playback (or the last jump) is; that paragraph is highlighted. */
   activeMs: number | null;
   scrollRequest: ScrollRequest | null;
@@ -37,21 +43,53 @@ export function Transcript({
   onRetry: (onSettled?: () => void) => void;
   retrying: boolean;
 }) {
+  const { video, complete } = view;
   const t = video.transcript;
   const info = video.transcriptInfo;
-  const revision = info?.revision ?? 0;
+  const detail = complete ? video : undefined;
+  const summary = complete ? undefined : video;
   // While a finished transcript is transcribed again (or that run failed), the previous text stays
   // readable under the status until the new revision replaces it.
-  const readable = t.state === "ready" || info !== null;
-  const segments = useQuery({
-    ...transcriptQuery(video.id, revision),
-    enabled: readable,
-  });
+  const readable = transcriptReadable(detail, summary);
+  const segments = useQuery({ ...transcriptQuery(video.id), enabled: readable });
   const [confirmRetry, setConfirmRetry] = useState(false);
-  const paragraphs = useMemo(() => groupParagraphs(segments.data ?? []), [segments.data]);
-  const active = activeMs === null ? -1 : paragraphAt(paragraphs, activeMs);
   const list = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
+  // Asked only while this video waits or is worked on: is anything working the queue off?
+  const workerDown = useWorkerDown(isInProgress(video));
+
+  // A newer revision than the one read (speakers told apart, transcribed again): read it, once.
+  const wanted = knownTranscriptRevision(detail, summary) ?? null;
+  const latest = segments.data;
+  const asked = useRef<number | null>(null);
+  const { refetch, isFetching } = segments;
+  useEffect(() => {
+    if (wanted === null || !latest || (latest.revision ?? 0) >= wanted) return;
+    if (isFetching || asked.current === wanted) return;
+    asked.current = wanted;
+    void refetch();
+  }, [wanted, latest, isFetching, refetch]);
+
+  // The text on screen stays until its replacement has arrived, and the reader's place is kept
+  // across the swap: the paragraph at the top of the view is found again by its time.
+  const [shown, setShown] = useState(latest);
+  const paragraphs = useMemo(() => groupParagraphs(shown?.segments ?? []), [shown]);
+  const keep = useRef<{ ms: number; offset: number } | null>(null);
+  useLayoutEffect(() => {
+    if (latest === shown) return;
+    const place = shown && latest && paragraphs.length > 0 ? readPlace(list.current) : null;
+    const from = place ? paragraphs[place.index] : undefined;
+    keep.current = place && from ? { ms: from.startMs, offset: place.offset } : null;
+    setShown(latest);
+  }, [latest, shown, paragraphs]);
+  useLayoutEffect(() => {
+    const place = keep.current;
+    keep.current = null;
+    if (place)
+      restorePlace(list.current, Math.max(0, paragraphAt(paragraphs, place.ms)), place.offset);
+  }, [paragraphs]);
+
+  const active = activeMs === null ? -1 : paragraphAt(paragraphs, activeMs);
 
   // The teal reading highlight is one layer that springs to the active paragraph.
   const [mark, setMark] = useState<{ top: number; height: number } | null>(null);
@@ -68,16 +106,19 @@ export function Transcript({
     return () => observer.disconnect();
   }, [active]);
 
+  // A request waits until there is something to scroll to and it can be seen: while the notes
+  // are in front (narrow screens), scrolling a hidden transcript would do nothing.
   const handled = useRef(-1);
   useEffect(() => {
-    if (!scrollRequest || scrollRequest.seq === handled.current || paragraphs.length === 0) return;
+    if (!scrollRequest || scrollRequest.seq === handled.current) return;
+    if (!visible || paragraphs.length === 0) return;
     handled.current = scrollRequest.seq;
     const index = Math.max(0, paragraphAt(paragraphs, scrollRequest.ms));
     list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({
       block: "center",
       behavior: scrollRequest.smooth && !reduced ? "smooth" : "auto",
     });
-  }, [scrollRequest, paragraphs, reduced]);
+  }, [scrollRequest, paragraphs, reduced, visible]);
 
   return (
     <section className="transcript" aria-label="转录">
@@ -103,12 +144,17 @@ export function Transcript({
           </button>
         ) : null}
       </div>
+      {info?.speakersPending ? (
+        <p className="transcript-note" role="status">
+          正在区分说话人，完成后会自动标上
+        </p>
+      ) : null}
 
       <div className="transcript-body">
         {t.state !== "ready" ? (
           <div className="transcript-status">
             <Tag tone={transcriptTone(t)} icon={transcriptIcon(t)}>
-              {transcriptLabel(t)}
+              {transcriptLabel(t, workerDown)}
             </Tag>
             {t.state === "failed" && t.error.detail ? (
               <LongText className="job-detail" text={t.error.detail} lines={3} />
@@ -118,12 +164,13 @@ export function Transcript({
             ) : null}
             {t.state === "queued" || t.state === "fetching" || t.state === "transcribing" ? (
               <p>
-                {segments.data?.length
+                {paragraphs.length > 0
                   ? "完成后会替换下面的旧转录，不用刷新。"
                   : "完成后会自动显示，不用刷新。"}
               </p>
             ) : null}
-            {t.state === "failed" && !video.transcribeAgain ? (
+            {/* Whether it can be transcribed again is only known once the video itself is in. */}
+            {t.state === "failed" && complete && !video.transcribeAgain ? (
               <p>{noAudioReason(video.platform)}</p>
             ) : null}
             {t.state === "failed" && video.transcribeAgain ? (
@@ -154,7 +201,8 @@ export function Transcript({
             onRetry={() => void segments.refetch()}
           />
         ) : null}
-        {segments.data && paragraphs.length === 0 ? (
+        {/* Only the video itself can say that its transcript holds no words. */}
+        {shown && paragraphs.length === 0 && complete && info ? (
           <p className="loading">这个视频没有识别出文字。</p>
         ) : null}
 

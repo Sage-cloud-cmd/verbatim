@@ -192,3 +192,37 @@ test("a finished transcript is transcribed again while the old text and notes st
   expect(after.transcriptInfo?.revision).toBe((before.transcriptInfo?.revision ?? 0) + 1);
   expect(await speakers()).toEqual(new Set([0, 1]));
 });
+
+test("speakers arrive after the text, as a new revision that is read by its number", async () => {
+  const { app, call } = await signedIn();
+  type Listed = { id: string; title: string; transcriptRevision: number | null };
+  const page = (await (await call("GET", "/api/videos?limit=100")).json()) as { items: Listed[] };
+  const listed = page.items.find((v) => v.title.startsWith("圆桌"));
+  const id = listed?.id;
+  type Detail = { transcriptInfo: { revision: number; speakersPending?: boolean } | null };
+  const detail = async () => (await (await call("GET", `/api/videos/${id}`)).json()) as Detail;
+  const read = (revision: number) =>
+    call("GET", `/api/videos/${id}/transcript?limit=10000&expectedRevision=${revision}`);
+  const speakersIn = async (res: Response) =>
+    new Set(
+      ((await res.json()) as { segments: { speaker?: number }[] }).segments.map((s) => s.speaker),
+    );
+
+  // The list says which revision there is; the video says its speakers are still to come.
+  expect(listed?.transcriptRevision).toBe(1);
+  expect((await detail()).transcriptInfo).toMatchObject({ revision: 1, speakersPending: true });
+  const first = await read(1);
+  expect(first.headers.get("Cache-Control")).toContain("immutable");
+  expect(await speakersIn(first)).toEqual(new Set([undefined]));
+  // Asked for without a revision, the answer may change, so it must not be kept.
+  const any = await call("GET", `/api/videos/${id}/transcript?limit=10000`);
+  expect(any.headers.get("Cache-Control")).toBeNull();
+  expect(((await any.json()) as { revision: number }).revision).toBe(1);
+
+  for (let i = 0; i < 20 && (await detail()).transcriptInfo?.speakersPending; i += 1) app.tick();
+  expect((await detail()).transcriptInfo).toEqual(expect.objectContaining({ revision: 2 }));
+  expect((await detail()).transcriptInfo?.speakersPending).toBeUndefined();
+  // The old revision is gone for whoever still asks for it; the new one has the speakers.
+  expect((await read(1)).status).toBe(409);
+  expect(await speakersIn(await read(2))).toEqual(new Set([0, 1]));
+});
