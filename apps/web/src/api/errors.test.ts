@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { ApiError } from "./client";
-import { describeTestFailure, retryRead } from "./errors";
+import { ApiError, type ErrorCode } from "./client";
+import { describeError, describeTestFailure, retryRead } from "./errors";
 
 test("a failed provider test blames 接口地址 only where the person typed one", () => {
   // 「其他」: the address is on the form.
@@ -10,6 +10,19 @@ test("a failed provider test blames 接口地址 only where the person typed one
   expect(describeTestFailure("not_found", "硅基流动")).toBe("模型不存在");
   expect(describeTestFailure("unreachable", "硅基流动")).toBe("连不上硅基流动");
   expect(describeTestFailure("unreachable", "DeepSeek")).toBe("连不上 DeepSeek");
+});
+
+test("the server's own words win over a page's guess, unless it said nothing but its code", () => {
+  const page = { conflict: "转录还在进行", limit_reached: "页面的话" };
+  const said = (code: ErrorCode, message: string) =>
+    describeError(new ApiError(code, message, 409, true), page);
+  expect(said("conflict", "音频已经不在服务器上了")).toBe("音频已经不在服务器上了");
+  // A DomainError thrown without words carries its code as its message.
+  expect(said("conflict", "conflict")).toBe("转录还在进行");
+  expect(said("conflict", " Conflict ")).toBe("转录还在进行");
+  expect(said("not_found", "not_found")).toBe("找不到了，可能已被删除");
+  // The page's wording for a code is not the server's to override when it is not from the server.
+  expect(describeError(new ApiError("limit_reached", "x", 429, false), page)).toBe("页面的话");
 });
 
 test("a read is asked again only when the server was not reached, and twice at most", () => {

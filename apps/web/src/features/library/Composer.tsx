@@ -16,25 +16,38 @@ import { useMediaQuery } from "../../lib/useMediaQuery";
 import { ImportHint } from "../mobile/ImportHint";
 import { useUpload } from "./useUpload";
 
-/** Where a phrase in a hint or an error leads: the page that installs the extension, or the phone guide. */
+/**
+ * Where a phrase in a hint or an error leads: the page that installs the extension, or the phone
+ * guide. Not 「上传」 or 「录屏」 alone: 「上传失败：…」 starts every upload error.
+ */
 const PHRASE_LINKS = [
   { phrase: "浏览器扩展", to: "/connect/extension" },
   { phrase: "手机上怎么用", to: "/mobile" },
+  { phrase: "先录屏再上传", to: "/mobile" },
 ] as const;
 
+/** `text` with every phrase it knows made a link, in the order they stand. */
 function linkPhrases(text: string): ReactNode {
-  for (const { phrase, to } of PHRASE_LINKS) {
-    const at = text.indexOf(phrase);
-    if (at < 0) continue;
-    return (
-      <>
-        {text.slice(0, at)}
-        <Link to={to}>{phrase}</Link>
-        {text.slice(at + phrase.length)}
-      </>
+  const parts: ReactNode[] = [];
+  let from = 0;
+  for (;;) {
+    let next: { at: number; phrase: string; to: "/connect/extension" | "/mobile" } | null = null;
+    for (const link of PHRASE_LINKS) {
+      const at = text.indexOf(link.phrase, from);
+      if (at >= 0 && (next === null || at < next.at)) next = { at, ...link };
+    }
+    if (next === null) break;
+    parts.push(text.slice(from, next.at));
+    parts.push(
+      <Link key={next.at} to={next.to}>
+        {next.phrase}
+      </Link>,
     );
+    from = next.at + next.phrase.length;
   }
-  return text;
+  if (parts.length === 0) return text;
+  parts.push(text.slice(from));
+  return <>{parts}</>;
 }
 
 export function Composer({

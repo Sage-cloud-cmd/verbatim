@@ -565,10 +565,12 @@ export function createMockApp(options: MockOptions = {}) {
       fail("unsupported_source", "只支持 http(s) 链接");
     const host = url.hostname.toLowerCase();
     const is = (domain: string) => host === domain || host.endsWith(`.${domain}`);
-    if (is("xiaoeknow.com") || is("xiaoe-tech.com"))
-      fail("unsupported_source", "小鹅通课程需要在课程页面用浏览器扩展导入");
-    if (is("youtube.com") || is("youtu.be"))
-      fail("unsupported_source", "YouTube 视频需要在视频页面用浏览器扩展导入字幕");
+    // The server's own sentence (EXTENSION_ONLY in apps/api/src/library/library.ts).
+    if (is("xiaoeknow.com") || is("xiaoe-tech.com") || is("youtube.com") || is("youtu.be"))
+      fail(
+        "unsupported_source",
+        "小鹅通和 YouTube 的视频要在电脑上用 Verbatim 浏览器扩展导入；手机上请先录屏再上传。",
+      );
     if (is("bilibili.com") || is("b23.tv")) {
       const bvid =
         /\/video\/(BV[0-9A-Za-z]+)/.exec(url.pathname)?.[1] ?? `BV1${url.pathname.slice(1, 10)}`;

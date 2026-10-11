@@ -79,7 +79,9 @@ export type LibraryDeps = {
  * video may come either way: pasted as a link, or imported from its page.
  */
 const SERVER_FETCHED = new Set(["bilibili", "douyin", "web"]);
-const EXTENSION_ONLY = "小鹅通和 YouTube 需要在视频页面用 Verbatim 浏览器扩展导入";
+// True on a computer and on a phone: the web page links 「浏览器扩展」 and 「先录屏再上传」 in it.
+const EXTENSION_ONLY =
+  "小鹅通和 YouTube 的视频要在电脑上用 Verbatim 浏览器扩展导入；手机上请先录屏再上传。";
 const RECOGNIZE_TIMEOUT_MS = 15_000;
 
 /** Removes everything on disk that belongs to a video (originals and kept audio). */
