@@ -41,6 +41,22 @@ export function useStillOpen(): () => boolean {
   return useCallback(() => open.current, []);
 }
 
+/**
+ * Where typing should start in a sheet: the field its content marked with `data-autofocus`, else
+ * the first one a person can type in or pick from (not a hidden username kept for the password
+ * manager).
+ */
+function firstField(sheet: HTMLElement): HTMLElement | null {
+  const marked = sheet.querySelector<HTMLElement>("[data-autofocus]");
+  if (marked) return marked;
+  const fields = sheet.querySelectorAll<HTMLElement>("input, select, textarea");
+  const usable = (field: HTMLElement) =>
+    !field.hasAttribute("hidden") &&
+    !field.hasAttribute("disabled") &&
+    field.getAttribute("type") !== "hidden";
+  return [...fields].find(usable) ?? null;
+}
+
 const always = () => true;
 
 /**
@@ -104,7 +120,16 @@ export function Sheet({
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
+    if (open && !dialog.open) {
+      dialog.showModal();
+      // showModal() gives the focus to the first thing that takes it, the close button: typing
+      // goes nowhere and Space or Enter closes the sheet. With a keyboard and mouse the first
+      // field gets it instead; on a phone that would pop the keyboard up over the sheet. Closing
+      // still returns the focus to what opened the sheet: the dialog remembered it on opening.
+      if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+        firstField(dialog)?.focus();
+      }
+    }
     if (!open && dialog.open) dialog.close();
     if (!open) setAsking(null);
   }, [open]);

@@ -214,3 +214,36 @@ test("a guarded sheet the page has closed no longer holds anyone on the page", a
   await sheet.leave();
   expect(sheet.path()).toBe("/away");
 });
+
+/** A sheet around `fields`, closed at first; `open()` is the press that brings it up. */
+async function sheetWith(...fields: ReactNode[]) {
+  const sheet = (open: boolean) =>
+    createElement(Sheet, { open, title: "修改密码", onClose: () => {} }, ...fields);
+  const view = await page.mount(sheet(false));
+  return { open: () => view.render(sheet(true)) };
+}
+/** The username a password form keeps, unseen, for the password manager. */
+const username = createElement("input", { key: "u", id: "username", hidden: true, readOnly: true });
+const field = (id: string, props: Record<string, unknown> = {}) =>
+  createElement("input", { key: id, id, ...props });
+
+test("an opening sheet puts the focus in its first field, for someone at a keyboard", async () => {
+  const sheet = await sheetWith(username, field("current"), field("next"));
+  expect(page.focused()).toBeNull();
+  await sheet.open();
+  // Not the close button, and not the field nobody can see.
+  expect(page.focused()?.id).toBe("current");
+});
+
+test("a field the content marks takes the focus instead of the first one", async () => {
+  const sheet = await sheetWith(field("vendor"), field("key", { "data-autofocus": true }));
+  await sheet.open();
+  expect(page.focused()?.id).toBe("key");
+});
+
+test("on a phone an opening sheet leaves the focus alone, so no keyboard comes up", async () => {
+  page.setFinePointer(false);
+  const sheet = await sheetWith(field("current"));
+  await sheet.open();
+  expect(page.focused()).toBeNull();
+});
