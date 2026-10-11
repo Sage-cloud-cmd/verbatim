@@ -13,13 +13,66 @@ const { Notes } = (await import(untyped("./Notes.tsx"))) as {
   Notes: FunctionComponent<{ video: VideoDetail; onSeek: (ms: number) => void }>;
 };
 
+// linkedom lays nothing out. What the notes need of a layout: the page itself scrolls, the saved
+// notes begin NOTES_TOP down it and are 10px tall for each character; the editor's box shows
+// EDITOR.shows of the EDITOR.holds its text takes, and starts unscrolled.
+const NOTES_TOP = 300;
+const EDITOR = { holds: 2_000, shows: 500 };
+const layout = { scrolled: 0, focused: null as Element | null };
+const heightOf = (el: Element) => (el.textContent ?? "").length * 10;
+const scope = globalThis as unknown as Record<string, unknown>;
+const elements = (page.window as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement
+  .prototype as unknown as Record<string, unknown>;
+
+/** The tab's storage: it outlives a page that is opened again, and starts empty in each test. */
+function tabStorage() {
+  const held = new Map<string, string>();
+  return {
+    getItem: (key: string) => held.get(key) ?? null,
+    setItem: (key: string, value: string) => void held.set(key, value),
+    removeItem: (key: string) => void held.delete(key),
+  };
+}
+
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   jest.useFakeTimers();
+  scope.sessionStorage = tabStorage();
+  layout.scrolled = 0;
+  layout.focused = null;
+  scope.getComputedStyle = () => ({ overflowY: "visible" });
+  scope.scrollBy = ({ top }: { top: number }) => {
+    layout.scrolled += top;
+  };
+  elements.getBoundingClientRect = function (this: HTMLElement) {
+    const reading = this.className === "notes-reading";
+    return { top: reading ? NOTES_TOP - layout.scrolled : 0, height: reading ? heightOf(this) : 0 };
+  };
+  Object.assign(elements, {
+    scrollTop: 0,
+    scrollHeight: EDITOR.holds,
+    clientHeight: EDITOR.shows,
+    setSelectionRange() {},
+    focus(this: Element) {
+      layout.focused = this;
+    },
+  });
 });
 afterEach(() => {
   jest.useRealTimers();
   globalThis.fetch = realFetch;
+  delete scope.sessionStorage;
+  delete scope.getComputedStyle;
+  delete scope.scrollBy;
+  for (const name of [
+    "getBoundingClientRect",
+    "scrollTop",
+    "scrollHeight",
+    "clientHeight",
+    "setSelectionRange",
+    "focus",
+  ])
+    delete elements[name];
 });
 const wait = (ms: number) => page.elapse(ms, (step) => jest.advanceTimersByTime(step));
 
@@ -66,11 +119,33 @@ const saved = (markdown: string, revision: number): NotesData => ({
   updatedAt: "2026-10-01T00:00:00.000Z",
 });
 
-/** The notes endpoint: every request waits until the test answers it. */
+/**
+ * The notes endpoint: every request for the notes waits until the test answers it. 重新生成
+ * queues a job; a save is taken as it comes.
+ */
 function notesServer() {
   const waiting: ((notes: NotesData | null) => void)[] = [];
-  globalThis.fetch = (() =>
-    new Promise<Response>((resolve) => {
+  const sent: string[] = [];
+  globalThis.fetch = ((input: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (method === "PUT") {
+      const edit = JSON.parse(String(init?.body)) as { markdown: string; baseRevision: number };
+      sent.push(`PUT ${new URL(input, "http://localhost").pathname} on ${edit.baseRevision}`);
+      return Promise.resolve(
+        Response.json({ ...saved(edit.markdown, edit.baseRevision + 1), edited: true }),
+      );
+    }
+    if (method !== "GET") {
+      sent.push(`${method} ${new URL(input, "http://localhost").pathname}`);
+      const { id, title, platform, sourceUrl, durationMs, createdAt, transcript, coverUrl } = ready;
+      return Promise.resolve(
+        Response.json({
+          ...{ id, title, platform, sourceUrl, durationMs, createdAt, transcript, coverUrl },
+          notes: { state: "queued" },
+        }),
+      );
+    }
+    return new Promise<Response>((resolve) => {
       waiting.push((notes) =>
         resolve(
           notes
@@ -78,8 +153,11 @@ function notesServer() {
             : Response.json({ error: { code: "not_found", message: "没有笔记" } }, { status: 404 }),
         ),
       );
-    })) as unknown as typeof fetch;
+    });
+  }) as unknown as typeof fetch;
   return {
+    /** What the page asked the server to change, as `METHOD /path`. */
+    sent,
     /** Answers the oldest request still open; null: there are no notes. */
     async answer(notes: NotesData | null) {
       const next = waiting.shift();
@@ -87,6 +165,15 @@ function notesServer() {
       await page.settle(() => next(notes));
     },
   };
+}
+
+/** A text box's own `value`, under the one React puts over it to watch for changes. */
+function ownValue(area: HTMLTextAreaElement): PropertyDescriptor | undefined {
+  for (let proto = Object.getPrototypeOf(area); proto; proto = Object.getPrototypeOf(proto)) {
+    const own = Object.getOwnPropertyDescriptor(proto, "value");
+    if (own) return own;
+  }
+  return undefined;
 }
 
 /** What the notes area holds: the draft being written, the saved notes, the words around them. */
@@ -124,8 +211,47 @@ async function openNotes(first: VideoDetail) {
     (container) => commits.push(look(container)),
   );
   await page.settle();
+  const buttons = (within = "") => [...view.container.querySelectorAll(`${within} button`)];
+  const named = (el: Element) => el.getAttribute("aria-label") ?? el.textContent ?? "";
   return {
+    container: view.container,
     look: () => look(view.container),
+    /** The buttons on the page, by what they are called. */
+    buttons: () => buttons().map(named),
+    /** A click on the button called `name`; `within`: inside what (a selector). */
+    async press(name: string, within = "") {
+      const button = buttons(within).find((el) => named(el) === name);
+      if (!button) throw new Error(`no button called ${name}`);
+      await page.fire(button, "click");
+    },
+    /** What the question the page has stopped to ask says; null when it asks nothing. */
+    asked: () => view.container.querySelector("dialog[open] .dialog-body")?.textContent ?? null,
+    /** The editor's text box; null while the notes are not being edited. */
+    editor: () => view.container.querySelector("textarea") as HTMLTextAreaElement | null,
+    /**
+     * The text in the editor; null while the notes are not being edited. (linkedom's text box
+     * does not show the text it starts with as its `value`, as a browser's does.)
+     */
+    editing: () => {
+      const area = view.container.querySelector("textarea") as HTMLTextAreaElement | null;
+      return area ? area.value || area.defaultValue : null;
+    },
+    /** Typing: the editor's text becomes `text`. */
+    async type(text: string) {
+      const area = view.container.querySelector("textarea") as HTMLTextAreaElement;
+      // As a keystroke changes it: by the element's own setter, past the one React watches
+      // (set through that, React would take the text for its own and report no change).
+      const own = ownValue(area);
+      if (own?.set) own.set.call(area, text);
+      else area.value = text;
+      await page.fire(area, "input");
+    },
+    /** 保存, as the button in the editor's form submits it. */
+    async save() {
+      await page.fire(view.container.querySelector("form") as Element, "submit");
+    },
+    /** The page goes away: a reload, the tab thrown out, leaving for another page. */
+    close: () => view.unmount(),
     /** Every state the page went through since the last call. */
     since: () => commits.splice(0),
     /** The next answer from the video poll. */
@@ -236,4 +362,234 @@ test("a new draft in place of the old one, with no empty poll between, also read
   // The transcript is the same one, so the line does not claim it changed.
   expect(notes.look().text).toContain("笔记从头重写");
   expect(notes.look().text).not.toContain("转录更新了");
+});
+
+// ------------------------------------------------- a rewrite nobody asked for on this page
+
+/** A page on which finished notes are being read. */
+async function openSaved(notes = saved(OLD, 1)) {
+  const server = notesServer();
+  const view = await openNotes(ready);
+  await server.answer(notes);
+  await wait(100);
+  return { server, notes: view };
+}
+const queued = (revision = 1) => video({ state: "queued" }, null, revision);
+const readyAt = (revision: number) =>
+  video({ state: "ready", edited: false, stale: false }, null, revision);
+
+test("saved notes stay up while a rewrite nobody asked for here is written, then give way in one step", async () => {
+  const { server, notes } = await openSaved();
+  expect(notes.look().saved).toContain("这是上一次生成的内容");
+  notes.since();
+
+  // Speakers arrived: the transcript moved on and the server queued the rewrite by itself.
+  await notes.poll(queued(2));
+  await notes.poll(writing(null, 0, 2));
+  await notes.poll(writing(DRAFT, 50, 2));
+  await wait(1_200);
+  expect(notes.look().text).toContain("转录更新了，正在重写笔记，写完自动替换");
+  expect(notes.buttons()).toContain("编辑");
+  expect(notes.buttons()).toContain("复制 Markdown");
+  await notes.poll(readyAt(2));
+  await wait(300);
+  for (const seen of notes.since()) {
+    expect(seen.saved).toContain("这是上一次生成的内容");
+    expect(seen.draft).toBeNull();
+  }
+
+  await server.answer(saved(FINAL, 2));
+  await wait(100);
+  // The old notes, then the new ones: never the draft, never nothing.
+  for (const seen of notes.since()) {
+    expect(seen.draft).toBeNull();
+    expect(seen.saved).not.toBeNull();
+  }
+  expect(notes.look().saved).toContain("整理后的定稿多了这一段");
+  expect(notes.look().saved).not.toContain("这是上一次生成的内容");
+  expect(notes.look().text).not.toContain("正在重写笔记");
+});
+
+test("the line over held notes does not claim the transcript changed when it did not", async () => {
+  const { notes } = await openSaved();
+  await notes.poll(queued(1));
+  expect(notes.look().saved).toContain("这是上一次生成的内容");
+  expect(notes.look().text).toContain("正在重写笔记，写完自动替换");
+  expect(notes.look().text).not.toContain("转录更新了");
+});
+
+test("a regeneration pressed on this page is written out in the open, as before", async () => {
+  const { server, notes } = await openSaved();
+  await notes.press("重新生成");
+  await notes.press("重新生成", "dialog");
+  expect(server.sent).toEqual(["POST /api/videos/v1/notes/regenerate"]);
+
+  await notes.poll(queued());
+  await notes.poll(writing(DRAFT));
+  await wait(1_200);
+  expect(notes.look().draft).toContain("草稿写到这里为止");
+  expect(notes.look().saved).toBeNull();
+  expect(notes.look().text).not.toContain("正在重写笔记");
+});
+
+test("the reader keeps their place when the rewritten notes take the old ones' place", async () => {
+  const { server, notes } = await openSaved();
+  const reading = () => notes.container.querySelector(".notes-reading") as HTMLElement;
+  // Halfway through the old notes.
+  layout.scrolled = NOTES_TOP + heightOf(reading()) / 2;
+
+  await notes.poll(queued(2));
+  await notes.poll(writing(DRAFT, 50, 2));
+  await notes.poll(readyAt(2));
+  await server.answer(saved(FINAL, 2));
+  await wait(100);
+  expect(notes.look().saved).toContain("整理后的定稿多了这一段");
+  // Halfway through the new ones, which are several times as long.
+  expect((layout.scrolled - NOTES_TOP) / heightOf(reading())).toBeCloseTo(0.5, 2);
+});
+
+// ------------------------------------------------------------------------- 重新生成
+
+test("重新生成 asks first, and says what is lost: the notes as they are, or the person's own edits", async () => {
+  const { server, notes } = await openSaved();
+  await notes.press("重新生成");
+  expect(server.sent).toEqual([]);
+  expect(notes.asked()).toBe("会用新生成的版本替换现在的笔记，旧版本不保留。");
+  await notes.press("取消", "dialog");
+  expect(notes.asked()).toBeNull();
+  expect(server.sent).toEqual([]);
+
+  const edited = await openSaved({ ...saved(OLD, 1), edited: true });
+  await edited.notes.press("重新生成");
+  expect(edited.notes.asked()).toBe("你改过这份笔记。重新生成会用 AI 的新版本覆盖你的修改。");
+  await edited.notes.press("覆盖并重新生成", "dialog");
+  expect(edited.server.sent).toEqual(["POST /api/videos/v1/notes/regenerate"]);
+});
+
+// ------------------------------------------------------------------------- an unsaved edit
+
+const MINE = `${OLD}\n\n我改了十分钟的一段。`;
+const RESTORED = "这是上次没保存的修改，已经恢复。";
+
+/** A page left with an edit that was never saved. */
+async function leaveUnsaved() {
+  const { notes } = await openSaved();
+  await notes.press("编辑");
+  await notes.type(MINE);
+  await notes.close();
+}
+
+test("an edit that was not saved is back in the editor when the page is opened again, and says so", async () => {
+  await leaveUnsaved();
+  const { server, notes } = await openSaved();
+  expect(notes.editing()).toBe(MINE);
+  expect(notes.look().text).toContain(RESTORED);
+  expect(server.sent).toEqual([]);
+
+  // Saved on the notes it was made on; after that there is nothing left to bring back.
+  await notes.save();
+  await wait(100);
+  expect(server.sent).toEqual(["PUT /api/videos/v1/notes on 1"]);
+  await notes.close();
+  expect((await openSaved()).notes.editing()).toBeNull();
+});
+
+test("a restored edit that is given up is gone for good", async () => {
+  await leaveUnsaved();
+  const { notes } = await openSaved();
+  await notes.press("放弃");
+  // It asks, as 取消 does over any unsaved edit.
+  expect(notes.editing()).toBe(MINE);
+  await notes.press("放弃", "dialog");
+  expect(notes.editing()).toBeNull();
+  expect(notes.look().saved).toContain("这是上一次生成的内容");
+  await notes.close();
+  expect((await openSaved()).notes.editing()).toBeNull();
+});
+
+test("an edit made on notes that have since changed is not put over them: the editor opens on the question", async () => {
+  await leaveUnsaved();
+  const { server, notes } = await openSaved(saved(FINAL, 2));
+  expect(notes.editing()).toBe(MINE);
+  expect(notes.look().text).toContain("笔记在别处有了新版本");
+  expect(notes.look().text).toContain("用我的版本覆盖");
+  expect(notes.look().text).not.toContain(RESTORED);
+  expect(server.sent).toEqual([]);
+});
+
+// ------------------------------------------------------------------------- the editor
+
+/** How far through the saved notes the top of what shows is, 0–1. */
+const through = (notes: { container: HTMLElement }) =>
+  (layout.scrolled - NOTES_TOP) /
+  heightOf(notes.container.querySelector(".notes-reading") as Element);
+
+test("编辑 opens with the cursor in the editor at the part being read, and leaving it returns there", async () => {
+  const { notes } = await openSaved(saved(FINAL, 1));
+  const length = heightOf(notes.container.querySelector(".notes-reading") as Element);
+  layout.scrolled = NOTES_TOP + 0.4 * length;
+
+  await notes.press("编辑");
+  expect(layout.focused).toBe(notes.editor());
+  expect(notes.editor()?.scrollTop).toBeCloseTo(0.4 * (EDITOR.holds - EDITOR.shows), 0);
+  // The editor is far shorter than the notes: the browser pulls the page up to it.
+  layout.scrolled = 120;
+
+  await notes.press("取消");
+  expect(notes.editing()).toBeNull();
+  expect(through(notes)).toBeCloseTo(0.4, 2);
+});
+
+test("after scrolling in the editor, the notes come back at the part it was scrolled to", async () => {
+  const { notes } = await openSaved(saved(FINAL, 1));
+  await notes.press("编辑");
+  const area = notes.editor() as HTMLTextAreaElement;
+  area.scrollTop = 0.8 * (EDITOR.holds - EDITOR.shows);
+  await notes.type(`${FINAL}\n改了靠后的一个错字。`);
+
+  await notes.save();
+  await wait(100);
+  expect(notes.editing()).toBeNull();
+  expect(through(notes)).toBeCloseTo(0.8, 2);
+});
+
+test("an edit the page brought back by itself does not take the focus", async () => {
+  await leaveUnsaved();
+  layout.focused = null;
+  const { notes } = await openSaved();
+  expect(notes.editing()).toBe(MINE);
+  expect(layout.focused).toBeNull();
+});
+
+test("⌘S or Ctrl+S in the editor saves the notes instead of the web page", async () => {
+  const { server, notes } = await openSaved();
+  await notes.press("编辑");
+  await notes.type(MINE);
+  const area = notes.editor() as HTMLTextAreaElement;
+
+  const plain = await page.fire(area, "keydown", { key: "s" });
+  expect(plain.defaultPrevented).toBe(false);
+  expect(server.sent).toEqual([]);
+
+  const pressed = await page.fire(area, "keydown", { key: "s", metaKey: true });
+  await wait(100);
+  expect(pressed.defaultPrevented).toBe(true);
+  expect(server.sent).toEqual(["PUT /api/videos/v1/notes on 1"]);
+  expect(notes.editing()).toBeNull();
+
+  // With nothing changed there is nothing to save, and still no browser dialog.
+  await notes.press("编辑");
+  const idle = await page.fire(notes.editor() as Element, "keydown", { key: "S", ctrlKey: true });
+  await wait(100);
+  expect(idle.defaultPrevented).toBe(true);
+  expect(server.sent).toHaveLength(1);
+});
+
+test("an editor closed without a change leaves nothing to bring back", async () => {
+  const { notes } = await openSaved();
+  await notes.press("编辑");
+  await notes.type(MINE);
+  await notes.type(OLD);
+  await notes.close();
+  expect((await openSaved()).notes.editing()).toBeNull();
 });
