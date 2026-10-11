@@ -4,11 +4,12 @@ import { type FormEvent, useId, useState } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { keys, tokensQuery } from "../../api/queries";
+import { CopyButton } from "../../components/CopyButton";
 import { ErrorNote } from "../../components/common";
 import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { Segmented } from "../../components/Segmented";
-import { Field, Sheet } from "../../components/Sheet";
+import { Field, Sheet, useSheetGuard } from "../../components/Sheet";
 import { toast } from "../../components/toast";
 import { formatRelative, truncate } from "../../lib/format";
 
@@ -49,6 +50,9 @@ function CopyChip({ text, label = "复制" }: { text: string; label?: string }) 
 function NewToken({ token, kind }: { token: string; kind: TokenKind }) {
   const [steps, setSteps] = useState(true);
   const [copiedHeader, setCopiedHeader] = useState(false);
+  // Until the token (or the header value that carries it) has been copied, closing asks first.
+  const [taken, setTaken] = useState(false);
+  useSheetGuard(taken ? null : "令牌只显示这一次，现在还没有复制。");
   return (
     <div className="new-token">
       <p className="note note-warn">
@@ -57,7 +61,7 @@ function NewToken({ token, kind }: { token: string; kind: TokenKind }) {
       </p>
       <div className="copy-row">
         <code>{token}</code>
-        <CopyChip text={token} />
+        <CopyButton text={token} onCopied={() => setTaken(true)} />
       </div>
       {kind === "mcp" ? (
         <>
@@ -90,6 +94,7 @@ function NewToken({ token, kind }: { token: string; kind: TokenKind }) {
                   onClick={async () => {
                     try {
                       await navigator.clipboard.writeText(`Bearer ${token}`);
+                      setTaken(true);
                       setCopiedHeader(true);
                       window.setTimeout(() => setCopiedHeader(false), 1_600);
                     } catch {

@@ -1,3 +1,4 @@
+import { useBlocker, useRouter } from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
@@ -15,21 +16,50 @@ import { Icon } from "./Icon";
 const GuardContext = createContext<(reason: string) => () => void>(() => () => {});
 
 /**
- * Inside a sheet: while `reason` is set, Esc and the close button show it and ask before closing.
- * For what would be lost for good or is a chore to redo (a token shown once, a long key just
- * typed); null takes the guard away again.
+ * Inside a sheet: while `reason` is set, Esc and the close button show it and ask before closing,
+ * and so does leaving the page. For what would be lost for good or is a chore to redo (a token
+ * shown once, a long key just typed); null takes the guard away again.
  */
 export function useSheetGuard(reason: string | null) {
   const guard = useContext(GuardContext);
   useEffect(() => (reason ? guard(reason) : undefined), [guard, reason]);
 }
 
+const always = () => true;
+
+/**
+ * While a sheet holds a guard, leaving the page asks too: back, forward (a swipe from the edge on
+ * a phone) and links within the app with the sheet's own reason, closing or reloading the tab
+ * with the browser's question. Only mounted while there is something to lose, so a sheet without
+ * a guard leaves the router alone.
+ */
+function LeaveGuard({ reason, onLeave }: { reason: string; onLeave: () => void }) {
+  const leaving = useBlocker({
+    shouldBlockFn: always,
+    enableBeforeUnload: true,
+    withResolver: true,
+  });
+  return (
+    <ConfirmDialog
+      open={leaving.status === "blocked"}
+      title="确定离开这一页吗？"
+      body={reason}
+      confirmLabel="离开"
+      onConfirm={() => {
+        onLeave();
+        leaving.proceed?.();
+      }}
+      onClose={() => leaving.reset?.()}
+    />
+  );
+}
+
 /**
  * The editing panel: floats up in the middle of wide screens, rises from the bottom on phones.
  * A native modal <dialog>, so focus stays inside and Esc closes it. Every sheet holds typed input
  * or something shown once, so a press outside it never closes it: only Esc, the close button and
- * the content's own buttons do. While the content holds a guard (`useSheetGuard`), Esc and the
- * close button ask first.
+ * the content's own buttons do. While the content holds a guard (`useSheetGuard`), Esc, the close
+ * button and leaving the page ask first.
  */
 export function Sheet({
   open,
@@ -46,9 +76,14 @@ export function Sheet({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  /** What closing would lose. A ref: the handlers below must not wait for a render to know. */
   const reason = useRef<string | null>(null);
+  /** The same, for showing the question about leaving the page. */
+  const [guarded, setGuarded] = useState<string | null>(null);
   /** What closing would lose, while the person is being asked. */
   const [asking, setAsking] = useState<string | null>(null);
+  // A sheet shown outside any router has no page to leave.
+  const routed = useRouter({ warn: false }) != null;
 
   useEffect(() => {
     const dialog = ref.current;
@@ -60,8 +95,11 @@ export function Sheet({
 
   const guard = useCallback((text: string) => {
     reason.current = text;
+    setGuarded(text);
     return () => {
-      if (reason.current === text) reason.current = null;
+      if (reason.current !== text) return;
+      reason.current = null;
+      setGuarded(null);
     };
   }, []);
 
@@ -120,6 +158,7 @@ export function Sheet({
         }}
         onClose={() => setAsking(null)}
       />
+      {guarded && routed ? <LeaveGuard reason={guarded} onLeave={onClose} /> : null}
     </>
   );
 }
