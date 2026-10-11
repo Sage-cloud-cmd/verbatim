@@ -54,6 +54,9 @@ async function openLibrary() {
     toasts: () => toasts().map((toast) => toast.textContent),
     undoToast: () => view.container.querySelector(".toast[data-tone='undo']"),
     countdown: () => view.container.querySelector(".toast-countdown"),
+    /** The pointer comes onto the undo toast, and leaves it. */
+    pointerOnto: () => page.fire(view.container.querySelector(".toast") as Element, "pointerover"),
+    pointerOff: () => page.fire(view.container.querySelector(".toast") as Element, "pointerout"),
     pressUndo: async () => {
       const button = view.container.querySelector(".toast-action");
       if (!button) throw new Error("no 撤销 on screen");
@@ -161,4 +164,40 @@ test("a delete already on its way cannot be called back", async () => {
   expect(library.hidden()).toBe("a");
   await page.settle(arrive);
   expect(library.hidden()).toBe("");
+});
+
+test("the delete waits while the pointer is on the undo toast, then goes after the time it had left", async () => {
+  const library = await openLibrary();
+  await library.delete("a");
+  await wait(4_000);
+  await library.pointerOnto();
+  // Far past the six seconds: a hand on the way to 撤销 is not out of time.
+  await wait(30_000);
+  expect(deleted).toEqual([]);
+  expect(library.hidden()).toBe("a");
+
+  await library.pointerOff();
+  // Two of the six seconds were left.
+  await wait(1_900);
+  expect(deleted).toEqual([]);
+  await wait(300);
+  expect(deleted).toEqual(["a"]);
+});
+
+test("a delete made while the toast is held starts the window over, to run once the toast is let go", async () => {
+  const library = await openLibrary();
+  await library.delete("a");
+  await wait(4_000);
+  await library.pointerOnto();
+  await library.delete("b");
+  await wait(30_000);
+  expect(deleted).toEqual([]);
+  expect(library.toasts()).toEqual(["已删除 2 个视频撤销"]);
+
+  await library.pointerOff();
+  // The whole window again, not the two seconds the first delete had left.
+  await wait(5_800);
+  expect(deleted).toEqual([]);
+  await wait(400);
+  expect(deleted.sort()).toEqual(["a", "b"]);
 });
