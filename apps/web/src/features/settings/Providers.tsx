@@ -142,6 +142,11 @@ function SlotEditor({
   const [showKey, setShowKey] = useState(false);
   const info = slotInfo[slot];
   /**
+   * The address and model left under each choice of the menu while this panel is open: looking at
+   * another vendor and coming back (to 「其他」 above all) finds them as they were typed.
+   */
+  const leftUnder = useRef(new Map<string, Pick<Form, "baseUrl" | "model">>());
+  /**
    * What this editor is waiting for. 取消 aborts it, and so does the editor going away: an answer
    * that comes late must not save what the person walked away from, nor close the panel they
    * have open by then.
@@ -389,8 +394,13 @@ function SlotEditor({
               className="input"
               value={form.vendor}
               onChange={(e) => {
+                leftUnder.current.set(form.vendor, { baseUrl: form.baseUrl, model: form.model });
                 // The key stays: it may have been pasted before the vendor was picked.
-                setForm({ ...formFor(slot, saved, e.target.value), apiKey: form.apiKey });
+                setForm({
+                  ...formFor(slot, saved, e.target.value),
+                  ...leftUnder.current.get(e.target.value),
+                  apiKey: form.apiKey,
+                });
                 setModels([]);
                 setMessage(null);
               }}

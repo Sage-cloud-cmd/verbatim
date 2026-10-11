@@ -338,6 +338,23 @@ test("a failed test names the listed vendor, and the address only under 「其�
   expect(settings.note()).toBe("测试失败：连不上接口地址");
 });
 
+test("looking at another vendor and coming back finds the address and model as they were typed", async () => {
+  server();
+  const settings = await openSettings();
+  await settings.open("LLM（写笔记）");
+  await settings.choose("other");
+  await settings.type("url", "https://gateway.example.com/v1");
+  await settings.type("model", "my-model");
+  await settings.choose("deepseek");
+  expect(settings.value("model")).toBe("");
+  await settings.type("model", "deepseek-chat");
+  await settings.choose("other");
+  expect(settings.value("url")).toBe("https://gateway.example.com/v1");
+  expect(settings.value("model")).toBe("my-model");
+  await settings.choose("deepseek");
+  expect(settings.value("model")).toBe("deepseek-chat");
+});
+
 test("an address typed without https:// and a key pasted with blanks around it are sent as meant", async () => {
   const api = server();
   const settings = await openSettings();
