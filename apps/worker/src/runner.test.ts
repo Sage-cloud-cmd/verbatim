@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProviderSlot, SegmentInput } from "@verbatim/contract";
@@ -13,6 +21,8 @@ import {
   type DataPaths,
   type Db,
   dataPaths,
+  deleteProviderRow,
+  deleteVideo,
   editNotes,
   enqueueJob,
   findJob,
@@ -20,6 +30,7 @@ import {
   findNotes,
   findTranscript,
   keyContext,
+  latestHeartbeat,
   latestJobs,
   openDatabase,
   providerSettings,
@@ -47,6 +58,7 @@ const box = new SecretBox(randomBytes(32));
 const settings: WorkerSettings = {
   workerId: "test-worker",
   concurrency: 2,
+  notesConcurrency: 2,
   jobTimeoutMs: 5_000,
   maxDurationMs: 3 * 3_600_000,
   leaseMs: 60_000,
@@ -100,9 +112,10 @@ function addVideo(id = "v", url = "https://www.bilibili.com/video/BV1ab411c7de")
     .run();
 }
 
-function queueVideo(id = "v") {
+/** `at` orders jobs queued in the same test: within one millisecond the queue goes by id. */
+function queueVideo(id = "v", at = Date.now()) {
   addVideo(id);
-  return enqueueJob(db, { videoId: id, userId: "u", kind: "transcribe" });
+  return enqueueJob(db, { videoId: id, userId: "u", kind: "transcribe" }, at);
 }
 
 async function runAll(platforms: Platforms, overrides: Partial<WorkerSettings> = {}) {
@@ -142,10 +155,19 @@ test("ASR falls back to the backup slot, then notes are written from the stored 
   expect(latestJobs(db, ["v"], "notes").get("v")?.state).toBe("succeeded");
 });
 
-test("without any ASR slot the job fails as asr_not_configured; a leaked key is redacted", async () => {
+test("without any ASR slot the job fails as asr_not_configured before fetching anything; a leaked key is redacted", async () => {
   const jobId = queueVideo();
-  await runAll(fakePlatforms());
+  let fetches = 0;
+  const platforms = fakePlatforms();
+  await runAll({
+    ...platforms,
+    fetchMedia(...args) {
+      fetches++;
+      return platforms.fetchMedia(...args);
+    },
+  });
   expect(findJob(db, jobId)).toMatchObject({ state: "failed", errorCode: "asr_not_configured" });
+  expect(fetches).toBe(0);
 
   configure("asr_primary", "sk-LEAKY-0123456789");
   const second = queueVideo("v2");
@@ -284,7 +306,7 @@ test("uploads and Douyin videos are transcribed again from the audio kept the fi
   }
 });
 
-test("Douyin is asked only when the server holds no audio of the video; Bilibili is fetched every time", async () => {
+test("a platform is asked only when the server holds no audio of the video", async () => {
   configure("asr_primary", "good");
   const at = new Date();
   const add = (id: string, platform: "douyin" | "bilibili", sourceUrl: string) =>
@@ -328,12 +350,117 @@ test("Douyin is asked only when the server holds no audio of the video; Bilibili
   expect(await transcribe("pasted")).toBe(kept("pasted"));
   expect(await transcribe("imported")).toBe(join(paths.sources, "imported", "download.m4a"));
   expect(await transcribe("imported")).toBe(kept("imported"));
+  // Bilibili too: transcribing again downloads nothing, and still works once the video is gone
+  // from Bilibili.
   expect(await transcribe("bili")).toBe("source bilibili:bili");
-  expect(await transcribe("bili")).toBe("source bilibili:bili");
+  expect(await transcribe("bili")).toBe(kept("bili"));
 
-  // Deleted (or past its retention): there is nothing left but Douyin itself.
-  clearAudio(db, paths, { userId: "u", videoId: "pasted" });
+  // Deleted (or past its retention): there is nothing left but the platform itself.
+  for (const id of ["pasted", "bili"]) clearAudio(db, paths, { userId: "u", videoId: id });
   expect(await transcribe("pasted")).toBe("source douyin:pasted");
+  expect(await transcribe("bili")).toBe("source bilibili:bili");
+});
+
+test("audio fetched for a transcription that then fails is kept: the next attempt does not fetch again", async () => {
+  configure("asr_primary", "good");
+  const platforms = fakePlatforms();
+  const read: string[] = [];
+  const attempt = async (transcribe: Platforms["transcribe"]) => {
+    const jobId = enqueueJob(db, { videoId: "v", userId: "u", kind: "transcribe" });
+    await runAll({
+      ...platforms,
+      fetchMedia(input, workDir, signal, onProgress) {
+        read.push(input.kind === "source" ? `source ${input.source.sourceKey}` : input.path);
+        return platforms.fetchMedia(input, workDir, signal, onProgress);
+      },
+      transcribe,
+    });
+    return findJob(db, jobId);
+  };
+  addVideo();
+  const waiting = join(paths.sources, "v", "audio.mp3");
+
+  // The provider has a bad day: the audio is not thrown away with the job's scratch space.
+  const failed = await attempt(async () => {
+    throw new JobFailure("asr_failed", "百炼返回 HTTP 503");
+  });
+  expect(failed).toMatchObject({ state: "failed", errorCode: "asr_failed" });
+  expect(existsSync(waiting)).toBe(true);
+  expect(readdirSync(paths.work)).toEqual([]);
+
+  // Again: read from where it waited, then kept like any transcribed audio.
+  expect((await attempt(platforms.transcribe))?.state).toBe("succeeded");
+  expect(read).toEqual(["source bilibili:v", waiting]);
+  expect(existsSync(join(paths.sources, "v"))).toBe(false);
+  expect(readdirSync(join(paths.media, "v"))).toEqual(["audio.mp3"]);
+});
+
+test("a job handed back at shutdown leaves its fetched audio for whoever takes it next", async () => {
+  configure("asr_primary", "good");
+  const jobId = queueVideo();
+  const held = hold();
+  const { worker } = makeWorker(recognisingWhen(held));
+  worker.tick();
+  await until(() => held.state.waiting === 1, "the job is recognising");
+  await worker.stop();
+  expect(findJob(db, jobId)?.state).toBe("queued");
+  expect(readdirSync(join(paths.sources, "v"))).toEqual(["audio.mp3"]);
+});
+
+test("an upload whose transcription fails keeps its original, and nothing beside it", async () => {
+  configure("asr_primary", "good");
+  const at = new Date();
+  db.insert(videos)
+    .values({
+      id: "up",
+      userId: "u",
+      platform: "upload",
+      title: "up",
+      createdAt: at,
+      updatedAt: at,
+    })
+    .run();
+  mkdirSync(join(paths.sources, "up"), { recursive: true });
+  writeFileSync(join(paths.sources, "up", "talk.mp4"), "original");
+  enqueueJob(db, { videoId: "up", userId: "u", kind: "transcribe" });
+  await runAll(
+    fakePlatforms({
+      async transcribe() {
+        throw new JobFailure("asr_failed", "百炼返回 HTTP 503");
+      },
+    }),
+  );
+  expect(latestJobs(db, ["up"], "transcribe").get("up")?.state).toBe("failed");
+  expect(readdirSync(join(paths.sources, "up"))).toEqual(["talk.mp4"]);
+});
+
+test("recognition settings removed while the media was being fetched: the job says so", async () => {
+  configure("asr_primary", "good");
+  const jobId = queueVideo();
+  const platforms = fakePlatforms();
+  await runAll({
+    ...platforms,
+    fetchMedia(...args) {
+      deleteProviderRow(db, "u", "asr_primary");
+      return platforms.fetchMedia(...args);
+    },
+  });
+  expect(findJob(db, jobId)).toMatchObject({ state: "failed", errorCode: "asr_not_configured" });
+});
+
+test("a video deleted while its transcription fails keeps no audio behind", async () => {
+  configure("asr_primary", "good");
+  queueVideo();
+  await runAll(
+    fakePlatforms({
+      async transcribe() {
+        deleteVideo(db, "u", "v");
+        throw new JobFailure("asr_failed", "百炼返回 HTTP 503");
+      },
+    }),
+  );
+  expect(videoById(db, "v")).toBeUndefined();
+  expect(existsSync(join(paths.sources, "v"))).toBe(false);
 });
 
 test("an upload is transcribed again from kept audio only while the site keeps it; else the job says why", async () => {
@@ -392,6 +519,57 @@ test("a job past its wall-clock limit is aborted and fails as timed_out", async 
     { jobTimeoutMs: 50 },
   );
   expect(findJob(db, jobId)).toMatchObject({ state: "failed", errorCode: "timed_out" });
+});
+
+// Root ignores directory permissions, so there is no way to make the scratch directory fail.
+test.skipIf(process.getuid?.() === 0)(
+  "a job whose scratch directory cannot be made fails, and nothing keeps renewing its lease",
+  async () => {
+    configure("asr_primary", "good");
+    const jobId = queueVideo();
+    let clockReads = 0;
+    const worker = createWorker({
+      db,
+      platforms: fakePlatforms(),
+      paths,
+      box,
+      settings: { ...settings, renewEveryMs: 5 },
+      now: () => {
+        clockReads++;
+        return Date.now();
+      },
+      log: () => {},
+    });
+    // What a full disk does: nothing can be created under work/.
+    chmodSync(paths.work, 0o555);
+    try {
+      worker.tick();
+      await worker.idle();
+    } finally {
+      chmodSync(paths.work, 0o755);
+    }
+    expect(findJob(db, jobId)).toMatchObject({
+      state: "failed",
+      errorCode: "internal",
+      leaseOwner: null,
+    });
+    // The renewal timer reads the clock every 5 ms for as long as it lives.
+    const reads = clockReads;
+    await Bun.sleep(40);
+    expect(clockReads).toBe(reads);
+  },
+);
+
+test("a cover round that cannot even start is one log line, never a rejection", async () => {
+  const { worker, lines } = makeWorker(fakePlatforms());
+  // The round's first query fails, as it does when the database is busy past its timeout.
+  db.$client.close();
+  try {
+    await expect(worker.fillCovers()).resolves.toBeUndefined();
+    expect(lines.filter((line) => line.startsWith("cover round failed"))).toHaveLength(1);
+  } finally {
+    db = openDatabase(":memory:");
+  }
 });
 
 test("a worker whose lease was taken over drops its result", async () => {
@@ -832,4 +1010,215 @@ test("a started worker takes a job's successor the moment the job ends, not at i
   // Where the time went is in the log, without a title or a word of the text.
   const done = lines.find((line) => line.includes(`job ${jobId} (transcribe) succeeded in `));
   expect(done).toMatch(/: \d+\.\d min, fetch \d+\.\ds, recognize \d+\.\ds, 4 segments$/);
+});
+
+// ---------------------------------------------------------------- shutdown
+
+/** Something a fake recognizer waits on: until the test lets go, or until its job is aborted. */
+function hold() {
+  let release: () => void = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const state = { waiting: 0, abortedAt: null as number | null };
+  const wait = (signal: AbortSignal) => {
+    state.waiting++;
+    return new Promise<void>((resolve, reject) => {
+      void released.then(resolve);
+      signal.addEventListener("abort", () => {
+        state.abortedAt ??= performance.now();
+        reject(new JobFailure("canceled"));
+      });
+    });
+  };
+  return { wait, release, state };
+}
+
+/** Platforms whose recognizer waits on `held` before answering as usual. */
+function recognisingWhen(held: ReturnType<typeof hold>): Platforms {
+  const base = fakePlatforms();
+  return {
+    ...base,
+    async transcribe(audio, credentials, signal, onProgress) {
+      await held.wait(signal);
+      return base.transcribe(audio, credentials, signal, onProgress);
+    },
+  };
+}
+
+test("a worker told to stop lets its running job finish, takes no new one, and stays alive meanwhile", async () => {
+  configure("asr_primary", "good");
+  const first = queueVideo("v1", Date.now() - 1_000);
+  const second = queueVideo("v2");
+  const held = hold();
+  const { worker } = makeWorker(recognisingWhen(held), { concurrency: 1, heartbeatEveryMs: 5 });
+  worker.start();
+  await until(() => held.state.waiting === 1, "the first job is recognising");
+  const askedAt = performance.now();
+  const stopped = worker.stop({ drainMs: 3_000 });
+
+  const beat = latestHeartbeat(db)?.getTime() ?? 0;
+  await Bun.sleep(40);
+  expect(latestHeartbeat(db)?.getTime() ?? 0).toBeGreaterThan(beat);
+  expect(findJob(db, first)?.state).toBe("running");
+  expect(held.state.abortedAt).toBeNull();
+
+  held.release();
+  await stopped;
+  // Done as soon as the job was, not when the time was up.
+  expect(performance.now() - askedAt).toBeLessThan(2_500);
+  expect(findJob(db, first)?.state).toBe("succeeded");
+  expect(findTranscript(db, "v1")?.segmentCount).toBe(4);
+  expect(findJob(db, second)).toMatchObject({ state: "queued", attempt: 0 });
+  expect(held.state.waiting).toBe(1);
+});
+
+test.each([
+  ["at once when it has no time to drain", undefined, 0],
+  ["when its time to drain is up", { drainMs: 80 }, 70],
+] as const)(
+  "a stopping worker aborts a running job and hands it back %s",
+  async (_, options, atLeastMs) => {
+    configure("asr_primary", "good");
+    const jobId = queueVideo();
+    const held = hold();
+    const { worker } = makeWorker(recognisingWhen(held));
+    worker.tick();
+    await until(() => held.state.waiting === 1, "the job is recognising");
+    const askedAt = performance.now();
+    await worker.stop(options);
+    expect((held.state.abortedAt ?? 0) - askedAt).toBeGreaterThanOrEqual(atLeastMs);
+    expect(findJob(db, jobId)).toMatchObject({ state: "queued", attempt: 0, leaseOwner: null });
+    expect(findTranscript(db, "v")).toBeUndefined();
+  },
+);
+
+test("asking a draining worker to stop a second time ends the wait", async () => {
+  configure("asr_primary", "good");
+  const jobId = queueVideo();
+  const held = hold();
+  const { worker } = makeWorker(recognisingWhen(held));
+  worker.tick();
+  await until(() => held.state.waiting === 1, "the job is recognising");
+  const first = worker.stop({ drainMs: 60_000 });
+  await Bun.sleep(20);
+  expect(held.state.abortedAt).toBeNull();
+  await worker.stop({ drainMs: 60_000 });
+  await first;
+  expect(findJob(db, jobId)).toMatchObject({ state: "queued", attempt: 0 });
+});
+
+test("speakers a job leaves behind while the worker drains are called off only after the jobs", async () => {
+  configure("asr_primary", "good");
+  const quickJob = queueVideo("v");
+  const slowJob = queueVideo("slow");
+  const quick = hold();
+  const slow = hold();
+  const later = speakersLater();
+  const base = fakePlatforms();
+  const { worker } = makeWorker({
+    ...base,
+    async transcribe(audio, credentials, signal, onProgress) {
+      const mine = audio.path.includes(slowJob) ? slow : quick;
+      await mine.wait(signal);
+      const text = await base.transcribe(audio, credentials, signal, onProgress);
+      return mine === quick ? { ...text, speakers: later.speakers } : text;
+    },
+  });
+  worker.tick();
+  await until(() => quick.state.waiting + slow.state.waiting === 2, "both are recognising");
+  const stopped = worker.stop({ drainMs: 4_000 });
+  // The first job's text comes in while the worker waits for the second, and then its speakers.
+  quick.release();
+  await until(() => findJob(db, quickJob)?.state === "succeeded", "the first text is stored");
+  later.arrive(SPOKEN);
+  await until(() => findTranscript(db, "v")?.revision === 2, "its speakers are stored");
+  expect(speakersOf()).toEqual([0, 1]);
+  slow.release();
+  await stopped;
+  expect(findJob(db, slowJob)?.state).toBe("succeeded");
+  expect(later.handle.cancelled).toBe(0);
+});
+
+// ---------------------------------------------------------------- slots per kind
+
+test("a video's notes are written while another video is still being transcribed", async () => {
+  configure("asr_primary", "good");
+  configure("llm", "good");
+  queueVideo("a", Date.now() - 2_000);
+  const second = queueVideo("b", Date.now() - 1_000);
+  const held = hold();
+  const base = fakePlatforms();
+  // One transcription at a time: the second video takes the slot the first one leaves, and
+  // stays in it.
+  const { worker } = makeWorker(
+    {
+      ...base,
+      async transcribe(audio, credentials, signal, onProgress) {
+        if (audio.path.includes(second)) await held.wait(signal);
+        return base.transcribe(audio, credentials, signal, onProgress);
+      },
+    },
+    { concurrency: 1, notesConcurrency: 1, pollEveryMs: 60_000 },
+  );
+  worker.start();
+  try {
+    await until(
+      () => latestJobs(db, ["a"], "notes").get("a")?.state === "succeeded",
+      "the first video's notes are written",
+    );
+    expect(findJob(db, second)?.state).toBe("running");
+    expect(held.state.waiting).toBe(1);
+  } finally {
+    held.release();
+    await worker.stop();
+  }
+});
+
+test("each kind of job keeps to its own number of slots", async () => {
+  configure("asr_primary", "good");
+  configure("llm", "good");
+  // Three transcriptions for two slots, two notes jobs for one.
+  const transcriptions = ["t1", "t2", "t3"].map((id, i) => queueVideo(id, Date.now() - 3_000 + i));
+  const noted = ["n1", "n2"];
+  for (const id of noted) {
+    addVideo(id);
+    const segments = [{ startMs: 0, endMs: 1_000, text: "一" }];
+    recordTranscript(
+      db,
+      { id, userId: "u" },
+      { origin: "asr", engine: null, language: null, segments },
+    );
+  }
+  const held = hold();
+  const base = fakePlatforms();
+  const { worker } = makeWorker(
+    {
+      ...base,
+      async transcribe(audio, credentials, signal, onProgress) {
+        await held.wait(signal);
+        return base.transcribe(audio, credentials, signal, onProgress);
+      },
+      async writeNotes(input, credentials, signal, onProgress) {
+        await held.wait(signal);
+        return base.writeNotes(input, credentials, signal, onProgress);
+      },
+    },
+    { concurrency: 2, notesConcurrency: 1 },
+  );
+  try {
+    expect(worker.tick()).toBe(3);
+    await until(() => held.state.waiting === 3, "two transcriptions and one notes job are at work");
+    expect(transcriptions.map((id) => findJob(db, id)?.state)).toEqual([
+      "running",
+      "running",
+      "queued",
+    ]);
+    const notesStates = noted.map((id) => latestJobs(db, [id], "notes").get(id)?.state);
+    expect(notesStates.sort()).toEqual(["queued", "running"]);
+    // Nothing more fits, however often the queue is looked at.
+    expect(worker.tick()).toBe(0);
+  } finally {
+    await worker.stop();
+  }
 });

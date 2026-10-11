@@ -95,7 +95,7 @@ describe("wordsFromResponse", () => {
     text,
     punctuation,
   });
-  const chunk = { startMs: 60_000, endMs: 70_000, speechMs: 9_000 };
+  const chunk = { startMs: 60_000, endMs: 70_000 };
 
   test("moves word times to the chunk's offset", () => {
     const words = wordsFromResponse(payload([w(0, 400), w(400, 900, "好", "。")]), chunk);
@@ -119,9 +119,10 @@ describe("wordsFromResponse", () => {
     expect(() => wordsFromResponse(payload(words), chunk)).toThrow();
   });
 
-  test("no words for a chunk with speech or text is a broken response", () => {
-    expect(() => wordsFromResponse(payload([], ""), chunk)).toThrow();
-    expect(() => wordsFromResponse(payload([], "有字"), { ...chunk, speechMs: 1_000 })).toThrow();
-    expect(wordsFromResponse(payload([], ""), { ...chunk, speechMs: 1_000 })).toEqual([]);
+  test("no words and no text is a chunk nobody speaks in; text without words is a broken response", () => {
+    // Ten seconds of sound all the same: music is not speech.
+    expect(wordsFromResponse(payload([], ""), chunk)).toEqual([]);
+    expect(wordsFromResponse(payload([], " \n"), chunk)).toEqual([]);
+    expect(() => wordsFromResponse(payload([], "有字"), chunk)).toThrow();
   });
 });

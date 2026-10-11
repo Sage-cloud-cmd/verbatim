@@ -13,22 +13,32 @@ export type JobStage = NonNullable<JobRow["stage"]>;
 export const MAX_ATTEMPTS = 3;
 
 /**
- * Queued jobs in the order workers take them: oldest first, skipping disabled accounts.
- * Queue positions shown to people come from this same query, so "第 2 位" is always the truth.
+ * Queued jobs in the order workers take them: oldest first, skipping disabled accounts; of
+ * `kinds` only, when given. Queue positions shown to people come from this same query, so
+ * "第 2 位" is always the truth.
  */
-function claimOrder(conn: Conn) {
+function claimOrder(conn: Conn, kinds?: readonly JobKind[]) {
   return conn
     .select({ id: jobs.id, kind: jobs.kind })
     .from(jobs)
     .innerJoin(user, eq(user.id, jobs.userId))
-    .where(and(eq(jobs.state, "queued"), sql`coalesce(${user.banned}, 0) = 0`))
+    .where(
+      and(
+        eq(jobs.state, "queued"),
+        sql`coalesce(${user.banned}, 0) = 0`,
+        kinds ? inArray(jobs.kind, [...kinds]) : undefined,
+      ),
+    )
     .orderBy(asc(jobs.createdAt), asc(jobs.id));
 }
 
-/** 1-based place of every claimable queued job. */
+/**
+ * 1-based place of every claimable queued transcription, among transcriptions: they wait for a
+ * slot of their own kind, which a notes job never takes.
+ */
 export function queuePositions(conn: Conn): Map<string, number> {
   return new Map(
-    claimOrder(conn)
+    claimOrder(conn, ["transcribe"])
       .all()
       .map((row, i) => [row.id, i + 1]),
   );
@@ -99,13 +109,20 @@ export function enqueueClaimedJob(
 /**
  * Atomically leases the next job to one worker (`BEGIN IMMEDIATE`), or returns null. An empty
  * queue is seen with a plain read first, so a worker that looks twice a second does not take the
- * database's write lock twice a second for nothing.
+ * database's write lock twice a second for nothing. `kinds` narrows it to the kinds the worker
+ * has room for: the oldest queued job of any of them.
  */
-export function claimNextJob(db: Db, workerId: string, leaseMs: number, now = Date.now()) {
-  if (!claimOrder(db).limit(1).get()) return null;
+export function claimNextJob(
+  db: Db,
+  workerId: string,
+  leaseMs: number,
+  now = Date.now(),
+  kinds?: readonly JobKind[],
+) {
+  if (kinds?.length === 0 || !claimOrder(db, kinds).limit(1).get()) return null;
   return db.transaction(
     (tx): JobRow | null => {
-      const next = claimOrder(tx).limit(1).get();
+      const next = claimOrder(tx, kinds).limit(1).get();
       if (!next) return null;
       const claimed = tx
         .update(jobs)

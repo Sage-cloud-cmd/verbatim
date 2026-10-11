@@ -75,6 +75,75 @@ describe.skipIf(!ffmpeg || !ffprobe)("ffmpeg pipeline", () => {
     expect(silences.soft).toHaveLength(1);
     expect(silences.soft[0]?.startMs).toBeLessThan(100);
     expect(silences.soft[0]?.endMs).toBeGreaterThan(4_900);
+    // The pause is digital silence: dead, too.
+    expect(silences.dead).toHaveLength(1);
+    expect(Math.abs((silences.dead[0]?.startMs ?? 0) - 2_000)).toBeLessThan(100);
+    expect(Math.abs((silences.dead[0]?.endMs ?? 0) - 3_000)).toBeLessThan(100);
+  });
+
+  test("a recording quieter than a pause is 'silent' throughout; only a real gap in it is dead", async () => {
+    // Tones 20 dB down (peaking near -38 dBFS, under the level of a pause), with a gap of 0.4 s
+    // and one of 1 s.
+    const tone = (name: string, hz: number) => `sine=f=${hz}:d=2:r=44100[${name}]`;
+    const gap = (name: string, seconds: number) => `anullsrc=r=44100:cl=mono:d=${seconds}[${name}]`;
+    const graph =
+      `${tone("a", 440)};${gap("b", 0.4)};${tone("c", 660)};${gap("d", 1)};${tone("e", 440)};` +
+      "[a][b][c][d][e]concat=n=5:v=0:a=1,volume=-20dB[out]";
+    const made = Bun.spawnSync([
+      tools.ffmpeg,
+      ...["-v", "error", "-filter_complex", graph, "-map", "[out]", join(dir, "hushed.wav")],
+    ]);
+    expect(made.exitCode).toBe(0);
+    const work = join(dir, "hushed");
+    await Bun.write(join(work, ".keep"), "");
+    const audio = await prepareAudio(tools, join(dir, "hushed.wav"), work, 60_000, signal);
+    const silences = await detectSilences(tools, audio.audioPath, audio.durationMs, signal);
+    expect(silences.silent).toHaveLength(1);
+    expect(silences.silent[0]?.startMs).toBeLessThan(100);
+    expect(silences.silent[0]?.endMs).toBeGreaterThan(7_300);
+    // Not the tones, and not the gap shorter than half a second.
+    expect(silences.dead).toHaveLength(1);
+    expect(Math.abs((silences.dead[0]?.startMs ?? 0) - 4_400)).toBeLessThan(100);
+    expect(Math.abs((silences.dead[0]?.endMs ?? 0) - 5_400)).toBeLessThan(100);
+  });
+
+  test("audio that already is normalised is used as it is, whatever it is called; anything else is encoded", async () => {
+    const work = (name: string) => join(dir, name);
+    for (const name of ["first", "again", "other"]) await Bun.write(join(work(name), ".keep"), "");
+    const bytes = (path: string) => Bun.file(path).bytes();
+    const first = await prepareAudio(tools, join(dir, "in.wav"), work("first"), 60_000, signal);
+
+    // What a job kept, read by the next one under a name that says nothing: not encoded again
+    // (a second pass through the encoder never gives the same bytes back).
+    const kept = join(dir, "kept.m4a");
+    await Bun.write(kept, Bun.file(first.audioPath));
+    const again = await prepareAudio(tools, kept, work("again"), 60_000, signal);
+    expect(again.audioPath).toBe(join(work("again"), "audio.mp3"));
+    expect(again.durationMs).toBe(first.durationMs);
+    expect(await bytes(again.audioPath)).toEqual(await bytes(kept));
+    // The job's copy does not go away with the file it came from.
+    await rm(kept);
+    expect((await bytes(again.audioPath)).byteLength).toBeGreaterThan(10_000);
+
+    // MP3s that only come close, named like the real thing: each differs from normalised audio
+    // in one respect (bitrate, sample rate, channels). All come out as 16 kHz mono at 64 kbps.
+    for (const shape of [
+      ["-ac", "1", "-ar", "16000", "-b:a", "32k"],
+      ["-ac", "1", "-ar", "44100", "-b:a", "64k"],
+      ["-ac", "2", "-ar", "16000", "-b:a", "64k"],
+    ]) {
+      const foreign = join(dir, "audio.mp3");
+      const encode = ["-v", "error", "-y", "-i", join(dir, "in.wav"), ...shape];
+      const made = Bun.spawnSync([tools.ffmpeg, ...encode, "-c:a", "libmp3lame", foreign]);
+      expect(made.exitCode).toBe(0);
+      const other = await prepareAudio(tools, foreign, work("other"), 60_000, signal);
+      const probe = Bun.spawnSync([
+        tools.ffprobe,
+        ...["-v", "error", "-show_entries", "stream=codec_name,sample_rate,channels,bit_rate"],
+        ...["-of", "csv=p=0", other.audioPath],
+      ]);
+      expect(probe.stdout.toString().trim()).toBe("mp3,16000,1,64000");
+    }
   });
 
   test("rejects files that are not media, and media over the length limit", async () => {
