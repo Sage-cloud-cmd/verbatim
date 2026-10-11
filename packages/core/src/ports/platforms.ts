@@ -53,6 +53,16 @@ export type FetchedMedia = {
 
 export type Progress = (percent: number) => void;
 
+/**
+ * Receives the text recognised so far while recognition is still going on: the sentences from the
+ * start of the audio up to the first stretch that has not come back yet, in order and without a
+ * gap. Each call hands over everything so far and begins with exactly what the call before it
+ * handed over, so a receiver may keep only what is new. This is something to read while waiting,
+ * not the transcript: it carries no speakers, may stop short of the end, and what `transcribe`
+ * returns replaces it.
+ */
+export type PartialText = (sentences: readonly SegmentInput[]) => void;
+
 export type NotesInput = {
   title: string;
   platform: Platform;
@@ -131,11 +141,13 @@ export interface Platforms {
     video: { platform: Platform; sourceUrl: string | null },
     signal: AbortSignal,
   ): Promise<string | null>;
+  /** `onPartial`, when given, is handed the text so far as it grows (see `PartialText`). */
   transcribe(
     audio: { path: string; durationMs: number },
     credentials: Credentials,
     signal: AbortSignal,
     onProgress: Progress,
+    onPartial?: PartialText,
   ): Promise<Recognized>;
   /**
    * `onDraft` receives the whole text written so far each time more arrives, so people can watch
