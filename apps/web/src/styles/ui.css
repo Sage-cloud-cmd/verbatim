@@ -1370,6 +1370,9 @@ mark {
   min-width: 0;
   font: 13px var(--mono);
   word-break: break-all;
+  /* One press selects the whole of it, for when the copy button cannot do its job. */
+  -webkit-user-select: all;
+  user-select: all;
 }
 .copy-row button {
   flex: none;

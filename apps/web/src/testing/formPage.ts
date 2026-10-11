@@ -106,6 +106,7 @@ export async function openFormPage(tick: (ms: number) => void): Promise<FormPage
   element.select = function (this: Element) {
     selected = this;
   };
+  element.setSelectionRange = () => {};
   Object.defineProperty(document, "activeElement", { configurable: true, get: () => focused });
   // Menus are popovers; closing one is all a menu item asks of it.
   element.hidePopover = () => {};

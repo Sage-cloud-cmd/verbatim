@@ -88,6 +88,21 @@ test("once the token has been copied the sheet closes without a question", async
   expect(tokens.sheetOpen()).toBe(false);
 });
 
+test("a token that could not be copied says so inside the sheet, which goes on asking", async () => {
+  page.clipboard.api = "absent";
+  page.clipboard.command = false;
+  const tokens = await openTokens();
+  await tokens.create();
+  for (const label of ["复制", "复制请求头的值"]) {
+    await tokens.press(label, tokens.sheet().querySelector(".new-token") as Element);
+  }
+  // On the buttons themselves, in the token's row and in the steps: a toast would be behind the sheet.
+  const said = [...tokens.sheet().querySelectorAll("button")].map((b) => b.textContent);
+  expect(said.filter((text) => text?.includes("复制失败"))).toHaveLength(2);
+  await tokens.close();
+  expect(tokens.asked()).toContain("令牌只显示这一次");
+});
+
 test("copying the request header value counts as having the token", async () => {
   const tokens = await openTokens();
   await tokens.create();
