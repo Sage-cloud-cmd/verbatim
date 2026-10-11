@@ -152,7 +152,9 @@ class FakePlayer {
   calls: string[] = [];
   constructor(
     readonly seat: HTMLElement,
-    readonly options: { events?: { onReady?: () => void } },
+    readonly options: {
+      events?: { onReady?: () => void; onError?: (event: { data?: number }) => void };
+    },
   ) {
     FakePlayer.made.push(this);
   }
@@ -206,4 +208,56 @@ test("a timestamp clicked while the YouTube player loads is where it starts", as
 
   expect(await player.seek(5_000)).toBe("done");
   expect(made?.calls).toEqual(["seekTo 61", "play", "seekTo 5", "play"]);
+});
+
+// ---------------------------------------------------------------- only the source link is left
+
+const scope = globalThis as unknown as Record<string, unknown>;
+/** The tabs the page opens by itself, as `window.open` is asked for them. */
+function watchTabs() {
+  const opened: string[] = [];
+  scope.open = (url: string) => {
+    opened.push(url);
+    return null;
+  };
+  return opened;
+}
+afterEach(() => {
+  delete scope.open;
+});
+const sourceLink = (player: { container: HTMLElement }) =>
+  player.container.querySelector(".player-card a") as HTMLAnchorElement;
+
+test("a timestamp never opens a tab: the link to the original follows it, for the person to press", async () => {
+  const opened = watchTabs();
+  // YouTube answers, but this video may not be played on other sites. Its link, as copied from
+  // YouTube, holds a time already.
+  globalThis.YT = { Player: FakePlayer };
+  const copied = video("youtube", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=0s");
+  const player = await openPlayer(copied);
+  await page.settle(() => FakePlayer.made.at(-1)?.options.events?.onError?.({ data: 150 }));
+  expect(sourceLink(player).getAttribute("href")).toBe(copied.sourceUrl);
+  expect(sourceLink(player).textContent).toBe("在 YouTube 打开原视频 ↗");
+
+  expect(await player.seek(185_000)).toBe("done");
+  expect(opened).toEqual([]);
+  expect(sourceLink(player).textContent).toBe("在 YouTube 打开 03:05 ↗");
+  expect(sourceLink(player).getAttribute("href")).toContain("t=185s");
+
+  expect(await player.seek(42_000)).toBe("done");
+  expect(opened).toEqual([]);
+  expect(sourceLink(player).textContent).toBe("在 YouTube 打开 00:42 ↗");
+  expect(sourceLink(player).getAttribute("href")).toContain("t=42s");
+});
+
+test("a source whose links carry no time keeps its plain link, and promises none", async () => {
+  const opened = watchTabs();
+  const lesson = video("xiaoe", "https://appabc.h5.xiaoeknow.com/p/course/video/v_1");
+  const player = await openPlayer(lesson);
+
+  expect(await player.seek(185_000)).toBe("done");
+  expect(opened).toEqual([]);
+  expect(sourceLink(player).getAttribute("href")).toBe(lesson.sourceUrl);
+  expect(sourceLink(player).textContent).toBe("在小鹅通打开原视频 ↗");
+  expect(player.text()).not.toContain("03:05");
 });
