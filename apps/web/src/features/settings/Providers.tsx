@@ -7,7 +7,7 @@ import type {
   ProviderTestResult,
 } from "@verbatim/contract";
 import { type Vendor, type VendorUse, vendorOf, vendorsFor } from "@verbatim/core";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeTestFailure, isApiError } from "../../api/errors";
 import { keys, providersQuery } from "../../api/queries";
@@ -58,6 +58,8 @@ function settingName(setting: ProviderSetting): string {
 type Form = { vendor: string; baseUrl: string; model: string; apiKey: string };
 /** `save-test`: the test 保存 runs first; `save`: the write itself. */
 type Busy = "test" | "models" | "save-test" | "save" | "delete" | null;
+/** The waits on a provider (up to 20 seconds), which 取消 can end; a write is over at once. */
+const cancellable = (busy: Busy) => busy === "test" || busy === "models" || busy === "save-test";
 /**
  * `forceFor`: the form this note offered 仍然保存 for. The offer lives inside the note, so it lapses
  * as soon as the note is replaced (a new test, fetch or submit) and only applies to that exact form.
@@ -103,6 +105,16 @@ function errorText(e: unknown): string {
 const sentence = (text: string) => (/[。！？]$/.test(text) ? text : `${text}。`);
 
 /**
+ * The answer to `request`, unless `signal` was aborted meanwhile: then it throws like the aborted
+ * request itself would, also when the answer was already on its way back.
+ */
+async function unlessAborted<T>(signal: AbortSignal, request: Promise<T>): Promise<T> {
+  const answer = await request;
+  signal.throwIfAborted();
+  return answer;
+}
+
+/**
  * One slot's editor, shown in a panel. Opens fresh from the stored setting each time. 保存 tests
  * first and only saves what passed; after a failed test the same form can be saved anyway.
  */
@@ -125,6 +137,13 @@ function SlotEditor({
   const [models, setModels] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const info = slotInfo[slot];
+  /**
+   * What this editor is waiting for. 取消 aborts it, and so does the editor going away: an answer
+   * that comes late must not save what the person walked away from, nor close the panel they
+   * have open by then.
+   */
+  const inFlight = useRef<AbortController | null>(null);
+  useEffect(() => () => inFlight.current?.abort(), []);
 
   const vendors = vendorsFor(purposeOf(slot));
   const vendor = vendors.find((v) => v.id === form.vendor) ?? null;
@@ -162,16 +181,30 @@ function SlotEditor({
     };
   }
 
-  async function run(kind: Exclude<Busy, null>, action: () => Promise<void>) {
+  async function run(kind: Exclude<Busy, null>, action: (signal: AbortSignal) => Promise<void>) {
+    const controller = new AbortController();
+    inFlight.current = controller;
     setBusy(kind);
     setMessage(null);
     try {
-      await action();
+      await action(controller.signal);
     } catch (e) {
-      setMessage({ tone: "error", text: errorText(e) });
+      // Cancelled, or the panel is gone: there is nothing to report and nobody to report it to.
+      if (!controller.signal.aborted) setMessage({ tone: "error", text: errorText(e) });
     } finally {
-      setBusy(null);
+      // A cancelled run ending late must not end the busy state of the run started after it.
+      if (inFlight.current === controller) {
+        inFlight.current = null;
+        setBusy(null);
+      }
     }
+  }
+
+  /** Stops waiting for the provider and gives the form back as it was typed. */
+  function cancel() {
+    inFlight.current?.abort();
+    inFlight.current = null;
+    setBusy(null);
   }
 
   /**
@@ -208,13 +241,13 @@ function SlotEditor({
     };
   }
 
-  function withDraft(then: (d: ProviderDraft) => Promise<void>) {
+  function withDraft(then: (d: ProviderDraft, signal: AbortSignal) => Promise<void>) {
     const d = draft();
     if (typeof d === "string") {
       setMessage({ tone: "error", text: d });
       return null;
     }
-    return () => then(d);
+    return (signal: AbortSignal) => then(d, signal);
   }
 
   /** What a test found, as 测试 shows it. Shared with 保存 so the two cannot word it differently. */
@@ -233,8 +266,12 @@ function SlotEditor({
   }
 
   function test() {
-    const go = withDraft(async (body) => {
-      setMessage(testMessage(body, await api("testProvider", { params: { slot }, body })));
+    const go = withDraft(async (body, signal) => {
+      const result = await unlessAborted(
+        signal,
+        api("testProvider", { params: { slot }, body }, { signal }),
+      );
+      setMessage(testMessage(body, result));
     });
     if (go) void run("test", go);
   }
@@ -245,9 +282,12 @@ function SlotEditor({
       setMessage({ tone: "error", text: body });
       return;
     }
-    void run("models", async () => {
+    void run("models", async (signal) => {
       const { model: _unused, ...withoutModel } = body;
-      const result = await api("listProviderModels", { params: { slot }, body: withoutModel });
+      const result = await unlessAborted(
+        signal,
+        api("listProviderModels", { params: { slot }, body: withoutModel }, { signal }),
+      );
       if (!result.ok) {
         setMessage({ tone: "error", text: `获取模型列表失败：${failureText(result)}` });
         return;
@@ -268,12 +308,17 @@ function SlotEditor({
     });
   }
 
-  async function store(body: ProviderDraft, corrected: boolean) {
+  /**
+   * The write itself, started only by an editor that is still there (the test before it stops at
+   * `unlessAborted`). Once started it is not aborted: whether it reached the server could not be
+   * told, so it finishes and the list shows it. Only an editor still there closes its panel.
+   */
+  async function store(body: ProviderDraft, corrected: boolean, signal: AbortSignal) {
     setBusy("save");
     const next = await api("putProvider", { params: { slot }, body });
     queryClient.setQueryData(keys.providers, next);
     toast.success(`已保存「${info.title}」${corrected ? "，接口地址已补上 /v1" : ""}`);
-    onDone();
+    if (!signal.aborted) onDone();
   }
 
   /** Stops the save with `message` and lets the next submit of exactly `shown` skip the test. */
@@ -289,10 +334,13 @@ function SlotEditor({
    * Saves only what passed a test, with the address the test found. Otherwise shows what 测试
    * would and offers 仍然保存, except when a corrected address needs the key typed again first.
    */
-  async function testThenStore(body: ProviderDraft) {
+  async function testThenStore(body: ProviderDraft, signal: AbortSignal) {
     let result: ProviderTestResult;
     try {
-      result = await api("testProvider", { params: { slot }, body });
+      result = await unlessAborted(
+        signal,
+        api("testProvider", { params: { slot }, body }, { signal }),
+      );
     } catch (e) {
       // The shared limit on tests says nothing about this form, so saving anyway stays open.
       if (!isApiError(e, "limit_reached")) throw e;
@@ -304,7 +352,7 @@ function SlotEditor({
     const rekey = corrected !== undefined && body.apiKey === undefined;
     if (result.ok && !result.modelMissing && !rekey) {
       setForm(shown);
-      await store({ ...body, baseUrl: corrected ?? body.baseUrl }, corrected !== undefined);
+      await store({ ...body, baseUrl: corrected ?? body.baseUrl }, corrected !== undefined, signal);
       return;
     }
     const message = testMessage(body, result); // also moves the form to `shown`
@@ -314,16 +362,18 @@ function SlotEditor({
 
   function save(event: FormEvent) {
     event.preventDefault();
-    const go = withDraft((body) => (forced ? store(body, false) : testThenStore(body)));
+    const go = withDraft((body, signal) =>
+      forced ? store(body, false, signal) : testThenStore(body, signal),
+    );
     if (go) void run(forced ? "save" : "save-test", go);
   }
 
   function remove() {
-    void run("delete", async () => {
+    void run("delete", async (signal) => {
       const next = await api("deleteProvider", { params: { slot } });
       queryClient.setQueryData(keys.providers, next);
       toast.success(`已删除「${info.title}」的配置`);
-      onDone();
+      if (!signal.aborted) onDone();
     });
   }
 
@@ -449,33 +499,40 @@ function SlotEditor({
             </div>
           </div>
         ) : null}
-
-        <div className="sheet-actions">
-          {saved && !confirmDelete ? (
-            <button
-              type="button"
-              className="btn-text-danger"
-              onClick={() => setConfirmDelete(true)}
-            >
-              删除
-            </button>
-          ) : null}
-          <span className="spacer" />
-          <button type="button" className="btn btn-gray" onClick={test}>
-            {busy === "test" ? <span className="spinner small" /> : null}
-            {busy === "test" ? "测试中…" : "测试"}
-          </button>
-          <button type="submit" className="btn btn-primary">
-            {busy === "save-test"
-              ? "测试中…"
-              : busy === "save"
-                ? "保存中…"
-                : forced
-                  ? "仍然保存"
-                  : "保存"}
-          </button>
-        </div>
       </fieldset>
+
+      {/* Outside the fieldset: 取消 has to work while everything else is disabled. */}
+      <div className="sheet-actions">
+        {saved && !confirmDelete && !cancellable(busy) ? (
+          <button
+            type="button"
+            className="btn-text-danger"
+            disabled={busy !== null}
+            onClick={() => setConfirmDelete(true)}
+          >
+            删除
+          </button>
+        ) : null}
+        <span className="spacer" />
+        {cancellable(busy) ? (
+          <button type="button" className="btn btn-gray" onClick={cancel}>
+            取消
+          </button>
+        ) : null}
+        <button type="button" className="btn btn-gray" disabled={busy !== null} onClick={test}>
+          {busy === "test" ? <span className="spinner small" /> : null}
+          {busy === "test" ? "测试中…" : "测试"}
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={busy !== null}>
+          {busy === "save-test"
+            ? "测试中…"
+            : busy === "save"
+              ? "保存中…"
+              : forced
+                ? "仍然保存"
+                : "保存"}
+        </button>
+      </div>
     </form>
   );
 }
@@ -544,7 +601,9 @@ export function ProvidersSection() {
         }
         onClose={() => setOpen(null)}
       >
-        {open ? <SlotEditor slot={open} saved={editing} onDone={() => setOpen(null)} /> : null}
+        {open ? (
+          <SlotEditor key={open} slot={open} saved={editing} onDone={() => setOpen(null)} />
+        ) : null}
       </Sheet>
     </section>
   );
