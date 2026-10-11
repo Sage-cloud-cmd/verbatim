@@ -14,9 +14,11 @@ const { Notes } = (await import(untyped("./Notes.tsx"))) as {
 };
 
 // linkedom lays nothing out. What the notes need of a layout: the page itself scrolls, the saved
-// notes begin NOTES_TOP down it and are 10px tall for each character.
+// notes begin NOTES_TOP down it and are 10px tall for each character; the editor's box shows
+// EDITOR.shows of the EDITOR.holds its text takes, and starts unscrolled.
 const NOTES_TOP = 300;
-const layout = { scrolled: 0 };
+const EDITOR = { holds: 2_000, shows: 500 };
+const layout = { scrolled: 0, focused: null as Element | null };
 const heightOf = (el: Element) => (el.textContent ?? "").length * 10;
 const scope = globalThis as unknown as Record<string, unknown>;
 const elements = (page.window as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement
@@ -37,6 +39,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   scope.sessionStorage = tabStorage();
   layout.scrolled = 0;
+  layout.focused = null;
   scope.getComputedStyle = () => ({ overflowY: "visible" });
   scope.scrollBy = ({ top }: { top: number }) => {
     layout.scrolled += top;
@@ -45,6 +48,15 @@ beforeEach(() => {
     const reading = this.className === "notes-reading";
     return { top: reading ? NOTES_TOP - layout.scrolled : 0, height: reading ? heightOf(this) : 0 };
   };
+  Object.assign(elements, {
+    scrollTop: 0,
+    scrollHeight: EDITOR.holds,
+    clientHeight: EDITOR.shows,
+    setSelectionRange() {},
+    focus(this: Element) {
+      layout.focused = this;
+    },
+  });
 });
 afterEach(() => {
   jest.useRealTimers();
@@ -52,7 +64,15 @@ afterEach(() => {
   delete scope.sessionStorage;
   delete scope.getComputedStyle;
   delete scope.scrollBy;
-  delete elements.getBoundingClientRect;
+  for (const name of [
+    "getBoundingClientRect",
+    "scrollTop",
+    "scrollHeight",
+    "clientHeight",
+    "setSelectionRange",
+    "focus",
+  ])
+    delete elements[name];
 });
 const wait = (ms: number) => page.elapse(ms, (step) => jest.advanceTimersByTime(step));
 
@@ -495,6 +515,74 @@ test("an edit made on notes that have since changed is not put over them: the ed
   expect(notes.look().text).toContain("用我的版本覆盖");
   expect(notes.look().text).not.toContain(RESTORED);
   expect(server.sent).toEqual([]);
+});
+
+// ------------------------------------------------------------------------- the editor
+
+/** How far through the saved notes the top of what shows is, 0–1. */
+const through = (notes: { container: HTMLElement }) =>
+  (layout.scrolled - NOTES_TOP) /
+  heightOf(notes.container.querySelector(".notes-reading") as Element);
+
+test("编辑 opens with the cursor in the editor at the part being read, and leaving it returns there", async () => {
+  const { notes } = await openSaved(saved(FINAL, 1));
+  const length = heightOf(notes.container.querySelector(".notes-reading") as Element);
+  layout.scrolled = NOTES_TOP + 0.4 * length;
+
+  await notes.press("编辑");
+  expect(layout.focused).toBe(notes.editor());
+  expect(notes.editor()?.scrollTop).toBeCloseTo(0.4 * (EDITOR.holds - EDITOR.shows), 0);
+  // The editor is far shorter than the notes: the browser pulls the page up to it.
+  layout.scrolled = 120;
+
+  await notes.press("取消");
+  expect(notes.editing()).toBeNull();
+  expect(through(notes)).toBeCloseTo(0.4, 2);
+});
+
+test("after scrolling in the editor, the notes come back at the part it was scrolled to", async () => {
+  const { notes } = await openSaved(saved(FINAL, 1));
+  await notes.press("编辑");
+  const area = notes.editor() as HTMLTextAreaElement;
+  area.scrollTop = 0.8 * (EDITOR.holds - EDITOR.shows);
+  await notes.type(`${FINAL}\n改了靠后的一个错字。`);
+
+  await notes.save();
+  await wait(100);
+  expect(notes.editing()).toBeNull();
+  expect(through(notes)).toBeCloseTo(0.8, 2);
+});
+
+test("an edit the page brought back by itself does not take the focus", async () => {
+  await leaveUnsaved();
+  layout.focused = null;
+  const { notes } = await openSaved();
+  expect(notes.editing()).toBe(MINE);
+  expect(layout.focused).toBeNull();
+});
+
+test("⌘S or Ctrl+S in the editor saves the notes instead of the web page", async () => {
+  const { server, notes } = await openSaved();
+  await notes.press("编辑");
+  await notes.type(MINE);
+  const area = notes.editor() as HTMLTextAreaElement;
+
+  const plain = await page.fire(area, "keydown", { key: "s" });
+  expect(plain.defaultPrevented).toBe(false);
+  expect(server.sent).toEqual([]);
+
+  const pressed = await page.fire(area, "keydown", { key: "s", metaKey: true });
+  await wait(100);
+  expect(pressed.defaultPrevented).toBe(true);
+  expect(server.sent).toEqual(["PUT /api/videos/v1/notes on 1"]);
+  expect(notes.editing()).toBeNull();
+
+  // With nothing changed there is nothing to save, and still no browser dialog.
+  await notes.press("编辑");
+  const idle = await page.fire(notes.editor() as Element, "keydown", { key: "S", ctrlKey: true });
+  await wait(100);
+  expect(idle.defaultPrevented).toBe(true);
+  expect(server.sent).toHaveLength(1);
 });
 
 test("an editor closed without a change leaves nothing to bring back", async () => {
