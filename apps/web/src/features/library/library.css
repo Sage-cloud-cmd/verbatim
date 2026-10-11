@@ -365,6 +365,9 @@
   font-size: 15px;
   color: var(--mute);
 }
+.shelf-empty .btn {
+  margin-top: 14px;
+}
 
 .shelf > .list-more {
   display: flex;
