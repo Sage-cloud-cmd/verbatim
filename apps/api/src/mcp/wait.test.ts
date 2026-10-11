@@ -463,6 +463,121 @@ describe("holding on for the transcript", () => {
   });
 });
 
+describe("a server that is told to stop does not keep its callers", () => {
+  test("a call holding on answers after one last reading, and says the server is restarting", async () => {
+    const stop = new AbortController();
+    const made = scene([scripted([transcribing(10)])]);
+    made.ctx.stopping = stop.signal;
+    // The stop comes while the call is in its third sleep.
+    const clock = made.ctx.clock ?? systemClock;
+    made.ctx.clock = {
+      now: clock.now,
+      async sleep(ms, signal) {
+        await clock.sleep(ms, signal);
+        if (made.sleeps.length === 3) stop.abort();
+      },
+    };
+    const result = await made.status();
+    expect(result).toMatchObject({ next: "wait", state: "transcribing", waited: 3 });
+    expect(made.reads).toHaveLength(4);
+    expect(result.lastLine).toContain("服务器正在重启");
+    expect(result.lastLine).toContain("过几秒再调用 get_video_status（video_id: `v1`）");
+    expect(result.lastLine).not.toContain("现在就再调用");
+
+    // Without a stop the same call holds on to the end and says nothing of the kind.
+    const calm = await scene([scripted([transcribing(10)])]).status();
+    expect(calm.waited).toBe(25);
+    expect(calm.lastLine).not.toContain("重启");
+  });
+
+  test("a transcript that is ready at that last reading is still handed over", async () => {
+    const stop = new AbortController();
+    stop.abort();
+    const waiting = scene([scripted([transcribing(90)])]);
+    waiting.ctx.stopping = stop.signal;
+    expect(await waiting.status()).toMatchObject({ next: "wait", waited: 0 });
+
+    const done = scene([scripted([{ state: "ready" }])]);
+    done.ctx.stopping = stop.signal;
+    const result = await done.status();
+    expect(result).toMatchObject({ next: "read", waited: 0 });
+    expect(result.lastLine).not.toContain("重启");
+  });
+
+  /**
+   * A clock whose sleep only ever ends for the signal it was given, and time that never passes.
+   * A wait that goes on sleeping after its signal has fired fails here instead of spinning.
+   */
+  function signalledClock() {
+    let sleeps = 0;
+    const clock: WaitClock = {
+      now: () => 0,
+      sleep: (_ms, signal) =>
+        new Promise<void>((resolve, reject) => {
+          sleeps += 1;
+          if (sleeps > 20) reject(new Error("the wait went on after its signal"));
+          else if (signal?.aborted) resolve();
+          else signal?.addEventListener("abort", () => resolve(), { once: true });
+        }),
+    };
+    const asleep = async () => {
+      while (sleeps === 0) await Bun.sleep(0);
+    };
+    return { clock, asleep };
+  }
+  const within = <T>(waiting: Promise<T>) =>
+    Promise.race([waiting, Bun.sleep(1_000).then(() => "still asleep" as const)]);
+
+  test("the sleep itself ends for the stop and for the client, whichever comes", async () => {
+    const waitWith = (stop: AbortSignal, client: AbortSignal, clock: WaitClock) =>
+      awaitTranscript({
+        read: async () => scripted([transcribing(40)]).detail,
+        facts: () => ({ workerAlive: true, ageSeconds: 0, pace: null }),
+        waitSeconds: 240,
+        signal: client,
+        stop,
+        clock,
+      });
+    const stopped = { stop: new AbortController(), client: new AbortController() };
+    const first = signalledClock();
+    const answered = waitWith(stopped.stop.signal, stopped.client.signal, first.clock);
+    await first.asleep();
+    stopped.stop.abort();
+    expect(await within(answered)).toMatchObject({ next: "wait", serverStopping: true });
+
+    // The client leaving still ends the call for good, with a server that might stop.
+    const left = { stop: new AbortController(), client: new AbortController() };
+    const second = signalledClock();
+    const cancelled = waitWith(left.stop.signal, left.client.signal, second.clock);
+    await second.asleep();
+    left.client.abort();
+    expect(await within(cancelled.catch((error: unknown) => error))).toBeInstanceOf(WaitAborted);
+  });
+
+  test("over HTTP: the signal given to the endpoint ends a call that is holding on, with an answer", async () => {
+    const stop = new AbortController();
+    const { clock, asleep } = signalledClock();
+    const handle = mcpEndpoint({
+      library: fakeLibrary([scripted([transcribing(40)])]),
+      tokens: fakeTokens({ "alice-token": "alice" }),
+      uploadLinks: noUploadLinks,
+      pipeline: fakePipeline(),
+      publicOrigin: "https://v.example.test",
+      defaultWaitSeconds: 240,
+      clock,
+      stopping: stop.signal,
+    });
+    const answer = rpc(handle, "get_video_status", { video_id: "v1" });
+    await asleep();
+    stop.abort();
+    const got = await within(answer);
+    if (got === "still asleep") throw new Error("the call was still holding on");
+    expect(got.json?.result.isError).toBeFalsy();
+    expect(got.json?.result.structuredContent).toMatchObject({ next: "wait" });
+    expect(got.json?.result.content[0]?.text).toContain("服务器正在重启");
+  });
+});
+
 test("ETAs are said in tens of seconds up to a minute and a half, then whole minutes, rounded up", () => {
   expect([5, 31, 85, 90, 180, 270].map(etaText)).toEqual([
     "10 秒",

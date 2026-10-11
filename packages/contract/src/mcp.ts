@@ -330,12 +330,20 @@ export const mcpTools = {
   get_upload_link: tool({
     title: "Get upload link",
     description:
-      "Whether the user has uploaded through a link from create_upload_link, and the video it made: then follow it with get_video_status like any other video. An expired or unused link can simply be replaced by a new one.",
-    input: z.object({ link_id: Id }),
+      "Wait for the file a user uploads through a link from create_upload_link, then for its transcript. Call it when the user says the file is uploaded: the call holds on while the file arrives and while it is transcribed, and then answers like get_video_status (follow next; with read the first page of the transcript is in the answer). Before a video exists next is wait (the file is arriving: call this again now) or upload (nothing is arriving: the user still has to upload, or the link is spent; the answer says what to tell them).",
+    input: z.object({ link_id: Id, wait_seconds: WaitSeconds.optional() }),
     output: z.object({
       state: z.enum(["open", "used", "expired"]),
       expires_at: IsoDateTime,
+      /** A file has started arriving through the link and has not become a video yet. */
+      uploading: z.boolean(),
+      /** The video made through the link; then the rest is as in `Awaited`. Null before. */
       video: McpVideo.nullable(),
+      /** `upload`: nothing more happens until the user uploads; there is nothing to wait for. */
+      next: z.enum([...McpNext.options, "upload"]),
+      eta_seconds: Seconds.nullable(),
+      eta_basis: McpEtaBasis.nullable(),
+      transcript: z.object(PageInfo).nullable(),
     }),
   }),
 } as const;

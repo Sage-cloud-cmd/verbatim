@@ -26,6 +26,11 @@ export type McpDeps = {
   defaultWaitSeconds: number;
   /** Time and sleep for that waiting; tests replace it so that nothing really waits. */
   clock?: WaitClock | undefined;
+  /**
+   * Aborts when the API is told to stop. Calls that are holding on for a transcript or an upload
+   * then answer at once with what they know, instead of keeping the shutdown waiting for them.
+   */
+  stopping?: AbortSignal | undefined;
 };
 
 const REQUESTS_PER_MINUTE = 120;
@@ -179,6 +184,7 @@ export function mcpEndpoint(deps: McpDeps): (request: Request) => Promise<Respon
     publicOrigin: deps.publicOrigin,
     defaultWaitSeconds: deps.defaultWaitSeconds,
     clock: deps.clock,
+    stopping: deps.stopping,
   });
   // 2026-07-28 clients: one exchange per request, in the default `auto` mode. A call answers with
   // a single JSON body unless its tool reports progress (transcribe_video and get_video_status do,

@@ -16,6 +16,8 @@ export type AppDeps = RouteDeps & {
   publicOrigin: string;
   /** How long an MCP call holds on for a transcript by default, in seconds. */
   mcpWaitSeconds: number;
+  /** Aborts when the API is told to stop, so that MCP calls holding on answer at once. */
+  stopping?: AbortSignal | undefined;
   /** Origins whose pages may make cookie-authenticated writes (the public origin included). */
   trustedOrigins: string[];
   checkResponses: boolean;
@@ -71,6 +73,7 @@ export function createApp(deps: AppDeps): Hono {
     pipeline: dbPipeline(deps.db),
     publicOrigin: deps.publicOrigin,
     defaultWaitSeconds: deps.mcpWaitSeconds,
+    stopping: deps.stopping,
   });
   app.all("/mcp", (c) => mcp(c.req.raw));
 

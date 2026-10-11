@@ -7,6 +7,7 @@ import {
   type TranscriptionRun,
   transcribeJobClock,
   transcribeRequeuedMs,
+  uploadLinkTransferMs,
 } from "@verbatim/db";
 import { type Facts, MAX_STRETCH, type Pace, paceFrom, RECENT_RUNS } from "./wait";
 
@@ -27,6 +28,8 @@ export type Pipeline = {
     minDurationMs: number;
     limit: number;
   }): TranscriptionRun[];
+  /** How long ago a file started arriving through the upload link; null while none is. */
+  uploadingMs(userId: string, linkId: string): number | null;
 };
 
 /** The worker writes a heartbeat every 15 s; three missed beats means it is down (as `/api/health` has it). */
@@ -41,6 +44,7 @@ export function dbPipeline(db: Db, now: () => number = Date.now): Pipeline {
     jobClock: (userId, videoId) => transcribeJobClock(db, userId, videoId, now()),
     requeuedMs: (userId, videoId) => transcribeRequeuedMs(db, userId, videoId, now()),
     recentRuns: (query) => recentTranscriptionRuns(db, query),
+    uploadingMs: (userId, linkId) => uploadLinkTransferMs(db, userId, linkId, now()),
   };
 }
 
