@@ -651,6 +651,29 @@
 .card-act:disabled {
   opacity: 0.5;
 }
+/*
+ * Under a finger the small text buttons (the status row's actions, the title's hashtags) are
+ * 18 to 19px tall. A larger area around them, nothing moved: it stays inside the gaps between
+ * neighbours (the actions are 8px apart, a tag has 4px to the title above it and 18px of date
+ * below). Only where hashtags wrap onto a second line, which has no gap, do two areas share
+ * 3px, below the text.
+ */
+@media (pointer: coarse) {
+  .card-act,
+  .card-tag {
+    position: relative;
+  }
+  .card-act::after {
+    content: "";
+    position: absolute;
+    inset: -8px -6px;
+  }
+  .card-tag::after {
+    content: "";
+    position: absolute;
+    inset: -3px -6px;
+  }
+}
 
 /* ------------------------------------------------------------------ search hits */
 
