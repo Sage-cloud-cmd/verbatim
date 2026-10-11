@@ -39,7 +39,7 @@ export async function runNotes(ctx: JobContext): Promise<string> {
   const video = videoById(db, job.videoId);
   if (!video) throw new JobFailure("canceled", "视频已被删除");
   const credentials = loadCredentials(db, ctx.box, job.userId, "llm");
-  if (!credentials) throw new JobFailure("llm_not_configured", "请先在设置里配置 LLM");
+  if (!credentials) throw new JobFailure("llm_not_configured", "请先在设置里配置写笔记的模型");
 
   for (let restarts = 0; ; restarts++) {
     const transcript = findTranscript(db, video.id);

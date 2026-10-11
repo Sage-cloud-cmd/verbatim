@@ -6,7 +6,14 @@ import type {
   ProviderSlot,
   ProviderTestResult,
 } from "@verbatim/contract";
-import { typedBaseUrl, type Vendor, type VendorUse, vendorOf, vendorsFor } from "@verbatim/core";
+import {
+  hostOwner,
+  typedBaseUrl,
+  type Vendor,
+  type VendorUse,
+  vendorOf,
+  vendorsFor,
+} from "@verbatim/core";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeTestFailure, isApiError } from "../../api/errors";
@@ -48,6 +55,9 @@ function listedVendor(slot: ProviderSlot, setting: ProviderSetting): Vendor | nu
 function settingName(setting: ProviderSetting): string {
   const vendor = vendorOf(setting);
   if (vendor) return vendor.name;
+  // A vendor's dedicated address reads as the vendor, not as a long host name.
+  const owner = hostOwner(setting.baseUrl);
+  if (owner) return `${owner}（自填地址）`;
   try {
     return new URL(setting.baseUrl ?? "").host;
   } catch {

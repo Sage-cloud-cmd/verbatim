@@ -34,4 +34,10 @@ test("failures name a listed vendor by name and any other typed address as 接�
   expect(providerLabel(credentials("openai_compatible", "https://api.example.com/v1"))).toBe(
     "接口",
   );
+  // A vendor's dedicated address is still that vendor speaking.
+  expect(
+    providerLabel(
+      credentials("openai_compatible", "https://llm-abc.cn-beijing.maas.aliyuncs.com/v1"),
+    ),
+  ).toBe("阿里云百炼");
 });
