@@ -63,6 +63,7 @@ const settings: WorkerSettings = {
   maxDurationMs: 3 * 3_600_000,
   leaseMs: 60_000,
   renewEveryMs: 1_000,
+  progressEveryMs: 1_000,
   pollEveryMs: 1_000,
   sweepEveryMs: 1_000,
   heartbeatEveryMs: 1_000,
@@ -1221,4 +1222,82 @@ test("each kind of job keeps to its own number of slots", async () => {
   } finally {
     await worker.stop();
   }
+});
+
+// ---------------------------------------------------------------- progress
+
+test("progress is saved now and then, always ends on the newest number, and stops with the job", async () => {
+  configure("asr_primary", "good");
+  const jobId = queueVideo();
+  const held = hold();
+  const EVERY_MS = 60;
+  // Every write the worker makes to a job goes through this handle.
+  let updates = 0;
+  const watched = new Proxy(db, {
+    get(target, property, receiver) {
+      if (property === "update") updates++;
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  const steady = { writes: 0, tookMs: 0, saved: new Set<number>() };
+  let burstAt = 0;
+  let report: (percent: number) => void = () => {};
+  const worker = createWorker({
+    db: watched,
+    platforms: fakePlatforms({
+      async transcribe(_audio, _credentials, signal, onProgress) {
+        report = onProgress;
+        // A report every few milliseconds for a while.
+        const before = updates;
+        const startedAt = performance.now();
+        for (let percent = 1; percent <= 30; percent++) {
+          onProgress(percent);
+          await Bun.sleep(5);
+          steady.saved.add(findJob(db, jobId)?.progress ?? -1);
+        }
+        steady.writes = updates - before;
+        steady.tookMs = performance.now() - startedAt;
+        // Then four chunks come back in the same moment, and a long one keeps the job waiting.
+        for (const percent of [40, 60, 80, 99]) onProgress(percent);
+        burstAt = performance.now();
+        await held.wait(signal);
+        // One more report is saved, the next one arrives right behind it and has to wait its
+        // turn, and the provider fails before that turn comes.
+        onProgress(100);
+        await until(() => findJob(db, jobId)?.progress === 100, "the report is saved");
+        onProgress(42);
+        throw new JobFailure("asr_failed", "百炼返回 HTTP 503");
+      },
+    }),
+    paths,
+    box,
+    settings: { ...settings, progressEveryMs: EVERY_MS },
+    log: () => {},
+  });
+  worker.tick();
+  await until(() => held.state.waiting === 1, "the job is recognising");
+  // Thirty reports were not thirty writes: one per interval (the cover and a lease renewal may
+  // have been written in that time too), and the number on show moved on while they came.
+  expect(steady.writes).toBeLessThanOrEqual(Math.ceil(steady.tookMs / EVERY_MS) + 3);
+  expect(steady.saved.size).toBeGreaterThanOrEqual(2);
+
+  // The last number of the burst is not lost for arriving too soon after another.
+  await until(() => findJob(db, jobId)?.progress === 99, "the newest number is saved");
+  expect(performance.now() - burstAt).toBeLessThan(1_000);
+  expect(findJob(db, jobId)).toMatchObject({ state: "running", stage: "transcribing" });
+
+  // Reporting the number that is already saved writes nothing.
+  const settled = updates;
+  for (let waited = 0; waited < EVERY_MS * 3; waited += 5) {
+    report(99.2);
+    await Bun.sleep(5);
+  }
+  expect(updates).toBe(settled);
+
+  held.release();
+  await worker.idle();
+  expect(findJob(db, jobId)).toMatchObject({ state: "failed", progress: 100 });
+  const written = updates;
+  await Bun.sleep(EVERY_MS * 3);
+  expect(updates).toBe(written);
 });

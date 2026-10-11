@@ -24,6 +24,7 @@ import { type JobContext, LeaseLost } from "./context";
 import { saveCover } from "./covers";
 import { runNotes } from "./jobs/notes";
 import { runTranscribe } from "./jobs/transcribe";
+import { latestEvery } from "./throttle";
 
 export type WorkerDeps = {
   db: Db;
@@ -88,15 +89,29 @@ export function createWorker(deps: WorkerDeps) {
     following.add(entry);
   }
 
+  /**
+   * What a job reports its progress through. However often it reports, the newest stage and
+   * percentage are saved at most once every `progressEveryMs`, and none is left behind: what was
+   * reported last during a wait goes out when the wait is over. A report that changes nothing is
+   * not written again. `stop` drops what is still waiting, so nothing is saved once the job has
+   * ended.
+   */
   function progressReporter(job: JobRow) {
-    let last = { stage: "", percent: -1, at: 0 };
-    return (stage: JobStage, percent: number) => {
-      const rounded = Math.round(percent);
-      const at = now();
-      const changed = stage !== last.stage || (rounded !== last.percent && at - last.at >= 1_000);
-      if (!changed) return;
-      last = { stage, percent: rounded, at };
-      reportProgress(db, job.id, settings.workerId, stage, rounded);
+    type Reported = { stage: JobStage; percent: number };
+    let written: Reported | null = null;
+    const saved = latestEvery<Reported>(settings.progressEveryMs, (latest) => {
+      if (latest.stage === written?.stage && latest.percent === written.percent) return;
+      try {
+        reportProgress(db, job.id, settings.workerId, latest.stage, latest.percent);
+        written = latest;
+      } catch {
+        // A busy database: the next report is saved in its place.
+      }
+    });
+    return {
+      report: (stage: JobStage, percent: number) =>
+        saved.push({ stage, percent: Math.round(percent) }),
+      stop: saved.stop,
     };
   }
 
@@ -134,6 +149,7 @@ export function createWorker(deps: WorkerDeps) {
       controller.abort(new Error("timed out"));
     }, settings.jobTimeoutMs);
     const workDir = join(deps.paths.work, job.id);
+    const progress = progressReporter(job);
     const startedAt = performance.now();
     const took = () => seconds(performance.now() - startedAt);
     // From here on the lease is being renewed: whatever goes wrong, starting the job included (a
@@ -150,7 +166,7 @@ export function createWorker(deps: WorkerDeps) {
         job,
         signal: controller.signal,
         workDir,
-        progress: progressReporter(job),
+        progress: progress.report,
         now,
         log,
         afterwards: (work) => afterwards(`what job ${job.id} left running`, work),
@@ -170,6 +186,7 @@ export function createWorker(deps: WorkerDeps) {
         log(`job ${job.id} (${job.kind}) failed after ${took()}: ${code}${reason}`);
       }
     } finally {
+      progress.stop();
       clearInterval(renew);
       clearTimeout(deadline);
       rmSync(workDir, { recursive: true, force: true });
