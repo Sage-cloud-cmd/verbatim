@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Outlet, redirect, useNavigate, useRouter } from "@tanstack/react-router";
+import { useRef } from "react";
 import { discardEarly } from "../api/early";
 import { describeError } from "../api/errors";
-import { meQuery, whoIsSignedIn } from "../api/queries";
+import { forgetKept } from "../api/persistStore";
+import { forgetWhoIsSignedIn, keys, meQuery, whoIsSignedIn } from "../api/queries";
 import { ErrorNote } from "../components/common";
 import { Icon } from "../components/Icon";
 import {
@@ -12,7 +14,7 @@ import {
   useServerDown,
 } from "../components/status";
 import { TopBar } from "../components/TopBar";
-import { toast } from "../components/toast";
+import { dismissToast, showToast, toast } from "../components/toast";
 import { flushDeletes } from "../features/library/deleteQueue";
 
 // Everything under here needs a signed-in person; the login page is outside.
@@ -49,20 +51,37 @@ function AppLayout() {
   const navigate = useNavigate();
   const router = useRouter();
   const offline = useServerDown();
+  const signingOut = useRef(false);
 
   async function signOut() {
-    await flushDeletes(queryClient);
+    if (signingOut.current) return;
+    signingOut.current = true;
+    // Said at once: the server takes a moment to answer, and until it has the page stays.
+    const saying = showToast("正在退出…", { durationMs: 60_000 });
+    // From this click on nothing of the person stays in the browser, whatever the network does.
+    void forgetKept();
     try {
-      // The sign-in library is only needed here and on the login page: fetched when asked for,
-      // not with every page.
-      const { authClient } = await import("../api/auth");
-      await authClient.signOut();
+      // All at the same time: deletes still waiting out their undo, the sign-in library (only
+      // needed here and on the login page, so fetched when asked for), and the login page itself.
+      const [{ authClient }] = await Promise.all([
+        import("../api/auth"),
+        flushDeletes(queryClient),
+        router.loadRouteChunk(router.routesByPath["/login"])?.catch(() => undefined),
+      ]);
+      const { error } = await authClient.signOut();
+      if (error) throw error;
     } catch {
+      dismissToast(saying);
       toast.error("退出时网络出错，请重试");
+      // Still signed in: once the server says so again, what the page shows is kept again.
+      void queryClient.invalidateQueries({ queryKey: keys.me });
+      signingOut.current = false;
       return;
     }
+    dismissToast(saying);
     discardEarly();
-    queryClient.clear();
+    // The login page opens straight away: that nobody is signed in is known, not asked again.
+    forgetWhoIsSignedIn(queryClient);
     await navigate({ to: "/login", search: {} });
   }
 
@@ -70,7 +89,7 @@ function AppLayout() {
     const here = router.state.location.href;
     clearSessionExpired();
     discardEarly();
-    queryClient.clear();
+    forgetWhoIsSignedIn(queryClient);
     void navigate({ to: "/login", search: { redirect: here, expired: true } });
   }
 

@@ -18,7 +18,7 @@ import type {
   VideoSummary,
 } from "@verbatim/contract";
 import { isInProgress } from "../lib/format";
-import { api } from "./client";
+import { ApiError, api } from "./client";
 import { isApiError } from "./errors";
 import { keepProgress, LIST_POLL_MS, openPollMs, settledIds, summaryOf } from "./progress";
 import { PAGE_SIZE, TRANSCRIPT_LIMIT } from "./sizes";
@@ -78,6 +78,23 @@ export async function whoIsSignedIn(client: QueryClient): Promise<Me | null> {
     if (isApiError(error, "unauthorized")) return null;
     throw error;
   }
+}
+
+/**
+ * Nobody is signed in any more (signed out, or the session has ended): everything held goes, and
+ * "nobody" is left as the answer `whoIsSignedIn` remembers, so the login page opens at once
+ * instead of after asking the server what is already known.
+ */
+export function forgetWhoIsSignedIn(client: QueryClient): void {
+  client.clear();
+  client
+    .getQueryCache()
+    .build(client, { queryKey: keys.me })
+    .setState({
+      status: "error",
+      error: new ApiError("unauthorized", "未登录", 401),
+      errorUpdatedAt: Date.now(),
+    });
 }
 
 export const limitsQuery = queryOptions({
