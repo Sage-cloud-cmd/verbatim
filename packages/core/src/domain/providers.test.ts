@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { keySource, VENDORS, vendorOf, vendorsFor } from "./providers";
+import { keySource, typedBaseUrl, VENDORS, vendorOf, vendorsFor } from "./providers";
 
 const stored = { provider: "openai_compatible" as const, baseUrl: "https://api.example.com/v1" };
 
@@ -10,6 +10,17 @@ test("a stored key is reused only while provider and base URL are unchanged", ()
   expect(() => keySource(stored, { provider: "siliconflow", baseUrl: null })).toThrow();
   expect(() => keySource(null, draft)).toThrow();
   expect(keySource(null, { ...draft, apiKey: "sk-new" })).toBe("draft");
+});
+
+test("an address typed without a scheme means https; a typed scheme stays; a non-address is none", () => {
+  expect(typedBaseUrl("api.example.com/v1")).toBe("https://api.example.com/v1");
+  expect(typedBaseUrl("  api.example.com:8443/v1\t")).toBe("https://api.example.com:8443/v1");
+  expect(typedBaseUrl("//api.example.com/v1")).toBe("https://api.example.com/v1");
+  expect(typedBaseUrl("http://api.example.com/v1")).toBe("http://api.example.com/v1");
+  // Nothing, a scheme alone, two words, and a key pasted into the wrong field.
+  for (const typed of ["", "   ", "https://", "api example.com", "sk-0123456789abcdef"]) {
+    expect([typed, typedBaseUrl(typed)]).toEqual([typed, null]);
+  }
 });
 
 test("a listed vendor saves as a fixed kind or as its own https address, nothing in between", () => {

@@ -6,7 +6,7 @@ import type {
   ProviderSlot,
   ProviderTestResult,
 } from "@verbatim/contract";
-import { type Vendor, type VendorUse, vendorOf, vendorsFor } from "@verbatim/core";
+import { typedBaseUrl, type Vendor, type VendorUse, vendorOf, vendorsFor } from "@verbatim/core";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeTestFailure, isApiError } from "../../api/errors";
@@ -130,8 +130,10 @@ function SlotEditor({
   const queryClient = useQueryClient();
   const id = useId();
   const [form, setForm] = useState<Form>(() => formFrom(slot, saved));
+  // A pasted key brings the space, tab or line break around it along; only those is no key.
+  const apiKey = form.apiKey.trim();
   // A long key pasted in is a chore to fetch again: Esc and the close button ask first.
-  useSheetGuard(form.apiKey !== "" ? "刚填的 Key 还没有保存。" : null);
+  useSheetGuard(apiKey !== "" ? "刚填的 Key 还没有保存。" : null);
   const [busy, setBusy] = useState<Busy>(null);
   const [message, setMessage] = useState<Message | null>(null);
   const [models, setModels] = useState<string[]>([]);
@@ -150,7 +152,8 @@ function SlotEditor({
   const provider = vendor?.provider ?? "openai_compatible";
   // Only an address the person typed is shown and checked; a listed vendor's is fixed.
   const needsBaseUrl = vendor === null;
-  const baseUrl = vendor ? vendor.baseUrl : form.baseUrl.trim();
+  // A typed one is taken the way people write it: `api.example.com/v1` means https.
+  const baseUrl = vendor ? vendor.baseUrl : typedBaseUrl(form.baseUrl);
   // A stored key is reused only while provider and base URL are unchanged.
   const keyReusable =
     saved !== undefined && saved.provider === provider && (saved.baseUrl ?? "") === (baseUrl ?? "");
@@ -162,22 +165,16 @@ function SlotEditor({
    */
   function draft(requireModel = true): ProviderDraft | string {
     const model = form.model.trim();
-    if (needsBaseUrl) {
-      try {
-        new URL(baseUrl ?? "");
-      } catch {
-        return "请填写完整的接口地址，例如 https://api.example.com/v1";
-      }
-    }
+    if (needsBaseUrl && baseUrl === null) return "请填写接口地址，例如 https://api.example.com/v1";
     if (requireModel && !/^[\x20-\x7e]{1,100}$/.test(model))
       return "请填写模型名称（英文、数字和符号，最多 100 个字符）";
-    if (!form.apiKey && !keyReusable)
+    if (!apiKey && !keyReusable)
       return saved ? "换了服务商或接口地址，需要重新填写 Key" : "请填写 Key";
     return {
       provider,
       baseUrl: provider === "openai_compatible" ? baseUrl : null,
       model,
-      ...(form.apiKey ? { apiKey: form.apiKey } : {}),
+      ...(apiKey ? { apiKey } : {}),
     };
   }
 
@@ -378,7 +375,8 @@ function SlotEditor({
   }
 
   return (
-    <form className="sheet-form" onSubmit={save}>
+    // noValidate: what is wrong is said by this form, in one way, not by the browser's own bubble.
+    <form className="sheet-form" noValidate onSubmit={save}>
       <fieldset disabled={busy !== null}>
         <Field label="服务商" htmlFor={`${id}-vendor`}>
           <div className="select">
