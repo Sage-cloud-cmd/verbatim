@@ -10,10 +10,11 @@ import { keys } from "./api/queries";
 import { markServerDown, markServerUp, markSessionExpired } from "./components/status";
 import { installDeleteFlush } from "./features/library/deleteQueue";
 import { noteLocation } from "./features/library/returnTo";
+import { uploadsNow } from "./features/library/uploads";
 import { installBuildReload } from "./lib/newBuild";
 import { installTheme } from "./lib/theme";
 import { routeTree } from "./routeTree.gen";
-import { installWorker } from "./sw/register";
+import { installWorker, runningBuild } from "./sw/register";
 
 /** A 401 after we knew who the person was means the session ended: stop and ask to sign in. */
 function onError(error: unknown) {
@@ -76,8 +77,17 @@ router.subscribe("onResolved", ({ toLocation }) =>
 
 installDeleteFlush(queryClient);
 installTheme();
-installBuildReload();
-installWorker(() => undefined);
+// The worker says when the browser holds another build; the tab moves to it when that costs
+// the person nothing (lib/newBuild.ts).
+const builds = installBuildReload({
+  running: runningBuild(),
+  uploading: () => uploadsNow().progress !== null || uploadsNow().held !== null,
+  onNavigated: (listener) =>
+    router.subscribe("onBeforeLoad", ({ pathChanged }) => {
+      if (pathChanged) listener();
+    }),
+});
+installWorker(builds.shellReady);
 
 const root = document.getElementById("root");
 if (root) {
