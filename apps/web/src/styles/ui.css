@@ -1370,6 +1370,9 @@ mark {
   min-width: 0;
   font: 13px var(--mono);
   word-break: break-all;
+  /* One press selects the whole of it, for when the copy button cannot do its job. */
+  -webkit-user-select: all;
+  user-select: all;
 }
 .copy-row button {
   flex: none;
@@ -1386,6 +1389,30 @@ mark {
 }
 .copy-row button .icon {
   font-size: 16px;
+}
+@media (max-width: 719px) {
+  /* iOS zooms the whole page when a field with text under 16px takes the focus. */
+  .input,
+  .input.mono {
+    font-size: 16px;
+  }
+  /* A finger needs 44px: the small buttons of a sheet take presses from a little beyond their
+     edges, and look the same. */
+  .sheet-close,
+  .copy-row button {
+    position: relative;
+  }
+  .sheet-close::after,
+  .copy-row button::after {
+    content: "";
+    position: absolute;
+  }
+  .sheet-close::after {
+    inset: -6px;
+  }
+  .copy-row button::after {
+    inset: -5px 0;
+  }
 }
 
 /* Field-style segmented control (inside panels). */
