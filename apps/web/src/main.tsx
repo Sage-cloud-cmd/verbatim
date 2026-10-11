@@ -111,6 +111,7 @@ installTheme();
 const builds = installBuildReload({
   running: runningBuild(),
   uploading: () => uploadsNow().progress !== null || uploadsNow().held !== null,
+  onLibrary: () => router.state.location.pathname === "/",
   // One turn later: the router puts the new address into the browser's history in a microtask
   // after announcing it, and a reload before that would open the page being left.
   onNavigated: (listener) =>
