@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { enqueueJob, insertVideo, recordHeartbeat } from "@verbatim/db";
 import { shutDown } from "./shutdown";
+import { testServer } from "./testing";
 
 let http: ReturnType<typeof Bun.serve> | undefined;
 afterEach(async () => {
@@ -103,4 +105,47 @@ test("audio still downloading gets the grace period too, then is called off befo
   await slow.stop(300, "never");
   expect(slow.events).toEqual(["downloads stopped", "closed"]);
   expect(performance.now() - startedAt).toBeLessThan(2_000);
+});
+
+test("told to stop, the server ends a tool call that is holding on for a transcript, with an answer", async () => {
+  const server = testServer({ mcpWaitSeconds: 60 });
+  try {
+    const { id: userId } = await server.signedIn();
+    const { token } = server.tokens.create(userId, { name: "DeepTutor", kind: "mcp" });
+    const at = new Date();
+    insertVideo(server.db, {
+      id: "video1",
+      userId,
+      platform: "web",
+      title: "video1",
+      durationMs: 600_000,
+      createdAt: at,
+      updatedAt: at,
+    });
+    enqueueJob(server.db, { videoId: "video1", userId, kind: "transcribe" }, at.getTime());
+    recordHeartbeat(server.db, "worker");
+    const call = server.request("/mcp", {
+      method: "POST",
+      bearer: token,
+      headers: {
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+      },
+      json: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "get_video_status", arguments: { video_id: "video1" } },
+      },
+    });
+    // The call is now waiting for a worker that will never take the job.
+    await Bun.sleep(100);
+    server.stopWaits();
+    const response = await Promise.race([call, Bun.sleep(3_000).then(() => null)]);
+    if (response === null) throw new Error("the call went on holding the request open");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("服务器正在重启");
+  } finally {
+    server.cleanup();
+  }
 });

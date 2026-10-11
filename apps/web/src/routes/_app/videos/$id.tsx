@@ -16,6 +16,15 @@ import {
   unsupportedSeekMessage,
   wantsAudio,
 } from "../../../features/detail/Player";
+import {
+  followNews,
+  lastPane,
+  noNews,
+  notesTabLabel,
+  openingPane,
+  type Pane,
+  rememberPane,
+} from "../../../features/detail/pane";
 import { type ScrollRequest, Transcript } from "../../../features/detail/Transcript";
 import { paneScrollTarget, playerKnown, videoView } from "../../../features/detail/view";
 import { undoDelete, usePendingDeletes } from "../../../features/library/deleteQueue";
@@ -24,12 +33,6 @@ import { useMediaQuery } from "../../../lib/useMediaQuery";
 import "../../../features/detail/detail.css";
 
 type DetailSearch = { t?: number };
-type Pane = "transcript" | "notes";
-
-const panes = [
-  { value: "transcript", label: "转录" },
-  { value: "notes", label: "笔记" },
-] as const;
 
 /** Below this width the page is one column (detail.css) and shows one of the two at a time. */
 const NARROW = "(max-width: 1079px)";
@@ -63,6 +66,10 @@ function VideoPage({ id, t }: { id: string; t: number | undefined }) {
   const control = useRef<PlayerControl | null>(null);
   const [position, setPosition] = useState<number | null>(t ?? null);
   const [pane, setPane] = useState<Pane>("transcript");
+  // Opens where the person read last once the video is known (see `openingPane`), then the
+  // switch is theirs. `news`: what the 笔记 switch says about notes being written.
+  const [placed, setPlaced] = useState(false);
+  const [news, setNews] = useState(noNews);
   const [scrollRequest, setScrollRequest] = useState<ScrollRequest | null>(
     t === undefined ? null : { ms: t, seq: 0, smooth: false },
   );
@@ -71,10 +78,19 @@ function VideoPage({ id, t }: { id: string; t: number | undefined }) {
     control.current = c;
   }, []);
 
+  // "There is nothing to play" is said once on a page; the douyin player's note carries the time
+  // to drag to, which is new each time.
+  const toldNoPlayer = useRef(false);
   const seek = useCallback((ms: number) => {
     setPosition(ms);
     const result = control.current?.seek(ms) ?? "unsupported";
-    if (result === "unsupported") toast.info(unsupportedSeekMessage(control.current?.kind, ms));
+    if (result !== "unsupported") return;
+    const kind = control.current?.kind;
+    if (kind !== "douyin") {
+      if (toldNoPlayer.current) return;
+      toldNoPlayer.current = true;
+    }
+    toast.info(unsupportedSeekMessage(kind, ms));
   }, []);
 
   // On a narrow screen 转录 and 笔记 take turns in one scrolling page: each keeps its own place,
@@ -119,6 +135,13 @@ function VideoPage({ id, t }: { id: string; t: number | undefined }) {
 
   // Until the video itself has answered, the page is drawn from what a list holds about it.
   const view = videoView(video.data, video.data ? undefined : cachedSummary(queryClient, id));
+  if (view && !placed) {
+    setPlaced(true);
+    const first = openingPane(lastPane(), t !== undefined, view.video.notes.state);
+    if (first !== pane) setPane(first);
+  }
+  const latest = followNews(news, view?.video.notes.state, pane);
+  if (latest !== news) setNews(latest);
 
   if (video.isLoadingError || !view) {
     return (
@@ -196,9 +219,15 @@ function VideoPage({ id, t }: { id: string; t: number | undefined }) {
 
       <div className="detail-switch" ref={switchBar}>
         <Segmented
-          options={panes}
+          options={[
+            { value: "transcript", label: "转录" },
+            { value: "notes", label: notesTabLabel(news, pane) },
+          ]}
           value={pane}
-          onChange={show}
+          onChange={(next) => {
+            show(next);
+            rememberPane(next);
+          }}
           label="转录或笔记"
           variant="glass"
         />

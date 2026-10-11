@@ -298,14 +298,14 @@ test("a write that ends after its panel was closed shows in the list and leaves 
   await api.sent("POST", "/asr_primary/test")[0]?.answer(passed);
   // The write is on its way; the person does not wait for it.
   await settings.closeAnyway();
-  await settings.open("LLM（写笔记）");
+  await settings.open("写笔记的模型");
   const saved = setting("asr_primary", {
     provider: "siliconflow",
     model: "FunAudioLLM/SenseVoiceSmall",
   });
   await api.sent("PUT", "/asr_primary")[0]?.answer({ slots: [saved, stored] });
   expect(settings.row("语音识别（主）")).toContain("硅基流动 · FunAudioLLM/SenseVoiceSmall");
-  expect(settings.panel()).toBe("LLM（写笔记）");
+  expect(settings.panel()).toBe("写笔记的模型");
 
   // The same for a delete.
   await settings.press("删除");
@@ -313,7 +313,7 @@ test("a write that ends after its panel was closed shows in the list and leaves 
   await page.fire(settings.closeButton(), "click");
   await settings.open("语音识别（备用）");
   await api.sent("DELETE", "/llm")[0]?.answer({ slots: [saved] });
-  expect(settings.row("LLM（写笔记）")).toContain("未配置");
+  expect(settings.row("写笔记的模型")).toContain("未配置");
   expect(settings.panel()).toBe("语音识别（备用）");
 });
 
@@ -352,7 +352,7 @@ test("a session that ran out brings up the sign-in dialog, not only a sentence i
 test("a failed test names the listed vendor, and the address only under 「其他」", async () => {
   const api = server();
   const settings = await openSettings();
-  await settings.open("LLM（写笔记）");
+  await settings.open("写笔记的模型");
   await settings.choose("deepseek");
   await settings.type("key", "sk-good-0123456789abcd");
   await settings.type("model", "deepseek-chat");
@@ -371,7 +371,7 @@ test("a failed test names the listed vendor, and the address only under 「其�
 test("looking at another vendor and coming back finds the address and model as they were typed", async () => {
   server();
   const settings = await openSettings();
-  await settings.open("LLM（写笔记）");
+  await settings.open("写笔记的模型");
   await settings.choose("other");
   await settings.type("url", "https://gateway.example.com/v1");
   await settings.type("model", "my-model");
@@ -391,7 +391,7 @@ test("a vendor's key already stored in another slot is offered instead of asked 
     setting("asr_backup", { keyHint: "9fA1" }),
   ]);
   const settings = await openSettings();
-  await settings.open("LLM（写笔记）");
+  await settings.open("写笔记的模型");
   // 百炼 is what the menu starts on, and the backup slot has its key.
   expect(settings.keyField().placeholder).toBe("留空则沿用 ····9fA1（语音识别（备用））");
   await settings.type("model", "qwen-plus");
@@ -444,7 +444,7 @@ test("a slot that still has its own key for the vendor keeps it and names no oth
 test("an address typed without https:// and a key pasted with blanks around it are sent as meant", async () => {
   const api = server();
   const settings = await openSettings();
-  await settings.open("LLM（写笔记）");
+  await settings.open("写笔记的模型");
   await settings.choose("other");
   await settings.type("url", "api.example.com/v1");
   await settings.type("model", "gpt-x");
