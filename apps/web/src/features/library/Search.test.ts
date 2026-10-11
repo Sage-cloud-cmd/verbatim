@@ -23,7 +23,8 @@ afterAll(async () => {
   globalThis.fetch = answering;
   await page.close();
 });
-const { SearchResults, useLibrarySearch } = (await import(untyped("./Search.tsx"))) as {
+const { SearchBox, SearchResults, useLibrarySearch } = (await import(untyped("./Search.tsx"))) as {
+  SearchBox: FunctionComponent<{ value: string; onChange: (v: string) => void }>;
   SearchResults: FunctionComponent<{ search: unknown }>;
   useLibrarySearch: (term: string) => unknown;
 };
@@ -83,4 +84,53 @@ test("a search whose hits all fit has no 加载更多", async () => {
   const results = await search();
   expect(results.heading()).toBe("搜索结果 · 2 条");
   expect(results.more()).toBeUndefined();
+});
+
+/** The search box with a term in it, and the fingers that use it: Enter, and the ✕. */
+async function searchBox(term: string) {
+  const terms: string[] = [];
+  const view = await page.show(
+    createElement(SearchBox, { value: term, onChange: (v) => terms.push(v) }),
+  );
+  // The page's stand-in elements have no blur() of their own.
+  const blurred: string[] = [];
+  (
+    page.window as unknown as { HTMLElement: { prototype: Record<string, unknown> } }
+  ).HTMLElement.prototype.blur = function (this: Element) {
+    blurred.push(this.tagName);
+  };
+  const input = () => view.container.querySelector("input") as HTMLInputElement;
+  return {
+    input,
+    terms,
+    blurred,
+    press: (props: Record<string, unknown>) => page.fire(input(), "keydown", props),
+    clear: () => page.fire(view.container.querySelector(".search-clear") as Element, "click"),
+  };
+}
+
+test("the keyboard's 搜索 key closes the keyboard so the results can be seen", async () => {
+  const box = await searchBox("梯度");
+  // (the page's stand-in elements keep the attribute's spelling as React wrote it)
+  const hint = [...box.input().attributes].find((a) => a.name.toLowerCase() === "enterkeyhint");
+  expect(hint?.value).toBe("search");
+  await box.press({ key: "Enter", keyCode: 13 });
+  expect(box.blurred).toEqual(["INPUT"]);
+});
+
+test("the Enter that picks a pinyin candidate is not a search", async () => {
+  const box = await searchBox("tidu");
+  await box.press({ key: "Enter", keyCode: 13, isComposing: true });
+  // Safari sends it after the composition has ended, as keyCode 229.
+  await box.press({ key: "Enter", keyCode: 229 });
+  await box.press({ key: "a", keyCode: 65 });
+  expect(box.blurred).toEqual([]);
+});
+
+test("clearing the box leaves the cursor in it, for the next word", async () => {
+  const box = await searchBox("梯度");
+  await box.clear();
+  expect(box.terms.at(-1)).toBe("");
+  expect(box.input().value).toBe("");
+  expect(page.focused()?.id).toBe("library-search");
 });
