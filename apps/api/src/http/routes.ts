@@ -11,6 +11,7 @@ import {
 import { type Admin, roleOf } from "../admin";
 import type { ServerLimits } from "../config";
 import { exportVideo } from "../library/export";
+import { textSoFar } from "../library/so-far";
 import { serveCover, serveMedia } from "../media";
 import type { Providers } from "../providers";
 import type { Storage } from "../storage";
@@ -103,6 +104,9 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
     // (`conflict`), and a revision's segments never change.
     return query.expectedRevision === undefined ? page : new JsonReply(page, KEPT_FOR_GOOD);
   });
+  mount(routes.getTextSoFar, async ({ caller, params, query }) =>
+    textSoFar(db, uid(caller), params.id, query.after),
+  );
   mount(routes.exportVideo, async ({ caller, params, query }) =>
     exportVideo(db, uid(caller), params.id, query.format),
   );

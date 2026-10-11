@@ -20,6 +20,7 @@ import {
   type RouteName,
   routes,
   type SearchHit,
+  type Segment,
   type StorageUse,
   type TokenInfo,
   type TranscriptState,
@@ -154,6 +155,12 @@ const SERVER_FETCHED = new Set<Platform>(["bilibili", "douyin", "web"]);
 /** How many ticks after a video is first looked at its pending speakers arrive (about 12 s). */
 const SPEAKER_TICKS = 8;
 const READ_TICKS = 1;
+/** How much of a video is recognised per tick: a fifth, or a twenty-fifth of a long one. */
+const TRANSCRIBE_STEP = 20;
+const LONG_TRANSCRIBE_STEP = 4;
+const LONG_DURATION_MS = 36 * 60_000;
+/** Positions of the text so far are not counts, on the server either: they start well above 0. */
+const SO_FAR_ROOM = 2 ** 21;
 const THINK_TICKS = 4;
 const WRITE_TICKS = 8;
 const MAX_TOKENS_PER_KIND = 5;
@@ -441,10 +448,13 @@ export function createMockApp(options: MockOptions = {}) {
           v.transcript = { phase: "failed", error: v.failWith, detail: null };
           continue;
         }
-        v.durationMs ??= 6 * 60_000 + Math.floor(Math.random() * 6 * 60_000);
+        v.durationMs ??= isLong(v)
+          ? LONG_DURATION_MS
+          : 6 * 60_000 + Math.floor(Math.random() * 6 * 60_000);
         v.transcript = t.ticks >= 1 ? { phase: "transcribing", progress: 0 } : { ...t, ticks: 1 };
       } else if (t.phase === "transcribing") {
-        const progress = Math.min(100, t.progress + 20);
+        const step = isLong(v) ? LONG_TRANSCRIBE_STEP : TRANSCRIBE_STEP;
+        const progress = Math.min(100, t.progress + step);
         if (progress < 100) {
           v.transcript = { phase: "transcribing", progress };
         } else {
@@ -526,17 +536,42 @@ export function createMockApp(options: MockOptions = {}) {
     }
   }
 
+  /** A source named "…long…" is a 36-minute video that takes its time to be recognised. */
+  const isLong = (v: MockVideo) => v.sourceKey.toLowerCase().includes("long");
+
+  /**
+   * What a transcription of `v` hears. A source named "…speakers…" plays 百炼: the text first, its
+   * speakers a few ticks later.
+   */
+  function heardIn(v: MockVideo) {
+    const language = v.language ?? (v.platform === "youtube" ? "en" : "zh");
+    const speakersLater = v.sourceKey.toLowerCase().includes("speakers");
+    const lines = v.script ?? (speakersLater ? interviewLines : linesFor(v.platform, language));
+    return { language, speakersLater, lines };
+  }
+
+  /**
+   * The sentences recognised so far of a video being transcribed: the beginning of what its
+   * transcript will be, as far as the progress has got, without speakers. None in any other state.
+   */
+  function heardSoFar(v: MockVideo): Segment[] {
+    const t = v.transcript;
+    if (t.phase !== "transcribing" || v.durationMs === null) return [];
+    const reached = (v.durationMs * t.progress) / 100;
+    return makeSegments(v.durationMs, withoutSpeakers(heardIn(v).lines)).filter(
+      (s) => s.endMs <= reached,
+    );
+  }
+
   function finishTranscript(v: MockVideo) {
     const duration = v.durationMs ?? 6 * 60_000;
-    v.language ??= v.platform === "youtube" ? "en" : "zh";
-    const lines = v.script ?? linesFor(v.platform, v.language);
-    // A source named "…speakers…" plays 百炼: the text first, its speakers a few ticks later.
-    const speakersLater = v.sourceKey.toLowerCase().includes("speakers");
+    const { language, speakersLater, lines } = heardIn(v);
+    v.language ??= language;
     if (speakersLater) {
       v.script ??= interviewLines;
       v.speakersPending = { seen: true, ticks: 0 };
     }
-    v.segments = makeSegments(duration, speakersLater ? withoutSpeakers(v.script ?? lines) : lines);
+    v.segments = makeSegments(duration, speakersLater ? withoutSpeakers(lines) : lines);
     v.transcript = { phase: "ready" };
     v.transcriptRevision += 1;
     // Transcribed: the original goes, the audio is kept (counted from now).
@@ -1022,6 +1057,27 @@ export function createMockApp(options: MockOptions = {}) {
           ? {}
           : { headers: { "Cache-Control": "private, max-age=31536000, immutable" } },
       );
+    },
+    // Like the server: only while the video is being transcribed, a few sentences more with
+    // every tick, and gone the moment the transcript is there.
+    getTextSoFar: ({ me, params, query }) => {
+      const v = ownVideo(me, params.id);
+      const heard = heardSoFar(v);
+      const durationMs = v.durationMs;
+      if (heard.length === 0) {
+        return { segments: [], next: 0, fromStart: true, coveredMs: 0, durationMs };
+      }
+      // Each transcription's positions are its own: one from an earlier run is not continued.
+      const base = (v.transcriptRevision + 1) * SO_FAR_ROOM;
+      const held = query.after - base;
+      const continues = held >= 0 && held <= heard.length;
+      return {
+        segments: heard.slice(continues ? held : 0),
+        next: base + heard.length,
+        fromStart: !continues,
+        coveredMs: heard.at(-1)?.endMs ?? 0,
+        durationMs,
+      };
     },
     exportVideo: ({ me, params, query }) => {
       const v = ownVideo(me, params.id);
