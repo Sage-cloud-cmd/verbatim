@@ -19,6 +19,8 @@ export type WorkerSettings = {
   renewEveryMs: number;
   /** How often, at most, a running job's stage and percentage are saved for the page to show. */
   progressEveryMs: number;
+  /** How often, at most, the text a transcription has recognised so far is saved for reading. */
+  soFarEveryMs: number;
   /** How often the queue is looked at for a job to take. */
   pollEveryMs: number;
   /** How often leases nobody renews are taken back. */
@@ -51,6 +53,7 @@ export function workerConfig(env: Record<string, string | undefined> = process.e
       leaseMs: 90_000,
       renewEveryMs: 20_000,
       progressEveryMs: 1_000,
+      soFarEveryMs: 1_000,
       pollEveryMs: 500,
       sweepEveryMs: 10_000,
       heartbeatEveryMs: 15_000,

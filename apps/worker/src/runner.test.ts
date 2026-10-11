@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProviderSlot, SegmentInput } from "@verbatim/contract";
-import { JobFailure, noAudioReason, type Platforms } from "@verbatim/core";
+import { JobFailure, noAudioReason, type PartialText, type Platforms } from "@verbatim/core";
 import {
   allSegments,
   claimNextJob,
@@ -34,12 +34,14 @@ import {
   latestJobs,
   openDatabase,
   providerSettings,
+  readTextSoFar,
   recordTranscript,
   requeueExpiredLeases,
   SecretBox,
   saveMediaFile,
   setMediaRetentionDays,
   speakersPending,
+  transcriptSoFar,
   updateVideo,
   user,
   videoById,
@@ -64,6 +66,7 @@ const settings: WorkerSettings = {
   leaseMs: 60_000,
   renewEveryMs: 1_000,
   progressEveryMs: 1_000,
+  soFarEveryMs: 20,
   pollEveryMs: 1_000,
   sweepEveryMs: 1_000,
   heartbeatEveryMs: 1_000,
@@ -1301,3 +1304,217 @@ test("progress is saved now and then, always ends on the newest number, and stop
   await Bun.sleep(EVERY_MS * 3);
   expect(updates).toBe(written);
 });
+
+// ---------------------------------------------------------------- text so far
+
+/** Eight sentences of four seconds each, as a recognizer would hand them over. */
+const SAID: SegmentInput[] = Array.from({ length: 8 }, (_, i) => ({
+  startMs: i * 4_000,
+  endMs: (i + 1) * 4_000,
+  text: `第 ${i + 1} 句。`,
+}));
+
+/** What the owner can read of video `v` while it is recognised, and every row kept for it. */
+const textSoFar = () => readTextSoFar(db, "u", "v", 0, 10_000);
+const readable = () => textSoFar().segments.map((s) => s.text);
+const sentencesKept = () =>
+  db
+    .select()
+    .from(transcriptSoFar)
+    .all()
+    .filter((row) => row.idx >= 0);
+
+/**
+ * Recognizers under the test's control, one per call (the primary, then the backup): each waits
+ * on its own `held`, hands over what the test tells it to, and then answers as the fake does or
+ * fails if the test says so.
+ */
+function recognising() {
+  const base = fakePlatforms();
+  const calls: { key: string; held: ReturnType<typeof hold>; handOver: PartialText }[] = [];
+  const failing = new Set<string>();
+  const platforms: Platforms = {
+    ...base,
+    async transcribe(audio, credentials, signal, onProgress, onPartial) {
+      const held = hold();
+      calls.push({ key: credentials.apiKey, held, handOver: onPartial ?? (() => {}) });
+      await held.wait(signal);
+      if (failing.has(credentials.apiKey)) throw new JobFailure("asr_failed", "百炼返回 HTTP 503");
+      return base.transcribe(audio, credentials, signal, onProgress);
+    },
+  };
+  /** The `n`th recognizer, once it has been started. */
+  const call = async (n: number) => {
+    await until(() => calls.length > n, `recognizer ${n} is started`);
+    return calls[n] as (typeof calls)[number];
+  };
+  return { platforms, call, failing };
+}
+
+test("what is recognised so far can be read while the rest is still out; it is not a transcript, and the transcript takes its place", async () => {
+  configure("asr_primary", "good");
+  configure("llm", "good");
+  const jobId = queueVideo();
+  // Every sentence ever put into the text so far is counted, whatever happens to it later.
+  db.$client.run("create temp table so_far_writes (n integer not null)");
+  db.$client.run("insert into so_far_writes values (0)");
+  db.$client.run(
+    "create temp trigger so_far_counted after insert on transcript_so_far when new.idx >= 0 " +
+      "begin update so_far_writes set n = n + 1; end",
+  );
+  const writes = () => (db.$client.query("select n from so_far_writes").get() as { n: number }).n;
+  const { platforms, call } = recognising();
+  const { worker } = makeWorker(platforms);
+  worker.tick();
+  const { held, handOver } = await call(0);
+
+  // Three sentences and, among them, one that is only white space.
+  const [first, second, third, fourth, fifth] = SAID as [
+    SegmentInput,
+    SegmentInput,
+    SegmentInput,
+    SegmentInput,
+    SegmentInput,
+  ];
+  const blank = { startMs: 4_000, endMs: 4_000, text: "  " };
+  handOver([first, blank, second, third]);
+  await until(() => readable().length === 3, "the first sentences can be read");
+  expect(readable()).toEqual(["第 1 句。", "第 2 句。", "第 3 句。"]);
+  // It is something to read, not a transcript: nothing is stored as one, no notes are asked for,
+  // and the job is where it was.
+  expect(findTranscript(db, "v")).toBeUndefined();
+  expect(allSegments(db, "v")).toEqual([]);
+  expect(latestJobs(db, ["v"], "notes").get("v")).toBeUndefined();
+  expect(findJob(db, jobId)).toMatchObject({ state: "running", stage: "transcribing" });
+
+  // The recognizer gets further: everything so far is handed over again, only the new is added.
+  handOver([first, blank, second, third, fourth, fifth]);
+  await until(() => readable().length === 5, "the next sentences can be read");
+  expect(textSoFar().segments).toEqual(SAID.slice(0, 5).map((s, index) => ({ index, ...s })));
+  expect(writes()).toBe(5);
+
+  held.release();
+  await worker.idle();
+  // The transcript is there, and the text so far went in the same moment.
+  expect(findJob(db, jobId)?.state).toBe("succeeded");
+  expect(findTranscript(db, "v")).toMatchObject({ revision: 1, segmentCount: 4 });
+  expect(db.select().from(transcriptSoFar).all()).toEqual([]);
+  expect(readable()).toEqual([]);
+  expect(writes()).toBe(5);
+});
+
+test("however often the text grows it is saved now and then, and ends on the newest", async () => {
+  configure("asr_primary", "good");
+  queueVideo();
+  const EVERY_MS = 60;
+  const long: SegmentInput[] = Array.from({ length: 30 }, (_, i) => ({
+    startMs: i * 1_000,
+    endMs: (i + 1) * 1_000,
+    text: `${i + 1}。`,
+  }));
+  const { platforms, call } = recognising();
+  const { worker } = makeWorker(platforms, { soFarEveryMs: EVERY_MS });
+  worker.tick();
+  const { held, handOver } = await call(0);
+  // A sentence more every few milliseconds.
+  const lengths = new Set<number>();
+  const startedAt = performance.now();
+  for (let n = 1; n <= long.length; n++) {
+    handOver(long.slice(0, n));
+    await Bun.sleep(5);
+    lengths.add(sentencesKept().length);
+  }
+  const tookMs = performance.now() - startedAt;
+  lengths.delete(0);
+  // Thirty hand-overs were a few saves, one per interval, and the text moved on meanwhile.
+  expect(lengths.size).toBeGreaterThanOrEqual(2);
+  expect(lengths.size).toBeLessThanOrEqual(Math.ceil(tookMs / EVERY_MS) + 1);
+  // The last hand-over is not lost for coming too soon after another.
+  await until(() => sentencesKept().length === long.length, "the newest text is saved");
+  expect(readable()).toEqual(long.map((s) => s.text));
+  held.release();
+  await worker.idle();
+});
+
+test("the backup recognizer starts from nothing: what the primary had got to is gone, and stays gone", async () => {
+  configure("asr_primary", "primary-key");
+  configure("asr_backup", "backup-key");
+  const jobId = queueVideo();
+  const { platforms, call, failing } = recognising();
+  failing.add("primary-key");
+  failing.add("backup-key");
+  const { worker } = makeWorker(platforms);
+  worker.tick();
+
+  const primary = await call(0);
+  expect(primary.key).toBe("primary-key");
+  primary.handOver(SAID.slice(0, 3));
+  await until(() => readable().length === 3, "the primary's sentences can be read");
+  const held = textSoFar().next;
+  // One more hand-over, still waiting for its turn to be saved when the primary gives up.
+  primary.handOver(SAID.slice(0, 5));
+  primary.held.release();
+
+  const backup = await call(1);
+  expect(backup.key).toBe("backup-key");
+  await until(() => readable().length === 0, "the primary's text is gone");
+  // Whatever the primary still hands over, or had waiting, does not come back.
+  primary.handOver(SAID.slice(0, 6));
+  await Bun.sleep(settings.soFarEveryMs * 4);
+  expect(readable()).toEqual([]);
+  expect(findJob(db, jobId)?.state).toBe("running");
+
+  // The backup's own text begins at its own beginning; a reader who held the primary's is told.
+  const again = [{ startMs: 500, endMs: 3_000, text: "备用认出来的第一句。" }];
+  backup.handOver(again);
+  await until(() => readable().length === 1, "the backup's sentence can be read");
+  expect(readTextSoFar(db, "u", "v", held, 10_000)).toMatchObject({
+    fromStart: true,
+    segments: [{ index: 0, ...again[0] }],
+  });
+
+  // The backup fails as well: the job fails, and nothing of either is left.
+  backup.held.release();
+  await worker.idle();
+  expect(findJob(db, jobId)).toMatchObject({ state: "failed", errorCode: "asr_failed" });
+  expect(db.select().from(transcriptSoFar).all()).toEqual([]);
+});
+
+test.each([
+  [
+    "changes a sentence it handed over before",
+    [...SAID.slice(0, 2), { ...(SAID[2] as SegmentInput), text: "第 3 句，还没完" }, SAID[3]],
+  ],
+  ["hands over less than before", SAID.slice(0, 2)],
+  [
+    "goes back in time",
+    [...SAID.slice(0, 3), { startMs: 1_000, endMs: 2_000, text: "插到前面的一句。" }],
+  ],
+] as [string, SegmentInput[]][])(
+  "a recognizer that %s: what can be read stays as it was, never patched",
+  async (_, second) => {
+    configure("asr_primary", "good");
+    const jobId = queueVideo();
+    const { platforms, call } = recognising();
+    const { worker } = makeWorker(platforms);
+    worker.tick();
+    const { held, handOver } = await call(0);
+    handOver(SAID.slice(0, 3));
+    await until(() => readable().length === 3, "the first sentences can be read");
+    const before = textSoFar().segments;
+
+    handOver(second);
+    await Bun.sleep(settings.soFarEveryMs * 4);
+    expect(textSoFar().segments).toEqual(before);
+    // Nor does it resume with the next hand-over, proper as that one may be.
+    handOver(SAID.slice(0, 6));
+    await Bun.sleep(settings.soFarEveryMs * 4);
+    expect(textSoFar().segments).toEqual(before);
+
+    // The transcription itself is none the worse for it.
+    held.release();
+    await worker.idle();
+    expect(findJob(db, jobId)?.state).toBe("succeeded");
+    expect(findTranscript(db, "v")?.segmentCount).toBe(4);
+  },
+);
