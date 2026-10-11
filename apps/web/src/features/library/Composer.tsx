@@ -17,6 +17,9 @@ import { ImportHint } from "../mobile/ImportHint";
 import { clearUploadError } from "./uploads";
 import { useUpload } from "./useUpload";
 
+/** How long a submit is ignored after 粘贴: a double tap is quicker than this, a look is not. */
+const PASTE_SETTLE_MS = 400;
+
 /**
  * Where a phrase in a hint or an error leads: the page that installs the extension, or the phone
  * guide. Not 「上传」 or 「录屏」 alone: 「上传失败：…」 starts every upload error.
@@ -65,6 +68,8 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  /** When 粘贴 last filled the box. */
+  const pastedAt = useRef(Number.NEGATIVE_INFINITY);
 
   function announce({ video, reused }: CreateVideoResponse) {
     const open = {
@@ -119,6 +124,9 @@ export function Composer({
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
+    // On touch 粘贴 and 转录 are the same place: a double tap pastes, and its second tap would
+    // send what was just pasted before it could be looked at.
+    if (performance.now() - pastedAt.current < PASTE_SETTLE_MS) return;
     // Enter on an empty field does nothing, as when its button was a disabled 转录 (now 粘贴 on touch).
     if (text.trim() === "") return;
     setError(null);
@@ -151,6 +159,7 @@ export function Composer({
         setText(pasted);
         setError(null);
         upload.clearError();
+        pastedAt.current = performance.now();
         return;
       }
     } catch {
