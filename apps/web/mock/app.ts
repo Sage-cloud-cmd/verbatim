@@ -20,6 +20,7 @@ import {
   type RouteName,
   routes,
   type SearchHit,
+  type Segment,
   type StorageUse,
   type TokenInfo,
   type TranscriptState,
@@ -154,6 +155,12 @@ const SERVER_FETCHED = new Set<Platform>(["bilibili", "douyin", "web"]);
 /** How many ticks after a video is first looked at its pending speakers arrive (about 12 s). */
 const SPEAKER_TICKS = 8;
 const READ_TICKS = 1;
+/** How much of a video is recognised per tick: a fifth, or a twenty-fifth of a long one. */
+const TRANSCRIBE_STEP = 20;
+const LONG_TRANSCRIBE_STEP = 4;
+const LONG_DURATION_MS = 36 * 60_000;
+/** Positions of the text so far are not counts, on the server either: they start well above 0. */
+const SO_FAR_ROOM = 2 ** 21;
 const THINK_TICKS = 4;
 const WRITE_TICKS = 8;
 const MAX_TOKENS_PER_KIND = 5;
@@ -412,7 +419,7 @@ export function createMockApp(options: MockOptions = {}) {
 
   function requireCapacity(userId: string) {
     if (activeJobs(userId) >= limits.maxActiveJobsPerUser)
-      fail("limit_reached", `同时最多 ${limits.maxActiveJobsPerUser} 个转录任务`);
+      fail("limit_reached", `同时最多转 ${limits.maxActiveJobsPerUser} 个视频，请等前面的转完`);
   }
 
   function enqueueTranscript(v: MockVideo) {
@@ -441,10 +448,13 @@ export function createMockApp(options: MockOptions = {}) {
           v.transcript = { phase: "failed", error: v.failWith, detail: null };
           continue;
         }
-        v.durationMs ??= 6 * 60_000 + Math.floor(Math.random() * 6 * 60_000);
+        v.durationMs ??= isLong(v)
+          ? LONG_DURATION_MS
+          : 6 * 60_000 + Math.floor(Math.random() * 6 * 60_000);
         v.transcript = t.ticks >= 1 ? { phase: "transcribing", progress: 0 } : { ...t, ticks: 1 };
       } else if (t.phase === "transcribing") {
-        const progress = Math.min(100, t.progress + 20);
+        const step = isLong(v) ? LONG_TRANSCRIBE_STEP : TRANSCRIBE_STEP;
+        const progress = Math.min(100, t.progress + step);
         if (progress < 100) {
           v.transcript = { phase: "transcribing", progress };
         } else {
@@ -526,17 +536,42 @@ export function createMockApp(options: MockOptions = {}) {
     }
   }
 
+  /** A source named "…long…" is a 36-minute video that takes its time to be recognised. */
+  const isLong = (v: MockVideo) => v.sourceKey.toLowerCase().includes("long");
+
+  /**
+   * What a transcription of `v` hears. A source named "…speakers…" plays 百炼: the text first, its
+   * speakers a few ticks later.
+   */
+  function heardIn(v: MockVideo) {
+    const language = v.language ?? (v.platform === "youtube" ? "en" : "zh");
+    const speakersLater = v.sourceKey.toLowerCase().includes("speakers");
+    const lines = v.script ?? (speakersLater ? interviewLines : linesFor(v.platform, language));
+    return { language, speakersLater, lines };
+  }
+
+  /**
+   * The sentences recognised so far of a video being transcribed: the beginning of what its
+   * transcript will be, as far as the progress has got, without speakers. None in any other state.
+   */
+  function heardSoFar(v: MockVideo): Segment[] {
+    const t = v.transcript;
+    if (t.phase !== "transcribing" || v.durationMs === null) return [];
+    const reached = (v.durationMs * t.progress) / 100;
+    return makeSegments(v.durationMs, withoutSpeakers(heardIn(v).lines)).filter(
+      (s) => s.endMs <= reached,
+    );
+  }
+
   function finishTranscript(v: MockVideo) {
     const duration = v.durationMs ?? 6 * 60_000;
-    v.language ??= v.platform === "youtube" ? "en" : "zh";
-    const lines = v.script ?? linesFor(v.platform, v.language);
-    // A source named "…speakers…" plays 百炼: the text first, its speakers a few ticks later.
-    const speakersLater = v.sourceKey.toLowerCase().includes("speakers");
+    const { language, speakersLater, lines } = heardIn(v);
+    v.language ??= language;
     if (speakersLater) {
       v.script ??= interviewLines;
       v.speakersPending = { seen: true, ticks: 0 };
     }
-    v.segments = makeSegments(duration, speakersLater ? withoutSpeakers(v.script ?? lines) : lines);
+    v.segments = makeSegments(duration, speakersLater ? withoutSpeakers(lines) : lines);
     v.transcript = { phase: "ready" };
     v.transcriptRevision += 1;
     // Transcribed: the original goes, the audio is kept (counted from now).
@@ -565,10 +600,12 @@ export function createMockApp(options: MockOptions = {}) {
       fail("unsupported_source", "只支持 http(s) 链接");
     const host = url.hostname.toLowerCase();
     const is = (domain: string) => host === domain || host.endsWith(`.${domain}`);
-    if (is("xiaoeknow.com") || is("xiaoe-tech.com"))
-      fail("unsupported_source", "小鹅通课程需要在课程页面用浏览器扩展导入");
-    if (is("youtube.com") || is("youtu.be"))
-      fail("unsupported_source", "YouTube 视频需要在视频页面用浏览器扩展导入字幕");
+    // The server's own sentence (EXTENSION_ONLY in apps/api/src/library/library.ts).
+    if (is("xiaoeknow.com") || is("xiaoe-tech.com") || is("youtube.com") || is("youtu.be"))
+      fail(
+        "unsupported_source",
+        "小鹅通和 YouTube 的视频要在电脑上用 Verbatim 浏览器扩展导入；手机上请先录屏再上传。",
+      );
     if (is("bilibili.com") || is("b23.tv")) {
       const bvid =
         /\/video\/(BV[0-9A-Za-z]+)/.exec(url.pathname)?.[1] ?? `BV1${url.pathname.slice(1, 10)}`;
@@ -1023,6 +1060,30 @@ export function createMockApp(options: MockOptions = {}) {
           : { headers: { "Cache-Control": "private, max-age=31536000, immutable" } },
       );
     },
+    // Like the server: only while the video is being transcribed, a few sentences more with
+    // every tick, and gone the moment the transcript is there.
+    getTextSoFar: ({ me, params, query }) => {
+      const v = ownVideo(me, params.id);
+      const heard = heardSoFar(v);
+      const durationMs = v.durationMs;
+      const transcriptRevision = revisionOf(v);
+      if (heard.length === 0) {
+        const nothing = { segments: [], next: 0, fromStart: true, coveredMs: 0 };
+        return { ...nothing, durationMs, transcriptRevision };
+      }
+      // Each transcription's positions are its own: one from an earlier run is not continued.
+      const base = (v.transcriptRevision + 1) * SO_FAR_ROOM;
+      const held = query.after - base;
+      const continues = held >= 0 && held <= heard.length;
+      return {
+        segments: heard.slice(continues ? held : 0),
+        next: base + heard.length,
+        fromStart: !continues,
+        coveredMs: heard.at(-1)?.endMs ?? 0,
+        durationMs,
+        transcriptRevision,
+      };
+    },
     exportVideo: ({ me, params, query }) => {
       const v = ownVideo(me, params.id);
       if (v.transcript.phase !== "ready") fail("conflict", "转录还没完成");
@@ -1072,47 +1133,71 @@ export function createMockApp(options: MockOptions = {}) {
     regenerateNotes: ({ me, params }) => {
       const v = ownVideo(me, params.id);
       if (v.transcript.phase !== "ready") fail("conflict", "转录还没完成");
-      if (!hasLlm(me.id)) fail("validation_failed", "还没有配置 LLM");
+      if (!hasLlm(me.id)) fail("validation_failed", "请先在设置里配置写笔记的模型");
       if (v.notesJob?.phase === "queued" || v.notesJob?.phase === "generating")
         fail("conflict", "笔记正在生成");
       v.notesJob = { phase: "queued", queuedAt: Date.now() };
       return summary(v);
     },
     search: ({ me, query }) => {
+      // Like the server (searchPage in packages/db/src/search.ts): newest video first, spoken
+      // order within a video; across the library the titles come before the lines, within one
+      // video the lines before its title. Pages are cut by position, `total` counts every hit.
       const q = query.q.toLowerCase();
-      const hits: SearchHit[] = [];
-      for (const v of videos.filter((x) => x.ownerId === me.id)) {
-        if (v.title.toLowerCase().includes(q))
-          hits.push({
-            videoId: v.id,
-            title: v.title,
-            platform: v.platform,
-            sourceUrl: v.sourceUrl,
-            coverUrl: coverUrl(v),
-            match: "title",
-            startMs: null,
-            snippet: v.title,
-          });
-        for (const s of v.segments) {
+      const own = videos
+        .filter(
+          (x) => x.ownerId === me.id && (query.videoId === undefined || x.id === query.videoId),
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : -1));
+      const titles: SearchHit[] = own
+        .filter((v) => v.title.toLowerCase().includes(q))
+        .map((v) => ({
+          videoId: v.id,
+          title: v.title,
+          platform: v.platform,
+          sourceUrl: v.sourceUrl,
+          coverUrl: coverUrl(v),
+          match: "title",
+          startMs: null,
+          snippet: v.title,
+        }));
+      const lines: SearchHit[] = own.flatMap((v) =>
+        v.segments.flatMap((s): SearchHit[] => {
           const at = s.text.toLowerCase().indexOf(q);
-          if (at < 0) continue;
+          if (at < 0) return [];
           const from = Math.max(0, at - 20);
           const snippet = `${from > 0 ? "…" : ""}${s.text.slice(from, at + q.length + 30)}`;
-          hits.push({
-            videoId: v.id,
-            title: v.title,
-            platform: v.platform,
-            sourceUrl: v.sourceUrl,
-            coverUrl: coverUrl(v),
-            match: "transcript",
-            startMs: s.startMs,
-            snippet,
-          });
-          if (hits.length >= query.limit) break;
+          return [
+            {
+              videoId: v.id,
+              title: v.title,
+              platform: v.platform,
+              sourceUrl: v.sourceUrl,
+              coverUrl: coverUrl(v),
+              match: "transcript",
+              startMs: s.startMs,
+              snippet,
+            },
+          ];
+        }),
+      );
+      const all = query.videoId === undefined ? [...titles, ...lines] : [...lines, ...titles];
+      let offset = 0;
+      if (query.cursor !== undefined) {
+        try {
+          offset = Number(atob(query.cursor).replace("offset:", ""));
+        } catch {
+          offset = Number.NaN;
         }
-        if (hits.length >= query.limit) break;
+        if (!Number.isSafeInteger(offset) || offset < 0) fail("validation_failed", "cursor 无效");
       }
-      return { hits: hits.slice(0, query.limit) };
+      const hits = all.slice(offset, offset + query.limit);
+      const next = offset + hits.length;
+      return {
+        hits,
+        total: all.length,
+        nextCursor: next < all.length ? btoa(`offset:${next}`) : null,
+      };
     },
 
     createUpload: ({ me, body }) => newUpload(me, body, null),

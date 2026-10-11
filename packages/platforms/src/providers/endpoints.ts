@@ -1,5 +1,5 @@
 import type { Credentials } from "@verbatim/core";
-import { JobFailure, vendorOf } from "@verbatim/core";
+import { hostOwner, JobFailure, vendorOf } from "@verbatim/core";
 import type { Stage } from "../failures";
 import { checkBaseUrl } from "../net/url-safety";
 
@@ -10,12 +10,12 @@ export const DASHSCOPE_COMPATIBLE_BASE = "https://dashscope.aliyuncs.com/compati
 const LABELS = { dashscope: "百炼", siliconflow: "硅基流动", openai_compatible: "接口" } as const;
 
 /**
- * How failures name the provider, e.g. "百炼返回 HTTP 401". An address that is a listed vendor's
- * goes by the vendor's name; any other typed address is "接口".
+ * How failures name the provider, e.g. "百炼返回 HTTP 401". An address that is a listed vendor's,
+ * or on a vendor's own domain, goes by the vendor's name; any other typed address is "接口".
  */
 export function providerLabel(credentials: Credentials): string {
   if (credentials.provider !== "openai_compatible") return LABELS[credentials.provider];
-  return vendorOf(credentials)?.name ?? LABELS.openai_compatible;
+  return vendorOf(credentials)?.name ?? hostOwner(credentials.baseUrl) ?? LABELS.openai_compatible;
 }
 
 /**

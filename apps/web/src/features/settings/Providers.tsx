@@ -6,7 +6,14 @@ import type {
   ProviderSlot,
   ProviderTestResult,
 } from "@verbatim/contract";
-import { typedBaseUrl, type Vendor, type VendorUse, vendorOf, vendorsFor } from "@verbatim/core";
+import {
+  hostOwner,
+  typedBaseUrl,
+  type Vendor,
+  type VendorUse,
+  vendorOf,
+  vendorsFor,
+} from "@verbatim/core";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeTestFailure, isApiError } from "../../api/errors";
@@ -27,7 +34,7 @@ const slotInfo: Record<ProviderSlot, { title: string; hint: string; icon: IconNa
     hint: "主服务失败时才用，可以不配。",
     icon: "settings_backup_restore",
   },
-  llm: { title: "LLM（写笔记）", hint: "不配就只转录，不生成笔记。", icon: "edit_note" },
+  llm: { title: "写笔记的模型", hint: "不配就只转录，不生成笔记。", icon: "edit_note" },
 };
 
 const purposeOf = (slot: ProviderSlot): VendorUse => (slot === "llm" ? "llm" : "asr");
@@ -48,6 +55,9 @@ function listedVendor(slot: ProviderSlot, setting: ProviderSetting): Vendor | nu
 function settingName(setting: ProviderSetting): string {
   const vendor = vendorOf(setting);
   if (vendor) return vendor.name;
+  // A vendor's dedicated address reads as the vendor, not as a long host name.
+  const owner = hostOwner(setting.baseUrl);
+  if (owner) return `${owner}（自填地址）`;
   try {
     return new URL(setting.baseUrl ?? "").host;
   } catch {
@@ -638,7 +648,7 @@ export function ProvidersSection() {
         })}
       </div>
       <p className="settings-foot">
-        备用语音识别只在主服务失败时使用；不配 LLM 就只转录，不生成笔记。
+        备用语音识别只在主服务失败时使用；不配写笔记的模型就只转录，不生成笔记。
       </p>
 
       <Sheet

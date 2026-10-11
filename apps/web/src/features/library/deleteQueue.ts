@@ -1,7 +1,8 @@
 // Deleting a video waits a few seconds so it can be undone. Pending ids are hidden from lists
 // right away; the DELETE is sent when the window closes, or immediately if the page is left.
 // Deletes made one after another share one toast and one window, which starts over with each:
-// 「已删除 3 个视频 · 撤销」 brings all of them back, however many there were.
+// 「已删除 3 个视频 · 撤销」 brings all of them back, however many there were. The window stands
+// still while the pointer or focus is on the toast, as the toast's own countdown does.
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { api } from "../../api/client";
@@ -18,8 +19,20 @@ const UNDO_MS = 6_000;
  */
 type Pending = { title: string; sending: Promise<void> | null; deletedAt: number | null };
 const pending = new Map<string, Pending>();
-/** The toast and the timer that every delete still undoable shares. */
-let undo: { toastId: number; timer: number; client: QueryClient } | null = null;
+/**
+ * The toast and the window that every delete still undoable shares. While the toast is held (the
+ * pointer or focus is on it) the window stands still: `left` is what remained when it stopped,
+ * and `since` when the running window last started.
+ */
+type UndoWindow = {
+  toastId: number;
+  timer: number;
+  client: QueryClient;
+  held: boolean;
+  left: number;
+  since: number;
+};
+let undo: UndoWindow | null = null;
 let snapshot: PendingDeletes = new Map();
 const listeners = new Set<() => void>();
 
@@ -61,14 +74,38 @@ async function send(client: QueryClient, id: string, entry: Pending, keepalive: 
   }
 }
 
+/** Lets the window `current` run for `ms` more, then sends what is still pending. */
+function run(current: UndoWindow, ms: number) {
+  current.left = ms;
+  current.since = performance.now();
+  current.timer = window.setTimeout(() => void flushDeletes(current.client), ms);
+}
+
+/** The toast is held: the window stops, remembering how much of it was left. */
+function holdWindow() {
+  if (!undo || undo.held) return;
+  window.clearTimeout(undo.timer);
+  undo.left = Math.max(0, undo.left - (performance.now() - undo.since));
+  undo.held = true;
+}
+
+/** The toast is let go: the window runs on for what it had left. */
+function releaseWindow() {
+  if (!undo?.held) return;
+  undo.held = false;
+  run(undo, undo.left);
+}
+
 /** Puts what can still be undone on the one undo toast and starts its window over. */
 function announce(client: QueryClient) {
-  if (undo) window.clearTimeout(undo.timer);
+  const before = undo;
+  if (before) window.clearTimeout(before.timer);
   const waiting = undoable();
   const first = waiting[0];
   if (!first) {
-    if (undo) dismissToast(undo.toastId);
+    // Nothing left to undo: the toast goes, and its letting go has no window to restart.
     undo = null;
+    if (before) dismissToast(before.toastId);
     return;
   }
   const text =
@@ -76,15 +113,20 @@ function announce(client: QueryClient) {
       ? `已删除「${shortTitle(first[1].title)}」`
       : `已删除 ${waiting.length} 个视频`;
   const toastId =
-    undo && updateToast(undo.toastId, text)
-      ? undo.toastId
+    before && updateToast(before.toastId, text)
+      ? before.toastId
       : showToast(text, {
           tone: "undo",
           durationMs: UNDO_MS,
           action: { label: "撤销", onClick: undoAll },
+          onHold: holdWindow,
+          onRelease: releaseWindow,
         });
-  const timer = window.setTimeout(() => void flushDeletes(client), UNDO_MS);
-  undo = { toastId, timer, client };
+  // A toast that is still held (another delete came while the pointer was on it) starts its
+  // window over too, but it runs only once the toast is let go.
+  const held = before?.held ?? false;
+  undo = { toastId, timer: 0, client, held, left: UNDO_MS, since: 0 };
+  if (!held) run(undo, UNDO_MS);
 }
 
 export function scheduleDelete(client: QueryClient, id: string, title: string) {

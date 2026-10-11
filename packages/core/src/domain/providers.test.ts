@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ProviderKind, ProviderSlot } from "@verbatim/contract";
-import { keySource, typedBaseUrl, VENDORS, vendorOf, vendorsFor } from "./providers";
+import { hostOwner, keySource, typedBaseUrl, VENDORS, vendorOf, vendorsFor } from "./providers";
 
 type Stored = { provider: ProviderKind; baseUrl: string | null };
 const example: Stored = { provider: "openai_compatible", baseUrl: "https://api.example.com/v1" };
@@ -89,4 +89,17 @@ test("speech slots only offer vendors that recognise speech", () => {
   expect(speech.slice(0, 2)).toEqual(["dashscope", "siliconflow"]);
   expect(speech).not.toContain("deepseek");
   expect(vendorsFor("llm").map((vendor) => vendor.id)).toContain("deepseek");
+});
+
+test("a typed address on a vendor's own domain is named after the vendor; anyone else's is not", () => {
+  expect(hostOwner("https://llm-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1")).toBe(
+    "阿里云百炼",
+  );
+  expect(hostOwner("https://API.SiliconFlow.cn/v1")).toBe("硅基流动");
+  expect(hostOwner("https://ark.cn-shanghai.volces.com/api/v3")).toBe("火山方舟（豆包）");
+  // A look-alike host is nobody's.
+  expect(hostOwner("https://aliyuncs.com.example.org/v1")).toBeNull();
+  expect(hostOwner("https://notaliyuncs.com/v1")).toBeNull();
+  expect(hostOwner("not an address")).toBeNull();
+  expect(hostOwner(null)).toBeNull();
 });

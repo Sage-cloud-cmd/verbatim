@@ -36,6 +36,8 @@ import {
   PatchVideoRequest,
   SearchQuery,
   SearchResult,
+  TextSoFar,
+  TextSoFarQuery,
   TranscriptPage,
   TranscriptQuery,
   UpdateNotesRequest,
@@ -167,6 +169,19 @@ export const routes = {
     params: IdParams,
     query: TranscriptQuery,
     response: TranscriptPage,
+  }),
+  /**
+   * What a running transcription has recognised so far, to read while the rest is still out (see
+   * `TextSoFar`). Empty, not an error, whenever there is none: the video is queued, finished or
+   * failed, or nothing has come back yet.
+   */
+  getTextSoFar: route({
+    method: "GET",
+    path: "/api/videos/:id/transcript/so-far",
+    access: "session_or_extension",
+    params: IdParams,
+    query: TextSoFarQuery,
+    response: TextSoFar,
   }),
   /** Fails with `conflict` while there is no transcript to export. */
   exportVideo: route({

@@ -24,6 +24,7 @@ import {
   activeLimitText,
   cannotFetchHint,
   detailLink,
+  etaText,
   extensionOnlyPlatform,
   failedAdvice,
   isShortLink,
@@ -43,6 +44,8 @@ import {
 import {
   awaitTranscript,
   type Held,
+  LONG_ETA_SECONDS,
+  pollUntil,
   progressPercent,
   progressReporter,
   type SendProgress,
@@ -68,6 +71,8 @@ export type ToolContext = {
   defaultWaitSeconds: number;
   /** Time and sleep while holding on; tests replace it so that nothing really waits. */
   clock?: WaitClock | undefined;
+  /** Aborts when the server is told to stop: calls that are holding on answer at once. */
+  stopping?: AbortSignal | undefined;
 };
 
 /** What belongs to one call rather than to the person making it. */
@@ -85,6 +90,7 @@ export type ToolCall = {
 export const reportsProgress: ReadonlySet<McpToolName> = new Set<McpToolName>([
   "transcribe_video",
   "get_video_status",
+  "get_upload_link",
 ]);
 
 type Handlers = {
@@ -164,6 +170,7 @@ function holdOn(
     facts: factsReader(ctx.pipeline, ctx.userId),
     waitSeconds,
     signal: call?.signal,
+    stop: ctx.stopping,
     clock: ctx.clock,
     onRead: report
       ? (video) => report(transcriptStage(video.transcript), progressPercent(video.transcript))
@@ -449,7 +456,7 @@ export const toolHandlers: Handlers = {
     if (detail.transcript.state !== "ready") throw notReady(detail);
     if (detail.notes.state === "unconfigured")
       throw new ToolFailure(
-        "尚未配置 LLM，无法生成笔记。请先在 Verbatim 设置中配置自己的 LLM；已有转录可用 get_transcript 阅读。",
+        "尚未配置写笔记的模型，无法生成笔记。请先在 Verbatim 设置中配置写笔记的模型；已有转录可用 get_transcript 阅读。",
       );
     const active = detail.notes.state === "queued" || detail.notes.state === "generating";
     const video = active ? detail : await ctx.library.regenerateNotes(ctx.userId, detail.id);
@@ -477,7 +484,7 @@ export const toolHandlers: Handlers = {
       "",
       `link_id: \`${link.id}\``,
       "请把链接原样发给用户：在手机、平板或电脑上打开，选一个视频或音频文件上传，不用登录 Verbatim。没有声音的录屏会被拒绝。",
-      "用户说传好后，用 get_upload_link 查询这个 link_id；拿到视频后调用 get_video_status，它会等待转录并报告进度。",
+      "用户说传好后，调用 get_upload_link（带这个 link_id）：它会等文件传完、接着等转录，并告诉你下一步。",
     ];
     return {
       text: lines.join("\n"),
@@ -485,49 +492,89 @@ export const toolHandlers: Handlers = {
     };
   },
 
-  async get_upload_link(ctx, input) {
-    const link = await ctx.uploadLinks.status(ctx.userId, input.link_id).catch((error: unknown) => {
-      if (error instanceof DomainError && error.code === "not_found") {
-        throw new ToolFailure(
-          "找不到这个上传链接：link_id 不存在或不属于当前用户（过期几天后的链接会被清除）。需要的话用 create_upload_link 新建一个。",
-        );
-      }
-      throw error;
+  async get_upload_link(ctx, input, call) {
+    // One budget for the whole call, as in transcribe_video: first for the file to arrive (the
+    // person's part), then for its transcript (the server's).
+    const clock = ctx.clock ?? systemClock;
+    const started = clock.now();
+    const budget = waitBudget(ctx, input.wait_seconds);
+    const report = call?.progress ? progressReporter(call.progress) : undefined;
+    const uploadingMs = () => ctx.pipeline.uploadingMs(ctx.userId, input.link_id);
+    const link = await pollUntil({
+      read: () =>
+        ctx.uploadLinks.status(ctx.userId, input.link_id).catch((error: unknown) => {
+          if (error instanceof DomainError && error.code === "not_found") {
+            throw new ToolFailure(
+              "找不到这个上传链接：link_id 不存在或不属于当前用户（过期几天后的链接会被清除）。需要的话用 create_upload_link 新建一个。",
+            );
+          }
+          throw error;
+        }),
+      settled: (reading) => reading.state !== "open",
+      waitSeconds: budget,
+      signal: call?.signal,
+      stop: ctx.stopping,
+      clock: ctx.clock,
+      onRead: report
+        ? async (reading) => {
+            if (reading.state === "open") {
+              await report(uploadingMs() === null ? "等待上传" : "正在上传", 0);
+            }
+          }
+        : undefined,
     });
-    const video =
-      link.videoId === null
-        ? null
-        : await ctx.library.getVideo(ctx.userId, link.videoId).catch((error: unknown) => {
-            if (error instanceof DomainError && error.code === "not_found") return null;
-            throw error;
-          });
-    const structured = {
-      state: link.state,
-      expires_at: link.expiresAt,
-      video: video ? toMcpVideo(video) : null,
-    };
+    const where = { state: link.state, expires_at: link.expiresAt };
+    const nothing = { video: null, eta_seconds: null, eta_basis: null, transcript: null };
+    const again = `get_upload_link（link_id: \`${input.link_id}\`）`;
     if (link.state === "open") {
-      const text = `用户还没有通过这个链接传上文件（链接到 ${link.expiresAt} 前有效）。传大文件要一会儿；等用户说传好了再查。`;
-      return { text, structured };
-    }
-    if (link.state === "expired") {
-      const text = `这个上传链接已经过期（${link.expiresAt}），没有传上文件。需要的话用 create_upload_link 新建一个。`;
-      return { text, structured };
-    }
-    if (!video) {
+      const sinceMs = uploadingMs();
+      if (sinceMs === null) {
+        return {
+          text: `用户还没有开始通过这个链接上传（链接到 ${link.expiresAt} 前有效）。下一步：告诉用户还没有收到文件，请他打开链接选文件上传，传好了说一声；这一轮不要再等。`,
+          structured: { ...where, uploading: false, ...nothing, next: "upload" as const },
+        };
+      }
+      // The same patience as for a transcript: past it, how long is the person's to say.
+      const waiting = sinceMs <= LONG_ETA_SECONDS * 1000;
+      const since = etaText(sinceMs / 1000);
       return {
-        text: "这个链接已经用过，但它生成的视频后来被删除了。需要的话用 create_upload_link 新建一个。",
-        structured,
+        text: waiting
+          ? `文件正在上传，还没有传完。下一步：现在就再调用 ${again}，它会接着等文件传完和转录。`
+          : `文件约 ${since}前开始上传，还没有传完。下一步：请用户看一下上传页面是不是还在传（文件大、网络慢会久一些；页面关掉了就要重新传），传完后说一声；这一轮不要再等。`,
+        structured: {
+          ...where,
+          uploading: true,
+          ...nothing,
+          next: waiting ? ("wait" as const) : ("upload" as const),
+        },
       };
     }
-    const lines = [
+    if (link.state === "expired") {
+      return {
+        text: `这个上传链接已经过期（${link.expiresAt}），没有传上文件。下一步：用户还要上传的话，用 create_upload_link 新建一个给他。`,
+        structured: { ...where, uploading: false, ...nothing, next: "upload" as const },
+      };
+    }
+    const gone = {
+      text: "这个链接已经用过，但它生成的视频后来被删除了。下一步：用户还要转录的话，用 create_upload_link 新建一个给他重新上传。",
+      structured: { ...where, uploading: false, ...nothing, next: "upload" as const },
+    };
+    if (link.videoId === null) return gone;
+    let held: Held;
+    try {
+      const spentSeconds = (clock.now() - started) / 1000;
+      held = await holdOn(ctx, link.videoId, Math.max(0, budget - spentSeconds), call, report);
+    } catch (error) {
+      if (error instanceof DomainError && error.code === "not_found") return gone;
+      throw error;
+    }
+    const { video, next } = held;
+    const answer = await heldAnswer(ctx, held, [
       `用户已经通过链接上传：**${oneLine(video.title)}**`,
       `video_id: \`${video.id}\` · 状态：${transcriptLabel(video.transcript)}`,
       `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
-      video.transcript.state === "ready"
-        ? "转录已就绪，可以直接用 get_video_notes 或 get_transcript。"
-        : `下一步：现在就调用 get_video_status（video_id: \`${video.id}\`），它会等待转录并报告进度。`,
-    ];
-    return { text: lines.join("\n"), structured };
+      ...(next === "read" ? [`笔记：${notesAdvice(video.notes)}`] : []),
+    ]);
+    return { text: answer.text, structured: { ...where, uploading: false, ...answer.structured } };
   },
 };

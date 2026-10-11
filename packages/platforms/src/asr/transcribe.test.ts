@@ -12,9 +12,12 @@ import {
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { SegmentInput } from "@verbatim/contract";
 import type { Credentials } from "@verbatim/core";
+import { createPlatforms } from "../index";
 import { prepareAudio } from "../media/prepare";
-import { transcribe } from "./transcribe";
+import { sentencesFromWords, type Word } from "./sentences";
+import { settledSentences, transcribe } from "./transcribe";
 
 const which = (name: string) =>
   Bun.which(name) ?? Bun.which(name, { PATH: "/opt/homebrew/bin:/usr/local/bin" });
@@ -40,6 +43,51 @@ function fakeFetch(route: (seen: Seen) => Response | Promise<Response>) {
   }) as unknown as typeof globalThis.fetch;
   return { fetch, seen };
 }
+
+// What is shown while later chunks are still out must never have to be taken back.
+test("the settled sentences of a longer stretch begin with those of every shorter one, and the final cut with them all", () => {
+  // A small deterministic generator: the same words on every run.
+  let seed = 20261010;
+  const random = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+  const pick = <T>(from: readonly T[]) => from[Math.floor(random() * from.length)] as T;
+  let grew = 0;
+  for (let round = 0; round < 300; round++) {
+    // Words as chunks deliver them: times never go backwards, some words have no length (clamped
+    // to their chunk's end), punctuation comes and goes, and a lone "." may be an abbreviation.
+    const words: Word[] = [];
+    let at = 0;
+    const count = 5 + Math.floor(random() * 60);
+    for (let i = 0; i < count; i++) {
+      const startMs = at + pick([0, 0, 40, 300]);
+      const endMs = startMs + pick([0, 0, 200, 450]);
+      words.push({
+        startMs,
+        endMs,
+        text: pick(["学习", "今天", "the", "v2", "io", "A", " ", ""]),
+        punctuation: pick(["", "", "", "", "，", "。", ".", "？"]),
+      });
+      at = endMs;
+    }
+    // Where the chunks end: a few places anywhere in the words, mid-sentence included.
+    const ends = [...new Set(Array.from({ length: 4 }, () => Math.floor(random() * count)))]
+      .filter((end) => end > 0)
+      .sort((a, b) => a - b);
+    const final = sentencesFromWords(words);
+    let shown: SegmentInput[] = [];
+    for (const end of ends) {
+      const settled = settledSentences(words.slice(0, end));
+      expect(settled.slice(0, shown.length)).toStrictEqual(shown);
+      expect(final.slice(0, settled.length)).toStrictEqual(settled);
+      if (settled.length > shown.length) grew++;
+      shown = settled;
+    }
+  }
+  // Not vacuous: in most rounds there was text to show before the end, and it grew.
+  expect(grew).toBeGreaterThan(300);
+});
 
 // Recognition end to end against scripted providers, on real (generated) audio.
 describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
@@ -573,6 +621,180 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     expect(peakBefore).toBe(4);
     // Four refusals halve four lanes down to one: the rest goes out one request at a time.
     expect(peakAfter).toBe(1);
+  });
+
+  describe("text so far", () => {
+    /** Tone for each length in turn with a pause after it, normalised: a chunk per tone. */
+    async function tones(name: string, seconds: number[], pause: number) {
+      const inputs = seconds.flatMap((d, i) => [
+        `sine=f=${440 + i * 110}:d=${d}[t${i}]`,
+        `anullsrc=r=44100:cl=mono:d=${pause}[p${i}]`,
+      ]);
+      const order = seconds.map((_, i) => `[t${i}][p${i}]`).join("");
+      const graph = `${inputs.join(";")};${order}concat=n=${seconds.length * 2}:v=0:a=1[out]`;
+      const wav = join(dir, `${name}.wav`);
+      const made = Bun.spawnSync([
+        tools.ffmpeg,
+        ...["-v", "error", "-filter_complex", graph, "-map", "[out]", wav],
+      ]);
+      expect(made.exitCode).toBe(0);
+      const work = join(dir, name);
+      await Bun.write(join(work, ".keep"), "");
+      const prepared = await prepareAudio(tools, wav, work, 900_000, new AbortController().signal);
+      return { path: prepared.audioPath, durationMs: prepared.durationMs };
+    }
+
+    /** One held door per chunk: a test opens them in the order chunks are to come back. */
+    function doors(count: number) {
+      const each = Array.from({ length: count }, () => Promise.withResolvers<void>());
+      return { wait: (i: number) => each[i]?.promise, open: (i: number) => each[i]?.resolve() };
+    }
+
+    /**
+     * Which chunk the upload named `key` belongs to, once `count` uploads are in: each chunk is
+     * longer than the one before, so they are told apart by how much was sent for them.
+     */
+    async function chunkOf(sizes: Map<string, number>, key: string, count: number) {
+      while (sizes.size < count) await Bun.sleep(1);
+      const sorted = [...sizes.values()].sort((a, b) => a - b);
+      expect(new Set(sorted).size).toBe(count);
+      return sorted.indexOf(sizes.get(key) ?? -1);
+    }
+
+    async function until(done: () => boolean) {
+      for (let waited = 0; !done(); waited++) {
+        if (waited > 5_000) throw new Error("timed out");
+        await Bun.sleep(1);
+      }
+    }
+
+    const word = (begin: number, end: number, text: string, punctuation = "") => ({
+      begin_time: begin,
+      end_time: end,
+      text,
+      punctuation,
+    });
+
+    test("百炼: only the unbroken run of finished chunks from the start is handed over, its last sentence held back", async () => {
+      // Tones of 70, 80, 90 and 100 s: four chunks; the fifth and largest upload is the whole
+      // file, for the speakers.
+      const audio = await tones("four", [70, 80, 90, 100], 1);
+      // The first chunk ends in mid-sentence: "甲二" goes on with the second chunk's "乙一。".
+      const said = [
+        [word(0, 1_000, "甲一", "。"), word(2_000, 3_000, "甲二")],
+        [word(1_000, 2_000, "乙一", "。"), word(3_000, 4_000, "乙二", "。")],
+        [word(0, 1_000, "丙一", "。"), word(2_000, 3_000, "丙二", "。")],
+        [word(0, 1_000, "丁一", "。")],
+      ];
+      const door = doors(4);
+      const sizes = new Map<string, number>();
+      const route = bailian({ statuses: ["RUNNING"] });
+      const { fetch } = fakeFetch(async (request) => {
+        if (request.url.startsWith(OSS)) {
+          const form = request.body as FormData;
+          sizes.set(String(form.get("key")), (form.get("file") as File).size);
+        }
+        if (request.url !== GENERATION) return route(request);
+        const key = /oss:\/\/([^"]+)/.exec(String(request.body))?.[1] ?? "";
+        const index = await chunkOf(sizes, key, 5);
+        await door.wait(index);
+        const words = said[index] ?? [];
+        return Response.json({ output: { text: "…", sentence: { words } } });
+      });
+      const progress: number[] = [];
+      const partials: SegmentInput[][] = [];
+      const done = transcribe(
+        { fetch, userAgent: "test", tools, concurrency: 4, diarizeTimeScale: 0.001 },
+        audio,
+        credentials,
+        new AbortController().signal,
+        (n) => progress.push(n),
+        (sentences) => partials.push([...sentences]),
+      );
+      const texts = () => partials.map((sentences) => sentences.map((s) => s.text));
+      // The third chunk comes back first: nothing can be shown, the start is still out.
+      door.open(2);
+      await until(() => progress.length === 2);
+      expect(partials).toEqual([]);
+      // Then the first: its finished sentence, not the one that is cut off.
+      door.open(0);
+      await until(() => progress.length === 3);
+      expect(texts()).toEqual([["甲一。"]]);
+      // The second closes the gap up to the third: everything but the last sentence so far.
+      door.open(1);
+      await until(() => progress.length === 4);
+      expect(texts()).toEqual([["甲一。"], ["甲一。", "甲二乙一。", "乙二。", "丙一。"]]);
+      door.open(3);
+      const result = await done;
+      result.speakers?.cancel();
+      // The last chunk makes it the transcript itself: nothing more is handed over.
+      expect(partials).toHaveLength(2);
+      expect(result.segments.map((s) => s.text)).toEqual([
+        ...["甲一。", "甲二乙一。", "乙二。"],
+        ...["丙一。", "丙二。", "丁一。"],
+      ]);
+      // What was handed over is the transcript's own beginning, times included.
+      for (const sentences of partials) {
+        expect(result.segments.slice(0, sentences.length)).toStrictEqual(sentences);
+      }
+      const across = result.segments[1];
+      expect(across?.startMs).toBe(2_000);
+      expect(across?.endMs).toBeGreaterThan(70_000);
+    });
+
+    test("OpenAI-compatible, through createPlatforms: whole chunks in order, nothing twice", async () => {
+      // Tones of 11, 13, 15 and 17 s: four chunks, told apart by the size of their WAV.
+      const audio = await tones("short-four", [11, 13, 15, 17], 0.5);
+      const said = ["一。二。", "", "三。", "四。"];
+      // The chunk without words is one log line at the end; not this test's subject.
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      const door = doors(4);
+      const sizes = new Map<string, number>();
+      let asked = 0;
+      const { fetch } = fakeFetch(async (request) => {
+        const mine = `request-${asked++}`;
+        sizes.set(mine, ((request.body as FormData).get("file") as File).size);
+        const index = await chunkOf(sizes, mine, 4);
+        await door.wait(index);
+        return Response.json({ text: said[index] ?? "" });
+      });
+      const progress: number[] = [];
+      const partials: SegmentInput[][] = [];
+      const done = createPlatforms({
+        fetch,
+        ffmpegPath: tools.ffmpeg,
+        ffprobePath: tools.ffprobe,
+        asrConcurrency: 4,
+      }).transcribe(
+        audio,
+        {
+          provider: "siliconflow",
+          baseUrl: null,
+          model: "FunAudioLLM/SenseVoiceSmall",
+          apiKey: KEY,
+        },
+        new AbortController().signal,
+        (n) => progress.push(n),
+        (sentences) => partials.push([...sentences]),
+      );
+      const texts = () => partials.map((sentences) => sentences.map((s) => s.text));
+      // The first chunk's two sentences are both complete: neither waits.
+      door.open(0);
+      await until(() => progress.length === 2);
+      expect(texts()).toEqual([["一。", "二。"]]);
+      // The second chunk has no words, and the fourth has the third before it still out: the
+      // text has not grown, so nothing is handed over again.
+      door.open(1);
+      await until(() => progress.length === 3);
+      door.open(3);
+      await until(() => progress.length === 4);
+      expect(texts()).toEqual([["一。", "二。"]]);
+      door.open(2);
+      const result = await done.finally(() => warn.mockRestore());
+      expect(partials).toHaveLength(1);
+      expect(result.segments.map((s) => s.text)).toEqual(["一。", "二。", "三。", "四。"]);
+      expect(result.segments.slice(0, 2)).toStrictEqual(partials[0] as SegmentInput[]);
+    });
   });
 
   test("OpenAI-compatible: WAV upload, text shared out over the chunk", async () => {

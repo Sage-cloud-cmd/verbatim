@@ -76,7 +76,7 @@ const errorText: Record<ApiErrorCode, string> = {
 
 /**
  * The server's own reason for refusing, when it gives one ("音频地址已失效，请刷新视频页面后再试",
- * "同时最多 3 个转录任务，请等前面的完成"): it knows what the extension cannot. Not for `internal`,
+ * "同时最多转 3 个视频，请等前面的转完"): it knows what the extension cannot. Not for `internal`,
  * whose text is not written for the person, nor for `unauthorized`, where the way out is in the
  * extension. A refusal without a reason carries its code as the message.
  */
