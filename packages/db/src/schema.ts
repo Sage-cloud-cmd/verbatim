@@ -15,6 +15,7 @@ import { user } from "./auth-schema";
  *   videos      what a person added to their library
  *   jobs        work the worker does for a video (the queue lives here and only here)
  *   transcripts / segments   the text, with timestamps, one row per segment
+ *   transcript_so_far        sentences a running transcription has recognised so far; not a transcript
  *   notes       the AI notes, editable by the owner
  *   media_files audio kept for the player and for transcribing again; the text is never deleted
  *   uploads     local files in flight between `POST /api/uploads` and `POST /api/videos`
@@ -144,6 +145,33 @@ export const segments = sqliteTable(
     uniqueIndex("segments_video_idx").on(t.videoId, t.idx),
     index("segments_time").on(t.videoId, t.startMs),
   ],
+);
+
+/**
+ * What a running transcribe job has recognised so far, for reading while the rest is still out:
+ * an unbroken run of sentences from the start of the video, `idx` 0, 1, … in order. It is not a
+ * transcript: it has no revision, nothing searches, exports or summarises it, and the video's
+ * transcript state does not change because of it. See `so-far.ts`, the only reader and writer.
+ *
+ * It belongs to one attempt at recognising the video (`run`, a number drawn afresh for each) and
+ * goes when that attempt is over: the trigger in `drizzle/0009_transcript_so_far.sql` empties a
+ * job's rows whenever the job changes hands or state (finished, failed, handed back, taken back,
+ * claimed again), in the same transaction as that change, whoever makes it; deleting the job or
+ * its video takes them along.
+ */
+export const transcriptSoFar = sqliteTable(
+  "transcript_so_far",
+  {
+    jobId: text("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    idx: integer("idx").notNull(),
+    run: integer("run").notNull(),
+    startMs: integer("start_ms").notNull(),
+    endMs: integer("end_ms").notNull(),
+    text: text("text").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.jobId, t.idx] })],
 );
 
 export const notes = sqliteTable("notes", {
