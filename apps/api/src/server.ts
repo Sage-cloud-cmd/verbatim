@@ -31,6 +31,8 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
   const tokens = createTokens(db);
   const uploads = createUploads({ db, paths, limits: config.limits });
   const uploadLinks = createUploadLinks({ db, library, uploads, limits: config.limits });
+  // Calls that hold a request open to wait (MCP: for a file, for a transcript) end when this does.
+  const stopping = new AbortController();
   const app = createApp({
     db,
     paths,
@@ -48,9 +50,12 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
     mcpWaitSeconds: config.mcpWaitSeconds,
     trustedOrigins,
     checkResponses: config.checkResponses,
+    stopping: stopping.signal,
   });
   return {
     app,
+    /** The API is about to stop: calls that are waiting answer with what they know now. */
+    stopWaits: () => stopping.abort(),
     db,
     auth,
     library,
