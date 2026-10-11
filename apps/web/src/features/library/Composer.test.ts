@@ -61,6 +61,32 @@ test("the server's sentence about 小鹅通 and YouTube links every place it poi
   ]);
 });
 
+test("a link that was taken says it will be transcribed at once; one already in the library says so", async () => {
+  const summary = {
+    id: "v1",
+    title: "B 站视频",
+    platform: "bilibili",
+    sourceUrl: "https://www.bilibili.com/video/BV1xx411c7mD",
+    durationMs: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    transcript: { state: "queued", position: 1 },
+    notes: { state: "waiting" },
+    coverUrl: null,
+  };
+  const composer = await openComposer();
+  page.api.answer("POST /api/videos", { json: { video: summary, reused: false } });
+  await composer.submit("https://www.bilibili.com/video/BV1xx411c7mD");
+  await page.wait(100);
+  expect(page.toasts()).toEqual(["已提交，马上开始转录"]);
+
+  page.api.answer("POST /api/videos", {
+    json: { video: { ...summary, transcript: { state: "ready" } }, reused: true },
+  });
+  await composer.submit("https://www.bilibili.com/video/BV1xx411c7mD");
+  await page.wait(100);
+  expect(page.toasts()).toContain("这个视频已经在库里了");
+});
+
 test("a server error that says nothing but its own code is not shown as that code", async () => {
   page.api.answer("POST /api/videos", {
     status: 409,
