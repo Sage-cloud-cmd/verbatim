@@ -7,6 +7,7 @@ import type {} from "./youtubeApi";
 
 const page = await openPage();
 afterAll(page.close);
+const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 type Control = { kind: string; seek: (ms: number) => "done" | "unsupported" };
 const { Player } = (await import(untyped("./Player.tsx"))) as {
   Player: FunctionComponent<{
@@ -27,7 +28,7 @@ afterEach(() => {
 });
 const wait = (ms: number) => page.elapse(ms, (step) => jest.advanceTimersByTime(step));
 
-function video(platform: VideoDetail["platform"], sourceUrl: string): VideoDetail {
+function video(platform: VideoDetail["platform"], sourceUrl: string | null): VideoDetail {
   return {
     id: "v1",
     title: "一个视频",
@@ -50,18 +51,29 @@ function video(platform: VideoDetail["platform"], sourceUrl: string): VideoDetai
 async function openPlayer(of: VideoDetail) {
   let control: Control | null = null;
   const view = await page.mount(
-    createElement(Player, {
-      video: of,
-      initialMs: undefined,
-      onControl: (next) => {
-        control = next;
-      },
-      onPosition: () => {},
-    }),
+    createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      createElement(Player, {
+        video: of,
+        initialMs: undefined,
+        onControl: (next) => {
+          control = next;
+        },
+        onPosition: () => {},
+      }),
+    ),
   );
   return {
     container: view.container,
     text: () => view.container.textContent ?? "",
+    /** A click on the button that reads `name`. */
+    async press(name: string) {
+      const buttons = [...view.container.querySelectorAll("button")];
+      const button = buttons.find((el) => el.textContent === name);
+      if (!button) throw new Error(`no button reads ${name}`);
+      await page.fire(button, "click");
+    },
     /** A click on a timestamp, as the page passes it to the player; null: there is no player. */
     async seek(ms: number) {
       const answers: (string | null)[] = [];
@@ -260,4 +272,48 @@ test("a source whose links carry no time keeps its plain link, and promises none
   expect(sourceLink(player).getAttribute("href")).toBe(lesson.sourceUrl);
   expect(sourceLink(player).textContent).toBe("在小鹅通打开原视频 ↗");
   expect(player.text()).not.toContain("03:05");
+});
+
+// ---------------------------------------------------------------- the audio the server kept
+
+const kept = (of: VideoDetail): VideoDetail => ({
+  ...of,
+  media: { available: true, expiresAt: "2027-04-06T00:00:00.000Z" },
+});
+const audioOf = (player: { container: HTMLElement }) =>
+  player.container.querySelector("audio") as (HTMLAudioElement & { plays?: number }) | null;
+// linkedom's <audio> is a plain element: enough of one to be told to play.
+const elements = (page.window as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement
+  .prototype as unknown as Record<string, unknown>;
+beforeEach(() => {
+  elements.play = function (this: { plays?: number }) {
+    this.plays = (this.plays ?? 0) + 1;
+    return Promise.resolve();
+  };
+});
+afterEach(() => {
+  delete elements.play;
+});
+
+test("audio that did not load is still offered, with a way to try again, and is not called deleted", async () => {
+  const player = await openPlayer(kept(video("upload", null)));
+  const first = audioOf(player);
+  await page.fire(first as Element, "error");
+  expect(player.text()).toContain("音频没加载出来");
+  expect(player.text()).not.toContain("已经删除");
+  expect(player.text()).not.toContain("已改为原站链接");
+
+  await player.press("重试");
+  expect(audioOf(player)).not.toBeNull();
+  expect(audioOf(player)).not.toBe(first);
+  expect(player.text()).not.toContain("音频没加载出来");
+});
+
+test("a timestamp clicked over audio that did not load tries again and plays from there", async () => {
+  const player = await openPlayer(kept(video("upload", null)));
+  await page.fire(audioOf(player) as Element, "error");
+
+  expect(await player.seek(95_000)).toBe("done");
+  expect(audioOf(player)?.currentTime).toBe(95);
+  expect(audioOf(player)?.plays).toBe(1);
 });
