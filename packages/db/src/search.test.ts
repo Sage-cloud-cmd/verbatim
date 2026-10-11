@@ -42,12 +42,12 @@ test("across the library the videos named after the term come before the lines t
   // Somebody else's video never shows up, whatever it says.
   video("bob", "other", "梯度下降", 9, ["梯度下降"]);
 
-  const first = searchPage(db, "alice", "梯度下降", undefined, 0, 2);
+  const first = searchPage(db, "alice", "梯度下降", undefined, 0, 2, "titles_first");
   expect(first.total).toBe(4);
   expect(shape(first)).toEqual(["course:title", "lecture:transcript"]);
 
   // Paging by offset walks the same order: nothing twice, nothing missed.
-  const second = searchPage(db, "alice", "梯度下降", undefined, 2, 2);
+  const second = searchPage(db, "alice", "梯度下降", undefined, 2, 2, "titles_first");
   expect([...shape(first), ...shape(second)]).toEqual([
     "course:title",
     "lecture:transcript",
@@ -55,6 +55,16 @@ test("across the library the videos named after the term come before the lines t
     "lecture:transcript",
   ]);
   expect(second.hits.map((h) => h.startMs)).toEqual([1_000, 2_000]);
+});
+
+test("unless asked for names first, evidence comes before the videos named after the term", () => {
+  video("alice", "course", "梯度下降入门", 1);
+  video("alice", "lecture", "第三讲", 5, ["梯度下降一", "梯度下降二"]);
+  expect(shape(searchPage(db, "alice", "梯度下降", undefined, 0, 3))).toEqual([
+    "lecture:transcript",
+    "lecture:transcript",
+    "course:title",
+  ]);
 });
 
 test("inside one video its lines come first and its own title after them", () => {

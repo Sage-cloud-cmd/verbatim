@@ -13,11 +13,15 @@ export type TitleMatch = {
 };
 export type SegmentMatch = TitleMatch & { startMs: number; text: string };
 
+/** Which kind of hit a search page starts with. */
+export type SearchOrder = "lines_first" | "titles_first";
+
 /**
- * Scoped before LIMIT. Across the library, title hits come first: a word said all through a
- * course would otherwise fill every page with its lines and push the videos that are named after
- * it to the very end. Within one video its lines come first (its own title is no evidence), which
- * is also the order MCP's `search_videos` promises for a scoped search.
+ * Scoped before LIMIT. `lines_first` is evidence before names, what MCP's `search_videos`
+ * promises. `titles_first` is for a person looking through their library: a word said all through
+ * a course would otherwise fill every page with its lines and push the videos that are named
+ * after it to the very end. Within one video its lines always come first (its own title is no
+ * evidence).
  */
 export function searchPage(
   conn: Conn,
@@ -26,9 +30,10 @@ export function searchPage(
   videoId: string | undefined,
   offset: number,
   limit: number,
+  order: SearchOrder = "lines_first",
 ) {
   const scope = videoId === undefined ? sql`1 = 1` : sql`v.id = ${videoId}`;
-  const titlesFirst = videoId === undefined;
+  const titlesFirst = order === "titles_first" && videoId === undefined;
   const lineRank = sql.raw(titlesFirst ? "1" : "0");
   const titleRank = sql.raw(titlesFirst ? "0" : "1");
   const phrase = searchMode(query) === "fts";

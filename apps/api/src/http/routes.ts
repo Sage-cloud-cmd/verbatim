@@ -129,7 +129,8 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
   mount(routes.regenerateNotes, async ({ caller, params }) =>
     library.regenerateNotes(uid(caller), params.id),
   );
-  mount(routes.search, async ({ caller, query }) => library.search(uid(caller), query));
+  // The page is someone looking through their library: videos named after the term lead.
+  mount(routes.search, async ({ caller, query }) => library.search(uid(caller), query, "titles"));
 
   mount(routes.createUpload, async ({ caller, body }) => uploads.create(uid(caller), body));
   mount(routes.putUpload, async ({ caller, params, body }) => {

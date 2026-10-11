@@ -32,10 +32,10 @@ const jobErrorLabel: Record<JobErrorCode, string> = {
   asr_auth_failed: "语音识别的 Key 无效",
   asr_quota_exceeded: "语音识别额度用完了",
   asr_failed: "语音识别失败",
-  llm_not_configured: "没有配置 LLM",
-  llm_auth_failed: "LLM 的 Key 无效",
-  llm_quota_exceeded: "LLM 额度用完了",
-  llm_failed: "LLM 调用失败",
+  llm_not_configured: "没有配置写笔记的模型",
+  llm_auth_failed: "写笔记的模型的 Key 无效",
+  llm_quota_exceeded: "写笔记的模型额度用完了",
+  llm_failed: "写笔记的模型调用失败",
   timed_out: "处理超时",
   canceled: "已取消",
   internal: "服务器内部错误",
@@ -244,7 +244,7 @@ export function notesLabel(state: NotesState): string {
     case "waiting":
       return "笔记等转录完成后生成";
     case "unconfigured":
-      return "没有配置 LLM，不生成笔记";
+      return "没有配置写笔记的模型，不生成笔记";
     case "none":
       return "还没有笔记";
     case "queued":
@@ -268,7 +268,7 @@ export function notesAdvice(state: NotesState): string {
     case "waiting":
       return "等转录完成后生成";
     case "unconfigured":
-      return "没有配置 LLM，不会生成笔记；直接用原文";
+      return "没有配置写笔记的模型，不会生成笔记；直接用原文";
     case "none":
       return "还没有；直接用原文，用户要求时才调用 generate_video_notes";
     case "queued":

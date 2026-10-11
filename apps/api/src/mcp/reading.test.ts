@@ -250,7 +250,7 @@ describe("what is said about notes and speakers that are still on their way", ()
     const id = await transcribed();
     const unconfigured = await said(id);
     for (const text of [unconfigured.status, unconfigured.actions, unconfigured.notes.text]) {
-      expect(text).toContain("没有配置 LLM，不会生成笔记");
+      expect(text).toContain("没有配置写笔记的模型，不会生成笔记");
       expect(text).not.toContain("generate_video_notes");
     }
 
@@ -270,7 +270,7 @@ describe("what is said about notes and speakers that are still on their way", ()
     });
     const failed = await said(id);
     for (const text of [failed.status, failed.actions, failed.notes.text]) {
-      expect(text).toContain("生成失败：LLM 额度用完了");
+      expect(text).toContain("生成失败：写笔记的模型额度用完了");
       expect(text).toContain("用户要求时才调用 generate_video_notes 重试");
     }
 
