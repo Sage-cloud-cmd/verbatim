@@ -7,7 +7,7 @@ import { authClient, describeAuthError } from "../../api/auth";
 import { meQuery } from "../../api/queries";
 import { Icon, type IconName } from "../../components/Icon";
 import { Segmented } from "../../components/Segmented";
-import { Field, Sheet, Switch, useSheetGuard } from "../../components/Sheet";
+import { Field, Sheet, Switch, useSheetGuard, useStillOpen } from "../../components/Sheet";
 import { initialOf } from "../../components/TopBar";
 import { toast } from "../../components/toast";
 import { currentBrowser } from "../../lib/browser";
@@ -141,14 +141,20 @@ function ExtensionBlock() {
   );
 }
 
+/**
+ * `onChanged`: the password is changed, whether or not this form is still on the page to see it;
+ * `onClose`: this form, still on the page, is done with.
+ */
 function PasswordForm({
   email,
   name,
-  onDone,
+  onChanged,
+  onClose,
 }: {
   email: string;
   name: string;
-  onDone: (revoked: boolean) => void;
+  onChanged: (revoked: boolean) => void;
+  onClose: () => void;
 }) {
   const id = useId();
   const [current, setCurrent] = useState("");
@@ -159,6 +165,7 @@ function PasswordForm({
   const [error, setError] = useState<string | null>(null);
   // Passwords typed blind are a chore to redo: Esc, the close button and leaving ask first.
   useSheetGuard(current || next || repeat ? "刚填的密码还没有保存。" : null);
+  const stillOpen = useStillOpen();
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -179,7 +186,9 @@ function PasswordForm({
         setError(describeAuthError(result.error, "修改失败，请稍后再试"));
         return;
       }
-      onDone(revokeOthers);
+      onChanged(revokeOthers);
+      // Answered after the sheet was closed: whatever is open by now is not this form's to close.
+      if (stillOpen()) onClose();
     } catch {
       setError("网络连接失败，请检查网络后重试");
     } finally {
@@ -239,12 +248,16 @@ function PasswordForm({
             <span className="note-text">{error}</span>
           </p>
         ) : null}
-        <div className="sheet-actions">
-          <button type="submit" className="btn btn-primary">
-            {busy ? "修改中…" : "修改密码"}
-          </button>
-        </div>
       </fieldset>
+      {/* Outside the fieldset: 取消 has to work while the request is on its way. */}
+      <div className="sheet-actions">
+        <button type="button" className="btn btn-gray" onClick={onClose}>
+          取消
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy ? "修改中…" : "修改密码"}
+        </button>
+      </div>
     </form>
   );
 }
@@ -323,11 +336,11 @@ export function AccountSection() {
         <PasswordForm
           email={me?.email ?? ""}
           name={me?.name ?? ""}
-          onDone={(revoked) => {
-            setEditing(false);
+          onChanged={(revoked) => {
             setChanged(true);
             toast.success(revoked ? "密码已修改，其他设备已退出登录。" : "密码已修改。");
           }}
+          onClose={() => setEditing(false)}
         />
       </Sheet>
     </section>

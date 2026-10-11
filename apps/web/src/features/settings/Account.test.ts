@@ -82,3 +82,24 @@ test("a changed password closes the sheet without a question", async () => {
   expect(account.sheetOpen()).toBe(false);
   expect(page.toasts().join()).toContain("密码已修改");
 });
+
+test("a change answered after its sheet was cancelled does not close the one opened since", async () => {
+  const account = await openAccount();
+  const answer = page.api.hold(CHANGE);
+  await account.openSheet();
+  await account.fill(OLD, NEW);
+  await account.submit();
+  // Still on its way: 取消 is there to press, and closes the sheet.
+  await account.press("取消");
+  expect(account.sheetOpen()).toBe(false);
+
+  await account.openSheet();
+  await account.fill("typed-again", "");
+  const typed = account.sheet().querySelector('input[type="password"]') as HTMLInputElement;
+  await answer({ json: { token: null, user: {} } });
+  expect(account.sheetOpen()).toBe(true);
+  expect(account.sheet().querySelector('input[type="password"]')).toBe(typed);
+  expect(typed.value).toBe("typed-again");
+  // The password did change: that is still said.
+  expect(page.toasts().join()).toContain("密码已修改");
+});
