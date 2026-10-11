@@ -18,6 +18,13 @@ const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query
 const { ProvidersSection } = (await import(untyped("./Providers.tsx"))) as {
   ProvidersSection: FunctionComponent;
 };
+// The dialog every signed-in page has around it, for an expired session.
+const { SessionExpiredDialog, clearSessionExpired } = (await import(
+  untyped("../../components/status.tsx")
+)) as {
+  SessionExpiredDialog: FunctionComponent<{ onSignIn: () => void }>;
+  clearSessionExpired: () => void;
+};
 
 // linkedom answers null for the `type` of an <input> that has no such attribute; browsers say
 // "text", and React only listens to typing in inputs whose type it knows.
@@ -38,6 +45,7 @@ beforeEach(() => {
 afterEach(async () => {
   // Nothing left for the next test or file: the toasts (one module for every page) time out.
   await page.settle(() => jest.advanceTimersByTime(20_000));
+  await page.settle(clearSessionExpired);
   jest.useRealTimers();
   globalThis.fetch = realFetch;
 });
@@ -110,7 +118,12 @@ const text = (node: Element | null | undefined) =>
 async function openSettings() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = await page.mount(
-    createElement(QueryClientProvider, { client }, createElement(ProvidersSection)),
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(ProvidersSection),
+      createElement(SessionExpiredDialog, { onSignIn() {} }),
+    ),
   );
   await moment();
   const root = view.container;
@@ -135,6 +148,9 @@ async function openSettings() {
       `row 「${title}」`,
     );
   return {
+    /** Whether the page has stopped to ask for a new sign-in. */
+    asksToSignIn: () =>
+      [...root.querySelectorAll("dialog.dialog[open]")].some((d) => text(d).includes("重新登录")),
     /** The title of the panel that is open; null when none is. */
     panel: () => (sheet() ? text(sheet()?.querySelector("h2")) : null),
     /** What the list says about a slot. */
@@ -317,6 +333,20 @@ test("the key is not a password field, and stays hidden until the eye is pressed
   expect(settings.keyHidden()).toBe(false);
   await settings.press("隐藏 Key");
   expect(settings.keyHidden()).toBe(true);
+});
+
+test("a session that ran out brings up the sign-in dialog, not only a sentence in the form", async () => {
+  const api = server([setting("asr_primary", {})]);
+  const settings = await openSettings();
+  await settings.open("语音识别（主）");
+  await settings.press("测试");
+  expect(settings.asksToSignIn()).toBe(false);
+  await api
+    .sent("POST", "/asr_primary/test")[0]
+    ?.answer({ error: { code: "unauthorized", message: "未登录" } }, 401);
+  expect(settings.asksToSignIn()).toBe(true);
+  // What was typed is still there for after signing in.
+  expect(settings.panel()).toBe("语音识别（主）");
 });
 
 test("a failed test names the listed vendor, and the address only under 「其他」", async () => {
