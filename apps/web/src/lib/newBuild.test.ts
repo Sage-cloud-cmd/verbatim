@@ -42,11 +42,11 @@ const quiet: PageFacts = {
   open: false,
   uploading: false,
   typed: false,
-  player: false,
+  library: true,
   scrolled: false,
 };
 
-test("a quiet tab reloads when it goes to the background or the person leaves the page", () => {
+test("the library at rest reloads in the background; any page does when the person leaves it", () => {
   expect(safeToReload("hidden", quiet)).toBe(true);
   expect(safeToReload("navigated", quiet)).toBe(true);
 });
@@ -64,8 +64,10 @@ test("nothing that would be lost or interrupted is reloaded over, at either mome
   }
 });
 
-test("a tab in the background keeps its player and its place; leaving the page gives them up", () => {
-  expect(safeToReload("hidden", { ...quiet, player: true })).toBe(false);
+test("a tab in the background keeps what it was in the middle of; leaving the page gives it up", () => {
+  // A video (it may be playing), a guide half-way through: not the library.
+  expect(safeToReload("hidden", { ...quiet, library: false })).toBe(false);
+  // The library, read some way down.
   expect(safeToReload("hidden", { ...quiet, scrolled: true })).toBe(false);
-  expect(safeToReload("navigated", { ...quiet, player: true, scrolled: true })).toBe(true);
+  expect(safeToReload("navigated", { ...quiet, library: false, scrolled: true })).toBe(true);
 });

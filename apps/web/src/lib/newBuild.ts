@@ -2,9 +2,9 @@
 // tab learns it is behind.
 //
 // The service worker (sw/sw.ts) says so: it has taken another build in, and a reload would open
-// it. The tab reloads by itself, but only at a moment when that costs the person nothing: the tab
-// is in the background, or they have just left for another page, and nothing on it would be lost
-// or interrupted.
+// it. The tab reloads by itself, but only at a moment when that costs the person nothing: they
+// have just left for another page, or the tab is in the background on the library, and nothing
+// on it would be lost or interrupted.
 //
 // Or a file is gone: a page the tab had not loaded yet is no longer on the server (the server
 // keeps one release back). Vite reports that as `vite:preloadError`; the tab loads afresh, after
@@ -56,23 +56,24 @@ export type PageFacts = {
   uploading: boolean;
   /** A field holds something typed. */
   typed: boolean;
-  /** The page has a player, which may be playing. */
-  player: boolean;
+  /** The page is the library: the one page known to be in the middle of nothing by itself. */
+  library: boolean;
   /** The page is scrolled away from its top. */
   scrolled: boolean;
 };
 
 export function safeToReload(moment: Moment, facts: PageFacts): boolean {
   if (facts.objects || facts.open || facts.uploading || facts.typed) return false;
-  // Leaving a page takes its player and its place with it. A tab in the background keeps both:
-  // it may be playing to someone, and they will come back to where they were reading.
-  return moment === "navigated" || (!facts.player && !facts.scrolled);
+  // Leaving a page gives up whatever it was in the middle of. A tab in the background keeps it:
+  // a video may be playing to someone, a guide may be half-way through its steps, and they will
+  // come back to the line they were reading. Only the library, at its top, has nothing to keep.
+  return moment === "navigated" || (facts.library && !facts.scrolled);
 }
 
 /** Inputs that hold a choice, not text. */
 const NOT_TEXT = new Set(["checkbox", "radio", "hidden", "button", "submit", "reset", "range"]);
 
-function pageFacts(uploading: boolean): PageFacts {
+function pageFacts(page: { uploading: boolean; library: boolean }): PageFacts {
   // Asked the way the browser asks before closing a tab: whatever guards against that (an
   // upload, the notes editor, a sheet with something to lose) answers here too.
   const asked = new Event("beforeunload", { cancelable: true });
@@ -83,9 +84,8 @@ function pageFacts(uploading: boolean): PageFacts {
   return {
     objects: asked.defaultPrevented,
     open: document.querySelector("dialog[open], .toast") !== null,
-    uploading,
+    ...page,
     typed: [...fields].some((field) => !NOT_TEXT.has(field.type) && field.value !== ""),
-    player: document.querySelector("audio, video, iframe") !== null,
     scrolled: window.scrollY > 0,
   };
 }
@@ -115,6 +115,8 @@ export function installBuildReload(page: {
   /** The build this tab runs; null in development. */
   running: string | null;
   uploading: () => boolean;
+  /** Whether the page showing is the library. */
+  onLibrary: () => boolean;
   /**
    * Calls `listener` each time the person has just left for another page, once the address bar
    * shows that page: a reload then opens where they were going.
@@ -128,7 +130,8 @@ export function installBuildReload(page: {
     if (!reloaded) return;
     const tab = { running: page.running, ready, reloadedTo: reloaded.to };
     if (!shouldMoveOn({ ...tab, lastReloadAt: reloaded.at, now: Date.now() })) return;
-    if (!safeToReload(moment, pageFacts(page.uploading()))) return;
+    const facts = pageFacts({ uploading: page.uploading(), library: page.onLibrary() });
+    if (!safeToReload(moment, facts)) return;
     if (remember(ready)) window.location.reload();
   }
 
