@@ -260,26 +260,46 @@ function DouyinSurface({ id, onControl }: SurfaceProps & { id: string }) {
 function OriginSurface({
   video,
   url,
+  initialMs,
   onControl,
 }: SurfaceProps & { video: VideoDetail; url: string }) {
+  /** The last time asked for: where the link opens the original, if its links carry a time. */
+  const [at, setAt] = useState(initialMs);
   useEffect(() => {
+    // A timestamp never leaves the page by itself: the text is highlighted as under any player,
+    // and going to the original site stays the person's own press on the link.
     onControl({
       kind: "origin",
       seek: (ms) => {
-        const link = timestampLink(video.platform, video.sourceUrl, ms);
-        if (!link) return "unsupported";
-        window.open(link, "_blank", "noopener,noreferrer");
+        setAt(ms);
         return "done";
       },
     });
     return () => onControl(null);
-  }, [video.platform, video.sourceUrl, onControl]);
+  }, [onControl]);
+  const site = platformLabel[video.platform];
+  const linkAt = (ms: number) => timestampLink(video.platform, url, ms) ?? url;
+  // Told by asking for two times, not by comparing with `url`, which may hold a time already.
+  const carriesTime = linkAt(1_000) !== linkAt(2_000);
   return (
     <div className="player-card">
       <Icon name="open_in_new" />
-      <p>这里不能直接播放，点时间戳会在原站打开对应位置（如果原站支持）。</p>
-      <a className="btn btn-card" href={url} target="_blank" rel="noopener noreferrer">
-        在{platformLabel[video.platform]}打开原视频 ↗
+      <p>
+        {carriesTime
+          ? "这里不能直接播放。点时间戳会高亮对应的文字，下面的链接也跟着换到那个时间。"
+          : "这里不能直接播放。点时间戳会高亮对应的文字。"}
+      </p>
+      <a
+        className="btn btn-card"
+        href={carriesTime && at !== undefined ? linkAt(at) : url}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {carriesTime && at !== undefined
+          ? `在 ${site} 打开 ${formatTimestamp(at)} ↗`
+          : carriesTime
+            ? `在 ${site} 打开原视频 ↗`
+            : `在${site}打开原视频 ↗`}
       </a>
     </div>
   );
