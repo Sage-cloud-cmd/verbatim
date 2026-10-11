@@ -75,13 +75,16 @@ class Results(unittest.IsolatedAsyncioTestCase):
         text = await obj.call_tool("alice", "verbatim", "read", {"limit": 1}, timeout=1, on_progress=progress)
         self.assertEqual((type(text), "legacy text" in str(text), session.progress is progress), (str, True, True))
 
-    async def test_initialize_instructions_reach_tool_usage_description(self):
+    async def test_initialize_instructions_reach_the_model_once_on_the_first_tool(self):
         class InitSession:
             def __init__(self, *_args): pass
             async def __aenter__(self): return self
             async def __aexit__(self, *_args): pass
             async def initialize(self): return types.SimpleNamespace(instructions="Read original before quoting")
-            async def list_tools(self): return types.SimpleNamespace(tools=[types.SimpleNamespace(name="read", description="Read transcript", inputSchema={"type": "object"})])
+            async def list_tools(self): return types.SimpleNamespace(tools=[
+                types.SimpleNamespace(name="read", description="Read transcript", inputSchema={"type": "object"}),
+                types.SimpleNamespace(name="list", description="List videos", inputSchema={"type": "object"}),
+            ])
         obj, _ = manager(CallToolResult(content=[]))
         async def transport(*args, **kwargs): return None, None
         obj._open_transport = transport
@@ -90,10 +93,11 @@ class Results(unittest.IsolatedAsyncioTestCase):
         with patch("mcp.ClientSession", InitSession):
             task = asyncio.create_task(obj._run_server(conn, ready))
             await asyncio.wait_for(ready, 1)
-            description = conn.adapters[0].get_definition().description
+            descriptions = [adapter.get_definition().description for adapter in conn.adapters]
             conn.shutdown.set()
             await task
-        self.assertEqual(("Read original before quoting" in description, "Read transcript" in description), (True, True))
+        copies = [description.count("Read original before quoting") for description in descriptions]
+        self.assertEqual((copies, "Read transcript" in descriptions[0], "List videos" in descriptions[1]), ([1, 0], True, True))
 
     async def test_turn_cancellation_still_cancels_inflight_call(self):
         started, cancelled = asyncio.Event(), asyncio.Event()
