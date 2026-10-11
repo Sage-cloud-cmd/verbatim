@@ -138,6 +138,8 @@ function SlotEditor({
   const [message, setMessage] = useState<Message | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** The eye: the typed key in plain sight, to see what was pasted. */
+  const [showKey, setShowKey] = useState(false);
   const info = slotInfo[slot];
   /**
    * What this editor is waiting for. 取消 aborts it, and so does the editor going away: an answer
@@ -409,6 +411,7 @@ function SlotEditor({
               type="url"
               placeholder="https://api.example.com/v1"
               autoComplete="off"
+              autoCapitalize="none"
               spellCheck={false}
               value={form.baseUrl}
               onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
@@ -416,17 +419,39 @@ function SlotEditor({
           </Field>
         ) : null}
         <Field label="Key" htmlFor={`${id}-key`}>
-          <input
-            id={`${id}-key`}
-            className="input"
-            type="password"
-            autoComplete="off"
-            value={form.apiKey}
-            placeholder={
-              saved?.keyHint && keyReusable ? `已保存 ····${saved.keyHint}，留空则沿用` : "API Key"
-            }
-            onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
-          />
+          <div className="field-row">
+            {/* Not a password field: to those the browser offers the saved login password, and
+                after a save it asks to keep the key as this site's password. A text field hidden
+                by CSS instead, and marked as none of a password manager's business. */}
+            <input
+              id={`${id}-key`}
+              className={form.apiKey !== "" && !showKey ? "input key-masked" : "input"}
+              type="text"
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              data-1p-ignore
+              data-lpignore="true"
+              value={form.apiKey}
+              placeholder={
+                saved?.keyHint && keyReusable
+                  ? `已保存 ····${saved.keyHint}，留空则沿用`
+                  : "API Key"
+              }
+              onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
+            />
+            <button
+              type="button"
+              className="field-button"
+              aria-label={showKey ? "隐藏 Key" : "显示 Key"}
+              title={showKey ? "隐藏 Key" : "显示 Key"}
+              aria-pressed={showKey}
+              onClick={() => setShowKey((shown) => !shown)}
+            >
+              <Icon name={showKey ? "visibility_off" : "visibility"} />
+            </button>
+          </div>
         </Field>
         <Field label="模型" htmlFor={`${id}-model`}>
           <div className="field-row">
@@ -436,6 +461,7 @@ function SlotEditor({
               value={form.model}
               placeholder="模型名称"
               autoComplete="off"
+              autoCapitalize="none"
               spellCheck={false}
               onChange={(e) => setForm({ ...form, model: e.target.value })}
             />

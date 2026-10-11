@@ -254,6 +254,12 @@ a.group-row:active {
   pointer-events: none;
 }
 
+/* A provider key is typed into a text field (a password field calls up the browser's password
+   manager); this hides it the way a password field would, until the eye is pressed. */
+.key-masked {
+  -webkit-text-security: disc;
+}
+
 .model-chips {
   display: flex;
   flex-wrap: wrap;
