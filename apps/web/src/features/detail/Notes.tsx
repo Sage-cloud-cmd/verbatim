@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
 import type { Notes as NotesData, VideoDetail } from "@verbatim/contract";
-import { useLayoutEffect, useState } from "react";
+import { Component, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeJobError, isApiError, isSettingsProblem } from "../../api/errors";
 import { applySummary, keys, notesQuery } from "../../api/queries";
@@ -21,7 +21,7 @@ type Run = {
   state: VideoDetail["notes"]["state"];
   /** The draft as last polled; null outside `generating`. */
   draft: string | null;
-  /** The transcript the draft on screen is written from. */
+  /** The transcript the draft on screen is written from; outside a job, the one last polled. */
   revision: number | null;
   /** Set once the job dropped its draft and began again: over a new transcript, or not. */
   restarted: "transcript" | "same" | null;
@@ -30,23 +30,107 @@ type Run = {
    * the notes on the page were fetched) are loaded.
    */
   finished: { draft: string | null; notesAt: number } | null;
+  /** 重新生成 was pressed on this page, and the job that starts has not been seen yet. */
+  asked: boolean;
+  /**
+   * How the job is shown, settled once for each job. `stream`: its draft takes the page as it is
+   * written (a first generation, one asked for here, a page opened onto a draft). `hold`: nobody
+   * here asked for it and saved notes were on screen, so those stay until the new ones are
+   * loaded. Null while it cannot be told yet.
+   */
+  show: "stream" | "hold" | null;
+  /** The transcript before the job began; null when the page opened with the job under way. */
+  before: number | null;
 };
+
+type Polled = Pick<Run, "state" | "draft" | "revision">;
+
+const active = (state: Run["state"]) => state === "queued" || state === "generating";
 
 /**
  * The run after another poll. Called while rendering, so that no render in between shows a
  * finished draft gone or typed out again. A draft only ever grows: one that does not continue
  * the last is the job starting over (the transcript gained speakers, or the first write-up was
- * rejected and is being rewritten).
+ * rejected and is being rewritten). `saved`: whether there are saved notes, which are then on
+ * the page (undefined while that is not known).
  */
-function follow(run: Run, now: Pick<Run, "state" | "draft" | "revision">, notesAt: number): Run {
+function follow(run: Run, now: Polled, notesAt: number, saved: boolean | undefined): Run {
+  const next = advance(run, now, notesAt, saved);
+  if (!active(next.state))
+    return next.revision === now.revision ? next : { ...next, revision: now.revision };
+  if (next.show) return next;
+  // A page that opens onto a job: a draft that is there before any saved notes is what it shows.
+  const show = next.draft || saved === false ? "stream" : saved ? "hold" : null;
+  return show ? { ...next, show } : next;
+}
+
+function advance(run: Run, now: Polled, notesAt: number, saved: boolean | undefined): Run {
   if (now.state !== run.state) {
     const finished = now.state === "ready" ? { draft: run.draft, notesAt } : null;
-    return { ...now, restarted: null, finished };
+    if (!active(now.state) || active(run.state))
+      return { ...run, ...now, restarted: null, finished, asked: false };
+    // A job begins under the reader's eyes: what they are reading is not taken from them for a
+    // rewrite they did not ask for (the transcript gained speakers, or was transcribed again).
+    const show = run.asked ? "stream" : saved ? "hold" : null;
+    return { ...now, restarted: null, finished, asked: false, show, before: run.revision };
   }
   if (now.draft === run.draft) return run;
   if (!run.draft) return { ...run, ...now };
   if (now.draft?.startsWith(run.draft)) return { ...run, draft: now.draft };
   return { ...run, ...now, restarted: now.revision === run.revision ? "same" : "transcript" };
+}
+
+/** What scrolls `el`: the nearest box that scrolls on its own (wide screens), or null: the page. */
+function scrollBox(el: Element): Element | null {
+  for (let box = el.parentElement; box && box !== document.body; box = box.parentElement) {
+    const { overflowY } = getComputedStyle(box);
+    if (overflowY === "auto" || overflowY === "scroll") return box;
+  }
+  return null;
+}
+
+/**
+ * Where a reader is in `el`: the share of it above the top edge of what they see, or, while its
+ * beginning is still below that edge, how far below (`gap`).
+ */
+type Place = { share: number } | { gap: number };
+
+const topEdge = (el: Element) => scrollBox(el)?.getBoundingClientRect().top ?? 0;
+
+function placeIn(el: Element): Place {
+  const box = el.getBoundingClientRect();
+  const above = topEdge(el) - box.top;
+  return above <= 0 || box.height <= 0
+    ? { gap: -above }
+    : { share: Math.min(1, above / box.height) };
+}
+
+/** Scrolls so that the reader is at `place` in `el`, whatever its length is now. */
+function goTo(el: Element, place: Place): void {
+  const box = el.getBoundingClientRect();
+  const wanted = "gap" in place ? -place.gap : place.share * box.height;
+  const top = wanted - (topEdge(el) - box.top);
+  if (Math.abs(top) >= 1) (scrollBox(el) ?? window).scrollBy({ top, behavior: "instant" });
+}
+
+/**
+ * Keeps the reader's place in `el` when what it holds is replaced (`version` changes): the same
+ * share of the new text is above the top edge as was of the old. A class, because only
+ * `getSnapshotBeforeUpdate` sees the page as it was before the change.
+ */
+class KeepPlace extends Component<{ el: RefObject<HTMLElement | null>; version: string | null }> {
+  override getSnapshotBeforeUpdate(before: KeepPlace["props"]): Place | null {
+    const el = this.props.el.current;
+    const replaced = before.version !== null && this.props.version !== null;
+    return el && replaced && before.version !== this.props.version ? placeIn(el) : null;
+  }
+  override componentDidUpdate(_props: unknown, _state: unknown, place: Place | null) {
+    const el = this.props.el.current;
+    if (el && place) goTo(el, place);
+  }
+  override render() {
+    return null;
+  }
 }
 
 /** Leave-or-stay question for unsaved edits. */
@@ -92,9 +176,18 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
   const live = n.state === "generating" ? video.notesDraft : null;
   const thinking = n.state === "generating" ? video.notesThinking : null;
   const polled = { state: n.state, draft: live, revision: video.transcriptInfo?.revision ?? null };
-  const [seen, setSeen] = useState<Run>({ ...polled, restarted: null, finished: null });
-  const run = follow(seen, polled, notes.dataUpdatedAt);
+  const [seen, setSeen] = useState<Run>({
+    ...polled,
+    restarted: null,
+    finished: null,
+    asked: false,
+    show: null,
+    before: null,
+  });
+  const saved = notes.data === undefined ? undefined : notes.data !== null;
+  const run = follow(seen, polled, notes.dataUpdatedAt, saved);
   if (run !== seen) setSeen(run);
+  const readingEl = useRef<HTMLDivElement>(null);
 
   // When a generation finishes, fetch the new text. Until it has arrived the job's last draft
   // and its progress card stay as they are, so the page changes once: draft out, notes in.
@@ -138,12 +231,14 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
 
   const regenerate = useMutation({
     mutationFn: () => api("regenerateNotes", { params: { id: video.id } }),
+    onMutate: () => setSeen((r) => ({ ...r, asked: true })),
     onSuccess: (summary) => {
       setConfirmRegenerate(false);
       applySummary(queryClient, summary);
       toast.success("已开始重新生成笔记");
     },
     onError: (e) => {
+      setSeen((r) => ({ ...r, asked: false }));
       setConfirmRegenerate(false);
       toast.error(
         describeError(e, {
@@ -189,8 +284,13 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
     setConfirmCancel(false);
   }
 
-  const running = n.state === "queued" || n.state === "generating";
-  const writing = live || (awaiting ? finished.draft : null) || null;
+  const running = active(n.state);
+  // A rewrite nobody here asked for is written out of sight: the saved notes stay, under one
+  // line that says so, and give way to the new ones in a single step.
+  const hold = run.show === "hold" && (running || awaiting);
+  const holdLine = hold && (running || settling);
+  const moved = run.before !== null && polled.revision !== null && polled.revision !== run.before;
+  const writing = hold ? null : live || (awaiting ? finished.draft : null) || null;
   const shownDraft = useReveal(writing);
   const reading = notes.data && !draft && !writing ? notes.data : null;
   const progress = n.state === "generating" ? n.progress : 100;
@@ -232,7 +332,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
             >
               <Icon name="edit" />
             </button>
-            {n.state === "ready" ? (
+            {n.state === "ready" && !hold ? (
               <button
                 type="button"
                 className="tool-btn"
@@ -284,7 +384,13 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
         </div>
       ) : null}
 
-      {running || settling ? (
+      {holdLine ? (
+        <div className="notes-progress">
+          <div className="notes-progress-line" role="status">
+            <b>{moved ? "转录更新了，" : ""}正在重写笔记，写完自动替换</b>
+          </div>
+        </div>
+      ) : running || settling ? (
         <div className="notes-progress">
           {/* Announce the phase only; the visible count changes every second. */}
           <span className="sr-only" role="status">
@@ -315,7 +421,9 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
         </div>
       ) : null}
 
-      {thinking && !draft ? <Thinking text={thinking} done={live !== null && live !== ""} /> : null}
+      {thinking && !draft && !hold ? (
+        <Thinking text={thinking} done={live !== null && live !== ""} />
+      ) : null}
 
       {n.state === "failed" ? (
         <div className="note note-error notes-alert" role="alert">
@@ -364,7 +472,15 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
         <ErrorNote message={describeError(notes.error)} onRetry={() => void notes.refetch()} />
       ) : null}
 
-      {reading ? <Markdown source={reading.markdown} onSeek={onSeek} /> : null}
+      {reading ? (
+        <div ref={readingEl} className="notes-reading">
+          <Markdown source={reading.markdown} onSeek={onSeek} />
+        </div>
+      ) : null}
+      <KeepPlace
+        el={readingEl}
+        version={reading ? `${reading.revision}${holdLine ? " held" : ""}` : null}
+      />
 
       {shownDraft && !draft ? (
         <div className="notes-writing" aria-busy="true">

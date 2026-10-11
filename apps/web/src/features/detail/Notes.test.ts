@@ -13,13 +13,34 @@ const { Notes } = (await import(untyped("./Notes.tsx"))) as {
   Notes: FunctionComponent<{ video: VideoDetail; onSeek: (ms: number) => void }>;
 };
 
+// linkedom lays nothing out. What the notes need of a layout: the page itself scrolls, the saved
+// notes begin NOTES_TOP down it and are 10px tall for each character.
+const NOTES_TOP = 300;
+const layout = { scrolled: 0 };
+const heightOf = (el: Element) => (el.textContent ?? "").length * 10;
+const scope = globalThis as unknown as Record<string, unknown>;
+const elements = (page.window as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement
+  .prototype as unknown as Record<string, unknown>;
+
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   jest.useFakeTimers();
+  layout.scrolled = 0;
+  scope.getComputedStyle = () => ({ overflowY: "visible" });
+  scope.scrollBy = ({ top }: { top: number }) => {
+    layout.scrolled += top;
+  };
+  elements.getBoundingClientRect = function (this: HTMLElement) {
+    const reading = this.className === "notes-reading";
+    return { top: reading ? NOTES_TOP - layout.scrolled : 0, height: reading ? heightOf(this) : 0 };
+  };
 });
 afterEach(() => {
   jest.useRealTimers();
   globalThis.fetch = realFetch;
+  delete scope.getComputedStyle;
+  delete scope.scrollBy;
+  delete elements.getBoundingClientRect;
 });
 const wait = (ms: number) => page.elapse(ms, (step) => jest.advanceTimersByTime(step));
 
@@ -66,11 +87,23 @@ const saved = (markdown: string, revision: number): NotesData => ({
   updatedAt: "2026-10-01T00:00:00.000Z",
 });
 
-/** The notes endpoint: every request waits until the test answers it. */
+/** The notes endpoint: every request waits until the test answers it. 重新生成 queues a job. */
 function notesServer() {
   const waiting: ((notes: NotesData | null) => void)[] = [];
-  globalThis.fetch = (() =>
-    new Promise<Response>((resolve) => {
+  const sent: string[] = [];
+  globalThis.fetch = ((input: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (method !== "GET") {
+      sent.push(`${method} ${new URL(input, "http://localhost").pathname}`);
+      const { id, title, platform, sourceUrl, durationMs, createdAt, transcript, coverUrl } = ready;
+      return Promise.resolve(
+        Response.json({
+          ...{ id, title, platform, sourceUrl, durationMs, createdAt, transcript, coverUrl },
+          notes: { state: "queued" },
+        }),
+      );
+    }
+    return new Promise<Response>((resolve) => {
       waiting.push((notes) =>
         resolve(
           notes
@@ -78,8 +111,11 @@ function notesServer() {
             : Response.json({ error: { code: "not_found", message: "没有笔记" } }, { status: 404 }),
         ),
       );
-    })) as unknown as typeof fetch;
+    });
+  }) as unknown as typeof fetch;
   return {
+    /** What the page asked the server to change, as `METHOD /path`. */
+    sent,
     /** Answers the oldest request still open; null: there are no notes. */
     async answer(notes: NotesData | null) {
       const next = waiting.shift();
@@ -124,8 +160,19 @@ async function openNotes(first: VideoDetail) {
     (container) => commits.push(look(container)),
   );
   await page.settle();
+  const buttons = () => [...view.container.querySelectorAll("button")];
+  const named = (el: Element) => el.getAttribute("aria-label") ?? el.textContent ?? "";
   return {
+    container: view.container,
     look: () => look(view.container),
+    /** The buttons on the page, by what they are called. */
+    buttons: () => buttons().map(named),
+    /** A click on the button called `name`. */
+    async press(name: string) {
+      const button = buttons().find((el) => named(el) === name);
+      if (!button) throw new Error(`no button called ${name}`);
+      await page.fire(button, "click");
+    },
     /** Every state the page went through since the last call. */
     since: () => commits.splice(0),
     /** The next answer from the video poll. */
@@ -236,4 +283,87 @@ test("a new draft in place of the old one, with no empty poll between, also read
   // The transcript is the same one, so the line does not claim it changed.
   expect(notes.look().text).toContain("笔记从头重写");
   expect(notes.look().text).not.toContain("转录更新了");
+});
+
+// ------------------------------------------------- a rewrite nobody asked for on this page
+
+/** A page on which finished notes are being read. */
+async function openSaved(notes = saved(OLD, 1)) {
+  const server = notesServer();
+  const view = await openNotes(ready);
+  await server.answer(notes);
+  await wait(100);
+  return { server, notes: view };
+}
+const queued = (revision = 1) => video({ state: "queued" }, null, revision);
+const readyAt = (revision: number) =>
+  video({ state: "ready", edited: false, stale: false }, null, revision);
+
+test("saved notes stay up while a rewrite nobody asked for here is written, then give way in one step", async () => {
+  const { server, notes } = await openSaved();
+  expect(notes.look().saved).toContain("这是上一次生成的内容");
+  notes.since();
+
+  // Speakers arrived: the transcript moved on and the server queued the rewrite by itself.
+  await notes.poll(queued(2));
+  await notes.poll(writing(null, 0, 2));
+  await notes.poll(writing(DRAFT, 50, 2));
+  await wait(1_200);
+  expect(notes.look().text).toContain("转录更新了，正在重写笔记，写完自动替换");
+  expect(notes.buttons()).toContain("编辑");
+  expect(notes.buttons()).toContain("复制 Markdown");
+  await notes.poll(readyAt(2));
+  await wait(300);
+  for (const seen of notes.since()) {
+    expect(seen.saved).toContain("这是上一次生成的内容");
+    expect(seen.draft).toBeNull();
+  }
+
+  await server.answer(saved(FINAL, 2));
+  await wait(100);
+  // The old notes, then the new ones: never the draft, never nothing.
+  for (const seen of notes.since()) {
+    expect(seen.draft).toBeNull();
+    expect(seen.saved).not.toBeNull();
+  }
+  expect(notes.look().saved).toContain("整理后的定稿多了这一段");
+  expect(notes.look().saved).not.toContain("这是上一次生成的内容");
+  expect(notes.look().text).not.toContain("正在重写笔记");
+});
+
+test("the line over held notes does not claim the transcript changed when it did not", async () => {
+  const { notes } = await openSaved();
+  await notes.poll(queued(1));
+  expect(notes.look().saved).toContain("这是上一次生成的内容");
+  expect(notes.look().text).toContain("正在重写笔记，写完自动替换");
+  expect(notes.look().text).not.toContain("转录更新了");
+});
+
+test("a regeneration pressed on this page is written out in the open, as before", async () => {
+  const { server, notes } = await openSaved();
+  await notes.press("重新生成");
+  expect(server.sent).toEqual(["POST /api/videos/v1/notes/regenerate"]);
+
+  await notes.poll(queued());
+  await notes.poll(writing(DRAFT));
+  await wait(1_200);
+  expect(notes.look().draft).toContain("草稿写到这里为止");
+  expect(notes.look().saved).toBeNull();
+  expect(notes.look().text).not.toContain("正在重写笔记");
+});
+
+test("the reader keeps their place when the rewritten notes take the old ones' place", async () => {
+  const { server, notes } = await openSaved();
+  const reading = () => notes.container.querySelector(".notes-reading") as HTMLElement;
+  // Halfway through the old notes.
+  layout.scrolled = NOTES_TOP + heightOf(reading()) / 2;
+
+  await notes.poll(queued(2));
+  await notes.poll(writing(DRAFT, 50, 2));
+  await notes.poll(readyAt(2));
+  await server.answer(saved(FINAL, 2));
+  await wait(100);
+  expect(notes.look().saved).toContain("整理后的定稿多了这一段");
+  // Halfway through the new ones, which are several times as long.
+  expect((layout.scrolled - NOTES_TOP) / heightOf(reading())).toBeCloseTo(0.5, 2);
 });
