@@ -9,17 +9,24 @@ import { jobs, transcriptSoFar } from "./schema";
 // it is here. What makes it safe to show:
 //   - It is never a transcript. Nothing else reads this table, so search, export, notes and the
 //     MCP tools cannot come across it, and the video's transcript state is not derived from it.
-//   - It only grows, at its end: an append names the position it continues from and is refused
-//     anywhere else, so there is no hole, no reordering and no rewriting of what was shown.
+//   - It only grows, at its end: an append names the attempt it belongs to and the position it
+//     continues from, and is refused anywhere else. So there is no hole, no reordering, no
+//     rewriting of what was shown, and an attempt that was given up cannot add to its successor.
 //   - It dies with its attempt: the database empties it whenever the job changes hands or state
 //     (the trigger beside the table), and a new attempt inside the same job empties it first.
+
+/**
+ * The row an attempt's text starts from. It holds no sentence: it says which attempt (`run`) the
+ * text belongs to before there is any, and sentences are counted on from it (0, 1, …).
+ */
+const HEAD = -1;
 
 /** Sentences one attempt's text can hold; a position packs the attempt's number above this. */
 const ROOM = 2 ** 21;
 /** Attempt numbers are drawn from 1 up to this, which keeps every position an exact integer. */
 const RUNS = 2 ** 31;
 
-/** Four bound values per row; stay well under SQLite's limit on bound parameters per statement. */
+/** Six bound values per row; stay well under SQLite's limit on bound parameters per statement. */
 const INSERT_BATCH = 1_000;
 
 /** The job, while `workerId` holds it: the test every write by a worker passes (see `queue.ts`). */
@@ -27,6 +34,7 @@ function held(jobId: string, workerId: string) {
   return and(eq(jobs.id, jobId), eq(jobs.state, "running"), eq(jobs.leaseOwner, workerId));
 }
 
+/** The end of the job's text: its last sentence, or the head while there is none. */
 function lastRow(conn: Conn, jobId: string) {
   return conn
     .select({
@@ -43,15 +51,20 @@ function lastRow(conn: Conn, jobId: string) {
 
 /**
  * A new attempt at recognising the job's video begins (the first recognizer, or the backup after
- * the primary gave up): the text an earlier attempt of this job left goes, and the number the new
- * attempt writes under comes back. Null when the worker does not hold the job: nothing is touched.
+ * the primary gave up): the text an earlier attempt of this job left goes, and from now on only
+ * this attempt can add to the job's text. Returns the number it writes under, or null when the
+ * worker does not hold the job: nothing is touched then.
  */
 export function beginTextSoFar(db: Db, jobId: string, workerId: string): number | null {
   return db.transaction(
     (tx) => {
       if (!tx.select({ id: jobs.id }).from(jobs).where(held(jobId, workerId)).get()) return null;
+      const run = randomInt(1, RUNS);
       tx.delete(transcriptSoFar).where(eq(transcriptSoFar.jobId, jobId)).run();
-      return randomInt(1, RUNS);
+      tx.insert(transcriptSoFar)
+        .values({ jobId, idx: HEAD, run, startMs: 0, endMs: 0, text: "" })
+        .run();
+      return run;
     },
     { behavior: "immediate" },
   );
@@ -61,8 +74,8 @@ export function beginTextSoFar(db: Db, jobId: string, workerId: string): number 
  * Adds `sentences` to the end of the job's text so far. `from` is how many sentences attempt
  * `run` has stored already: the new ones go right behind them or not at all. Refused (false,
  * nothing written) when the worker no longer holds the job, when the text is not where the caller
- * believes it is (another attempt's text, a different length), or when it is full. What is stored
- * already is never touched, so an append costs what it adds.
+ * believes it is (it is another attempt's now, or of a different length), or when it is full.
+ * What is stored already is never touched, so an append costs what it adds.
  */
 export function appendTextSoFar(
   db: Db,
@@ -75,8 +88,7 @@ export function appendTextSoFar(
         return false;
       }
       const last = lastRow(tx, at.jobId);
-      const continues =
-        last === undefined ? at.from === 0 : last.run === at.run && last.idx + 1 === at.from;
+      const continues = last !== undefined && last.run === at.run && last.idx + 1 === at.from;
       if (!continues || at.from + sentences.length > ROOM) return false;
       const rows = sentences.map((s, i) => ({
         jobId: at.jobId,
@@ -144,7 +156,7 @@ export function readTextSoFar(
       .limit(1)
       .get();
     const last = job ? lastRow(tx, job.id) : undefined;
-    if (!job || !last) return NOTHING;
+    if (!job || !last || last.idx === HEAD) return NOTHING;
     const held = after % ROOM;
     const continues = after > 0 && Math.floor(after / ROOM) === last.run && held <= last.idx + 1;
     const from = continues ? held : 0;

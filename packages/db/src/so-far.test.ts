@@ -53,7 +53,9 @@ function written(jobId: string, count: number) {
   return run;
 }
 
-const stored = () => db.select().from(transcriptSoFar).all();
+/** Every row there is, and the sentences among them (an attempt's first row holds none). */
+const rows = () => db.select().from(transcriptSoFar).all();
+const stored = () => rows().filter((row) => row.idx >= 0);
 const texts = (read: { segments: { text: string }[] }) => read.segments.map((s) => s.text);
 
 beforeEach(() => {
@@ -103,6 +105,11 @@ describe("writing", () => {
     const jobId = running();
     // Someone else, before anything is there: nothing begins, nothing is stored.
     expect(beginTextSoFar(db, jobId, "someone-else")).toBeNull();
+    // Nor is anything stored for an attempt that was never begun.
+    expect(appendTextSoFar(db, { jobId, workerId: "w", run: 5, from: 0 }, sentences(1))).toBe(
+      false,
+    );
+    expect(rows()).toEqual([]);
     const run = written(jobId, 2);
     const next = (workerId: string) =>
       appendTextSoFar(db, { jobId, workerId, run, from: stored().length }, sentences(1, 50));
@@ -116,12 +123,11 @@ describe("writing", () => {
     finishJob(db, jobId, "w", { state: "failed", code: "asr_failed", detail: null }, AT);
     expect(beginTextSoFar(db, jobId, "w")).toBeNull();
     expect(appendTextSoFar(db, { jobId, workerId: "w", run, from: 0 }, sentences(1))).toBe(false);
-    expect(stored()).toEqual([]);
+    expect(rows()).toEqual([]);
     // What counts is that the job is running, not only whose name is on it.
     db.update(jobs).set({ leaseOwner: "w" }).where(eq(jobs.id, jobId)).run();
     expect(beginTextSoFar(db, jobId, "w")).toBeNull();
-    expect(appendTextSoFar(db, { jobId, workerId: "w", run, from: 0 }, sentences(1))).toBe(false);
-    expect(stored()).toEqual([]);
+    expect(rows()).toEqual([]);
   });
 
   test("a new attempt inside the same job starts from nothing, and the old one cannot add to it", () => {
@@ -130,10 +136,19 @@ describe("writing", () => {
     const backup = beginTextSoFar(db, jobId, "w") as number;
     expect(backup).not.toBe(primary);
     expect(stored()).toEqual([]);
-    expect(readTextSoFar(db, "u", "v", 0, PAGE).segments).toEqual([]);
-    // The attempt that was given up comes back late: with its next sentences, or its first.
+    // To a reader that is nothing at all, as before recognition had got anywhere.
+    expect(readTextSoFar(db, "u", "v", 0, PAGE)).toEqual({
+      segments: [],
+      next: 0,
+      fromStart: true,
+      coveredMs: 0,
+    });
+    // The attempt that was given up comes back late: with its next sentences, or as if it had
+    // none yet. Neither gets in, before the new attempt has written anything or after.
     const late = { jobId, workerId: "w", run: primary };
-    expect(appendTextSoFar(db, { ...late, from: 4 }, sentences(1, 16))).toBe(false);
+    for (const from of [4, 0]) {
+      expect(appendTextSoFar(db, { ...late, from }, sentences(1, 16))).toBe(false);
+    }
     expect(appendTextSoFar(db, { jobId, workerId: "w", run: backup, from: 0 }, sentences(2))).toBe(
       true,
     );
@@ -161,7 +176,7 @@ describe("the text goes with its attempt", () => {
     written(bystander, 2);
     renewLease(db, bystander, "w", 10 * LEASE, AT);
     end(jobId);
-    expect(stored().map((row) => row.jobId)).toEqual([bystander, bystander]);
+    expect(new Set(rows().map((row) => row.jobId))).toEqual(new Set([bystander]));
     expect(readTextSoFar(db, "u", "v", 0, PAGE).segments).toEqual([]);
     expect(readTextSoFar(db, "u", "v2", 0, PAGE).segments).toHaveLength(2);
   });
@@ -174,7 +189,7 @@ describe("the text goes with its attempt", () => {
     }
     written(jobId, 5);
     expect(requeueExpiredLeases(db, AT + 10 * LEASE)).toEqual({ requeued: 0, failed: 1 });
-    expect(stored()).toEqual([]);
+    expect(rows()).toEqual([]);
   });
 
   test("a job taken again never starts with text in it, whoever left some behind", () => {
@@ -188,7 +203,7 @@ describe("the text goes with its attempt", () => {
     expect(readTextSoFar(db, "u", "v", 0, PAGE).segments).toEqual([]);
     // ...and gone the moment somebody is again.
     expect(claimNextJob(db, "w", LEASE, AT + 1)?.id).toBe(jobId);
-    expect(stored()).toEqual([]);
+    expect(rows()).toEqual([]);
   });
 
   test("renewing the lease and reporting progress leave it alone", () => {

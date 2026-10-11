@@ -153,11 +153,12 @@ export const segments = sqliteTable(
  * transcript: it has no revision, nothing searches, exports or summarises it, and the video's
  * transcript state does not change because of it. See `so-far.ts`, the only reader and writer.
  *
- * It belongs to one attempt at recognising the video (`run`, a number drawn afresh for each) and
- * goes when that attempt is over: the trigger in `drizzle/0009_transcript_so_far.sql` empties a
- * job's rows whenever the job changes hands or state (finished, failed, handed back, taken back,
- * claimed again), in the same transaction as that change, whoever makes it; deleting the job or
- * its video takes them along.
+ * It belongs to one attempt at recognising the video (`run`, a number drawn afresh for each; the
+ * row at `idx` -1 holds no sentence and says whose the text is before there is any) and goes when
+ * that attempt is over: the trigger in `drizzle/0009_transcript_so_far.sql` empties a job's rows
+ * whenever the job changes hands or state (finished, failed, handed back, taken back, claimed
+ * again), in the same transaction as that change, whoever makes it; deleting the job or its video
+ * takes them along.
  */
 export const transcriptSoFar = sqliteTable(
   "transcript_so_far",
