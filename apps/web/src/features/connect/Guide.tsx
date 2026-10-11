@@ -65,7 +65,7 @@ export function StepsGuide({
           return (
             <p className="note note-warn">
               <Icon name="warning" />
-              <span className="note-text">安装包暂时拿不到，请联系站长。</span>
+              <span className="note-text">安装包暂时拿不到，请联系管理员。</span>
             </p>
           );
         return (

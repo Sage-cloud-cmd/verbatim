@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { TokenInfo, TokenKind } from "@verbatim/contract";
+import { mcpTools, type TokenInfo, type TokenKind } from "@verbatim/contract";
 import { type FormEvent, useId, useState } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
@@ -9,7 +9,7 @@ import { ErrorNote } from "../../components/common";
 import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { Segmented } from "../../components/Segmented";
-import { Field, Sheet, useSheetGuard } from "../../components/Sheet";
+import { Field, Sheet, useSheetGuard, useStillOpen } from "../../components/Sheet";
 import { toast } from "../../components/toast";
 import { formatRelative, truncate } from "../../lib/format";
 
@@ -22,6 +22,8 @@ const kindOptions = (["mcp", "extension"] as const).map((value) => ({
   label: tokenKindLabel[value],
 }));
 const MAX_PER_KIND = 5;
+/** What a connected AI tool lists: the server offers every tool in the contract. */
+const MCP_TOOL_COUNT = Object.keys(mcpTools).length;
 
 const mcpUrl = () => `${window.location.origin}/mcp`;
 
@@ -74,7 +76,7 @@ function NewToken({ token, kind }: { token: string; kind: TokenKind }) {
                   onCopied={() => setTaken(true)}
                 />
               </li>
-              <li>保存后在 DeepTutor 里测试连接，能看到 6 个工具就成功了。</li>
+              <li>保存后在 DeepTutor 里测试连接，能看到 {MCP_TOOL_COUNT} 个工具就成功了。</li>
             </ol>
           ) : null}
         </>
@@ -88,22 +90,37 @@ function NewToken({ token, kind }: { token: string; kind: TokenKind }) {
   );
 }
 
+/** `counts`: how many tokens of each kind the person already has. */
 function NewTokenForm({
+  counts,
   onCreated,
+  onCancel,
 }: {
+  counts: Record<TokenKind, number>;
   onCreated: (created: { token: string; kind: TokenKind }) => void;
+  onCancel: () => void;
 }) {
   const queryClient = useQueryClient();
   const id = useId();
   const [name, setName] = useState("");
-  const [kind, setKind] = useState<TokenKind>("mcp");
+  // Starts on a kind there is still room for.
+  const [kind, setKind] = useState<TokenKind>(() =>
+    counts.mcp >= MAX_PER_KIND && counts.extension < MAX_PER_KIND ? "extension" : "mcp",
+  );
   const [error, setError] = useState<string | null>(null);
+  /** No room for another of this kind: said before a name is typed, not after it is sent. */
+  const full = counts[kind] >= MAX_PER_KIND;
+  const stillOpen = useStillOpen();
 
   const create = useMutation({
     mutationFn: () => api("createToken", { body: { name: name.trim(), kind } }),
     onSuccess: (result) => {
-      onCreated({ token: result.token, kind: result.info.kind });
       void queryClient.invalidateQueries({ queryKey: keys.tokens });
+      if (stillOpen()) return onCreated({ token: result.token, kind: result.info.kind });
+      // Cancelled while the request was on its way: the token exists and was never shown.
+      toast.error(
+        `令牌「${truncate(result.info.name, 24)}」已经创建，但面板已经关了，令牌没有显示。请在列表里删掉它，再新建一个。`,
+      );
     },
     onError: (e) =>
       setError(
@@ -152,14 +169,24 @@ function NewTokenForm({
           className="seg-tall"
         />
       </Field>
-      {error ? (
+      {full ? (
+        <p className="note note-warn">
+          <Icon name="warning" />
+          <span className="note-text">
+            {tokenKindLabel[kind]}令牌已经有 {MAX_PER_KIND} 个了，请先在列表里删掉不用的。
+          </span>
+        </p>
+      ) : error ? (
         <p className="note note-error" role="alert">
           <Icon name="error" />
           <span className="note-text">{error}</span>
         </p>
       ) : null}
       <div className="sheet-actions">
-        <button type="submit" className="btn btn-primary" disabled={create.isPending}>
+        <button type="button" className="btn btn-gray" onClick={onCancel}>
+          取消
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={create.isPending || full}>
           {create.isPending ? "创建中…" : "创建令牌"}
         </button>
       </div>
@@ -194,6 +221,9 @@ export function TokensSection() {
     extension: list.filter((t) => t.kind === "extension").length,
   };
 
+  /** Both kinds are at their limit: there is nothing 新建 could make. */
+  const allFull = counts.mcp >= MAX_PER_KIND && counts.extension >= MAX_PER_KIND;
+
   function close() {
     setAdding(false);
     setCreated(null);
@@ -203,7 +233,13 @@ export function TokensSection() {
     <div className="settings-block">
       <div className="settings-block-head">
         <h2 className="eyebrow">访问令牌</h2>
-        <button type="button" className="add-chip" onClick={() => setAdding(true)}>
+        <button
+          type="button"
+          className="add-chip"
+          disabled={allFull}
+          title={allFull ? "两类令牌都满了，请先删掉不用的" : undefined}
+          onClick={() => setAdding(true)}
+        >
           <Icon name="add" />
           新建
         </button>
@@ -242,7 +278,7 @@ export function TokensSection() {
       <p className="settings-foot">
         MCP 令牌给 DeepTutor、Claude 等 AI 工具读你的视频库；扩展令牌给浏览器扩展用。每类最多{" "}
         {MAX_PER_KIND} 个（MCP {counts.mcp}/{MAX_PER_KIND} · 扩展 {counts.extension}/{MAX_PER_KIND}
-        ）。
+        ）。{allFull ? "两类都满了，要新建请先删掉不用的。" : null}
       </p>
 
       <Sheet
@@ -261,7 +297,7 @@ export function TokensSection() {
             </div>
           </>
         ) : (
-          <NewTokenForm onCreated={setCreated} />
+          <NewTokenForm counts={counts} onCreated={setCreated} onCancel={close} />
         )}
       </Sheet>
 
