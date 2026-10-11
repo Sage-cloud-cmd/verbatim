@@ -64,6 +64,13 @@
       "when": 1791639173517,
       "tag": "0008_transcript_speakers_pending",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1791701432971,
+      "tag": "0009_transcript_so_far",
+      "breakpoints": true
     }
   ]
 }
