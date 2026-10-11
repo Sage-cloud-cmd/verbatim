@@ -138,3 +138,25 @@ export function vendorOf(setting: {
   if (!base) return null;
   return VENDORS.find((vendor) => vendor.baseUrl === base) ?? null;
 }
+
+/**
+ * Hosts that belong to a listed vendor without being its public address: a dedicated or regional
+ * endpoint is still that vendor's (百炼 hands every workspace its own `*.maas.aliyuncs.com`).
+ */
+const HOST_OWNERS: readonly (readonly [RegExp, string])[] = [
+  [/(^|\.)aliyuncs\.com$/, "阿里云百炼"],
+  [/(^|\.)siliconflow\.(cn|com)$/, "硅基流动"],
+  [/(^|\.)deepseek\.com$/, "DeepSeek"],
+  [/(^|\.)volces\.com$/, "火山方舟（豆包）"],
+];
+
+/** Whose API a typed address is, where its host says so; null for anyone else's. */
+export function hostOwner(baseUrl: string | null): string | null {
+  let host: string;
+  try {
+    host = new URL(baseUrl ?? "").hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  return HOST_OWNERS.find(([pattern]) => pattern.test(host))?.[1] ?? null;
+}

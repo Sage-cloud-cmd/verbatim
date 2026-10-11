@@ -35,7 +35,7 @@ export function notesStatus(state: NotesState): string {
     case "waiting":
       return "笔记等转录完成后生成";
     case "unconfigured":
-      return "没有配置 LLM，不生成笔记";
+      return "没有配置写笔记的模型，不生成笔记";
     case "none":
       return "还没有笔记";
     case "queued":
