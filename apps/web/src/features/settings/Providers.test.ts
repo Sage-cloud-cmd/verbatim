@@ -393,9 +393,7 @@ test("a vendor's key already stored in another slot is offered instead of asked 
   const settings = await openSettings();
   await settings.open("LLM（写笔记）");
   // 百炼 is what the menu starts on, and the backup slot has its key.
-  expect(settings.keyField().placeholder).toBe(
-    "沿用「语音识别（备用）」里的 Key ····9fA1，留空即可",
-  );
+  expect(settings.keyField().placeholder).toBe("留空则沿用 ····9fA1（语音识别（备用））");
   await settings.type("model", "qwen-plus");
   await settings.press("测试");
   expect(api.sent("POST", "/llm/test")[0]?.body).toEqual({
