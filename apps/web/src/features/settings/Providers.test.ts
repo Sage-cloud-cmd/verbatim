@@ -18,6 +18,13 @@ const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query
 const { ProvidersSection } = (await import(untyped("./Providers.tsx"))) as {
   ProvidersSection: FunctionComponent;
 };
+// The dialog every signed-in page has around it, for an expired session.
+const { SessionExpiredDialog, clearSessionExpired } = (await import(
+  untyped("../../components/status.tsx")
+)) as {
+  SessionExpiredDialog: FunctionComponent<{ onSignIn: () => void }>;
+  clearSessionExpired: () => void;
+};
 
 // linkedom answers null for the `type` of an <input> that has no such attribute; browsers say
 // "text", and React only listens to typing in inputs whose type it knows.
@@ -38,6 +45,7 @@ beforeEach(() => {
 afterEach(async () => {
   // Nothing left for the next test or file: the toasts (one module for every page) time out.
   await page.settle(() => jest.advanceTimersByTime(20_000));
+  await page.settle(clearSessionExpired);
   jest.useRealTimers();
   globalThis.fetch = realFetch;
 });
@@ -110,7 +118,12 @@ const text = (node: Element | null | undefined) =>
 async function openSettings() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = await page.mount(
-    createElement(QueryClientProvider, { client }, createElement(ProvidersSection)),
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(ProvidersSection),
+      createElement(SessionExpiredDialog, { onSignIn() {} }),
+    ),
   );
   await moment();
   const root = view.container;
@@ -121,9 +134,12 @@ async function openSettings() {
   };
   const field = (name: "vendor" | "url" | "key" | "model") =>
     need(sheet()?.querySelector<HTMLInputElement>(`[id$="-${name}"]`), `${name} field`);
+  /** A button by its words, or by its name where it is only an icon. */
   const button = (label: string, within: Element | null = sheet()) =>
     need(
-      [...(within?.querySelectorAll("button") ?? [])].find((b) => text(b) === label),
+      [...(within?.querySelectorAll("button") ?? [])].find(
+        (b) => text(b) === label || b.getAttribute("aria-label") === label,
+      ),
       `button 「${label}」`,
     );
   const row = (title: string) =>
@@ -132,6 +148,9 @@ async function openSettings() {
       `row 「${title}」`,
     );
   return {
+    /** Whether the page has stopped to ask for a new sign-in. */
+    asksToSignIn: () =>
+      [...root.querySelectorAll("dialog.dialog[open]")].some((d) => text(d).includes("重新登录")),
     /** The title of the panel that is open; null when none is. */
     panel: () => (sheet() ? text(sheet()?.querySelector("h2")) : null),
     /** What the list says about a slot. */
@@ -158,6 +177,13 @@ async function openSettings() {
       await page.fire(select, "change");
     },
     value: (name: "url" | "key" | "model") => field(name).value,
+    /** The key field as the browser classes it, and the grey words in it while it is empty. */
+    keyField: () => ({
+      type: field("key").getAttribute("type"),
+      placeholder: field("key").getAttribute("placeholder") ?? "",
+    }),
+    /** Whether what was typed as the key shows as dots. */
+    keyHidden: () => field("key").classList.contains("key-masked"),
     has: (label: string) =>
       [...(sheet()?.querySelectorAll("button") ?? [])].some((b) => text(b) === label),
     press: (label: string) => page.fire(button(label), "click"),
@@ -289,4 +315,153 @@ test("a write that ends after its panel was closed shows in the list and leaves 
   await api.sent("DELETE", "/llm")[0]?.answer({ slots: [saved] });
   expect(settings.row("LLM（写笔记）")).toContain("未配置");
   expect(settings.panel()).toBe("语音识别（备用）");
+});
+
+test("the key is not a password field, and stays hidden until the eye is pressed", async () => {
+  server([setting("asr_primary", {})]);
+  const settings = await openSettings();
+  await settings.open("语音识别（主）");
+  // To a password field the browser offers the login password, and asks to save the key as one.
+  expect(settings.keyField().type).not.toBe("password");
+  // Nothing typed: the words about the stored key are not hidden with it.
+  expect(settings.keyField().placeholder).toContain("····7Q2k");
+  expect(settings.keyHidden()).toBe(false);
+
+  await settings.type("key", "sk-first-0123456789abcd");
+  expect(settings.keyHidden()).toBe(true);
+  await settings.press("显示 Key");
+  expect(settings.keyHidden()).toBe(false);
+  await settings.press("隐藏 Key");
+  expect(settings.keyHidden()).toBe(true);
+});
+
+test("a session that ran out brings up the sign-in dialog, not only a sentence in the form", async () => {
+  const api = server([setting("asr_primary", {})]);
+  const settings = await openSettings();
+  await settings.open("语音识别（主）");
+  await settings.press("测试");
+  expect(settings.asksToSignIn()).toBe(false);
+  await api
+    .sent("POST", "/asr_primary/test")[0]
+    ?.answer({ error: { code: "unauthorized", message: "未登录" } }, 401);
+  expect(settings.asksToSignIn()).toBe(true);
+  // What was typed is still there for after signing in.
+  expect(settings.panel()).toBe("语音识别（主）");
+});
+
+test("a failed test names the listed vendor, and the address only under 「其他」", async () => {
+  const api = server();
+  const settings = await openSettings();
+  await settings.open("LLM（写笔记）");
+  await settings.choose("deepseek");
+  await settings.type("key", "sk-good-0123456789abcd");
+  await settings.type("model", "deepseek-chat");
+  await settings.press("测试");
+  await api.sent("POST", "/llm/test")[0]?.answer({ ok: false, reason: "unreachable" });
+  expect(settings.note()).toBe("测试失败：连不上 DeepSeek");
+
+  await settings.choose("other");
+  await settings.type("url", "https://api.example.com/v1");
+  await settings.type("model", "gpt-x");
+  await settings.press("测试");
+  await api.sent("POST", "/llm/test")[1]?.answer({ ok: false, reason: "unreachable" });
+  expect(settings.note()).toBe("测试失败：连不上接口地址");
+});
+
+test("looking at another vendor and coming back finds the address and model as they were typed", async () => {
+  server();
+  const settings = await openSettings();
+  await settings.open("LLM（写笔记）");
+  await settings.choose("other");
+  await settings.type("url", "https://gateway.example.com/v1");
+  await settings.type("model", "my-model");
+  await settings.choose("deepseek");
+  expect(settings.value("model")).toBe("");
+  await settings.type("model", "deepseek-chat");
+  await settings.choose("other");
+  expect(settings.value("url")).toBe("https://gateway.example.com/v1");
+  expect(settings.value("model")).toBe("my-model");
+  await settings.choose("deepseek");
+  expect(settings.value("model")).toBe("deepseek-chat");
+});
+
+test("a vendor's key already stored in another slot is offered instead of asked for again", async () => {
+  const api = server([
+    setting("asr_primary", { provider: "siliconflow", model: "FunAudioLLM/SenseVoiceSmall" }),
+    setting("asr_backup", { keyHint: "9fA1" }),
+  ]);
+  const settings = await openSettings();
+  await settings.open("LLM（写笔记）");
+  // 百炼 is what the menu starts on, and the backup slot has its key.
+  expect(settings.keyField().placeholder).toBe(
+    "沿用「语音识别（备用）」里的 Key ····9fA1，留空即可",
+  );
+  await settings.type("model", "qwen-plus");
+  await settings.press("测试");
+  expect(api.sent("POST", "/llm/test")[0]?.body).toEqual({
+    provider: "dashscope",
+    baseUrl: null,
+    model: "qwen-plus",
+    keyFrom: "asr_backup",
+  });
+  await api.sent("POST", "/llm/test")[0]?.answer(passed);
+
+  // A key typed here is the one that counts: no other slot is named beside it.
+  await settings.type("key", "sk-typed-0123456789abcd");
+  await settings.press("测试");
+  expect(api.sent("POST", "/llm/test")[1]?.body).toEqual({
+    provider: "dashscope",
+    baseUrl: null,
+    model: "qwen-plus",
+    apiKey: "sk-typed-0123456789abcd",
+  });
+  await api.sent("POST", "/llm/test")[1]?.answer(passed);
+
+  // A vendor no slot has a key for is asked for one, as before.
+  await settings.type("key", "");
+  await settings.choose("deepseek");
+  expect(settings.keyField().placeholder).toBe("API Key");
+  await settings.type("model", "deepseek-chat");
+  await settings.press("测试");
+  expect(settings.note()).toContain("请填写 Key");
+  expect(api.sent("POST", "/llm/test")).toHaveLength(2);
+});
+
+test("a slot that still has its own key for the vendor keeps it and names no other slot", async () => {
+  const api = server([
+    setting("asr_primary", { keyHint: "7Q2k" }),
+    setting("asr_backup", { keyHint: "9fA1" }),
+  ]);
+  const settings = await openSettings();
+  await settings.open("语音识别（主）");
+  expect(settings.keyField().placeholder).toBe("已保存 ····7Q2k，留空则沿用");
+  await settings.press("测试");
+  expect(api.sent("POST", "/asr_primary/test")[0]?.body).toEqual({
+    provider: "dashscope",
+    baseUrl: null,
+    model: "qwen-audio-3.0-asr-flash",
+  });
+});
+
+test("an address typed without https:// and a key pasted with blanks around it are sent as meant", async () => {
+  const api = server();
+  const settings = await openSettings();
+  await settings.open("LLM（写笔记）");
+  await settings.choose("other");
+  await settings.type("url", "api.example.com/v1");
+  await settings.type("model", "gpt-x");
+  // Blanks alone are no key at all.
+  await settings.type("key", " \t ");
+  await settings.press("测试");
+  expect(settings.note()).toContain("请填写 Key");
+  expect(api.calls).toEqual([]);
+
+  await settings.type("key", "  sk-good-0123456789abcd\t");
+  await settings.press("测试");
+  expect(api.sent("POST", "/llm/test")[0]?.body).toEqual({
+    provider: "openai_compatible",
+    baseUrl: "https://api.example.com/v1",
+    model: "gpt-x",
+    apiKey: "sk-good-0123456789abcd",
+  });
 });

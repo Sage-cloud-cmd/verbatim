@@ -727,20 +727,27 @@ export function createMockApp(options: MockOptions = {}) {
     };
   }
 
-  /** The key a draft would use: its own, or the stored one while provider and baseUrl are unchanged. */
+  /**
+   * The key a draft would use, by the server's rule: its own; else the slot's stored one; else the
+   * one stored in the slot `keyFrom` names. A stored key counts only while the slot holding it is
+   * for the draft's provider and baseUrl.
+   */
   function keyFor(
     userId: string,
     slot: ProviderSlot,
-    draft: Pick<ProviderDraft, "provider" | "baseUrl" | "apiKey">,
+    draft: Pick<ProviderDraft, "provider" | "baseUrl" | "apiKey" | "keyFrom">,
   ): string {
     if (draft.provider === "openai_compatible" && !draft.baseUrl)
       fail("validation_failed", "OpenAI 兼容接口需要填写接口地址");
     if (draft.apiKey) return draft.apiKey;
-    const stored = slotsOf(userId).find((p) => p.slot === slot);
     const baseUrl = draft.provider === "openai_compatible" ? draft.baseUrl : null;
-    if (stored && stored.provider === draft.provider && stored.baseUrl === baseUrl)
-      return stored.apiKey;
-    return fail("validation_failed", "需要填写 Key");
+    const keyIn = (asked: ProviderSlot | undefined) => {
+      const stored = slotsOf(userId).find((p) => p.slot === asked);
+      return stored && stored.provider === draft.provider && stored.baseUrl === baseUrl
+        ? stored.apiKey
+        : null;
+    };
+    return keyIn(slot) ?? keyIn(draft.keyFrom) ?? fail("validation_failed", "请填写 Key");
   }
 
   /** Addresses containing "timeout"/"unreachable" and keys containing "bad"/"quota" fail on purpose. */
