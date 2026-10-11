@@ -60,7 +60,11 @@ export interface Library {
   notes(userId: UserId, id: string): Promise<Notes>;
   editNotes(userId: UserId, id: string, request: UpdateNotesRequest): Promise<Notes>;
   regenerateNotes(userId: UserId, id: string): Promise<VideoSummary>;
-  search(userId: UserId, query: SearchQuery): Promise<SearchResult>;
+  /**
+   * `first`: which hits lead. Lines (the default) are evidence before names, what the MCP tool
+   * promises; a person searching their library sees the videos named after the term first.
+   */
+  search(userId: UserId, query: SearchQuery, first?: "lines" | "titles"): Promise<SearchResult>;
 }
 
 /** Resolves a Bearer token of the given kind to its owner. Revoked, unknown or disabled-owner tokens give null. */

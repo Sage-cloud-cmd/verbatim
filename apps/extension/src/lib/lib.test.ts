@@ -73,9 +73,9 @@ test("a refusal shows the server's reason; internal errors and bare codes keep t
       readSettings: async () => settings,
       fetch: async () => Response.json({ error: { code, message } }, { status }),
     });
-  expect(await refusing("conflict", "请先在设置里配置 LLM").regenerateNotes("v1")).toEqual({
+  expect(await refusing("conflict", "请先在设置里配置写笔记的模型").regenerateNotes("v1")).toEqual({
     ok: false,
-    message: "请先在设置里配置 LLM",
+    message: "请先在设置里配置写笔记的模型",
     code: "conflict",
   });
   // The reported dead end: an expired audio address read as "Verbatim 不支持这个页面".

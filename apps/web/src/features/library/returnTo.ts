@@ -49,3 +49,6 @@ export function noteLocation(index: number, pathname: string, search: Record<str
 
 /** Where the back arrow of the page at `index` leads. */
 export const backFrom = (index: number): BackTarget => backTarget(trail, index, lastUsed);
+
+/** The category and order the library was last shown in: where its tab leads from elsewhere. */
+export const lastUsedLibrary = (): LibrarySearch => lastUsed;

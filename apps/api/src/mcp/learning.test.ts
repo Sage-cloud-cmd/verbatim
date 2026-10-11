@@ -309,7 +309,7 @@ test("missing notes yield useful context and a configured-service recovery path"
   expect({
     notes: context?.structuredContent?.notes,
     chapters: context?.structuredContent?.chapters,
-    next: actions?.some((a) => a.includes("LLM")),
+    next: actions?.some((a) => a.includes("写笔记的模型")),
     failed: generated?.isError,
     jobs: server.db.select().from(jobs).all().length,
   }).toEqual({ notes: null, chapters: [], next: true, failed: true, jobs: 0 });

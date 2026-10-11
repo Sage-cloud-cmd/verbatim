@@ -92,7 +92,7 @@ test("a 小鹅通 address the server calls unusable is dropped too, and the serv
 test("a refusal that says nothing about the address leaves it usable for the next try", async () => {
   const busy: Result<CreateVideoResponse> = {
     ok: false,
-    message: "同时最多 3 个转录任务，请等前面的完成",
+    message: "同时最多转 3 个视频，请等前面的转完",
     code: "limit_reached",
   };
   const { result, log } = await run(DOUYIN, { ok: true, value: media(DOUYIN) }, [busy]);

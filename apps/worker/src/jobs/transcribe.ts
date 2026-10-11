@@ -20,6 +20,8 @@ import {
   type SpeakersLater,
 } from "@verbatim/core";
 import {
+  appendTextSoFar,
+  beginTextSoFar,
   DAY_MS,
   type DataPaths,
   type Db,
@@ -38,6 +40,7 @@ import {
 } from "@verbatim/db";
 import { type JobContext, LeaseLost } from "../context";
 import { saveCover } from "../covers";
+import { latestEvery } from "../throttle";
 
 /**
  * Where the worker reads a video's audio from: what the server already holds (an original still
@@ -88,9 +91,66 @@ function noRecognizer(): JobFailure {
   return new JobFailure("asr_not_configured", "请先在设置里配置语音识别服务");
 }
 
+const sameSentence = (a: SegmentInput | undefined, b: SegmentInput) =>
+  a !== undefined && a.startMs === b.startMs && a.endMs === b.endMs && a.text === b.text;
+
+/**
+ * Saves the text one recognizer hands over while it works (`PartialText`), for the owner to read
+ * in the meantime: at most once every `soFarEveryMs`, the newest hand-over each time, and of it
+ * only the sentences not saved before, cleaned as a transcript's are. Starting it empties whatever
+ * an earlier recognizer of the same job had got to.
+ *
+ * The text shown must never contradict itself, whatever the recognizer does: a hand-over that does
+ * not begin with what was saved, or that goes back in time, ends the saving for this recognizer,
+ * as does the database refusing an append (the job is no longer ours). What is there then stays
+ * as it is until the job's outcome removes it. None of this ever fails the transcription.
+ */
+function textSoFarWriter(ctx: JobContext) {
+  const { db, job, settings } = ctx;
+  let run: number | null = null;
+  /** How many sentences of the recognizer's list are dealt with, and the last of them. */
+  let taken = 0;
+  let last: SegmentInput | null = null;
+  /** How many are stored: fewer than `taken` when blank ones were dropped. */
+  let stored = 0;
+  let open = true;
+
+  const save = (sentences: readonly SegmentInput[]): void => {
+    if (!open) return;
+    run ??= beginTextSoFar(db, job.id, settings.workerId);
+    const edge = last;
+    const continues =
+      sentences.length >= taken && (edge === null || sameSentence(sentences[taken - 1], edge));
+    const fresh = continues ? normalizeSegments(sentences.slice(taken)) : [];
+    const inOrder = edge === null || fresh.every((s) => s.startMs >= edge.startMs);
+    const at = { jobId: job.id, workerId: settings.workerId, run: run ?? 0, from: stored };
+    // No number to write under means the job is not ours (any more).
+    open =
+      run !== null &&
+      continues &&
+      inOrder &&
+      (fresh.length === 0 || appendTextSoFar(db, at, fresh));
+    if (!open) return;
+    taken = sentences.length;
+    last = sentences.at(-1) ?? last;
+    stored += fresh.length;
+  };
+  const saved = latestEvery<readonly SegmentInput[]>(settings.soFarEveryMs, (sentences) => {
+    try {
+      save(sentences);
+    } catch {
+      // A busy database: the next save does what this one could not.
+    }
+  });
+  // Nothing handed over yet: this only empties what an earlier recognizer left.
+  saved.push([]);
+  return { take: saved.push, stop: saved.stop };
+}
+
 /**
  * `asr_primary`, then `asr_backup` if the primary fails (or is not set). Each slot's key is
- * decrypted for its own call only.
+ * decrypted for its own call only, and each recognizer's text so far is its own: the backup starts
+ * from nothing, never on top of what the primary had got to.
  */
 async function recognizeSpeech(
   ctx: JobContext,
@@ -102,13 +162,20 @@ async function recognizeSpeech(
   for (const slot of ASR_SLOTS) {
     const credentials = loadCredentials(db, box, job.userId, slot);
     if (credentials === null) continue;
+    const soFar = textSoFarWriter(ctx);
     try {
-      return await ctx.platforms.transcribe(audio, credentials, ctx.signal, (p) =>
-        ctx.progress("transcribing", p),
+      return await ctx.platforms.transcribe(
+        audio,
+        credentials,
+        ctx.signal,
+        (p) => ctx.progress("transcribing", p),
+        soFar.take,
       );
     } catch (error) {
       if (ctx.signal.aborted) throw error;
       failure = redactKey(error, credentials);
+    } finally {
+      soFar.stop();
     }
   }
   throw failure;
@@ -233,6 +300,11 @@ async function addSpeakers(
  * has an LLM → keep the audio for the player until it expires. The cover is fetched beside
  * recognition, and speakers that are not in when the text is are added afterwards (`addSpeakers`):
  * neither holds the text back. Returns where the time went, for the log.
+ *
+ * While speech is recognised, what has been recognised so far is saved for the owner to read
+ * (`textSoFarWriter`). That text is not the transcript and does not outlive the attempt: recording
+ * the job's outcome, whichever it is, removes it in the same transaction (the database sees to
+ * that: see `transcriptSoFar` in the schema).
  */
 export async function runTranscribe(ctx: JobContext): Promise<string> {
   const { db, job } = ctx;

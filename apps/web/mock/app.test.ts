@@ -246,3 +246,62 @@ test("a vendor's key is lent between slots by the server's rule: the named slot,
   });
   expect(other.status).toBe(400);
 });
+
+test("a video being transcribed can be read as it goes: the beginning of its transcript, growing, gone when the transcript is there", async () => {
+  const { app, call } = await signedIn();
+  const created = await call("POST", "/api/videos", {
+    kind: "url",
+    url: "https://media.example.com/long-lecture.mp3",
+  });
+  const { id } = ((await created.json()) as { video: { id: string } }).video;
+  type Sentence = { index: number; startMs: number; text: string; speaker?: number };
+  type SoFar = {
+    segments: Sentence[];
+    next: number;
+    fromStart: boolean;
+    coveredMs: number;
+    durationMs: number | null;
+  };
+  const soFar = async (after: number) =>
+    (await (
+      await call("GET", `/api/videos/${id}/transcript/so-far?after=${after}`)
+    ).json()) as SoFar;
+  const state = async () =>
+    ((await (await call("GET", `/api/videos/${id}`)).json()) as { transcript: { state: string } })
+      .transcript.state;
+
+  // Nothing while it waits its turn and while its audio is fetched.
+  expect(await soFar(0)).toMatchObject({ segments: [], next: 0, fromStart: true, coveredMs: 0 });
+  for (let i = 0; i < 200 && (await state()) !== "transcribing"; i += 1) app.tick();
+  expect(await state()).toBe("transcribing");
+
+  // Then a little more with every step, each answer continuing the one before.
+  const held: Sentence[] = [];
+  let next = 0;
+  let steps = 0;
+  for (let i = 0; i < 60 && (await state()) === "transcribing"; i += 1) {
+    const answer = await soFar(next);
+    if (answer.segments.length > 0) {
+      expect(answer.fromStart).toBe(held.length === 0);
+      expect(answer.segments[0]?.index).toBe(held.length);
+      expect(answer.durationMs).toBe(36 * 60_000);
+      held.push(...answer.segments);
+      expect(answer.coveredMs).toBeGreaterThan(held.at(-1)?.startMs ?? 0);
+      next = answer.next;
+      steps += 1;
+    }
+    app.tick();
+  }
+  expect(steps).toBeGreaterThan(10);
+  expect(held.every((s) => s.speaker === undefined)).toBe(true);
+
+  // The transcript is there: the text so far is over, and was that transcript's beginning.
+  expect(await state()).toBe("ready");
+  expect(await soFar(next)).toMatchObject({ segments: [], next: 0, fromStart: true });
+  const transcript = (await (
+    await call("GET", `/api/videos/${id}/transcript?limit=10000`)
+  ).json()) as { segments: Sentence[] };
+  expect(held.length).toBeGreaterThan(transcript.segments.length * 0.8);
+  const line = ({ index, startMs, text }: Sentence) => ({ index, startMs, text });
+  expect(transcript.segments.slice(0, held.length).map(line)).toEqual(held.map(line));
+});

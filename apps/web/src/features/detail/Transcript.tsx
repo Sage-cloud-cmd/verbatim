@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import type { TranscriptState } from "@verbatim/contract";
 import {
   formatTimestamp,
   groupParagraphs,
@@ -9,15 +10,20 @@ import {
 } from "@verbatim/core";
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { describeError, isSettingsProblem } from "../../api/errors";
-import { knownTranscriptRevision, transcriptQuery, transcriptReadable } from "../../api/queries";
+import {
+  knownTranscriptRevision,
+  textSoFarQuery,
+  transcriptQuery,
+  transcriptReadable,
+} from "../../api/queries";
 import { ErrorNote, Loading, LongText, ProgressBar, Tag } from "../../components/common";
 import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { isInProgress, transcriptIcon, transcriptLabel, transcriptTone } from "../../lib/format";
 import { useReducedMotion } from "../../lib/useMediaQuery";
 import { useWorkerDown } from "../../lib/useWorkerDown";
-import { readPlace, restorePlace } from "./readingPlace";
-import type { VideoView } from "./view";
+import { type ReadingPlace, readPlace, restorePlace } from "./readingPlace";
+import { foldTextSoFar, soFarLine, type VideoView, whichText } from "./view";
 
 /** Ask the transcript to bring `ms` into view; a new `seq` asks again for the same spot. */
 export type ScrollRequest = { ms: number; seq: number; smooth: boolean };
@@ -70,18 +76,74 @@ export function Transcript({
     void refetch();
   }, [wanted, latest, isFetching, refetch]);
 
+  // While a video is transcribed for the first time, what has been recognised so far can be read:
+  // the first minutes are there long before the last. Every stretch of transcribing has a text of
+  // its own, so one that follows a failure or a retry starts from nothing, whatever was held.
+  const mayHaveText = t.state === "transcribing" || t.state === "ready";
+  const [stretch, setStretch] = useState({ live: mayHaveText, n: 0 });
+  if (stretch.live !== mayHaveText) {
+    setStretch({ live: mayHaveText, n: stretch.n + (mayHaveText ? 1 : 0) });
+  }
+  const soFar = useQuery({
+    ...textSoFarQuery(video.id, stretch.n, foldTextSoFar),
+    enabled: t.state === "transcribing" && !readable,
+  });
+  const text = whichText(latest, soFar.data, t.state) === "soFar" ? soFar.data : latest;
+
   // The text on screen stays until its replacement has arrived, and the reader's place is kept
-  // across the swap: the paragraph at the top of the view is found again by its time.
-  const [shown, setShown] = useState(latest);
+  // across the swap: the paragraph at the top of the view is found again by its time. That goes
+  // for the transcript taking the place of the text so far as for one transcript replacing another.
+  const [shown, setShown] = useState(text);
   const paragraphs = useMemo(() => groupParagraphs(shown?.segments ?? []), [shown]);
+  /** The text so far, when that is what is on screen. */
+  const partial = shown !== undefined && "next" in shown ? shown : null;
+  const readingSoFar = partial !== null;
+  // The transcript is stored and on its way. Until it is on screen, nothing above the text so far
+  // changes in this pane: what appears or goes there comes in the same step as the swap.
+  const awaited = readingSoFar && t.state === "ready";
+  const status: TranscriptState = awaited ? { state: "transcribing", progress: 100 } : t;
+
+  // Outside this pane one thing does change in that moment: the player gets its audio and is no
+  // longer the height it was, which on a narrow screen (where the page itself scrolls) moves the
+  // text under the reader. So while the text so far is read, where the reader is gets noted as
+  // they scroll, and is put back in that step, for browsers that do not hold the place themselves
+  // (Safari).
+  const reading = useRef<ReadingPlace | null>(null);
+  useEffect(() => {
+    if (!readingSoFar) {
+      reading.current = null;
+      return;
+    }
+    const note = () => {
+      reading.current = readPlace(list.current);
+    };
+    note();
+    // Captured at the window: the pane's own scroll box (wide screens) is heard there too.
+    window.addEventListener("scroll", note, { passive: true, capture: true });
+    return () => window.removeEventListener("scroll", note, { capture: true });
+  }, [readingSoFar]);
+  useLayoutEffect(() => {
+    const place = reading.current;
+    if (awaited && place) restorePlace(list.current, place.index, place.offset);
+  }, [awaited]);
+
   const keep = useRef<{ ms: number; offset: number } | null>(null);
   useLayoutEffect(() => {
-    if (latest === shown) return;
-    const place = shown && latest && paragraphs.length > 0 ? readPlace(list.current) : null;
+    if (text === shown) return;
+    // More sentences at the end of the same text so far move nothing that is on screen.
+    const grows =
+      partial !== null &&
+      text !== undefined &&
+      "next" in text &&
+      text.segments[0] === partial.segments[0];
+    // Where the reader is: as noted while they read the text so far (this very step may have
+    // moved the page under them already), else as it is now.
+    const now = () => (partial !== null ? reading.current : readPlace(list.current));
+    const place = !grows && shown && text && paragraphs.length > 0 ? now() : null;
     const from = place ? paragraphs[place.index] : undefined;
     keep.current = place && from ? { ms: from.startMs, offset: place.offset } : null;
-    setShown(latest);
-  }, [latest, shown, paragraphs]);
+    setShown(text);
+  }, [text, shown, partial, paragraphs]);
   useLayoutEffect(() => {
     const place = keep.current;
     keep.current = null;
@@ -144,29 +206,33 @@ export function Transcript({
           </button>
         ) : null}
       </div>
-      {info?.speakersPending ? (
+      {info?.speakersPending && !awaited ? (
         <p className="transcript-note" role="status">
           正在区分说话人，完成后会自动标上
         </p>
       ) : null}
 
       <div className="transcript-body">
-        {t.state !== "ready" ? (
+        {status.state !== "ready" ? (
           <div className="transcript-status">
-            <Tag tone={transcriptTone(t)} icon={transcriptIcon(t)}>
-              {transcriptLabel(t, workerDown)}
+            <Tag tone={transcriptTone(status)} icon={transcriptIcon(status)}>
+              {transcriptLabel(status, workerDown)}
             </Tag>
             {t.state === "failed" && t.error.detail ? (
               <LongText className="job-detail" text={t.error.detail} lines={3} />
             ) : null}
-            {t.state === "transcribing" ? (
-              <ProgressBar value={t.progress} label="转录进度" />
+            {status.state === "transcribing" ? (
+              <ProgressBar value={status.progress} label="转录进度" />
             ) : null}
-            {t.state === "queued" || t.state === "fetching" || t.state === "transcribing" ? (
+            {status.state === "queued" ||
+            status.state === "fetching" ||
+            status.state === "transcribing" ? (
               <p>
-                {paragraphs.length > 0
-                  ? "完成后会替换下面的旧转录，不用刷新。"
-                  : "完成后会自动显示，不用刷新。"}
+                {partial !== null
+                  ? "已经识别出来的部分可以先读，后面的会接着出来。"
+                  : paragraphs.length > 0
+                    ? "完成后会替换下面的旧转录，不用刷新。"
+                    : "完成后会自动显示，不用刷新。"}
               </p>
             ) : null}
             {/* Whether it can be transcribed again is only known once the video itself is in. */}
@@ -194,7 +260,9 @@ export function Transcript({
           </div>
         ) : null}
 
-        {readable && segments.isPending ? <Loading label="正在载入转录…" /> : null}
+        {readable && segments.isPending && partial === null ? (
+          <Loading label="正在载入转录…" />
+        ) : null}
         {segments.isError ? (
           <ErrorNote
             message={describeError(segments.error)}
@@ -241,6 +309,11 @@ export function Transcript({
             </div>
           ))}
         </div>
+        {partial !== null ? (
+          <p className="loading" role="status">
+            {soFarLine(partial, t.state === "ready")}
+          </p>
+        ) : null}
       </div>
 
       <ConfirmDialog

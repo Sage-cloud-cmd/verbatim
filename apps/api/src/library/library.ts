@@ -79,7 +79,9 @@ export type LibraryDeps = {
  * video may come either way: pasted as a link, or imported from its page.
  */
 const SERVER_FETCHED = new Set(["bilibili", "douyin", "web"]);
-const EXTENSION_ONLY = "小鹅通和 YouTube 需要在视频页面用 Verbatim 浏览器扩展导入";
+// True on a computer and on a phone: the web page links 「浏览器扩展」 and 「先录屏再上传」 in it.
+const EXTENSION_ONLY =
+  "小鹅通和 YouTube 的视频要在电脑上用 Verbatim 浏览器扩展导入；手机上请先录屏再上传。";
 const RECOGNIZE_TIMEOUT_MS = 15_000;
 
 /** Removes everything on disk that belongs to a video (originals and kept audio). */
@@ -124,7 +126,7 @@ export function createLibrary(deps: LibraryDeps): Library {
     if (countActiveTranscriptions(conn, userId) >= limits.maxActiveJobsPerUser) {
       throw new DomainError(
         "limit_reached",
-        `同时最多 ${limits.maxActiveJobsPerUser} 个转录任务，请等前面的完成`,
+        `同时最多转 ${limits.maxActiveJobsPerUser} 个视频，请等前面的转完`,
       );
     }
   }
@@ -508,7 +510,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       if (current.transcript.state !== "ready") {
         throw new DomainError("conflict", "转录还没有完成");
       }
-      if (!hasLlm(db, userId)) throw new DomainError("conflict", "请先在设置里配置 LLM");
+      if (!hasLlm(db, userId)) throw new DomainError("conflict", "请先在设置里配置写笔记的模型");
       db.transaction(
         (tx) => {
           if (isActive(latestJobs(tx, [video.id], "notes").get(video.id))) return;
@@ -519,10 +521,11 @@ export function createLibrary(deps: LibraryDeps): Library {
       return summary(db, video);
     },
 
-    async search(userId, query) {
+    async search(userId, query, first = "lines") {
       if (query.videoId !== undefined) owned(userId, query.videoId);
+      // A cursor belongs to one search in one order: handed to another it is refused.
       const scope = createHash("sha256")
-        .update(JSON.stringify([userId, query.q, query.videoId ?? null]))
+        .update(JSON.stringify([userId, query.q, query.videoId ?? null, first]))
         .digest("base64url");
       let offset = 0;
       if (query.cursor !== undefined) {
@@ -540,7 +543,15 @@ export function createLibrary(deps: LibraryDeps): Library {
           throw new DomainError("validation_failed");
         }
       }
-      const result = searchPage(db, userId, query.q, query.videoId, offset, query.limit);
+      const result = searchPage(
+        db,
+        userId,
+        query.q,
+        query.videoId,
+        offset,
+        query.limit,
+        first === "titles" ? "titles_first" : "lines_first",
+      );
       const hits: SearchHit[] = result.hits.map((hit) => ({
         videoId: hit.videoId,
         title: hit.title,

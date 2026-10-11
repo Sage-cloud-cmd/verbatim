@@ -1,10 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import type { ExportFormat, VideoDetail } from "@verbatim/contract";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { api, saveFile } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { applySummary } from "../../api/queries";
 import { TitleTags } from "../../components/common";
+import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { Menu, MenuItem } from "../../components/Menu";
 import { TopBarActions, TopBarBack, TopBarMenu, useLeaveForLibrary } from "../../components/TopBar";
@@ -19,6 +21,8 @@ import {
 } from "../../lib/format";
 import { useClamped } from "../../lib/useClamped";
 import { scheduleDelete } from "../library/deleteQueue";
+import { backFrom } from "../library/returnTo";
+import { hasUnsavedNotes } from "./Notes";
 
 const formats: { format: ExportFormat; label: string }[] = [
   { format: "md", label: "Markdown（笔记 + 转录）" },
@@ -27,10 +31,30 @@ const formats: { format: ExportFormat; label: string }[] = [
   { format: "txt", label: "TXT 纯文本" },
 ];
 
+const languageNames: Record<string, string> = {
+  zh: "中文",
+  en: "英文",
+  ja: "日文",
+  ko: "韩文",
+  yue: "粤语",
+  es: "西班牙文",
+  fr: "法文",
+  de: "德文",
+  ru: "俄文",
+};
+
+/** A transcript language as a person says it; a language not listed shows as its code. */
+function languageName(code: string): string {
+  const main = code.trim().toLowerCase().split(/[-_]/)[0] ?? "";
+  return languageNames[main] ?? code.toUpperCase();
+}
+
 /** Back, export and delete in the top bar; on phones export and delete fold into "more". */
 export function DetailBar({ video }: { video: VideoDetail }) {
   const queryClient = useQueryClient();
   const leave = useLeaveForLibrary();
+  const router = useRouter();
+  const [asking, setAsking] = useState(false);
   const exportRef = useRef<HTMLButtonElement>(null);
   const exportMenu = useId();
   const exporter = useMutation({
@@ -49,6 +73,20 @@ export function DetailBar({ video }: { video: VideoDetail }) {
   function remove() {
     scheduleDelete(queryClient, video.id, video.title);
     leave();
+  }
+  // A notes edit that is not saved goes with the video, so that is asked first.
+  function askThenRemove() {
+    if (hasUnsavedNotes(queryClient, video.id)) setAsking(true);
+    else remove();
+  }
+  // Once the question is answered, the notes must not ask their own "leave without saving?" on
+  // the way out: the same way back as `leave`, past that blocker.
+  function removeAfterAsking() {
+    setAsking(false);
+    scheduleDelete(queryClient, video.id, video.title);
+    const target = backFrom(router.state.location.state.__TSR_index);
+    if (target.kind === "history") router.history.back({ ignoreBlocker: true });
+    else void router.navigate({ to: "/", search: target.search, ignoreBlocker: true });
   }
 
   const exportItems = (
@@ -89,7 +127,7 @@ export function DetailBar({ video }: { video: VideoDetail }) {
           className="icon-btn danger tb-delete"
           aria-label="删除视频"
           title="删除"
-          onClick={remove}
+          onClick={askThenRemove}
         >
           <Icon name="delete" />
         </button>
@@ -97,10 +135,19 @@ export function DetailBar({ video }: { video: VideoDetail }) {
       <TopBarMenu>
         {exportItems}
         <span className="menu-sep" />
-        <MenuItem icon="delete" danger onSelect={remove}>
+        <MenuItem icon="delete" danger onSelect={askThenRemove}>
           删除视频
         </MenuItem>
       </TopBarMenu>
+      <ConfirmDialog
+        open={asking}
+        title="删除这个视频？"
+        body="笔记还有没保存的修改，删除视频会一起丢掉。"
+        confirmLabel="删除"
+        icon="delete"
+        onConfirm={removeAfterAsking}
+        onClose={() => setAsking(false)}
+      />
     </>
   );
 }
@@ -144,7 +191,9 @@ function Rename({ video, onDone }: { video: VideoDetail; onDone: () => void }) {
         onChange={(e) => setTitle(e.target.value.replace(/\s*[\r\n]+\s*/g, " "))}
         onKeyDown={(e) => {
           if (e.key === "Escape") onDone();
-          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+          // Enter that picks a candidate of a Chinese input method is not "save": Chrome marks
+          // it `isComposing`, Safari ends the composition first and reports keyCode 229 instead.
+          if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
             e.preventDefault();
             e.currentTarget.form?.requestSubmit();
           }
@@ -219,7 +268,7 @@ export function VideoHeading({ video }: { video: VideoDetail }) {
           <span className="only-wide">添加于 </span>
           {formatDateTime(video.createdAt)}
         </span>
-        {video.language ? <span>语言 {video.language}</span> : null}
+        {video.language ? <span>语言 {languageName(video.language)}</span> : null}
         {video.sourceUrl ? (
           <a
             href={video.sourceUrl}
