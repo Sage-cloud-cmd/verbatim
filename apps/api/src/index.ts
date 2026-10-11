@@ -26,7 +26,11 @@ if (import.meta.main) {
     if (stopping) process.exit(0);
     stopping = true;
     shutDown({
-      stopAccepting: () => http.stop(),
+      stopAccepting: () => {
+        // Waiting calls would otherwise hold the stop for the whole grace period.
+        server.stopWaits();
+        return http.stop();
+      },
       background: server.downloads,
       closeConnections: () => http.stop(true),
       close: server.close,
