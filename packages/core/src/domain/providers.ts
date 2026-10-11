@@ -1,4 +1,4 @@
-import type { ProviderDraft, ProviderKind } from "@verbatim/contract";
+import type { ProviderDraft, ProviderKind, ProviderSlot } from "@verbatim/contract";
 import { DomainError } from "../ports/library";
 
 /** Named providers have fixed endpoints; only `openai_compatible` needs (and keeps) a base URL. */
@@ -8,21 +8,33 @@ export function effectiveBaseUrl(draft: Pick<ProviderDraft, "provider" | "baseUr
   return draft.baseUrl.replace(/\/+$/, "");
 }
 
+/** The draft's own key, or the key stored in `slot` (the slot being edited, or one it borrows from). */
+export type KeySource = { from: "draft" } | { from: "stored"; slot: ProviderSlot };
+
 /**
- * Which key a draft runs with. A draft without a key may reuse the stored one only while the
- * provider and base URL are unchanged, so a stored key is never sent to a different endpoint.
+ * Which key a draft for `slot` runs with, in this order: the one typed into it; the one stored in
+ * the slot itself; the one stored in the slot `keyFrom` names (one key per vendor: the same vendor
+ * in another slot is not pasted again). A stored key counts only while the slot holding it was
+ * stored for exactly the draft's provider and base URL, so a stored key is never sent to a
+ * different endpoint. `storedIn` answers for the slots of the one person asking.
  */
 export function keySource(
-  stored: { provider: ProviderKind; baseUrl: string | null } | null,
-  draft: Pick<ProviderDraft, "provider" | "baseUrl" | "apiKey">,
-): "draft" | "stored" {
-  if (draft.apiKey !== undefined) return "draft";
-  const sameEndpoint =
-    stored !== null &&
-    stored.provider === draft.provider &&
-    stored.baseUrl === effectiveBaseUrl(draft);
-  if (!sameEndpoint) throw new DomainError("validation_failed", "请填写 Key");
-  return "stored";
+  slot: ProviderSlot,
+  draft: Pick<ProviderDraft, "provider" | "baseUrl" | "apiKey" | "keyFrom">,
+  storedIn: (
+    slot: ProviderSlot,
+  ) => { provider: ProviderKind; baseUrl: string | null } | null | undefined,
+): KeySource {
+  if (draft.apiKey !== undefined) return { from: "draft" };
+  const baseUrl = effectiveBaseUrl(draft);
+  const holdsKey = (candidate: ProviderSlot) => {
+    const stored = storedIn(candidate);
+    return stored != null && stored.provider === draft.provider && stored.baseUrl === baseUrl;
+  };
+  if (holdsKey(slot)) return { from: "stored", slot };
+  if (draft.keyFrom !== undefined && holdsKey(draft.keyFrom))
+    return { from: "stored", slot: draft.keyFrom };
+  throw new DomainError("validation_failed", "请填写 Key");
 }
 
 /**

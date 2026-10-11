@@ -26,6 +26,11 @@ export const ProviderDraft = z.object({
   model: ModelId,
   /** Omit to keep the stored key. A stored key is reused only while provider and baseUrl are unchanged. */
   apiKey: z.string().min(1).max(500).optional(),
+  /**
+   * With no `apiKey` and no stored key to keep: use the key stored in that slot (one key per
+   * vendor, not per slot). Honoured only while that slot's provider and baseUrl equal this draft's.
+   */
+  keyFrom: ProviderSlot.optional(),
 });
 export type ProviderDraft = z.infer<typeof ProviderDraft>;
 

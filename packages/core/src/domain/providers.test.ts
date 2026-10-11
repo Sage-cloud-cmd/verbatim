@@ -1,15 +1,52 @@
 import { expect, test } from "bun:test";
+import type { ProviderKind, ProviderSlot } from "@verbatim/contract";
 import { keySource, typedBaseUrl, VENDORS, vendorOf, vendorsFor } from "./providers";
 
-const stored = { provider: "openai_compatible" as const, baseUrl: "https://api.example.com/v1" };
+type Stored = { provider: ProviderKind; baseUrl: string | null };
+const example: Stored = { provider: "openai_compatible", baseUrl: "https://api.example.com/v1" };
+const bailian: Stored = { provider: "dashscope", baseUrl: null };
+/** One person's slots, as `keySource` asks about them. */
+const slots = (stored: Partial<Record<ProviderSlot, Stored>>) => (slot: ProviderSlot) =>
+  stored[slot];
 
 test("a stored key is reused only while provider and base URL are unchanged", () => {
   const draft = { provider: "openai_compatible" as const, baseUrl: "https://api.example.com/v1/" };
-  expect(keySource(stored, draft)).toBe("stored");
-  expect(() => keySource(stored, { ...draft, baseUrl: "https://evil.example.com/v1" })).toThrow();
-  expect(() => keySource(stored, { provider: "siliconflow", baseUrl: null })).toThrow();
-  expect(() => keySource(null, draft)).toThrow();
-  expect(keySource(null, { ...draft, apiKey: "sk-new" })).toBe("draft");
+  const own = slots({ llm: example });
+  expect(keySource("llm", draft, own)).toEqual({ from: "stored", slot: "llm" });
+  expect(() =>
+    keySource("llm", { ...draft, baseUrl: "https://evil.example.com/v1" }, own),
+  ).toThrow();
+  expect(() => keySource("llm", { provider: "siliconflow", baseUrl: null }, own)).toThrow();
+  expect(() => keySource("llm", draft, slots({}))).toThrow();
+  expect(keySource("llm", { ...draft, apiKey: "sk-new" }, slots({}))).toEqual({ from: "draft" });
+});
+
+test("a key comes from the draft, then the slot itself, then the slot the draft names", () => {
+  const draft = { provider: "dashscope" as const, baseUrl: null, keyFrom: "asr_primary" as const };
+  const both = slots({ llm: bailian, asr_primary: bailian });
+  expect(keySource("llm", { ...draft, apiKey: "sk-typed" }, both)).toEqual({ from: "draft" });
+  expect(keySource("llm", draft, both)).toEqual({ from: "stored", slot: "llm" });
+  // The slot itself is with somebody else: what it holds is not this vendor's key.
+  expect(keySource("llm", draft, slots({ llm: example, asr_primary: bailian }))).toEqual({
+    from: "stored",
+    slot: "asr_primary",
+  });
+  expect(keySource("llm", draft, slots({ asr_primary: bailian }))).toEqual({
+    from: "stored",
+    slot: "asr_primary",
+  });
+});
+
+test("a key is never borrowed from a slot stored for another vendor or another address", () => {
+  const from = { keyFrom: "asr_primary" as const };
+  const refused = (draft: Stored, stored: Partial<Record<ProviderSlot, Stored>>) =>
+    expect(() => keySource("llm", { ...draft, ...from }, slots(stored))).toThrow("请填写 Key");
+  refused(bailian, { asr_primary: { provider: "siliconflow", baseUrl: null } });
+  refused({ ...example, baseUrl: "https://evil.example.com/v1" }, { asr_primary: example });
+  refused(bailian, {});
+  // Only the slot that was named: the others are not searched for a key that fits.
+  refused(bailian, { asr_backup: bailian });
+  expect(() => keySource("llm", bailian, slots({ asr_primary: bailian }))).toThrow("请填写 Key");
 });
 
 test("an address typed without a scheme means https; a typed scheme stays; a non-address is none", () => {
