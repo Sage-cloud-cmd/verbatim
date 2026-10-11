@@ -10,13 +10,7 @@
 // page does not show anyway: no tokens, no provider settings, nothing of the admin pages.
 // Transcripts are not kept here either: asked for by revision, the browser's own cache has them.
 
-import {
-  hashKey,
-  type InfiniteData,
-  type Query,
-  type QueryClient,
-  type QueryKey,
-} from "@tanstack/react-query";
+import type { InfiniteData, Query, QueryClient, QueryKey } from "@tanstack/react-query";
 import { LibraryCategory, LibrarySort, type Me, routes } from "@verbatim/contract";
 import { z } from "zod";
 import { isApiError } from "./errors";
@@ -276,13 +270,14 @@ export function keepQueries(
     timer = setTimeout(() => void save(), WRITE_AFTER_MS);
   }
 
-  const meHash = hashKey(keys.me);
+  /** The query that says who is signed in. */
+  const isMe = (query: Query) => query.queryKey.length === 1 && query.queryKey[0] === keys.me[0];
 
   function serverSays(me: Me) {
     if (shown !== null && shown !== me.id) {
       // What the page holds is another person's: all of it goes at once and is asked for again,
       // as the person the server names.
-      void client.resetQueries({ predicate: (query) => query.queryHash !== meHash });
+      void client.resetQueries({ predicate: (query) => !isMe(query) });
       onOtherPerson();
     }
     shown = me.id;
@@ -301,10 +296,10 @@ export function keepQueries(
   }
 
   client.getQueryCache().subscribe((event) => {
-    const isMe = event.query.queryHash === meHash;
+    const who = isMe(event.query);
     if (event.type === "removed") {
       // The page was emptied (signed out, about to sign in): it holds nobody's data now.
-      if (isMe) {
+      if (who) {
         shown = null;
         fromLastTime = false;
       }
@@ -313,7 +308,7 @@ export function keepQueries(
     if (event.type !== "updated") return;
     const { action } = event;
     // An answer from the server, not something the page put there itself.
-    if (isMe && action.type === "success" && !action.manual) {
+    if (who && action.type === "success" && !action.manual) {
       serverSays(event.query.state.data as Me);
     } else if (action.type === "success" || action.type === "error" || action.type === "setState") {
       schedule();
