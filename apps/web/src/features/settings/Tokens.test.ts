@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, jest, test } from "bun:test";
-import type { TokenInfo, TokenKind } from "@verbatim/contract";
+import { mcpTools, type TokenInfo, type TokenKind } from "@verbatim/contract";
 import { createElement, type FunctionComponent } from "react";
 import { openFormPage } from "../../testing/formPage";
 import { untyped } from "../../testing/page";
@@ -110,6 +110,61 @@ test("copying the request header value counts as having the token", async () => 
   expect(page.clipboard.texts).toEqual([`Bearer ${TOKEN}`]);
   await tokens.close();
   expect(tokens.asked()).toBeNull();
+});
+
+test("the steps promise as many tools as the server offers", async () => {
+  const tokens = await openTokens();
+  await tokens.create();
+  expect(tokens.sheet().textContent).toContain(`能看到 ${Object.keys(mcpTools).length} 个工具`);
+});
+
+const five = (kind: TokenKind) => [1, 2, 3, 4, 5].map((n) => info(`${kind}${n}`, kind));
+const posts = () => page.api.calls.filter((call) => call.route === "POST /api/tokens");
+
+test("a kind that is full says so before a name is typed, and the form starts on the other", async () => {
+  const tokens = await openTokens(five("mcp"));
+  await page.fire(tokens.newButton(), "click");
+  const create = () =>
+    [...tokens.sheet().querySelectorAll("button")].find((b) => b.textContent === "创建令牌");
+  // There is room for an extension token: that is what the form offers first.
+  expect(tokens.sheet().textContent).not.toContain("已经有 5 个了");
+  expect(create()?.disabled).toBe(false);
+
+  await tokens.press("MCP（AI 工具）", tokens.sheet());
+  expect(tokens.sheet().textContent).toContain("MCP（AI 工具）令牌已经有 5 个了");
+  expect(create()?.disabled).toBe(true);
+
+  await tokens.press("浏览器扩展", tokens.sheet());
+  await page.type(tokens.sheet().querySelector("input") as Element, "Chrome");
+  await page.fire(tokens.sheet().querySelector("form") as Element, "submit");
+  expect(posts().map((call) => call.body)).toEqual([{ name: "Chrome", kind: "extension" }]);
+});
+
+test("with both kinds full, 新建 cannot be pressed and the page says why", async () => {
+  const tokens = await openTokens([...five("mcp"), ...five("extension")]);
+  expect(tokens.newButton().disabled).toBe(true);
+  expect(tokens.container.textContent).toContain("两类都满了");
+  const roomy = await openTokens(five("mcp"));
+  expect(roomy.newButton().disabled).toBe(false);
+  expect(roomy.container.textContent).not.toContain("两类都满了");
+});
+
+test("a token created after its form was cancelled is reported, not shown to whoever opens 新建 next", async () => {
+  const tokens = await openTokens();
+  const answer = page.api.hold("POST /api/tokens");
+  await page.fire(tokens.newButton(), "click");
+  await page.type(tokens.sheet().querySelector("input") as Element, "DeepTutor");
+  await page.fire(tokens.sheet().querySelector("form") as Element, "submit");
+  await tokens.press("取消", tokens.sheet());
+  expect(tokens.sheetOpen()).toBe(false);
+
+  await answer({ json: { token: TOKEN, info: { ...info("late", "mcp"), name: "DeepTutor" } } });
+  expect(tokens.sheetOpen()).toBe(false);
+  expect(page.toasts().join()).toContain("令牌「DeepTutor」已经创建");
+  expect(page.toasts().join()).toContain("删掉");
+  await page.fire(tokens.newButton(), "click");
+  expect(tokens.sheet().querySelector("form")).not.toBeNull();
+  expect(tokens.sheet().textContent).not.toContain(TOKEN);
 });
 
 test("the sheet's own 我已保存 button closes it without a question", async () => {
