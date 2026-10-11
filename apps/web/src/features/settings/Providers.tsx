@@ -462,7 +462,7 @@ function SlotEditor({
                 saved?.keyHint && keyReusable
                   ? `已保存 ····${saved.keyHint}，留空则沿用`
                   : lender
-                    ? `沿用「${slotInfo[lender.slot].title}」里的 Key${lender.keyHint ? ` ····${lender.keyHint}` : ""}，留空即可`
+                    ? `留空则沿用${lender.keyHint ? ` ····${lender.keyHint}` : ""}（${slotInfo[lender.slot].title}）`
                     : "API Key"
               }
               onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
