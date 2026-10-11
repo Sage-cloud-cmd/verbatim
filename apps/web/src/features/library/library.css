@@ -265,6 +265,10 @@
   /* Brought into view under the floating top bar when a card's hashtag is picked. */
   scroll-margin-top: calc(var(--content-top) + 12px);
 }
+/* The bar's place before its counts arrive: a row of chips is 36px plus the padding of .cats-scroll. */
+.cats-reserve {
+  height: 40px;
+}
 /* Scrolls sideways without a scrollbar; the extra padding keeps focus rings unclipped. */
 .cats-scroll {
   flex: 1;
