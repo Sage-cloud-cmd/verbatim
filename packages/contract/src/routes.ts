@@ -61,6 +61,13 @@ import {
  * `message` to show as it is: `TOO_MANY_ATTEMPTS` (429, with `Retry-After`) while sign-in is
  * paused for an account after repeated failures, and `PASSWORD_TOO_WEAK` (400) for a new
  * password that is too easy to guess.
+ *
+ * Sign-in also answers `PASSWORD_TOO_WEAK`, as 403, when the password given is the right one but
+ * is itself too easy to guess (it was set before new passwords were checked). No session is
+ * made. The person replaces it, signed out, at one more endpoint of ours:
+ * `POST /api/auth/replace-weak-password` with `{ email, password, newPassword }` → `{ ok: true }`,
+ * after which they sign in with the new password. It fails like sign-in does for a wrong
+ * password or a paused account, and with `PASSWORD_TOO_WEAK` (400) for a weak new password.
  */
 export type Access =
   | "public"
