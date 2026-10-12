@@ -158,3 +158,49 @@ done
 sudo cp -p /opt/deeptutor/backups/nginx-deeptutor-before-login-limit-20261010.conf /etc/nginx/sites-available/deeptutor.0798520.xyz
 sudo nginx -t && sudo systemctl reload nginx
 ```
+
+# 升级 DeepTutor
+
+2026-10-12 从 1.6.12 升到 1.6.14。版本号写死在服务器 `/opt/deeptutor/compose.yaml` 的 `image:` 里，只拉新镜像不会切过去。新版启动时会自己搬动旧数据（1.6.13 搬聊天附件，1.6.14 搬以前的看视频对话），所以切换前要备份整个数据卷，退回时也要连数据一起还原。
+
+下面的 `<新>`、`<旧>` 换成版本号，`<日期>` 换成当天。
+
+1. 下载镜像，不影响在跑的服务：`sudo docker pull ghcr.io/hkuds/deeptutor:<新>`
+2. 在一个不接数据、不联网的临时容器里先试补丁和回归测试：
+
+   ```sh
+   sudo docker run --rm -i --network none --entrypoint /bin/sh \
+     -e DT_PATCH_TAVILY_URL=https://tavily.ivanli.cc/api/tavily/search \
+     -v /opt/deeptutor/patches:/opt/deeptutor-patches:ro ghcr.io/hkuds/deeptutor:<新> \
+     -c '/bin/sh /opt/deeptutor-patches/apply-patches.sh /bin/true </dev/null; cd /app; timeout -s KILL 60 python - -v' \
+     < /opt/deeptutor/patches/test_mcp_results.py
+   ```
+
+   三行 `[local-patch]` 都不带 WARNING、8 条测试全过才继续。测试要在 `/app` 里用 `python -` 读入，直接 `python 文件` 找不到 `deeptutor` 包。`timeout` 不能省：新版的 manager 多读了假连接上没有的字段时，前面几条报错，取消那一条会一直等下去（1.6.14 就多读了 `conn.config` 的 `tool_allowed` 和 `allow_private_network`，测试里的假连接已补上）。
+3. 切换。停 → 备份 → 换版本号 → 启动，中断约一分钟；前面任何一步失败，最后一段把原版本重新启动：
+
+   ```sh
+   cd /opt/deeptutor && sudo docker stop deeptutor \
+     && sudo tar -czf backups/deeptutor-data-before-<新>-<日期>.tgz -C /var/lib/docker/volumes/deeptutor-data/_data . \
+     && sudo cp -p compose.yaml backups/compose-before-<新>-<日期>.yaml \
+     && sudo sed -i "s|deeptutor:<旧>|deeptutor:<新>|" compose.yaml \
+     && sudo docker compose up -d || sudo docker start deeptutor
+   ```
+
+4. 核对：`sudo docker ps` 里是新版本且 healthy；`sudo docker logs deeptutor 2>&1 | grep local-patch` 三行都在；上面「验证」里的两组回归测试；「登录限速 → 验证」的两段；在真实对话里各调一次 Verbatim 和岗位库。「学习空间 → MCP 服务」刚启动的头几秒会显示「已连接 0 个」，等一下再看。
+
+退回（没有演练过）：
+
+```sh
+cd /opt/deeptutor && sudo docker stop deeptutor
+sudo find /var/lib/docker/volumes/deeptutor-data/_data -mindepth 1 -delete
+sudo tar -xzf backups/deeptutor-data-before-<新>-<日期>.tgz -C /var/lib/docker/volumes/deeptutor-data/_data
+sudo cp -p backups/compose-before-<新>-<日期>.yaml compose.yaml
+sudo docker compose up -d
+```
+
+1.6.14 这次的备份是 `deeptutor-data-before-1.6.14-20261012.tgz` 和 `compose-before-1.6.14-20261012.yaml`；旧镜像 `ghcr.io/hkuds/deeptutor:1.6.12`（3.19 GB）还留在服务器上，确认不退回后可以删。
+
+## 对话里报「Error calling Codex: Codex request failed」
+
+先看 `sudo docker logs deeptutor --since 60m`。日志停在 `codex_auth/oauth.py` 的 `TypeError: unhashable type: 'dict'`，就是 Codex 登录续不上了：OpenAI 拒绝续期时回的 `error` 是一个对象，DeepTutor 当成字符串去比，本该显示的「请重新登录 Codex」被吞成了笼统的失败。到 1.6.14 这段代码没变，升级不解决；管理员在 DeepTutor 的设置里重新登录 Codex 即可。日志里是 `server_is_overloaded` 之类的，是 OpenAI 那边的临时问题，重发就行。

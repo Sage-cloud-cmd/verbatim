@@ -32,7 +32,9 @@ class Session:
 def manager(result):
     obj = module.MCPConnectionManager.__new__(module.MCPConnectionManager)
     session = Session(result)
-    obj._connections = {("alice", "verbatim"): types.SimpleNamespace(session=session, status="connected", task=None)}
+    # 1.6.14 reads conn.config (tool allowlist, private-network approval) on every call; 1.6.12 ignores it.
+    config = types.SimpleNamespace(tool_timeout=1, tool_allowed=lambda *_: True, allow_private_network=False)
+    obj._connections = {("alice", "verbatim"): types.SimpleNamespace(session=session, status="connected", task=None, config=config)}
     return obj, session
 
 
