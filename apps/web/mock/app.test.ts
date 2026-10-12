@@ -305,3 +305,77 @@ test("a video being transcribed can be read as it goes: the beginning of its tra
   const line = ({ index, startMs, text }: Sentence) => ({ index, startMs, text });
   expect(transcript.segments.slice(0, held.length).map(line)).toEqual(held.map(line));
 });
+
+const auth = (app: ReturnType<typeof createMockApp>, path: string, body: unknown, cookie = "") =>
+  app.fetch(
+    new Request(`${base}/api/auth${path}`, {
+      method: "POST",
+      headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+const codeOf = async (response: Response) => ((await response.json()) as { code?: string }).code;
+
+test("the seeded weak password is refused at sign-in and replaced the way the server does it", async () => {
+  const app = createMockApp();
+  const weak = seedUsers().find((u) => u.id === "u_weak");
+  const email = weak?.email ?? "";
+  const password = weak?.password ?? "";
+  const fresh = "kiwi-lamp-orbit-7";
+
+  const refused = await auth(app, "/sign-in/email", { email, password });
+  expect(refused.status).toBe(403);
+  expect(refused.headers.get("set-cookie")).toBeNull();
+  expect(await codeOf(refused)).toBe("PASSWORD_TOO_WEAK");
+
+  const replace = (current: string, newPassword: string) =>
+    auth(app, "/replace-weak-password", { email, password: current, newPassword });
+  const stillWeak = await replace(password, "woaini1314520");
+  expect(stillWeak.status).toBe(400);
+  expect(await codeOf(stillWeak)).toBe("PASSWORD_TOO_WEAK");
+  expect((await replace(password, "x7k9-m2pq")).status).toBe(400);
+  expect((await replace("not-the-password", fresh)).status).toBe(401);
+
+  const replaced = await replace(password, fresh);
+  expect(await replaced.json()).toEqual({ ok: true });
+  expect(replaced.headers.get("set-cookie")).toBeNull();
+
+  expect((await auth(app, "/sign-in/email", { email, password })).status).toBe(401);
+  const signedIn = await auth(app, "/sign-in/email", {
+    email: ` ${email.toUpperCase()} `,
+    password: fresh,
+  });
+  const cookie = (signedIn.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  const me = await app.fetch(new Request(`${base}/api/me`, { headers: { cookie } }));
+  expect(me.status).toBe(200);
+});
+
+test("the other seeded accounts sign in as before, and have nothing to replace", async () => {
+  const app = createMockApp();
+  for (const user of seedUsers()) {
+    if (user.id === "u_weak") continue;
+    const signIn = await auth(app, "/sign-in/email", {
+      email: user.email,
+      password: user.password,
+    });
+    expect({ id: user.id, status: signIn.status }).toEqual({
+      id: user.id,
+      status: user.disabled ? 403 : 200,
+    });
+    const cookie = (signIn.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    const replaced = await auth(
+      app,
+      "/replace-weak-password",
+      { email: user.email, password: user.password, newPassword: "kiwi-lamp-orbit-7" },
+      cookie,
+    );
+    expect({ id: user.id, code: await codeOf(replaced) }).toEqual({
+      id: user.id,
+      code: user.disabled ? "BANNED_USER" : "VALIDATION_ERROR",
+    });
+    if (user.disabled) continue;
+    // Refused, it changed nothing: the session from before still answers.
+    const me = await app.fetch(new Request(`${base}/api/me`, { headers: { cookie } }));
+    expect({ id: user.id, status: me.status }).toEqual({ id: user.id, status: 200 });
+  }
+});

@@ -12,6 +12,9 @@
 // "speakers" in it (https://media.example.com/speakers-talk.mp3).
 // A long video whose text can be read while it is recognised (36 minutes, about 40 s to finish):
 // submit a link with "long" in it (https://media.example.com/long-lecture.mp3).
+// Accounts are `seedUsers` in fixtures.ts. weak@verbatim.test has a password that is too easy to
+// guess: signing in with it is refused, and the sign-in page asks for a new one (restart the mock
+// to get the weak one back).
 import type { MediaRetentionDays } from "@verbatim/contract";
 import { createMockApp, MOCK_UPLOAD_LINKS } from "./app";
 import { offsiteStates } from "./system";

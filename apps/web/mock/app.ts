@@ -38,6 +38,7 @@ import {
   noAudioReason,
   type OrderKey,
   orderKey,
+  passwordWeakness,
 } from "@verbatim/core";
 import type { z } from "zod";
 import { serveDownloads } from "./downloads";
@@ -1394,6 +1395,10 @@ export function createMockApp(options: MockOptions = {}) {
     return user && !user.disabled ? { token, user } : null;
   }
 
+  /** The account an email names, however it was typed: the server trims and lowercases it. */
+  const userByEmail = (email: unknown) =>
+    users.find((u) => u.email.toLowerCase() === String(email).trim().toLowerCase());
+
   const authUser = (u: MockUser) => ({
     id: u.id,
     email: u.email,
@@ -1413,11 +1418,21 @@ export function createMockApp(options: MockOptions = {}) {
     switch (path) {
       case "/sign-in/email": {
         const { email, password } = body as { email?: string; password?: string };
-        const user = users.find((u) => u.email.toLowerCase() === String(email).toLowerCase());
+        const user = userByEmail(email);
         if (!user || user.password !== password)
           return authError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password");
         if (user.disabled)
           return authError(403, "BANNED_USER", "You have been banned from this application");
+        // Like the server (apps/api auth-gate): the right password, when it is too easy to
+        // guess, signs nobody in. The words are the server's, written for a page without the
+        // pane that replaces it.
+        const weak = passwordWeakness(user.password, user);
+        if (weak)
+          return authError(
+            403,
+            "PASSWORD_TOO_WEAK",
+            `这个密码${weak}，要先换一个才能登录。页面上没有出现换密码的输入框时，请刷新一次页面。`,
+          );
         const token = crypto.randomUUID();
         sessions.set(token, user.id);
         return json(
@@ -1426,6 +1441,33 @@ export function createMockApp(options: MockOptions = {}) {
             headers: { "Set-Cookie": `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax` },
           },
         );
+      }
+      // Ours on the server too, not Better Auth's: the way out for someone sign-in turned away.
+      // In the server's order, without its cap on wrong guesses.
+      case "/replace-weak-password": {
+        const { email, password, newPassword } = body as Record<string, unknown>;
+        if (
+          typeof email !== "string" ||
+          typeof password !== "string" ||
+          typeof newPassword !== "string"
+        )
+          return authError(400, "VALIDATION_ERROR", "请填写邮箱、现在的密码和新密码");
+        if (newPassword.length < 10 || newPassword.length > 200)
+          return authError(400, "VALIDATION_ERROR", "新密码需要 10 到 200 个字符");
+        const early = passwordWeakness(newPassword, { email: email.trim().toLowerCase() });
+        if (early) return authError(400, "PASSWORD_TOO_WEAK", `新密码${early}`);
+        const user = userByEmail(email);
+        if (!user || user.password !== password)
+          return authError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password");
+        if (user.disabled)
+          return authError(403, "BANNED_USER", "You have been banned from this application");
+        if (!passwordWeakness(password, user))
+          return authError(400, "VALIDATION_ERROR", "这个密码不用更换，请直接登录。");
+        const weak = passwordWeakness(newPassword, user);
+        if (weak) return authError(400, "PASSWORD_TOO_WEAK", `新密码${weak}`);
+        user.password = newPassword;
+        for (const [s, uid] of sessions) if (uid === user.id) sessions.delete(s);
+        return json({ ok: true });
       }
       case "/get-session": {
         const current = sessionUser(req);
