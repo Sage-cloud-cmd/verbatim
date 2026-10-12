@@ -169,6 +169,17 @@ export const seedUsers = (): MockUser[] => [
     createdAt: isoAgo(60 * DAY),
     password: "mock-former-pass",
   },
+  {
+    id: "u_weak",
+    // A password from before passwords were checked: right, and too easy to guess. Signing in
+    // with it is refused, and the sign-in page asks for a new one. The other passwords here pass.
+    email: "weak@verbatim.test",
+    name: "阿杰",
+    role: "member",
+    disabled: false,
+    createdAt: isoAgo(45 * DAY),
+    password: "12345678.Abc",
+  },
 ];
 
 // ---------------------------------------------------------------- transcripts
