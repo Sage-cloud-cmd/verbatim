@@ -35,7 +35,8 @@ export function createAuth(config: AuthConfig) {
 export type Auth = ReturnType<typeof createAuth>;
 
 /**
- * Better Auth endpoints the web app may call directly. Everything else under `/api/auth` is
+ * Better Auth endpoints the web app may call directly, and the one of our own that sits beside
+ * them (`replace-weak-password`, answered by auth-gate). Everything else under `/api/auth` is
  * closed: sign-up is off, and user administration goes through `/api/admin/*` so its guards
  * (last admin, not yourself) cannot be bypassed via the admin plugin's own endpoints.
  */
@@ -44,6 +45,7 @@ export const openAuthPaths = new Set([
   "/api/auth/sign-out",
   "/api/auth/get-session",
   "/api/auth/change-password",
+  "/api/auth/replace-weak-password",
   "/api/auth/update-user",
   "/api/auth/list-sessions",
   "/api/auth/revoke-session",

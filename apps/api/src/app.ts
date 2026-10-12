@@ -60,7 +60,7 @@ export function createApp(deps: AppDeps): Hono {
 
   // Better Auth serves sign-in, sign-out, session and password change; everything else it
   // would expose (sign-up, the admin plugin's endpoints) stays closed.
-  const authGate = createAuthGate({ auth: deps.auth, guard: deps.signInGuard });
+  const authGate = createAuthGate({ auth: deps.auth, guard: deps.signInGuard, db: deps.db });
   app.all("/api/auth/*", async (c): Promise<Response> => {
     if (!openAuthPaths.has(c.req.path)) return c.json(errorBody("not_found", "没有这个接口"), 404);
     return authGate(c.req.raw, c.req.path);
