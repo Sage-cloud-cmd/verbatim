@@ -71,6 +71,13 @@
       "when": 1791701432971,
       "tag": "0009_transcript_so_far",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1791772778483,
+      "tag": "0010_sign_everyone_out",
+      "breakpoints": true
     }
   ]
 }

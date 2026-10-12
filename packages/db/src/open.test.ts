@@ -12,6 +12,21 @@ const MIGRATIONS = join(import.meta.dir, "../drizzle");
 let dir = "";
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+/** The migrations as they were when `lastTag` shipped: the files and journal entries up to it. */
+function migrationsAsOf(lastTag: string): string {
+  const shipped = join(dir, `drizzle-${lastTag}`);
+  mkdirSync(join(shipped, "meta"), { recursive: true });
+  const journal = JSON.parse(readFileSync(join(MIGRATIONS, "meta/_journal.json"), "utf8"));
+  const last = journal.entries.findIndex((entry: { tag: string }) => entry.tag === lastTag);
+  if (last < 0) throw new Error(`no migration ${lastTag}`);
+  journal.entries = journal.entries.slice(0, last + 1);
+  writeFileSync(join(shipped, "meta/_journal.json"), JSON.stringify(journal));
+  for (const { tag } of journal.entries) {
+    copyFileSync(join(MIGRATIONS, `${tag}.sql`), join(shipped, `${tag}.sql`));
+  }
+  return shipped;
+}
+
 test("an empty file gets every table, and opening it again changes nothing", () => {
   dir = mkdtempSync(join(tmpdir(), "verbatim-db-"));
   const path = join(dir, "v.db");
@@ -46,18 +61,8 @@ test("an empty file gets every table, and opening it again changes nothing", () 
 test("a database migrated up to 0002, as production was, upgrades and keeps its rows", () => {
   dir = mkdtempSync(join(tmpdir(), "verbatim-db-"));
   const path = join(dir, "v.db");
-  // The migrations as they were when 0002 shipped: the first three files and journal entries.
-  const shipped = join(dir, "drizzle-0002");
-  mkdirSync(join(shipped, "meta"), { recursive: true });
-  const journal = JSON.parse(readFileSync(join(MIGRATIONS, "meta/_journal.json"), "utf8"));
-  journal.entries = journal.entries.slice(0, 3);
-  expect(journal.entries.at(-1).tag).toBe("0002_job_draft");
-  writeFileSync(join(shipped, "meta/_journal.json"), JSON.stringify(journal));
-  for (const { tag } of journal.entries) {
-    copyFileSync(join(MIGRATIONS, `${tag}.sql`), join(shipped, `${tag}.sql`));
-  }
   const old = new Database(path, { create: true, strict: true });
-  migrate(drizzle({ client: old }), { migrationsFolder: shipped });
+  migrate(drizzle({ client: old }), { migrationsFolder: migrationsAsOf("0002_job_draft") });
   old.run(
     "INSERT INTO jobs (id, video_id, user_id, kind, state, created_at, draft) " +
       "VALUES ('j', 'v', 'u', 'notes', 'running', 0, '## 写到一半')",
@@ -78,4 +83,51 @@ test("a database migrated up to 0002, as production was, upgrades and keeps its 
   });
   upgraded.$client.close();
   openDatabase(path).$client.close();
+});
+
+test("0010 signs everyone out once: sessions go, everything else stays, later sessions are kept", () => {
+  dir = mkdtempSync(join(tmpdir(), "verbatim-db-"));
+  const path = join(dir, "v.db");
+  const old = new Database(path, { create: true, strict: true });
+  migrate(drizzle({ client: old }), {
+    migrationsFolder: migrationsAsOf("0009_transcript_so_far"),
+  });
+  old.run("INSERT INTO user (id, name, email) VALUES ('u', 'U', 'u@example.test')");
+  old.run(
+    "INSERT INTO account (id, account_id, provider_id, user_id, password, updated_at) " +
+      "VALUES ('a', 'u', 'credential', 'u', 'salt:hash', 0)",
+  );
+  for (const id of ["s1", "s2"]) {
+    old.run(
+      "INSERT INTO session (id, expires_at, token, updated_at, user_id) VALUES (?, ?, ?, 0, 'u')",
+      [id, Date.now() + 86_400_000, `token-${id}`],
+    );
+  }
+  for (const kind of ["mcp", "extension"]) {
+    old.run(
+      "INSERT INTO access_tokens (id, user_id, kind, name, token_hash, start, created_at) " +
+        "VALUES (?, 'u', ?, 'n', ?, 'vbt_', 0)",
+      [`t-${kind}`, kind, `hash-${kind}`],
+    );
+  }
+  old.run(
+    "INSERT INTO videos (id, user_id, platform, title, created_at, updated_at) " +
+      "VALUES ('v', 'u', 'upload', 'T', 0, 0)",
+  );
+  const kept = ["user", "account", "access_tokens", "videos"];
+  const rows = (db: Database, table: string) => db.query(`SELECT * FROM ${table}`).all();
+  const before = kept.map((table) => rows(old, table));
+  old.close();
+
+  const upgraded = openDatabase(path);
+  expect(rows(upgraded.$client, "session")).toEqual([]);
+  expect(kept.map((table) => rows(upgraded.$client, table))).toEqual(before);
+  // Once: a session made after the release is still there the next time the database is opened.
+  upgraded.$client.run(
+    "INSERT INTO session (id, expires_at, token, updated_at, user_id) VALUES ('s3', 0, 't3', 0, 'u')",
+  );
+  upgraded.$client.close();
+  const again = openDatabase(path);
+  expect(rows(again.$client, "session")).toHaveLength(1);
+  again.$client.close();
 });
