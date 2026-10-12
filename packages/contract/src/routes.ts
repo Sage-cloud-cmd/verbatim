@@ -68,6 +68,9 @@ import {
  * `POST /api/auth/replace-weak-password` with `{ email, password, newPassword }` → `{ ok: true }`,
  * after which they sign in with the new password. It fails like sign-in does for a wrong
  * password or a paused account, and with `PASSWORD_TOO_WEAK` (400) for a weak new password.
+ * Its other refusals carry a `message` of ours too: `VALIDATION_ERROR` (400) for a missing field,
+ * a new password of the wrong length, or a current password that is not weak; and
+ * `TOO_MANY_ATTEMPTS` (429) when one address asks too often.
  */
 export type Access =
   | "public"
