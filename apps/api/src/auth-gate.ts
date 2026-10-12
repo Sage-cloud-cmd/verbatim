@@ -4,11 +4,19 @@ import type { Db } from "@verbatim/db";
 import { resetPassword } from "./admin";
 import type { Auth } from "./auth";
 import { readJson } from "./http/mount";
+import { RateLimiter } from "./rate-limit";
 import type { SignInGuard } from "./sign-in-guard";
 
 /** Sign-in and password bodies are a few short strings. */
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_EMAIL_LENGTH = 320;
+/** Password checks one address may ask of `replace-weak-password` in a minute. */
+const REPLACES_PER_MINUTE = 10;
+
+/** Where a request came from: nginx overwrites this header (deploy/nginx-proxy.conf). */
+function addressOf(request: Request): string {
+  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "direct";
+}
 
 /** The shape of Better Auth's own failures, so its client reports these the same way. */
 function refusal(
@@ -92,6 +100,7 @@ async function signedIn(response: Response): Promise<SignedIn> {
  */
 export function createAuthGate(deps: { auth: Auth; guard: SignInGuard; db: Db }) {
   const { auth, guard, db } = deps;
+  const replaces = new RateLimiter(REPLACES_PER_MINUTE, 60_000);
 
   /** Ends the one session a password check here has just made. */
   async function endSession(token: string): Promise<void> {
@@ -158,6 +167,13 @@ export function createAuthGate(deps: { auth: Auth; guard: SignInGuard; db: Db })
     // that turn out too weak must not pause the account of the person who is replacing theirs.
     const early = passwordWeakness(newPassword, { email });
     if (early) return refusal(400, "PASSWORD_TOO_WEAK", `新密码${early}`);
+    // Checking a password is slow on purpose, and the check below is not behind Better Auth's
+    // own limit per address. Turned away here, a request is not a guess at any account either.
+    if (!replaces.take(addressOf(request))) {
+      return refusal(429, "TOO_MANY_ATTEMPTS", "换密码的请求太频繁，请一分钟后再试。", {
+        "Retry-After": "60",
+      });
+    }
     const verdict = guard.begin(email);
     if (!verdict.ok) return paused(verdict.retryAfterSeconds);
     // Better Auth's own sign-in, so that the password and the account (disabled, unknown) are

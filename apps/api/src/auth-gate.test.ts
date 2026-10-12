@@ -311,3 +311,28 @@ test("a disabled account cannot replace its password", async () => {
   await disable(false);
   expect(await codeOf(await signIn(weak.email, weak.password))).toBe("PASSWORD_TOO_WEAK");
 });
+
+test("one address gets only so many password checks a minute from replacing, whoever it names", async () => {
+  server = testServer();
+  const weak = await withOldPassword();
+  const from = (address: string, email: string, password: string) =>
+    server.request("/api/auth/replace-weak-password", {
+      method: "POST",
+      headers: { "x-forwarded-for": address },
+      json: { email, password, newPassword: FRESH },
+    });
+  // Ten different names, so no single account's own count is what stops the eleventh.
+  for (let i = 0; i < 10; i++) {
+    expect((await from("203.0.113.7", `nobody-${i}@example.com`, "not-the-password")).status).toBe(
+      401,
+    );
+  }
+  const refused = await from("203.0.113.7", weak.email, weak.password);
+  expect(refused.status).toBe(429);
+  expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+  // Refused, the right password was not looked at, and the request was no guess at the account.
+  expect((await me(weak.cookie)).status).toBe(200);
+  await wrongGuesses(weak.email, 4);
+  // Someone else's address is not held back by it.
+  expect((await from("198.51.100.9", weak.email, weak.password)).status).toBe(200);
+});
