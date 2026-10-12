@@ -14,6 +14,7 @@ import { Field, Sheet, useSheetGuard, useStillOpen } from "../../components/Shee
 import { initialOf } from "../../components/TopBar";
 import { toast } from "../../components/toast";
 import { formatDateTime, truncate } from "../../lib/format";
+import { randomPassword } from "../../lib/password";
 
 const adminErrors = {
   conflict: "不能这样做：不能停用或删除自己，也不能让系统里没有管理员",
@@ -26,13 +27,6 @@ function passwordProblem(password: string, owner: PasswordOwner): string | null 
   if (password.length < 10) return "密码至少 10 个字符";
   const weak = passwordWeakness(password, owner);
   return weak ? `这个密码${weak}。换一个，或者点「随机生成」。` : null;
-}
-
-/** A password that is easy to read aloud: no 0/O, 1/l/I. */
-function randomPassword(length = 14): string {
-  const alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
-  const bytes = crypto.getRandomValues(new Uint8Array(length));
-  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
 }
 
 function PasswordField({

@@ -3,6 +3,7 @@
 React 单页应用，独立部署为静态文件。
 
 - 所有接口调用经过一个从 `@verbatim/contract` 的 `routes` 推导类型的客户端；登录、登出、改密码用 Better Auth 的客户端。页面里不手写 URL 和响应类型。
+- 登录页（`routes/login.tsx`）的卡片有两个面板：登录；登录回 `PASSWORD_TOO_WEAK`（密码对，但本身太好猜，服务端没给登录状态）时换成「先换一个密码」，经 `api/auth.ts` 的 `replaceWeakPassword` 调服务端自己的 `POST /api/auth/replace-weak-password`（不用登录），成功后用新密码走一次正常登录。这个接口失败时页面该怎么办（留在面板、回到登录、话放在哪）在 `api/authErrors.ts`，纯函数、有测试；`api/auth.ts` 一被导入就创建 Better Auth 客户端，测试不要在页面环境（`testing/formPage.ts`）搭好之前导入它，否则之后的页面测试发不出请求。本地看这个面板用 mock 的 `weak@verbatim.test`（密码在 `mock/fixtures.ts`，重启 mock 恢复成弱密码）。
 - 唯一的例外是 `src/api/earlyScript.ts`：它被 `vite.config.ts` 写进 `index.html`，HTML 一到就发出这一页最先要的请求（脚本还在下载时），客户端按完全相同的 URL 领走应答（`src/api/early.ts`，每个只领一次，过期或没人要的作废）。改了首屏查询的 URL 或参数，`early.test.ts` 会红，两边一起改。壳、视频库、视频详情三页的代码不拆包（`vite.config.ts` 的 `FIRST_WAVE_ROUTES`），其余页面按需加载。第一批文件里不该有只给少数页面用的东西：改了首屏的依赖后打包到临时目录看一眼 `index.html` 点名的文件（React、TanStack、zod、marked 在 `vendor-*.js`，升级依赖才变名；登录用的 better-auth 只在登录页和点「退出」时加载）。
 - 打开网站不等网络，靠下面两样；改首屏、改构建、改登录退出时两样都要顾到。验证要用真实的 Chrome：Claude 桌面应用的内置浏览器注册不了 Service Worker（取 `/sw.js` 的请求发不出去），只能看到「上次的内容」那一半。
   - **Service Worker**（`src/sw/`）。只在生产构建里注册；`vite.config.ts` 把它单独打成根目录的 `/sw.js`（一个文件、没有 import），并把构建号写进 `index.html` 的 `<meta name="verbatim-build">`。它只接两类请求：打开应用的页面（用存着的 `index.html` 立刻回答，同时在后台向服务器要一份来比）和 `/assets/*`（先查缓存，没有才走网络并存下）。`/api`、`/mcp`、`/downloads`、根目录下带扩展名的文件、一切非 GET 请求都不经过它；不是完整的同源 200 不进缓存，HTML 不会被当成构建文件存。这些判断全在 `sw/shell.ts`（纯函数，有测试），`sw/sw.ts` 只照着做。
