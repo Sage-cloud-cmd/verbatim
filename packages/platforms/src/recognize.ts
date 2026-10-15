@@ -26,6 +26,10 @@ const DOUYIN_HOSTS = new Set(["douyin.com", "www.douyin.com", "m.douyin.com"]);
 const DOUYIN_SHORT_HOST = "v.douyin.com";
 /** Douyin's share pages: where v.douyin.com short links land, and what gets pasted as is. */
 const IESDOUYIN_HOSTS = new Set(["iesdouyin.com", "www.iesdouyin.com"]);
+const XUECHENG_VIDEO_HOST = "img.ixuecheng.cn";
+/** 学丞 lesson MP4: `/upload/videos/<YYYY>/<MM>/<32 hex>.mp4`, optionally `_t` (a short suffix). */
+export const XUECHENG_VIDEO_PATH =
+  /^\/upload\/videos\/(\d{4})\/(\d{2})\/([0-9a-f]{32}(?:_[a-z0-9]{1,8})?)\.mp4$/i;
 const XIAOE_SUFFIX = ".h5.xet.pomoho.com";
 /** Platform sites and their CDNs are never "public media", even with a media extension. */
 const PLATFORM_FAMILIES = [
@@ -42,6 +46,9 @@ const PLATFORM_FAMILIES = [
   "douyinvod.com",
   "pomoho.com",
   "xet.tech",
+  // 学丞: only the plain MP4 addresses of `xuecheng()` are sources; the site, its API and its
+  // encrypted HLS stream are not "public media" either.
+  "ixuecheng.cn",
 ];
 
 export type Classified =
@@ -176,6 +183,25 @@ function xiaoe(url: URL, host: string): Classified {
   };
 }
 
+/**
+ * One 学丞 lesson video by the address the course page hands its buyer: stable, unsigned, served
+ * to anonymous requests. Query and hash are dropped; the stem is the identity.
+ */
+export function xuecheng(url: URL, host: string): Classified {
+  if (url.protocol !== "https:" || host !== XUECHENG_VIDEO_HOST) return null;
+  const match = XUECHENG_VIDEO_PATH.exec(url.pathname);
+  if (!match?.[1] || !match[2] || !match[3]) return null;
+  const stem = match[3].toLowerCase();
+  return {
+    kind: "source",
+    source: {
+      platform: "xuecheng",
+      canonicalUrl: `https://${XUECHENG_VIDEO_HOST}/upload/videos/${match[1]}/${match[2]}/${stem}.mp4`,
+      sourceKey: `xuecheng:${stem}`,
+    },
+  };
+}
+
 async function publicMedia(url: URL): Promise<Classified> {
   const checked = checkPublicUrl(url);
   if (!checked.ok) return null;
@@ -213,6 +239,7 @@ export async function classifyUrl(raw: string): Promise<Classified> {
   if (host === DOUYIN_SHORT_HOST) return { kind: "short", platform: "douyin", url };
   if (IESDOUYIN_HOSTS.has(host)) return douyinSharePage(url);
   if (isXiaoeHost(host)) return xiaoe(url, host);
+  if (host === XUECHENG_VIDEO_HOST) return xuecheng(url, host);
   if (inFamily(host, PLATFORM_FAMILIES)) return null;
   return publicMedia(url);
 }
