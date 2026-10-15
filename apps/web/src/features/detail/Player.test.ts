@@ -274,6 +274,22 @@ test("a source whose links carry no time keeps its plain link, and promises none
   expect(player.text()).not.toContain("03:05");
 });
 
+test("a 学丞 lesson has no player of its own: the kept audio plays, else a plain link with no time", async () => {
+  const opened = watchTabs();
+  const address = `https://img.ixuecheng.cn/upload/videos/2026/09/${"ab".repeat(16)}.mp4`;
+  const lesson = video("xuecheng", address);
+  const gone = await openPlayer(lesson);
+  expect(await gone.seek(185_000)).toBe("done");
+  expect(opened).toEqual([]);
+  expect(sourceLink(gone).getAttribute("href")).toBe(address);
+  expect(sourceLink(gone).textContent).toBe("在学丞打开原视频 ↗");
+  expect(gone.text()).not.toContain("03:05");
+
+  const withAudio = await openPlayer(kept(lesson));
+  expect(audioOf(withAudio)).not.toBeNull();
+  expect(withAudio.container.querySelector("iframe")).toBeNull();
+});
+
 // ---------------------------------------------------------------- the audio the server kept
 
 const kept = (of: VideoDetail): VideoDetail => ({
