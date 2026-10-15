@@ -183,6 +183,47 @@ test("a Douyin video the extension imported is the one a pasted link returns, an
   expect(existsSync(join(server.paths.sources, first.video.id))).toBe(false);
 });
 
+const LESSON = `https://img.ixuecheng.cn/upload/videos/2026/09/${"ab".repeat(16)}.mp4`;
+
+test("a lesson link from the extension starts with the page's title and length; a pasted address is a lesson with a plain name", async () => {
+  const imported = await library.importFromExtension("alice", {
+    kind: "link",
+    pageUrl: LESSON,
+    title: "第三讲 现金流量表",
+    durationMs: 2_400_000,
+  });
+  expect(imported).toMatchObject({
+    reused: false,
+    video: { platform: "xuecheng", title: "第三讲 现金流量表", durationMs: 2_400_000 },
+  });
+  // Seen again (here: pasted into the box), it is the same video, whatever else comes with it.
+  const again = await library.submit("alice", { kind: "url", url: LESSON });
+  expect(again).toMatchObject({ reused: true, video: { id: imported.video.id } });
+  const other = await library.importFromExtension("alice", {
+    kind: "link",
+    pageUrl: LESSON,
+    title: "别的标题",
+  });
+  expect(other.video).toMatchObject({ id: imported.video.id, title: "第三讲 现金流量表" });
+
+  const bare = await library.submit("bob", { kind: "url", url: LESSON });
+  expect(bare.video).toMatchObject({ title: "学丞课程视频", durationMs: null });
+  // The server fetches these itself, so 「重新转录」 is offered.
+  expect((await library.getVideo("alice", imported.video.id)).transcribeAgain).toBe(true);
+});
+
+test("a link import of another platform keeps its address as the title until the worker knows better", async () => {
+  const bare = await library.importFromExtension("alice", { kind: "link", pageUrl: BILI });
+  expect(bare.video.title).toBe(BILI);
+  const named = await library.importFromExtension("bob", {
+    kind: "link",
+    pageUrl: BILI,
+    title: "一个标题",
+    durationMs: 61_000,
+  });
+  expect(named.video).toMatchObject({ title: "一个标题", durationMs: 61_000 });
+});
+
 test("more active transcriptions than the per-person limit are refused", async () => {
   await library.submit("alice", { kind: "url", url: BILI });
   await library.submit("alice", { kind: "url", url: "https://cdn.example.test/a.mp3" });

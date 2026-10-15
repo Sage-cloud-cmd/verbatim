@@ -78,10 +78,12 @@ export type LibraryDeps = {
  * Platforms whose audio the server fetches itself; the rest arrive through the extension. A Douyin
  * video may come either way: pasted as a link, or imported from its page.
  */
-const SERVER_FETCHED = new Set(["bilibili", "douyin", "web"]);
+const SERVER_FETCHED = new Set(["bilibili", "douyin", "web", "xuecheng"]);
 // True on a computer and on a phone: the web page links 「浏览器扩展」 and 「先录屏再上传」 in it.
 const EXTENSION_ONLY =
   "小鹅通和 YouTube 的视频要在电脑上用 Verbatim 浏览器扩展导入；手机上请先录屏再上传。";
+/** What a lesson is called until the worker (or the page it came from) says otherwise. */
+const XUECHENG_PLACEHOLDER = "学丞课程视频";
 const RECOGNIZE_TIMEOUT_MS = 15_000;
 
 /** Removes everything on disk that belongs to a video (originals and kept audio). */
@@ -169,7 +171,15 @@ export function createLibrary(deps: LibraryDeps): Library {
     return { id, userId, ...fields, createdAt: at, updatedAt: at };
   }
 
-  async function submitUrl(userId: string, url: string): Promise<CreateVideoResponse> {
+  /**
+   * `known` is what the page the link came from says about the video (the extension's `link`
+   * import); it is used until the worker fetches the media and finds out for itself.
+   */
+  async function submitUrl(
+    userId: string,
+    url: string,
+    known: { title?: string; durationMs?: number } = {},
+  ): Promise<CreateVideoResponse> {
     const source = await recognize(url);
     return locks.run(`${userId}:${source.sourceKey}`, async () => {
       const existing = findVideoBySource(db, userId, source.sourceKey);
@@ -186,7 +196,10 @@ export function createLibrary(deps: LibraryDeps): Library {
               platform: source.platform,
               sourceUrl: source.canonicalUrl,
               sourceKey: source.sourceKey,
-              title: source.canonicalUrl,
+              title:
+                known.title ??
+                (source.platform === "xuecheng" ? XUECHENG_PLACEHOLDER : source.canonicalUrl),
+              durationMs: known.durationMs ?? null,
             }),
           );
           enqueueJob(tx, { videoId: row.id, userId, kind: "transcribe" }, now());
@@ -417,7 +430,10 @@ export function createLibrary(deps: LibraryDeps): Library {
     async importFromExtension(userId, request) {
       switch (request.kind) {
         case "link":
-          return submitUrl(userId, request.pageUrl);
+          return submitUrl(userId, request.pageUrl, {
+            title: request.title,
+            durationMs: request.durationMs,
+          });
         case "media":
           return importMedia(userId, request);
         case "subtitles":
