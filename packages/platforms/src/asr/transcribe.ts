@@ -58,7 +58,7 @@ type Engine =
 
 function engineFor(
   ctx: TranscribeContext,
-  audio: { path: string; durationMs: number },
+  audio: { path: string; durationMs: number; speakers?: boolean },
   credentials: Credentials,
 ): Engine {
   const http = { fetch: ctx.fetch, userAgent: ctx.userAgent };
@@ -79,7 +79,7 @@ function engineFor(
         const mp3 = await extractMp3(ctx.tools, audio.path, chunk, signal);
         return transcribeDashscopeChunk(http, credentials, mp3, chunk, policy, signal);
       },
-      diarize: audio.durationMs <= DIARIZE_MAX_MS ? diarize : null,
+      diarize: audio.speakers !== false && audio.durationMs <= DIARIZE_MAX_MS ? diarize : null,
     };
   }
   const base = openAiBase(credentials, "asr");
@@ -243,7 +243,7 @@ function textSoFar<R>(
  */
 export async function transcribe(
   ctx: TranscribeContext,
-  audio: { path: string; durationMs: number },
+  audio: { path: string; durationMs: number; speakers?: boolean },
   credentials: Credentials,
   signal: AbortSignal,
   onProgress: Progress,

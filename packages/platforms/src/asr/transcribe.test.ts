@@ -215,7 +215,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
   const run = (
     fetch: typeof globalThis.fetch,
     signal = new AbortController().signal,
-    input = audio,
+    input: { path: string; durationMs: number; speakers?: boolean } = audio,
   ) => {
     const progress: number[] = [];
     const done = transcribe(
@@ -279,6 +279,14 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     const result = await run(fetch).done;
     expect(result.segments).toStrictEqual(spoken);
     expect(result.speakers).toBeUndefined();
+  });
+
+  test("百炼 told to expect one voice: no diarization job, no speakers", async () => {
+    const { fetch, seen } = fakeFetch(bailian());
+    const result = await run(fetch, undefined, { ...audio, speakers: false }).done;
+    expect(result.segments).toStrictEqual(plain);
+    expect(result.speakers).toBeUndefined();
+    expect(seen.some((s) => s.url === `${DS}/api/v1/services/audio/asr/transcription`)).toBe(false);
   });
 
   test("one voice adds nothing: the speakers resolve to null", async () => {

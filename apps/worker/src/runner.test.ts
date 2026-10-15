@@ -44,6 +44,7 @@ import {
   transcriptSoFar,
   updateVideo,
   user,
+  type VideoRow,
   videoById,
   videos,
   writeGeneratedNotes,
@@ -100,15 +101,19 @@ function configure(slot: ProviderSlot, apiKey: string, provider = "siliconflow" 
     .run();
 }
 
-function addVideo(id = "v", url = "https://www.bilibili.com/video/BV1ab411c7de") {
+function addVideo(
+  id = "v",
+  url = "https://www.bilibili.com/video/BV1ab411c7de",
+  platform: VideoRow["platform"] = "bilibili",
+) {
   const at = new Date();
   db.insert(videos)
     .values({
       id,
       userId: "u",
-      platform: "bilibili",
+      platform,
       sourceUrl: url,
-      sourceKey: `bilibili:${id}`,
+      sourceKey: `${platform}:${id}`,
       title: url,
       createdAt: at,
       updatedAt: at,
@@ -224,6 +229,25 @@ test("a fetched video keeps a cover: the platform's, else one from the media, ne
   });
   expect(findJob(db, jobId)?.state).toBe("succeeded");
   expect(cover("none")?.coverAt).toBeNull();
+});
+
+test("a 学丞 lesson is recognised as one voice; other videos may have their speakers told apart", async () => {
+  configure("asr_primary", "good-key");
+  addVideo("lesson", "https://img.ixuecheng.cn/upload/videos/2026/10/lesson.mp4", "xuecheng");
+  enqueueJob(db, { videoId: "lesson", userId: "u", kind: "transcribe" });
+  queueVideo("talk");
+  const speakers: (boolean | undefined)[] = [];
+  const platforms = fakePlatforms();
+  await runAll({
+    ...platforms,
+    async transcribe(audio, ...rest) {
+      speakers.push(audio.speakers);
+      return platforms.transcribe(audio, ...rest);
+    },
+  });
+  expect(speakers).toHaveLength(2);
+  expect(speakers.filter((s) => s === false)).toHaveLength(1);
+  expect(speakers.filter((s) => s === undefined)).toHaveLength(1);
 });
 
 test("a fetch that names no title keeps the title the import came with, and learns the length", async () => {

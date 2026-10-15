@@ -59,7 +59,11 @@ export function mediaInput(
   const audio = storedAudio(db, paths, video.id, retentionMs, now);
   if (audio) return { kind: "file", ...audio };
   const { platform, sourceUrl, sourceKey } = video;
-  const fetched = platform === "bilibili" || platform === "web" || platform === "douyin";
+  const fetched =
+    platform === "bilibili" ||
+    platform === "web" ||
+    platform === "douyin" ||
+    platform === "xuecheng";
   if (fetched && sourceUrl && sourceKey) {
     return { kind: "source", source: { platform, canonicalUrl: sourceUrl, sourceKey } };
   }
@@ -154,7 +158,7 @@ function textSoFarWriter(ctx: JobContext) {
  */
 async function recognizeSpeech(
   ctx: JobContext,
-  audio: { path: string; durationMs: number },
+  audio: { path: string; durationMs: number; speakers?: boolean },
 ): Promise<Speech> {
   const { db, box, job } = ctx;
   // What is thrown if the slots were emptied while the media was being fetched.
@@ -375,6 +379,8 @@ async function transcribeFetched(
         ...(await recognizeSpeech(ctx, {
           path: fetched.audioPath,
           durationMs: fetched.durationMs,
+          // A 学丞 lesson is one teacher: telling voices apart would only cost a paid job.
+          ...(video.platform === "xuecheng" ? { speakers: false } : {}),
         })),
       };
     }
