@@ -38,7 +38,7 @@ import {
   type VideoRow,
   videoById,
 } from "@verbatim/db";
-import { type JobContext, LeaseLost } from "../context";
+import { type AsrRefusal, type JobContext, LeaseLost } from "../context";
 import { saveCover } from "../covers";
 import { latestEvery } from "../throttle";
 
@@ -93,6 +93,65 @@ const ASR_SLOTS = ["asr_primary", "asr_backup"] as const;
 
 function noRecognizer(): JobFailure {
   return new JobFailure("asr_not_configured", "请先在设置里配置语音识别服务");
+}
+
+type AsrSlot = (typeof ASR_SLOTS)[number];
+
+/** What a transcription is told when every recognizer of its owner is refusing. */
+const REFUSED_DETAIL: Record<AsrRefusal["code"], string> = {
+  asr_quota_exceeded: "语音识别服务余额不足，请充值后重新转录",
+  asr_auth_failed: "语音识别的 Key 无效或已过期，请在设置里更新后重新转录",
+};
+
+/**
+ * Remembers how a slot's call went: refused for its account (`asr_quota_exceeded`,
+ * `asr_auth_failed`) is kept, together with which saving of the slot it was; anything else, a
+ * success included, forgets what was kept.
+ */
+function noteSlotOutcome(ctx: JobContext, slot: AsrSlot, slotSavedAt: number, error: unknown) {
+  const { asrRefusals, job } = ctx;
+  const code =
+    error instanceof JobFailure &&
+    (error.code === "asr_quota_exceeded" || error.code === "asr_auth_failed")
+      ? error.code
+      : null;
+  const mine = asrRefusals.get(job.userId);
+  if (code === null) {
+    mine?.delete(slot);
+    return;
+  }
+  const refusal = { code, slotSavedAt, at: ctx.now() };
+  if (mine) mine.set(slot, refusal);
+  else asrRefusals.set(job.userId, new Map([[slot, refusal]]));
+}
+
+/**
+ * The failure for a transcription that was queued before every recognizer its owner has set up
+ * last refused for its account, each as it is saved now: trying it would only fetch the media
+ * (hundreds of megabytes for a lesson) to be refused again. The code is the one the last slot
+ * tried gave. A slot saved again since, a slot added, or a transcription asked for after the
+ * refusals (重新转录 once the account is topped up) is tried as usual. Only the job's owner's
+ * slots and refusals are looked at.
+ */
+function refusedEverywhere(ctx: JobContext): JobFailure | null {
+  const { db, job } = ctx;
+  const mine = ctx.asrRefusals.get(job.userId);
+  if (!mine) return null;
+  let code: AsrRefusal["code"] | null = null;
+  for (const slot of ASR_SLOTS) {
+    const row = providerRow(db, job.userId, slot);
+    if (!row) continue;
+    const refusal = mine.get(slot);
+    if (
+      !refusal ||
+      refusal.slotSavedAt !== row.updatedAt.getTime() ||
+      refusal.at <= job.createdAt.getTime()
+    ) {
+      return null;
+    }
+    code = refusal.code;
+  }
+  return code === null ? null : new JobFailure(code, REFUSED_DETAIL[code]);
 }
 
 const sameSentence = (a: SegmentInput | undefined, b: SegmentInput) =>
@@ -185,20 +244,25 @@ async function recognizeSpeech(
   // What is thrown if the slots were emptied while the media was being fetched.
   let failure: unknown = noRecognizer();
   for (const [index, slot] of ASR_SLOTS.entries()) {
+    // Read before the key: a slot saved again in between is then never taken for this one.
+    const savedAt = providerRow(db, job.userId, slot)?.updatedAt.getTime() ?? -1;
     const credentials = loadCredentials(db, box, job.userId, slot);
     if (credentials === null) continue;
     const soFar = textSoFarWriter(ctx);
     try {
-      return await ctx.platforms.transcribe(
+      const speech = await ctx.platforms.transcribe(
         audio,
         credentials,
         ctx.signal,
         (p) => ctx.progress("transcribing", p),
         soFar.take,
       );
+      noteSlotOutcome(ctx, slot, savedAt, null);
+      return speech;
     } catch (error) {
       if (ctx.signal.aborted) throw error;
       failure = redactKey(error, credentials);
+      noteSlotOutcome(ctx, slot, savedAt, failure);
       const next =
         ASR_SLOTS.slice(index + 1).find((later) => providerRow(db, job.userId, later)) ?? null;
       const engine = `${credentials.provider}/${credentials.model}`;
@@ -345,6 +409,8 @@ export async function runTranscribe(ctx: JobContext): Promise<string> {
   if (!ASR_SLOTS.some((slot) => providerRow(db, job.userId, slot) !== undefined)) {
     throw noRecognizer();
   }
+  const refused = refusedEverywhere(ctx);
+  if (refused) throw refused;
   const input = mediaInput(db, video, ctx.paths, mediaRetentionMs(db), ctx.now());
 
   const startedAt = performance.now();
