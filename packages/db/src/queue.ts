@@ -13,11 +13,19 @@ export type JobStage = NonNullable<JobRow["stage"]>;
 export const MAX_ATTEMPTS = 3;
 
 /**
- * Queued jobs in the order workers take them: oldest first, skipping disabled accounts; of
- * `kinds` only, when given. Queue positions shown to people come from this same query, so
- * "第 2 位" is always the truth.
+ * Queued jobs in the order workers take them, skipping disabled accounts; of `kinds` only, when
+ * given. Fair across people: every queued job gets a round, namely the jobs its owner already has
+ * running (of its kind) plus its own place among that owner's queued jobs (of its kind), and the
+ * lowest round goes first, ties by age. One person's forty-five queued lessons therefore take
+ * every other turn at most: a friend with one video waits behind the first lesson of each person,
+ * not behind all of them, and a person with jobs running yields to one with none. Queue positions
+ * shown to people come from this same query, so "第 2 位" is always the truth.
  */
 function claimOrder(conn: Conn, kinds?: readonly JobKind[]) {
+  const round = sql`(
+    select count(*) from ${jobs} as running
+    where running.user_id = ${jobs.userId} and running.kind = ${jobs.kind} and running.state = 'running'
+  ) + row_number() over (partition by ${jobs.userId}, ${jobs.kind} order by ${jobs.createdAt}, ${jobs.id})`;
   return conn
     .select({ id: jobs.id, kind: jobs.kind })
     .from(jobs)
@@ -29,7 +37,7 @@ function claimOrder(conn: Conn, kinds?: readonly JobKind[]) {
         kinds ? inArray(jobs.kind, [...kinds]) : undefined,
       ),
     )
-    .orderBy(asc(jobs.createdAt), asc(jobs.id));
+    .orderBy(round, asc(jobs.createdAt), asc(jobs.id));
 }
 
 /**

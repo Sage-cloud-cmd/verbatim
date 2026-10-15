@@ -74,6 +74,49 @@ test("a worker asks for the kinds it has room for; a transcription's place count
   expect(claimNextJob(db, "w", LEASE, 5_000, ["notes", "transcribe"])?.id).toBe(second);
 });
 
+/** Claims everything that is queued, one job at a time, and says in what order it went. */
+function claimAll(): string[] {
+  const order: string[] = [];
+  for (
+    let job = claimNextJob(db, "w", LEASE, 9_000);
+    job;
+    job = claimNextJob(db, "w", LEASE, 9_000)
+  ) {
+    order.push(job.id);
+  }
+  return order;
+}
+
+test("people take turns: a friend's one video goes after the first lesson of a long list, not after all of them", () => {
+  const many = Array.from({ length: 10 }, (_, i) => addJob("u1", 1_000 + i));
+  const one = addJob("u2", 2_000);
+  const [first, second, ...rest] = many;
+  const shown = [...queuePositions(db)].sort((a, b) => a[1] - b[1]).map(([id]) => id);
+  const claimed = claimAll();
+  expect(claimed.indexOf(one)).toBeLessThanOrEqual(claimed.indexOf(second ?? ""));
+  expect(claimed).toEqual([first, one, second, ...rest]);
+  // The place people are shown is the place workers go by.
+  expect(shown).toEqual(claimed);
+});
+
+test("someone with a job already running yields to someone with none, and only their own kind counts", () => {
+  const running = addJob("u1", 500);
+  expect(claimNextJob(db, "w0", LEASE, 600)?.id).toBe(running);
+  const mine = addJob("u1", 1_000);
+  const theirs = addJob("u2", 2_000);
+  const shown = [...queuePositions(db)].sort((a, b) => a[1] - b[1]).map(([id]) => id);
+  expect(shown).toEqual([theirs, mine]);
+  expect(claimAll()).toEqual([theirs, mine]);
+});
+
+test("a notes job being written does not take its owner's turn at transcription", () => {
+  const notes = addJob("u1", 500, "notes");
+  expect(claimNextJob(db, "w0", LEASE, 600, ["notes"])?.id).toBe(notes);
+  const early = addJob("u1", 1_000);
+  const late = addJob("u2", 2_000);
+  expect(claimAll()).toEqual([early, late]);
+});
+
 test("jobs of disabled accounts wait without holding a queue position", () => {
   addUser("off", true);
   addJob("off", 1_000);
