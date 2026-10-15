@@ -141,9 +141,13 @@ export interface Platforms {
     video: { platform: Platform; sourceUrl: string | null },
     signal: AbortSignal,
   ): Promise<string | null>;
-  /** `onPartial`, when given, is handed the text so far as it grows (see `PartialText`). */
+  /**
+   * `onPartial`, when given, is handed the text so far as it grows (see `PartialText`).
+   * `audio.speakers: false` says only one voice is expected (a lecture): no paid speaker
+   * separation is run beside recognition, and the result has no `speakers`.
+   */
   transcribe(
-    audio: { path: string; durationMs: number },
+    audio: { path: string; durationMs: number; speakers?: boolean },
     credentials: Credentials,
     signal: AbortSignal,
     onProgress: Progress,
