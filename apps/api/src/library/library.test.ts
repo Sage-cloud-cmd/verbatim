@@ -232,7 +232,7 @@ test("more active transcriptions than the per-person limit are refused", async (
   );
   expect(refused.code).toBe("limit_reached");
   // The page shows this sentence as it is: the limit in it is the configured one.
-  expect(refused.message).toBe("同时最多转 2 个视频，请等前面的转完");
+  expect(refused.message).toBe("排队和转录中的视频最多 2 个，请等前面的转完再提交");
   expect((await library.submit("bob", { kind: "url", url: BILI })).reused).toBe(false);
 });
 

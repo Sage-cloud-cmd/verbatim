@@ -41,7 +41,7 @@ export function useRetry(maxActive: number | undefined) {
       toast.error(
         describeError(e, {
           conflict: "转录还在进行，完成后才能重新转录",
-          limit_reached: `同时最多 ${maxActive ?? 3} 个视频在转录，等其中一个完成后再重试`,
+          limit_reached: `排队和转录中的视频最多 ${maxActive ?? 60} 个，请等前面的转完再重试`,
         }),
       );
       void queryClient.invalidateQueries({ queryKey: keys.videos });

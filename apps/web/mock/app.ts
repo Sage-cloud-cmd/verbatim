@@ -188,7 +188,7 @@ export function createMockApp(options: MockOptions = {}) {
   const limits: Omit<Limits, "mediaRetentionDays"> = {
     maxUploadBytes: options.maxUploadBytes ?? 4 * 1024 ** 3,
     maxDurationMs: 3 * 3_600_000,
-    maxActiveJobsPerUser: 3,
+    maxActiveJobsPerUser: 60,
   };
   let mediaRetentionDays: MediaRetentionDays =
     options.mediaRetentionDays === undefined ? 180 : options.mediaRetentionDays;
@@ -420,7 +420,10 @@ export function createMockApp(options: MockOptions = {}) {
 
   function requireCapacity(userId: string) {
     if (activeJobs(userId) >= limits.maxActiveJobsPerUser)
-      fail("limit_reached", `同时最多转 ${limits.maxActiveJobsPerUser} 个视频，请等前面的转完`);
+      fail(
+        "limit_reached",
+        `排队和转录中的视频最多 ${limits.maxActiveJobsPerUser} 个，请等前面的转完再提交`,
+      );
   }
 
   function enqueueTranscript(v: MockVideo) {
@@ -620,6 +623,16 @@ export function createMockApp(options: MockOptions = {}) {
         (host === "v.douyin.com" ? url.pathname.replaceAll("/", "") : "");
       if (id === "") fail("unsupported_source", "无法识别这个链接");
       return { platform: "douyin", key: `douyin:${id}`, title: `抖音视频 ${id}` };
+    }
+    const lesson = /^\/upload\/videos\/\d{4}\/\d{2}\/([0-9a-f]{32}(?:_[a-z0-9]{1,8})?)\.mp4$/i.exec(
+      url.pathname,
+    )?.[1];
+    if (host === "img.ixuecheng.cn" && lesson) {
+      return {
+        platform: "xuecheng",
+        key: `xuecheng:${lesson.toLowerCase()}`,
+        title: "学丞课程视频",
+      };
     }
     const name = decodeURIComponent(url.pathname.split("/").pop() ?? "") || url.hostname;
     return { platform: "web", key: `web:${url.href}`, title: name };
