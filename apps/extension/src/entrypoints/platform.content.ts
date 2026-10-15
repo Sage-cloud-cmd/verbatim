@@ -1,7 +1,9 @@
 import { type Browser, browser } from "wxt/browser";
 import { defineContentScript } from "wxt/utils/define-content-script";
 import { recognizePage } from "../capture/pages";
+import { coursePage } from "../capture/xuecheng";
 import { ALL_PLATFORM_MATCHES } from "../config";
+import { createCourseUi } from "../content/course";
 import { pageCover } from "../content/cover";
 import { createMediaRelay, listenToPage, mediaImport } from "../content/media-relay";
 import { createPageUi } from "../content/panel";
@@ -38,13 +40,18 @@ export default defineContentScript({
         ? createMediaRelay("xiaoe")
         : null;
     if (relay) listenToPage(relay);
-    const ui = createPageUi();
+    // 学丞 has no page per lesson: its course pages get a panel that hands lessons over.
+    const ui = host === "ixuecheng.cn" ? createCourseUi() : createPageUi();
 
     async function capture(
       message: Extract<ContentRequest, { type: "capture" }>,
     ): Promise<CaptureResponse> {
       const page = recognizePage(location.href);
-      if (!page) return { ok: false, message: "这个页面不是支持的视频页面。" };
+      if (!page) {
+        return coursePage(location.href)
+          ? { ok: false, message: "学丞的课节在课程面板里交给 Verbatim。" }
+          : { ok: false, message: "这个页面不是支持的视频页面。" };
+      }
       if (page.platform === "youtube") return captureYoutube(page, message.youtube);
       if ((page.platform === "douyin" || page.platform === "xiaoe") && relay) {
         const outcome = await relay.captureFor(page.videoId, message.fresh === true);

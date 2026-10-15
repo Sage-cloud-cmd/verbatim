@@ -271,6 +271,32 @@ button:disabled { cursor: default; }
 .resume:active { transform: translateX(-50%) scale(0.93); }
 .panel[data-update] .resume { bottom: 52px; }
 
+/* ---------------------------------------------------------------- 学丞 course pages */
+
+.courses { display: flex; flex-direction: column; gap: 10px; }
+.note.run .bar { margin-top: 8px; }
+.course { padding: 10px 12px; border-radius: 14px; background: var(--field); }
+.course-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; }
+.course-title { min-width: 0; flex: 1 1 140px; }
+.course-name { font-size: 14px; font-weight: 600; line-height: 1.45; }
+.course-meta { font-size: 12px; line-height: 1.5; color: var(--mute); }
+.btn.small { height: 30px; padding: 0 12px; font-size: 12.5px; }
+.btn.quiet.small { height: 28px; padding: 0 10px; color: var(--accent); font-weight: 600; }
+.lessons-note { margin-top: 8px; }
+.lessons { margin: 8px 0 0; padding: 0; list-style: none; border-top: 0.5px solid var(--sep); }
+.lesson {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 0; border-bottom: 0.5px solid var(--sep);
+}
+.lesson:last-child { border-bottom: 0; padding-bottom: 0; }
+.lesson-text { min-width: 0; flex: 1 1 auto; }
+.lesson-name { font-size: 13px; line-height: 1.5; color: var(--ink); }
+.lesson-meta { font-size: 11.5px; line-height: 1.5; color: var(--mute); }
+.lesson-side { flex: none; display: flex; align-items: center; gap: 4px; }
+.state { font-size: 11.5px; font-weight: 600; color: var(--mute); white-space: nowrap; }
+.state[data-tone="accent"] { color: var(--accent); }
+.state[data-tone="error"] { color: var(--error); }
+
 /* ---------------------------------------------------------------- extension update */
 
 .update {

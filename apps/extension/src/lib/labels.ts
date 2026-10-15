@@ -7,6 +7,7 @@ import type {
 } from "@verbatim/contract";
 import { describeJobError } from "@verbatim/core";
 import type { VideoPage } from "../capture/pages";
+import type { LessonState, RunEnd, RunProgress } from "../capture/xuecheng";
 import type { Failure } from "./api";
 import type { ImportStage, TabState } from "./messages";
 
@@ -212,4 +213,101 @@ export function launcherLabel(view: {
     default:
       return { text: "原文", tone: "plain" };
   }
+}
+
+// ---------------------------------------------------------------- 学丞 course pages
+
+export const XUECHENG_NAME = "学丞";
+
+/** What a lesson is in Verbatim, as the course panel's list shows it; null before it is known. */
+export function lessonStateLabel(state: LessonState): { text: string; tone: Tone } | null {
+  switch (state) {
+    case "unknown":
+      return null;
+    case "new":
+      return { text: "未提交", tone: "plain" };
+    case "failed":
+      return { text: "转录失败", tone: "error" };
+    case "in_library":
+      return { text: "已在 Verbatim", tone: "accent" };
+    case "sent":
+      return { text: "已发送", tone: "accent" };
+    case "unsupported":
+      return { text: "不支持", tone: "plain" };
+  }
+}
+
+/** `已发送 3 / 45，跳过 2，不支持 0` while a send runs; `正在核对 12 / 45` while looking lessons up. */
+export function runProgressText(progress: RunProgress): string {
+  if (progress.mode === "check") return `正在核对每节课 ${progress.done} / ${progress.total}`;
+  return `已发送 ${progress.sent} / ${progress.total}，跳过 ${progress.skipped}，不支持 ${progress.unsupported}`;
+}
+
+/** Asked of the person while lessons are being sent: a closed page stops the sending. */
+export const KEEP_PAGE_OPEN = "发送期间请别关掉这个页面，可以先去看别的。45 节大约要两分钟。";
+
+/**
+ * How a job on a course page ended, as one message: its tone and text, and the server's or the
+ * site's own reason when there is one. Null when there is nothing to say (a lookup that finished).
+ */
+export function runEndText(
+  progress: RunProgress | null,
+  end: RunEnd,
+  single: boolean,
+): { tone: "info" | "warn" | "error"; text: string; detail: string | null } | null {
+  const sent = progress?.sent ?? 0;
+  const check = progress?.mode !== "send";
+  const sentSoFar = sent > 0 ? `这次已发送 ${sent} 节。` : "";
+  switch (end.kind) {
+    case "done": {
+      if (check || !progress) return null;
+      if (single) {
+        if (progress.sent > 0)
+          return { tone: "info", text: "这节已经交给 Verbatim。", detail: null };
+        if (progress.skipped > 0) {
+          return { tone: "info", text: "这节已经在 Verbatim 里了。", detail: null };
+        }
+        return {
+          tone: "warn",
+          text: "学丞没有给出这节能转录的视频（直播课之类），不支持。",
+          detail: null,
+        };
+      }
+      const unsupported =
+        progress.unsupported > 0 ? `，${progress.unsupported} 节不支持（直播课之类）` : "";
+      return {
+        tone: "info",
+        text: `发送完了：这次发送了 ${progress.sent} 节，跳过 ${progress.skipped} 节（已在 Verbatim）${unsupported}。`,
+        detail: progress.sent > 0 ? "转录在 Verbatim 服务器上进行，现在关掉页面也没关系。" : null,
+      };
+    }
+    case "stopped":
+      return check
+        ? null
+        : {
+            tone: "info",
+            text: `已停下。${sentSoFar}再点一次会接着发，发过的会跳过。`,
+            detail: null,
+          };
+    case "limit":
+      return {
+        tone: "warn",
+        text: `Verbatim 里等着转录的视频到上限了，先停在这里。${sentSoFar}等前面的转完再点一次，发过的会自动跳过。`,
+        detail: end.message,
+      };
+    case "site":
+      return { tone: "error", text: `${end.failure.message}${sentSoFar}`, detail: null };
+    case "verbatim":
+      return { tone: "error", text: `${end.message}${sentSoFar}`, detail: null };
+  }
+}
+
+/** The launcher on a course page: what is under way, or 「转文字」. */
+export function courseLauncherLabel(
+  run: { phase: "listing" | "running" | "ended"; progress: RunProgress | null } | null,
+): { text: string; tone: Tone } {
+  if (!run || run.phase === "ended") return { text: "转文字", tone: "plain" };
+  if (run.phase === "listing" || !run.progress) return { text: "读取课程", tone: "busy" };
+  if (run.progress.mode === "check") return { text: "核对中", tone: "busy" };
+  return { text: `发送 ${run.progress.done}/${run.progress.total}`, tone: "busy" };
 }

@@ -24,6 +24,8 @@ export const PLATFORM_MATCHES = {
   bilibili: ["https://www.bilibili.com/*", "https://m.bilibili.com/*"],
   douyin: ["https://www.douyin.com/*", "https://m.douyin.com/*"],
   xiaoe: ["https://*.h5.xet.pomoho.com/*"],
+  /** 学丞教育: course pages, whose panel hands lessons over (`content/course.ts`). */
+  xuecheng: ["https://ixuecheng.cn/*"],
 };
 
 export const ALL_PLATFORM_MATCHES = Object.values(PLATFORM_MATCHES).flat();

@@ -1,16 +1,18 @@
 import { type Browser, browser } from "wxt/browser";
 import { recognizePage } from "../capture/pages";
+import { coursePage } from "../capture/xuecheng";
 import type { Result } from "../lib/api";
 import { sendToTab } from "./tabs";
 
 const POPUP = "popup.html";
 
 /**
- * The toolbar button shows the popup, except on a single video's page: there it opens and closes
- * the in-page panel directly (`action.onClicked` only fires for a tab without a popup).
+ * The toolbar button shows the popup, except on a single video's page and a 学丞 course page: there
+ * it opens and closes the in-page panel directly (`action.onClicked` only fires for a tab without
+ * a popup).
  */
 export function popupFor(url: string | undefined): string {
-  return recognizePage(url) ? "" : POPUP;
+  return recognizePage(url) || coursePage(url) ? "" : POPUP;
 }
 
 export async function syncActionPopup(tab: Browser.tabs.Tab): Promise<void> {
