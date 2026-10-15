@@ -1,8 +1,19 @@
 import { z } from "zod";
 import { Cursor, Id, IsoDateTime, JobError, Milliseconds, page, Title } from "./common";
 
-/** Where a video came from. `web` is any public audio/video URL; `upload` is a local file. */
-export const Platform = z.enum(["bilibili", "douyin", "xiaoe", "youtube", "web", "upload"]);
+/**
+ * Where a video came from. `web` is any public audio/video URL; `upload` is a local file;
+ * `xuecheng` is a 学丞教育 (ixuecheng.cn) course lesson, by the lesson video's own address.
+ */
+export const Platform = z.enum([
+  "bilibili",
+  "douyin",
+  "xiaoe",
+  "xuecheng",
+  "youtube",
+  "web",
+  "upload",
+]);
 export type Platform = z.infer<typeof Platform>;
 
 /**

@@ -13,7 +13,13 @@ import { SegmentInput, VideoSummary } from "./library";
  * transcript (`source_unavailable` when the URL has expired), and importing the page again
  * fetches it anew.
  * `subtitles` (youtube, bilibili): captions the extension read with the viewer's own session.
- * `link` (bilibili without subtitles): nothing captured; the server fetches the page's audio itself.
+ * `link` (bilibili without subtitles; 学丞 lessons): nothing captured; the server fetches the
+ * audio itself. `title` and `durationMs` are what the page shows: the video starts with them, and
+ * a title the platform itself reports when the audio is fetched replaces it. 学丞 reports none, so
+ * a lesson keeps the name the extension read from the course catalogue. For 学丞, `pageUrl` is the
+ * lesson's video address (`https://img.ixuecheng.cn/upload/videos/…mp4`): a stable, unsigned
+ * address the course page hands its signed-in viewer, which the server stores and downloads in
+ * the background like any public media link.
  */
 /**
  * The page's own cover image (`og:image`, or the video's poster) as the extension finds it. The
@@ -23,7 +29,12 @@ import { SegmentInput, VideoSummary } from "./library";
 export const PageCover = z.url().max(4_000);
 
 export const ImportRequest = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("link"), pageUrl: z.url() }),
+  z.object({
+    kind: z.literal("link"),
+    pageUrl: z.url(),
+    title: Title.optional(),
+    durationMs: Milliseconds.optional(),
+  }),
   z.object({
     kind: z.literal("media"),
     pageUrl: z.url(),
