@@ -41,7 +41,7 @@ export function apiConfig(env: Env = process.env): ApiConfig {
     limits: {
       maxUploadBytes: intFromEnv(env, "VERBATIM_MAX_UPLOAD_MB", 4096) * 1024 * 1024,
       maxDurationMs: runtime.maxDurationMs,
-      maxActiveJobsPerUser: intFromEnv(env, "VERBATIM_MAX_ACTIVE_JOBS", 3, 1, 100),
+      maxActiveJobsPerUser: intFromEnv(env, "VERBATIM_MAX_ACTIVE_JOBS", 60, 1, 300),
     },
     mcpWaitSeconds: intFromEnv(env, "VERBATIM_MCP_WAIT_SECONDS", 25, 0, MCP_MAX_WAIT_SECONDS),
     checkResponses: env.NODE_ENV !== "production",

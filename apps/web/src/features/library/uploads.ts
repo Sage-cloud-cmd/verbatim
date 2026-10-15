@@ -61,7 +61,7 @@ function set(patch: Partial<UploadsState>) {
 }
 
 const limitMessage = (max: number | undefined) =>
-  `同时最多 ${max ?? 3} 个视频在转录，等其中一个完成后再提交`;
+  `排队和转录中的视频最多 ${max ?? 60} 个，请等前面的转完再提交`;
 
 async function send(item: Held, context: UploadContext, signal: AbortSignal) {
   const { name, body, from } = item;

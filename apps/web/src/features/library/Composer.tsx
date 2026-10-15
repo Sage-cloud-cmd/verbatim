@@ -106,7 +106,7 @@ export function Composer({
     },
     onError: (e, url) => {
       const message = describeError(e, {
-        limit_reached: `同时最多 ${limits?.maxActiveJobsPerUser ?? 3} 个视频在转录，等其中一个完成后再提交`,
+        limit_reached: `排队和转录中的视频最多 ${limits?.maxActiveJobsPerUser ?? 60} 个，请等前面的转完再提交`,
         // A phone cannot run the extension: there the way is to record the screen, then upload.
         unsupported_source: window.matchMedia("(max-width: 719px)").matches
           ? "服务器抓不了这个链接。小鹅通和 YouTube 要先录屏再上传，看看手机上怎么用。"
