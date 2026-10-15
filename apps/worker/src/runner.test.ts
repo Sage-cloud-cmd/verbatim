@@ -127,14 +127,18 @@ function queueVideo(id = "v", at = Date.now()) {
   return enqueueJob(db, { videoId: id, userId: "u", kind: "transcribe" }, at);
 }
 
-async function runAll(platforms: Platforms, overrides: Partial<WorkerSettings> = {}) {
+async function runAll(
+  platforms: Platforms,
+  overrides: Partial<WorkerSettings> = {},
+  log: (message: string) => void = () => {},
+) {
   const worker = createWorker({
     db,
     platforms,
     paths,
     box,
     settings: { ...settings, ...overrides },
-    log: () => {},
+    log,
   });
   while (worker.tick() > 0) await worker.idle();
 }
@@ -162,6 +166,50 @@ test("ASR falls back to the backup slot, then notes are written from the stored 
     transcriptRevision: 1,
   });
   expect(latestJobs(db, ["v"], "notes").get("v")?.state).toBe("succeeded");
+});
+
+test("a recognizer that fails leaves a log line saying which slot, why, and what is tried next; never a key or a link", async () => {
+  configure("asr_primary", "sk-LEAKY-0123456789");
+  configure("asr_backup", "good-key-backup");
+  const platforms = fakePlatforms();
+  const lines: string[] = [];
+  const first = queueVideo("v1");
+  await runAll(
+    {
+      ...platforms,
+      async transcribe(audio, credentials, ...rest) {
+        if (credentials.apiKey.includes("LEAKY")) {
+          throw new JobFailure("asr_failed", `百炼返回 HTTP 400（X）${credentials.apiKey}`);
+        }
+        return platforms.transcribe(audio, credentials, ...rest);
+      },
+    },
+    {},
+    (line) => lines.push(line),
+  );
+  expect(findJob(db, first)?.state).toBe("succeeded");
+  const failed = lines.filter((line) => line.includes(" failed, "));
+  expect(failed).toEqual([
+    `job ${first}: asr_primary siliconflow/asr_primary-model failed, asr_failed: 百炼返回 HTTP 400（X）***; trying asr_backup`,
+  ]);
+
+  // A bug's message may carry a signed link: only its name is logged. The last slot names no next.
+  deleteProviderRow(db, "u", "asr_backup");
+  lines.length = 0;
+  const second = queueVideo("v2");
+  await runAll(
+    fakePlatforms({
+      async transcribe() {
+        throw new TypeError("fetch https://cdn.example/a.mp3?sig=SECRET failed");
+      },
+    }),
+    {},
+    (line) => lines.push(line),
+  );
+  expect(findJob(db, second)).toMatchObject({ state: "failed", errorCode: "internal" });
+  expect(lines.filter((line) => line.includes(" failed, "))).toEqual([
+    `job ${second}: asr_primary siliconflow/asr_primary-model failed, internal (TypeError)`,
+  ]);
 });
 
 test("without any ASR slot the job fails as asr_not_configured before fetching anything; a leaked key is redacted", async () => {

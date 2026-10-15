@@ -110,13 +110,21 @@ describe("wordsFromResponse", () => {
     expect(words.map((x) => [x.startMs, x.endMs])).toEqual([[69_800, 70_000]]);
   });
 
+  // Which check failed reaches the job's detail and the log: it is how a provider that changed
+  // its answers is told apart from one that refuses the audio.
   test.each([
-    ["an end more than 0.5 s past the chunk", [w(9_800, 10_600)]],
-    ["a word starting before the previous one ended", [w(0, 500), w(400, 800)]],
-    ["an end before its start", [w(500, 400)]],
-    ["a non-numeric time", [{ ...w(0, 1), begin_time: "0" }]],
-  ])("rejects %s", (_, words) => {
-    expect(() => wordsFromResponse(payload(words), chunk)).toThrow();
+    ["an end more than 0.5 s past the chunk", [w(9_800, 10_600)], "词结束超出本段"],
+    [
+      "a word starting before the previous one ended",
+      [w(0, 500), w(400, 800)],
+      "词开始早于上一个词结束",
+    ],
+    ["an end before its start", [w(500, 400)], "词结束早于开始"],
+    ["a non-numeric time", [{ ...w(0, 1), begin_time: "0" }], "词时间不是数字"],
+  ])("rejects %s, saying so", (_, words, why) => {
+    expect(() => wordsFromResponse(payload(words), chunk)).toThrow(
+      expect.objectContaining({ problem: { kind: "invalid", why } }),
+    );
   });
 
   test("no words and no text is a chunk nobody speaks in; text without words is a broken response", () => {

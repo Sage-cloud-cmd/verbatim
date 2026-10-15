@@ -152,9 +152,30 @@ function textSoFarWriter(ctx: JobContext) {
 }
 
 /**
+ * The log line for a recognizer that failed: the job, the slot and its engine, the failure's code
+ * and its detail (written by the adapters to be shown to the owner: never a key, link or provider
+ * body; the key is cut out once more by `redactKey`). Anything that is not a `JobFailure` is a
+ * bug, logged by its name only, since its message may hold a path or a link.
+ */
+function slotFailedLine(
+  jobId: string,
+  slot: string,
+  engine: string,
+  error: unknown,
+  next: string | null,
+): string {
+  const why =
+    error instanceof JobFailure
+      ? `${error.code}${error.detail ? `: ${error.detail.replace(/\s+/g, " ").slice(0, 200)}` : ""}`
+      : `internal (${(error as Error)?.name ?? "error"})`;
+  return `job ${jobId}: ${slot} ${engine} failed, ${why}${next ? `; trying ${next}` : ""}`;
+}
+
+/**
  * `asr_primary`, then `asr_backup` if the primary fails (or is not set). Each slot's key is
  * decrypted for its own call only, and each recognizer's text so far is its own: the backup starts
- * from nothing, never on top of what the primary had got to.
+ * from nothing, never on top of what the primary had got to. A slot that fails leaves one log line
+ * (`slotFailedLine`), whether or not another is tried: the job keeps only the last failure.
  */
 async function recognizeSpeech(
   ctx: JobContext,
@@ -163,7 +184,7 @@ async function recognizeSpeech(
   const { db, box, job } = ctx;
   // What is thrown if the slots were emptied while the media was being fetched.
   let failure: unknown = noRecognizer();
-  for (const slot of ASR_SLOTS) {
+  for (const [index, slot] of ASR_SLOTS.entries()) {
     const credentials = loadCredentials(db, box, job.userId, slot);
     if (credentials === null) continue;
     const soFar = textSoFarWriter(ctx);
@@ -178,6 +199,10 @@ async function recognizeSpeech(
     } catch (error) {
       if (ctx.signal.aborted) throw error;
       failure = redactKey(error, credentials);
+      const next =
+        ASR_SLOTS.slice(index + 1).find((later) => providerRow(db, job.userId, later)) ?? null;
+      const engine = `${credentials.provider}/${credentials.model}`;
+      ctx.log(slotFailedLine(job.id, slot, engine, failure, next));
     } finally {
       soFar.stop();
     }

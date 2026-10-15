@@ -192,21 +192,25 @@ export function wordsFromResponse(
   const sentence = output && isRecord(output.sentence) ? output.sentence : null;
   const words = sentence?.words;
   if (output === null || typeof output.text !== "string" || !Array.isArray(words)) {
-    throw invalidResponse();
+    throw invalidResponse("缺少文本或词列表");
   }
-  if (words.length === 0 && output.text.trim() !== "") throw invalidResponse();
+  if (words.length === 0 && output.text.trim() !== "") throw invalidResponse("有文本却没有词");
   const durationMs = chunk.endMs - chunk.startMs;
   const result: Word[] = [];
   let previous = 0;
   for (const word of words) {
-    if (!isRecord(word)) throw invalidResponse();
+    if (!isRecord(word)) throw invalidResponse("词不是对象");
     const { begin_time: begin, end_time: end, text, punctuation } = word;
     // JSON numbers are always finite; anything else is not a time.
-    if (typeof begin !== "number" || typeof end !== "number") throw invalidResponse();
-    if (!(previous <= begin && begin <= end && end <= durationMs + END_SLACK_MS)) {
-      throw invalidResponse();
+    if (typeof begin !== "number" || typeof end !== "number") {
+      throw invalidResponse("词时间不是数字");
     }
-    if (typeof text !== "string" || typeof punctuation !== "string") throw invalidResponse();
+    if (begin < previous) throw invalidResponse("词开始早于上一个词结束");
+    if (end < begin) throw invalidResponse("词结束早于开始");
+    if (end > durationMs + END_SLACK_MS) throw invalidResponse("词结束超出本段");
+    if (typeof text !== "string" || typeof punctuation !== "string") {
+      throw invalidResponse("词缺少文字或标点");
+    }
     result.push({
       startMs: chunk.startMs + Math.round(Math.min(begin, durationMs)),
       endMs: chunk.startMs + Math.round(Math.min(end, durationMs)),

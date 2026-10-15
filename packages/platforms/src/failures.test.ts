@@ -42,6 +42,24 @@ describe("providerFailure", () => {
     expect(failure instanceof JobFailure && failure.code).toBe("llm_auth_failed");
   });
 
+  test("a broken response says which check it failed, and the provider's code when it has one", () => {
+    const broken = providerFailure(
+      "asr",
+      "百炼",
+      new HttpFailure({ kind: "invalid", why: "词结束早于开始" }),
+    );
+    expect(broken).toMatchObject({
+      code: "asr_failed",
+      detail: "百炼返回的内容无法识别（词结束早于开始）",
+    });
+    const refused = providerFailure(
+      "asr",
+      "百炼",
+      new HttpFailure(status(400, "DataInspectionFailed")),
+    );
+    expect(refused).toMatchObject({ detail: "百炼返回 HTTP 400（DataInspectionFailed）" });
+  });
+
   test("errors that are not HTTP problems are left alone", () => {
     const bug = new TypeError("boom");
     expect(providerFailure("asr", "百炼", bug)).toBe(bug);
