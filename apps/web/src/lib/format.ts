@@ -13,6 +13,7 @@ export const platformLabel: Record<Platform, string> = {
   bilibili: "B 站",
   douyin: "抖音",
   xiaoe: "小鹅通",
+  xuecheng: "学丞",
   youtube: "YouTube",
   web: "网页链接",
   upload: "本地上传",
