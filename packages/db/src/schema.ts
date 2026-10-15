@@ -38,7 +38,7 @@ export const videos = sqliteTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     platform: text("platform", {
-      enum: ["bilibili", "douyin", "xiaoe", "youtube", "web", "upload"],
+      enum: ["bilibili", "douyin", "xiaoe", "xuecheng", "youtube", "web", "upload"],
     }).notNull(),
     sourceUrl: text("source_url"),
     /** Stable per source (e.g. `bilibili:bv1xx:p2`); null for uploads. Unique per owner = dedupe. */

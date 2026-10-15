@@ -72,6 +72,17 @@ export function fakeRecognize(input: string): RecognizedSource | null {
       sourceKey: `xiaoe:${host}:${xe}`,
     };
   }
+  const xc = /^\/upload\/videos\/\d{4}\/\d{2}\/([0-9a-f]{32}(?:_[a-z0-9]{1,8})?)\.mp4$/i.exec(
+    url.pathname,
+  )?.[1];
+  if (host === "img.ixuecheng.cn" && xc) {
+    const stem = xc.toLowerCase();
+    return {
+      platform: "xuecheng",
+      canonicalUrl: url.origin + url.pathname.toLowerCase(),
+      sourceKey: `xuecheng:${stem}`,
+    };
+  }
   if (MEDIA_EXT.test(url.pathname)) {
     url.hash = "";
     return { platform: "web", canonicalUrl: url.toString(), sourceKey: `web:${url.toString()}` };

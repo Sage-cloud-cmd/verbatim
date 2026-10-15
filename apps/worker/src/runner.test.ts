@@ -226,6 +226,20 @@ test("a fetched video keeps a cover: the platform's, else one from the media, ne
   expect(cover("none")?.coverAt).toBeNull();
 });
 
+test("a fetch that names no title keeps the title the import came with, and learns the length", async () => {
+  configure("asr_primary", "good-key");
+  configure("llm", "good-key-llm");
+  queueVideo("lesson");
+  updateVideo(db, "lesson", { title: "第三讲 现金流量表" });
+  const platforms = fakePlatforms();
+  await runAll({
+    ...platforms,
+    fetchMedia: async (...args) => ({ ...(await platforms.fetchMedia(...args)), title: null }),
+  });
+  expect(videoById(db, "lesson")?.title).toBe("第三讲 现金流量表");
+  expect(videoById(db, "lesson")?.durationMs).toBeGreaterThan(0);
+});
+
 test("videos without a cover get one in the background; one that fails waits before a retry", async () => {
   const at = new Date();
   const add = (id: string, platform: "youtube" | "upload", sourceUrl: string | null) =>
