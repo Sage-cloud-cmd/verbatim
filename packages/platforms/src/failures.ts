@@ -16,8 +16,11 @@ export type HttpProblem =
   | { kind: "too_large" }
   /** A provider answered 3xx; provider calls never follow redirects. */
   | { kind: "redirect" }
-  /** 2xx, but the body is not what the API promises. */
-  | { kind: "invalid" }
+  /**
+   * 2xx, but the body is not what the API promises. `why` is which of our checks it failed, in
+   * words written here, never taken from the body.
+   */
+  | { kind: "invalid"; why?: string }
   /** A streamed response reported an error event before finishing. */
   | { kind: "stream_error"; code: string | null };
 
@@ -42,8 +45,8 @@ export class HttpFailure extends Error {
   }
 }
 
-export function invalidResponse(): HttpFailure {
-  return new HttpFailure({ kind: "invalid" });
+export function invalidResponse(why?: string): HttpFailure {
+  return new HttpFailure(why === undefined ? { kind: "invalid" } : { kind: "invalid", why });
 }
 
 /**
@@ -157,7 +160,7 @@ function describe(problem: HttpProblem, label: string): string {
     case "redirect":
       return `${label}返回了重定向，已拒绝跟随`;
     case "invalid":
-      return `${label}返回的内容无法识别`;
+      return `${label}返回的内容无法识别${problem.why ? `（${problem.why}）` : ""}`;
     case "stream_error":
       return `${label}在输出途中报错${problem.code ? `（${problem.code}）` : ""}`;
   }
