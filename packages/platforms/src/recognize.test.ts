@@ -19,6 +19,9 @@ function redirects(map: Record<string, string>): typeof fetch {
 const recognize = (input: string, fetch: typeof globalThis.fetch = never) =>
   createRecognizer({ fetch, userAgent: "test" })(input, new AbortController().signal);
 
+const XC_HEX = "0123456789abcdef0123456789abcdef";
+const XC_VIDEO = `https://img.ixuecheng.cn/upload/videos/2026/09/${XC_HEX}.mp4`;
+
 const DOUYIN_KEY = "douyin:7412345678901234567";
 const DOUYIN_PAGE = "https://www.douyin.com/video/7412345678901234567";
 
@@ -124,6 +127,17 @@ describe("recognize", () => {
       "xiaoe:appabc123.h5.xet.pomoho.com:v_66a1b2c3d4e5f",
       "https://appabc123.h5.xet.pomoho.com/p/course/video/v_66a1b2c3d4e5f?product_id=p_1&type=2",
     ],
+    // 学丞: the lesson MP4 the course page hands its buyer; query and hash dropped, hex lowercased.
+    [
+      `https://img.ixuecheng.cn/upload/videos/2026/09/${XC_HEX}.mp4`,
+      `xuecheng:${XC_HEX}`,
+      `https://img.ixuecheng.cn/upload/videos/2026/09/${XC_HEX}.mp4`,
+    ],
+    [
+      `https://IMG.ixuecheng.cn/upload/videos/2026/09/${XC_HEX.toUpperCase()}_t.mp4?x=1#t=5`,
+      `xuecheng:${XC_HEX}_t`,
+      `https://img.ixuecheng.cn/upload/videos/2026/09/${XC_HEX}_t.mp4`,
+    ],
     [
       "看这个 https://cdn.example.org/talks/Intro%20Talk.MP3?sig=1#t=5 吧",
       "web:",
@@ -175,6 +189,22 @@ describe("recognize", () => {
     "http://appabc.h5.xet.pomoho.com/p/course/video/v_66a1b2c3d4e5f",
     "https://a.b.h5.xet.pomoho.com/p/course/video/v_66a1b2c3d4e5f",
     "https://appabc.h5.xet.pomoho.com/p/course/text/v_66a1b2c3d4e5f",
+    // 学丞: only the plain lesson MP4 is a source; everything else on the site is not media at all.
+    XC_VIDEO.replace("https:", "http:"),
+    XC_VIDEO.replace("img.", "cdn."),
+    XC_VIDEO.replace("img.", ""),
+    XC_VIDEO.replace("img.ixuecheng.cn", "img.ixuecheng.cn:8443"),
+    `https://img.ixuecheng.cn/upload/videos/2026/09/${XC_HEX}.key`,
+    `https://img.ixuecheng.cn/upload/videos/2026/09/${XC_HEX}.ts`,
+    `https://img.ixuecheng.cn/upload/videos/2026/09/${XC_HEX.slice(1)}.mp4`,
+    `https://img.ixuecheng.cn/upload/videos/2026/09/${XC_HEX}0.mp4`,
+    `https://img.ixuecheng.cn/upload/videos/2026/09/${"g".repeat(32)}.mp4`,
+    `https://img.ixuecheng.cn/upload/videos/2026/09/${XC_HEX}_.mp4`,
+    `https://img.ixuecheng.cn/upload/videos/2026/09/${XC_HEX}_toolongsuffix.mp4`,
+    `https://img.ixuecheng.cn/upload/videos/26/9/${XC_HEX}.mp4`,
+    `https://img.ixuecheng.cn/upload/videos/2026/09/x/${XC_HEX}.mp4`,
+    `https://img.ixuecheng.cn/upload/other/2026/09/${XC_HEX}.mp4`,
+    "https://www.ixuecheng.cn/upload/videos/intro.mp4",
     "https://example.org/page.html",
     "https://example.org/video",
     "https://upos-sz-mirror.bilivideo.com/audio.m4a",
