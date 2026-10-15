@@ -90,11 +90,11 @@ function claimAll(): string[] {
 test("people take turns: a friend's one video goes after the first lesson of a long list, not after all of them", () => {
   const many = Array.from({ length: 10 }, (_, i) => addJob("u1", 1_000 + i));
   const one = addJob("u2", 2_000);
-  const [first, second, ...rest] = many;
   const shown = [...queuePositions(db)].sort((a, b) => a[1] - b[1]).map(([id]) => id);
   const claimed = claimAll();
-  expect(claimed.indexOf(one)).toBeLessThanOrEqual(claimed.indexOf(second ?? ""));
-  expect(claimed).toEqual([first, one, second, ...rest]);
+  // B's video is claimed no later than A's second.
+  expect(claimed.indexOf(one)).toBeLessThanOrEqual(claimed.indexOf(many[1] ?? ""));
+  expect(claimed).toEqual([...many.slice(0, 1), one, ...many.slice(1)]);
   // The place people are shown is the place workers go by.
   expect(shown).toEqual(claimed);
 });
