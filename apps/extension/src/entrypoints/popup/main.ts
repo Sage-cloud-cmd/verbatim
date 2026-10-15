@@ -62,7 +62,9 @@ function notVideoPage(state: TabState): void {
     el("h1", site ? "这种页面还不支持" : "打开一个视频页面，再点这里"),
     el(
       "p",
-      site ? unsupportedHint(site) : "支持 B 站、YouTube、抖音和小鹅通的单个视频页面。",
+      site
+        ? unsupportedHint(site)
+        : "支持 B 站、YouTube、抖音和小鹅通的单个视频页面，以及学丞的课程页面。",
       "muted",
     ),
     row,

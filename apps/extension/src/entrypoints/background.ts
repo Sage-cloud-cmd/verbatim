@@ -1,3 +1,4 @@
+import { ImportRequest, LibraryCategory } from "@verbatim/contract";
 import { type Browser, browser } from "wxt/browser";
 import { defineBackground } from "wxt/utils/define-background";
 import { syncActionPopup, syncAllActionPopups, toggleFromToolbar } from "../background/action";
@@ -9,6 +10,7 @@ import { readPrefs, writePrefs } from "../background/prefs";
 import { broadcast, sendToTab, tellTab } from "../background/tabs";
 import { checkForUpdate, ensureUpdateAlarm, readUpdate, UPDATE_ALARM } from "../background/update";
 import { recognizePage, unsupportedPage } from "../capture/pages";
+import { coursePage, isLessonVideo } from "../capture/xuecheng";
 import { CONNECT_PATH } from "../config";
 import { createApi, type Result } from "../lib/api";
 import type {
@@ -125,6 +127,7 @@ function videoAction(videoId: string, action: VideoAction) {
 async function openPage(
   target: PageTarget,
   videoId: string | undefined,
+  category: unknown,
   sender: Browser.runtime.MessageSender,
 ): Promise<Result<null>> {
   if (target === "options") {
@@ -139,12 +142,35 @@ async function openPage(
         : null
       : { settings: "/settings", connect: CONNECT_PATH, library: "/" }[target];
   if (path === null) return { ok: false, message: "不知道要打开哪个视频。" };
+  // The library opened on one category, as its own URL keeps it (`?category=#四级单词`).
+  const shown = target === "library" ? LibraryCategory.safeParse(category) : null;
+  const query = shown?.success ? `?${new URLSearchParams({ category: shown.data })}` : "";
   const opener = sender.tab;
   await browser.tabs.create({
-    url: `${serverOrigin}${path}`,
+    url: `${serverOrigin}${path}${query}`,
     ...(opener?.id !== undefined ? { openerTabId: opener.id, index: opener.index + 1 } : {}),
   });
   return { ok: true, value: null };
+}
+
+/** A lesson's video, asked about by the content script of a 学丞 course page — nothing else. */
+function courseVideo(
+  tabId: number | undefined,
+  sender: Browser.runtime.MessageSender,
+  pageUrl: unknown,
+): pageUrl is string {
+  return tabId !== undefined && coursePage(sender.tab?.url) !== null && isLessonVideo(pageUrl);
+}
+
+async function courseImport(request: unknown): Promise<BackgroundResponse["course_import"]> {
+  const parsed = ImportRequest.safeParse(request);
+  if (!parsed.success || parsed.data.kind !== "link") {
+    return { ok: false, message: "从课程页读到的内容不完整，没法提交。请刷新页面后再试。" };
+  }
+  const created = await api.createImport(parsed.data);
+  return created.ok
+    ? { ok: true, value: { video: created.value.video, reused: created.value.reused } }
+    : created;
 }
 
 function fromExtensionPage(sender: Browser.runtime.MessageSender): boolean {
@@ -219,7 +245,9 @@ async function handle(
     case "video_action":
       return content || page ? videoAction(message.videoId, message.action) : undefined;
     case "open_page":
-      return content || page ? openPage(message.target, message.videoId, sender) : undefined;
+      return content || page
+        ? openPage(message.target, message.videoId, message.category, sender)
+        : undefined;
     case "prefs_get":
       return content || page ? readPrefs() : undefined;
     case "prefs_set":
@@ -243,6 +271,15 @@ async function handle(
       if (notes.ok) return notes;
       // No notes yet is an ordinary state for the panel, not an error.
       return notes.code === "not_found" ? { ok: true, value: null } : notes;
+    }
+    case "course_lookup": {
+      if (!courseVideo(tabId, sender, message.pageUrl)) return undefined;
+      const found = await api.lookup(message.pageUrl);
+      return found.ok ? { ok: true, value: found.value.video } : found;
+    }
+    case "course_import": {
+      if (!courseVideo(tabId, sender, message.request?.pageUrl)) return undefined;
+      return courseImport(message.request);
     }
   }
 }

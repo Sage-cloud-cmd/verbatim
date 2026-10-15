@@ -48,13 +48,20 @@ export type BackgroundRequest =
   | { type: "import_join" }
   | { type: "cancel"; requestIds: string[] }
   | { type: "video_action"; videoId: string; action: VideoAction }
-  | { type: "open_page"; target: PageTarget; videoId?: string }
+  /** `category`: for `library`, the one to show (a hashtag such as `#四级单词`). */
+  | { type: "open_page"; target: PageTarget; videoId?: string; category?: string }
   | { type: "prefs_get" }
   | { type: "prefs_set"; prefs: Partial<Prefs> }
   | { type: "panel_video"; videoId: string; requestId?: string }
   /** `revision`: the one the panel knows of, so the answer can be kept by the browser; or null. */
   | { type: "panel_transcript"; videoId: string; revision: number | null; requestId?: string }
-  | { type: "panel_notes"; videoId: string; requestId?: string };
+  | { type: "panel_notes"; videoId: string; requestId?: string }
+  /**
+   * From the content script on a 学丞 course page, for one lesson's video address
+   * (`capture/xuecheng.ts` `LESSON_VIDEO`): is it in Verbatim, and hand it over.
+   */
+  | { type: "course_lookup"; pageUrl: string }
+  | { type: "course_import"; request: Extract<ImportRequest, { kind: "link" }> };
 
 export type TabState = {
   serverOrigin: string;
@@ -106,6 +113,8 @@ export type BackgroundResponse = {
   panel_video: Result<VideoDetail>;
   panel_transcript: Result<{ segments: Segment[]; revision: number | null }>;
   panel_notes: Result<Notes | null>;
+  course_lookup: Result<VideoSummary | null>;
+  course_import: Result<{ video: VideoSummary; reused: boolean }>;
 };
 
 /**
