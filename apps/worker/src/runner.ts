@@ -20,7 +20,7 @@ import {
 } from "@verbatim/db";
 import { cleanUp } from "./cleanup";
 import type { WorkerSettings } from "./config";
-import { type JobContext, LeaseLost } from "./context";
+import { type AsrRefusals, type JobContext, LeaseLost } from "./context";
 import { saveCover } from "./covers";
 import { runNotes } from "./jobs/notes";
 import { runTranscribe } from "./jobs/transcribe";
@@ -66,6 +66,7 @@ export function createWorker(deps: WorkerDeps) {
   const log = deps.log ?? ((message: string) => console.log(message));
   const running = new Map<string, Running>();
   const following = new Set<Following>();
+  const asrRefusals: AsrRefusals = new Map();
   const timers: ReturnType<typeof setInterval>[] = [];
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let started = false;
@@ -169,6 +170,7 @@ export function createWorker(deps: WorkerDeps) {
         progress: progress.report,
         now,
         log,
+        asrRefusals,
         afterwards: (work) => afterwards(`what job ${job.id} left running`, work),
       };
       const summary = await (job.kind === "transcribe" ? runTranscribe(ctx) : runNotes(ctx));

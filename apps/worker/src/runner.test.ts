@@ -33,12 +33,14 @@ import {
   latestHeartbeat,
   latestJobs,
   openDatabase,
+  providerRow,
   providerSettings,
   readTextSoFar,
   recordTranscript,
   requeueExpiredLeases,
   SecretBox,
   saveMediaFile,
+  saveProviderRow,
   setMediaRetentionDays,
   speakersPending,
   transcriptSoFar,
@@ -86,17 +88,23 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function configure(slot: ProviderSlot, apiKey: string, provider = "siliconflow" as const) {
+function configure(
+  slot: ProviderSlot,
+  apiKey: string,
+  provider = "siliconflow" as const,
+  userId = "u",
+  savedAt = new Date(),
+) {
   db.insert(providerSettings)
     .values({
-      userId: "u",
+      userId,
       slot,
       provider,
       baseUrl: null,
       model: `${slot}-model`,
-      apiKeyCipher: box.seal(apiKey, keyContext("u", slot)),
+      apiKeyCipher: box.seal(apiKey, keyContext(userId, slot)),
       keyHint: "",
-      updatedAt: new Date(),
+      updatedAt: savedAt,
     })
     .run();
 }
@@ -105,12 +113,13 @@ function addVideo(
   id = "v",
   url = "https://www.bilibili.com/video/BV1ab411c7de",
   platform: VideoRow["platform"] = "bilibili",
+  userId = "u",
 ) {
   const at = new Date();
   db.insert(videos)
     .values({
       id,
-      userId: "u",
+      userId,
       platform,
       sourceUrl: url,
       sourceKey: `${platform}:${id}`,
@@ -237,6 +246,132 @@ test("without any ASR slot the job fails as asr_not_configured before fetching a
   );
   expect(findJob(db, second)).toMatchObject({ state: "failed", errorCode: "asr_auth_failed" });
   expect(findJob(db, second)?.errorDetail).not.toContain("LEAKY");
+});
+
+/**
+ * Fake platforms whose recognizer fails with `answers[key]` when there is one for the key it is
+ * given; what is fetched is listed by source key.
+ */
+function answering(answers: Record<string, JobFailure | undefined>) {
+  const fetched: string[] = [];
+  const platforms = fakePlatforms();
+  const answered: Platforms = {
+    ...platforms,
+    async fetchMedia(input, ...rest) {
+      if (input.kind === "source") fetched.push(input.source.sourceKey);
+      return platforms.fetchMedia(input, ...rest);
+    },
+    async transcribe(audio, credentials, ...rest) {
+      const failure = answers[credentials.apiKey];
+      if (failure) throw failure;
+      return platforms.transcribe(audio, credentials, ...rest);
+    },
+  };
+  return { fetched, platforms: answered };
+}
+
+/** One worker for several rounds, as in production: what it learnt in one round it still knows. */
+function oneWorker(platforms: Platforms) {
+  const worker = createWorker({
+    db,
+    platforms,
+    paths,
+    box,
+    settings: { ...settings, concurrency: 1 },
+    log: () => {},
+  });
+  return async () => {
+    while (worker.tick() > 0) await worker.idle();
+  };
+}
+
+const arrears = () => new JobFailure("asr_quota_exceeded", "百炼返回 HTTP 400（Arrearage）");
+const outOfBalance = () => new JobFailure("asr_quota_exceeded", "硅基流动返回 HTTP 402");
+
+test("once every recognizer a person set up refuses for the account, the rest of their queue fails at once without fetching; another person's does not", async () => {
+  const savedAt = new Date(Date.now() - 60_000);
+  configure("asr_primary", "u-primary", "siliconflow", "u", savedAt);
+  configure("asr_backup", "u-backup", "siliconflow", "u", savedAt);
+  db.insert(user).values({ id: "w", name: "w", email: "w@example.test" }).run();
+  configure("asr_primary", "w-primary", "siliconflow", "w", savedAt);
+  configure("asr_backup", "w-backup", "siliconflow", "w", savedAt);
+  const { fetched, platforms } = answering({ "u-primary": arrears(), "u-backup": outOfBalance() });
+  const t = Date.now() - 10_000;
+  const first = queueVideo("v1", t);
+  const rest = [queueVideo("v2", t + 1), queueVideo("v3", t + 2)];
+  addVideo("w1", undefined, undefined, "w");
+  const friend = enqueueJob(db, { videoId: "w1", userId: "w", kind: "transcribe" }, t + 3);
+
+  await oneWorker(platforms)();
+
+  expect(findJob(db, first)).toMatchObject({ state: "failed", errorCode: "asr_quota_exceeded" });
+  for (const jobId of rest) {
+    expect(findJob(db, jobId)).toMatchObject({
+      state: "failed",
+      errorCode: "asr_quota_exceeded",
+      errorDetail: "语音识别服务余额不足，请充值后重新转录",
+    });
+  }
+  expect(findJob(db, friend)?.state).toBe("succeeded");
+  expect(fetched.sort()).toEqual(["bilibili:v1", "bilibili:w1"]);
+});
+
+test("the refusals hold back only what was queued before them, and only until a slot is saved again", async () => {
+  const savedAt = new Date(Date.now() - 60_000);
+  configure("asr_primary", "u-primary", "siliconflow", "u", savedAt);
+  configure("asr_backup", "u-backup", "siliconflow", "u", savedAt);
+  const answers: Record<string, JobFailure | undefined> = {
+    "u-primary": new JobFailure("asr_auth_failed", "百炼拒绝了 Key"),
+    "u-backup": outOfBalance(),
+  };
+  const { fetched, platforms } = answering(answers);
+  const run = oneWorker(platforms);
+  const t = Date.now() - 10_000;
+  queueVideo("v1", t);
+  const held = queueVideo("v2", t + 1);
+  await run();
+  // The code is the last slot's: the one the job that was tried ended with.
+  expect(findJob(db, held)).toMatchObject({ state: "failed", errorCode: "asr_quota_exceeded" });
+  expect(fetched).toEqual(["bilibili:v1"]);
+
+  // Asked for after the refusals (重新转录 once topped up): tried, and refused again.
+  const asked = queueVideo("v3", Date.now() + 1_000);
+  await run();
+  expect(findJob(db, asked)).toMatchObject({ errorDetail: "硅基流动返回 HTTP 402" });
+  expect(fetched).toEqual(["bilibili:v1", "bilibili:v3"]);
+
+  // The backup saved again, its account topped up: what was queued before is tried, and works.
+  answers["u-backup"] = undefined;
+  const backup = providerRow(db, "u", "asr_backup");
+  if (backup) saveProviderRow(db, { ...backup, updatedAt: new Date() });
+  const waiting = queueVideo("v4", t + 2);
+  await run();
+  expect(findJob(db, waiting)?.state).toBe("succeeded");
+  expect(fetched).toContain("bilibili:v4");
+});
+
+test("one recognizer refused for the account while another failed for some other reason holds nothing back", async () => {
+  configure("asr_primary", "u-primary");
+  configure("asr_backup", "u-backup");
+  const answers: Record<string, JobFailure | undefined> = {
+    "u-primary": arrears(),
+    "u-backup": outOfBalance(),
+  };
+  const { fetched, platforms } = answering(answers);
+  const run = oneWorker(platforms);
+  const t = Date.now() - 10_000;
+  queueVideo("v1", t);
+  await run();
+
+  // Asked for again, the primary now only times out: it is not refusing any more.
+  answers["u-primary"] = new JobFailure("asr_failed", "百炼请求超时");
+  queueVideo("v2", Date.now() + 1_000);
+  await run();
+  // So what was queued before all of it is tried all the same.
+  const older = queueVideo("v3", t + 1);
+  await run();
+  expect(findJob(db, older)?.errorDetail).toBe("硅基流动返回 HTTP 402");
+  expect(fetched.sort()).toEqual(["bilibili:v1", "bilibili:v2", "bilibili:v3"]);
 });
 
 test("a fetched video keeps a cover: the platform's, else one from the media, never failing", async () => {
