@@ -40,6 +40,61 @@ function titleFrom(url: URL): string | null {
   return stem === "" ? null : clipTitle(stem);
 }
 
+/** What differs between sources that are downloaded as a plain media file. */
+export type MediaDownload = {
+  url: URL;
+  /** With the dot, lower case: the work file's extension. */
+  extension: string;
+  /** Checks a redirect target and returns it, or throws a `JobFailure`. Omit to refuse redirects. */
+  followRedirect?: (target: URL) => URL;
+  acceptContentType: (type: string) => boolean;
+  onStatus: (status: number) => JobFailure;
+  label: string;
+  /** Null when the address says nothing about what the video is called. */
+  title: string | null;
+  accept: string;
+};
+
+/**
+ * Downloads one media file into `workDir` and turns it into the job's audio and cover. The work
+ * file is removed afterwards; failure details never contain the address.
+ */
+export async function downloadMedia(
+  ctx: PublicMediaContext,
+  plan: MediaDownload,
+  workDir: string,
+  signal: AbortSignal,
+  onProgress: Progress,
+): Promise<FetchedMedia> {
+  const dest = join(workDir, `source${plan.extension}`);
+  try {
+    await download({
+      fetch: ctx.fetch,
+      url: plan.url,
+      headers: {
+        "User-Agent": ctx.userAgent,
+        Accept: plan.accept,
+        "Accept-Encoding": "identity",
+      },
+      followRedirect: plan.followRedirect,
+      maxBytes: ctx.maxDownloadBytes,
+      acceptContentType: plan.acceptContentType,
+      onStatus: plan.onStatus,
+      dest,
+      label: plan.label,
+      totalMs: 60 * 60_000,
+      signal,
+      onProgress: (fraction) => onProgress(Math.floor(fraction * 80)),
+    });
+    const audio = await prepareAudio(ctx.tools, dest, workDir, ctx.maxDurationMs, signal);
+    const coverPath = await coverFromMedia(ctx.tools, dest, workDir, audio.durationMs, signal);
+    onProgress(100);
+    return { title: plan.title, ...audio, subtitles: null, coverUrl: null, coverPath };
+  } finally {
+    await rm(dest, { force: true });
+  }
+}
+
 /**
  * Any public audio/video URL. Redirects are followed by hand, each hop checked again (at most 6),
  * so a public link cannot bounce the server into a private network.
@@ -58,38 +113,27 @@ export async function fetchPublicMedia(
   if (!MEDIA_EXTENSIONS.has(extension)) {
     throw new JobFailure("source_unsupported", "链接不是支持的音视频文件");
   }
-  const dest = join(workDir, `source${extension}`);
-  try {
-    await download({
-      fetch: ctx.fetch,
+  return downloadMedia(
+    ctx,
+    {
       url: checked.url,
-      headers: {
-        "User-Agent": ctx.userAgent,
-        Accept: "audio/*,video/*",
-        "Accept-Encoding": "identity",
-      },
+      extension,
       followRedirect: (target) => {
         const hop = checkPublicUrl(target);
         if (!hop.ok) throw new JobFailure("download_failed", `媒体链接跳转被拒绝：${hop.reason}`);
         return hop.url;
       },
-      maxBytes: ctx.maxDownloadBytes,
       acceptContentType: looksLikeMedia,
       onStatus: (status) =>
         [401, 403, 404, 410].includes(status)
           ? new JobFailure("source_unavailable", `媒体链接无法访问（HTTP ${status}）`)
           : new JobFailure("download_failed", `媒体下载失败（HTTP ${status}）`),
-      dest,
       label: "媒体文件",
-      totalMs: 60 * 60_000,
-      signal,
-      onProgress: (fraction) => onProgress(Math.floor(fraction * 80)),
-    });
-    const audio = await prepareAudio(ctx.tools, dest, workDir, ctx.maxDurationMs, signal);
-    const coverPath = await coverFromMedia(ctx.tools, dest, workDir, audio.durationMs, signal);
-    onProgress(100);
-    return { title: titleFrom(checked.url), ...audio, subtitles: null, coverUrl: null, coverPath };
-  } finally {
-    await rm(dest, { force: true });
-  }
+      title: titleFrom(checked.url),
+      accept: "audio/*,video/*",
+    },
+    workDir,
+    signal,
+    onProgress,
+  );
 }
