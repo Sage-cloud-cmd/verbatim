@@ -145,10 +145,42 @@ export function jobErrorCode(stage: Stage, cls: FailureClass): JobErrorCode {
   return `${stage}_failed`;
 }
 
+/**
+ * What a refusal for the account means and what the person does about it, for the provider codes
+ * whose meaning is documented. The words are ours; the code is kept at the end for whoever reads
+ * the server log or asks the provider.
+ */
+const ACCOUNT_ADVICE: Record<string, (label: string) => string> = {
+  Arrearage: (label) => `${label}账户欠费：到${label}控制台的费用中心补交后，再重新转录`,
+  "AllocationQuota.FreeTierOnly": (label) =>
+    `${label}这个模型的免费额度用完了，而且开着「免费额度用完即停」：到${label}控制台关掉这个开关（之后按量收费），或换一个还有免费额度的模型`,
+  insufficient_user_quota: (label) => `${label}余额不足：充值后再重新转录`,
+  insufficient_quota: (label) => `${label}额度用完了：充值或等额度恢复后再重新转录`,
+  InvalidApiKey: (label) => `${label}说 Key 无效或已过期：到设置里换一个有效的 Key`,
+  invalid_api_key: (label) => `${label}说 Key 无效或已过期：到设置里换一个有效的 Key`,
+};
+
+/** A refusal for the account in plain words, or null when the problem is not one. */
+function accountAdvice(problem: HttpProblem & { kind: "status" }, label: string): string | null {
+  const known = problem.code === null ? undefined : ACCOUNT_ADVICE[problem.code];
+  if (known) return known(label);
+  if (problem.status === 402) return `${label}余额不足：充值后再重新转录`;
+  if (problem.status === 401) return `${label}说 Key 无效或已过期：到设置里换一个有效的 Key`;
+  if (problem.status === 403) {
+    return `${label}拒绝了这次请求：常见原因是账号没开通这个模型、没有权限或地域不对，不一定是 Key 的问题`;
+  }
+  return null;
+}
+
 function describe(problem: HttpProblem, label: string): string {
   switch (problem.kind) {
-    case "status":
+    case "status": {
+      const advice =
+        classifyProblem(problem) === "transient" ? null : accountAdvice(problem, label);
+      if (advice)
+        return `${advice}（HTTP ${problem.status}${problem.code ? ` ${problem.code}` : ""}）`;
       return `${label}返回 HTTP ${problem.status}${problem.code ? `（${problem.code}）` : ""}`;
+    }
     case "network":
       return `无法连接${label}`;
     case "timeout":

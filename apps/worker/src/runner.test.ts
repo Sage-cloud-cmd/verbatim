@@ -309,7 +309,8 @@ test("once every recognizer a person set up refuses for the account, the rest of
     expect(findJob(db, jobId)).toMatchObject({
       state: "failed",
       errorCode: "asr_quota_exceeded",
-      errorDetail: "语音识别服务余额不足，请充值后重新转录",
+      // Each slot's own reason, as the job that was tried got them.
+      errorDetail: "百炼返回 HTTP 400（Arrearage）；硅基流动返回 HTTP 402",
     });
   }
   expect(findJob(db, friend)?.state).toBe("succeeded");
@@ -331,13 +332,19 @@ test("the refusals hold back only what was queued before them, and only until a 
   const held = queueVideo("v2", t + 1);
   await run();
   // The code is the last slot's: the one the job that was tried ended with.
-  expect(findJob(db, held)).toMatchObject({ state: "failed", errorCode: "asr_quota_exceeded" });
+  expect(findJob(db, held)).toMatchObject({
+    state: "failed",
+    errorCode: "asr_quota_exceeded",
+    errorDetail: "百炼拒绝了 Key；硅基流动返回 HTTP 402",
+  });
   expect(fetched).toEqual(["bilibili:v1"]);
 
   // Asked for after the refusals (重新转录 once topped up): tried, and refused again.
   const asked = queueVideo("v3", Date.now() + 1_000);
   await run();
-  expect(findJob(db, asked)).toMatchObject({ errorDetail: "硅基流动返回 HTTP 402" });
+  expect(findJob(db, asked)).toMatchObject({
+    errorDetail: "百炼拒绝了 Key；硅基流动返回 HTTP 402",
+  });
   expect(fetched).toEqual(["bilibili:v1", "bilibili:v3"]);
 
   // The backup saved again, its account topped up: what was queued before is tried, and works.
@@ -370,7 +377,7 @@ test("one recognizer refused for the account while another failed for some other
   // So what was queued before all of it is tried all the same.
   const older = queueVideo("v3", t + 1);
   await run();
-  expect(findJob(db, older)?.errorDetail).toBe("硅基流动返回 HTTP 402");
+  expect(findJob(db, older)?.errorDetail).toBe("百炼请求超时；硅基流动返回 HTTP 402");
   expect(fetched.sort()).toEqual(["bilibili:v1", "bilibili:v2", "bilibili:v3"]);
 });
 

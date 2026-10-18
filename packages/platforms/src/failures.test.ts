@@ -60,6 +60,31 @@ describe("providerFailure", () => {
     expect(refused).toMatchObject({ detail: "百炼返回 HTTP 400（DataInspectionFailed）" });
   });
 
+  test("refusals for the account say what is wrong and what to do, not just the status", () => {
+    const say = (problem: HttpProblem) => {
+      const failure = providerFailure("asr", "百炼", new HttpFailure(problem));
+      return failure instanceof JobFailure ? [failure.code, failure.detail] : null;
+    };
+    expect(say(status(400, "Arrearage"))).toEqual([
+      "asr_quota_exceeded",
+      "百炼账户欠费：到百炼控制台的费用中心补交后，再重新转录（HTTP 400 Arrearage）",
+    ]);
+    const freeTier = say(status(403, "AllocationQuota.FreeTierOnly"));
+    expect(freeTier?.[0]).toBe("asr_quota_exceeded");
+    expect(freeTier?.[1]).toContain("免费额度用完了");
+    expect(freeTier?.[1]).toContain("免费额度用完即停");
+    expect(freeTier?.[1]).not.toContain("充值");
+    expect(say(status(402))?.[1]).toBe("百炼余额不足：充值后再重新转录（HTTP 402）");
+    expect(say(status(401))?.[1]).toContain("Key 无效或已过期");
+    // A 403 that is not about the key says so, though it is still a refusal for the account.
+    const denied = say(status(403, "AccessDenied.Unpurchased"));
+    expect(denied?.[0]).toBe("asr_auth_failed");
+    expect(denied?.[1]).toContain("不一定是 Key 的问题");
+    expect(denied?.[1]).not.toContain("Key 无效");
+    // Passing trouble keeps the plain status.
+    expect(say(status(503))?.[1]).toBe("百炼返回 HTTP 503");
+  });
+
   test("errors that are not HTTP problems are left alone", () => {
     const bug = new TypeError("boom");
     expect(providerFailure("asr", "百炼", bug)).toBe(bug);
