@@ -8,7 +8,7 @@ import type {
 } from "@verbatim/contract";
 import type { Credentials } from "@verbatim/core";
 import { JobFailure } from "@verbatim/core";
-import { DASHSCOPE_ASR_MODEL, probeDashscope } from "../asr/dashscope";
+import { DASHSCOPE_ASR_MODEL, DASHSCOPE_BASE, probeDashscope } from "../asr/dashscope";
 import { transcribeWav } from "../asr/openai";
 import { HttpFailure, invalidResponse, type Stage, testFailureReason } from "../failures";
 import { probeChat } from "../llm/chat";
@@ -173,7 +173,12 @@ export async function listModels(
 ): Promise<ModelList> {
   const stage = stageOf(slot);
   if (stage === "asr" && credentials.provider === "dashscope") {
-    return { ok: true, models: [DASHSCOPE_ASR_MODEL], filtered: true };
+    try {
+      const models = await dashscopeSpeechModels(ctx, credentials, probePolicy(), signal);
+      return { ok: true, models, filtered: true };
+    } catch (error) {
+      return refused(error);
+    }
   }
   const policy = probePolicy();
   try {
@@ -186,6 +191,49 @@ export async function listModels(
   } catch (error) {
     return refused(error);
   }
+}
+
+/** 百炼 recognizers that hear a chunk and time every word, which is what transcripts are made of. */
+const DASHSCOPE_CHUNK_MODEL = /-asr-flash(?:-\d{4}-\d{2}-\d{2})?$/;
+
+/**
+ * 百炼's own list of its speech models (`/api/v1/models?capabilities=ASR`; the OpenAI-compatible
+ * list leaves most of them out), narrowed to the kind transcription can use: not whole-file
+ * (`-filetrans`), streaming or voice-message models. The suggested default first, then newest
+ * name first. Whether one really times its words is for 测试 to show.
+ */
+async function dashscopeSpeechModels(
+  ctx: SettingsContext,
+  credentials: Credentials,
+  policy: CallPolicy,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const found: string[] = [];
+  for (let page = 1; page <= 5; page++) {
+    const payload = parseJson(
+      await callProvider({
+        fetch: ctx.fetch,
+        url: `${DASHSCOPE_BASE}/api/v1/models?capabilities=ASR&page_size=50&page_no=${page}`,
+        init: {
+          headers: { Authorization: `Bearer ${credentials.apiKey}`, "User-Agent": ctx.userAgent },
+        },
+        policy,
+        signal,
+        secret: credentials.apiKey,
+      }),
+    );
+    const output = isRecord(payload) && isRecord(payload.output) ? payload.output : null;
+    if (output === null || !Array.isArray(output.models)) throw invalidResponse("没有模型列表");
+    for (const model of output.models) {
+      const id = isRecord(model) ? model.model : null;
+      if (typeof id === "string" && MODEL_ID.test(id)) found.push(id);
+    }
+    if (output.models.length < 50) break;
+  }
+  const usable = [...new Set(found.filter((id) => DASHSCOPE_CHUNK_MODEL.test(id)))];
+  return usable.sort((a, b) =>
+    a === DASHSCOPE_ASR_MODEL ? -1 : b === DASHSCOPE_ASR_MODEL ? 1 : b.localeCompare(a),
+  );
 }
 
 /**
@@ -224,7 +272,8 @@ export async function testProvider(
   try {
     if (stage === "asr" && credentials.provider === "dashscope") {
       const heard = await probeDashscope(ctx, credentials, speechClip(), policy, signal);
-      return { ok: true, modelMissing: credentials.model !== DASHSCOPE_ASR_MODEL, heard };
+      // It heard the clip with every word timed, so this model is one transcripts can use.
+      return { ok: true, modelMissing: false, heard };
     }
     const typed = openAiBase(credentials, stage);
     const { value: heard, base } = await atApiBase(credentials, typed, (at) =>
