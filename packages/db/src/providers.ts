@@ -24,16 +24,21 @@ export function providerRow(conn: Conn, userId: string, slot: ProviderSlot) {
     .get();
 }
 
-export function saveProviderRow(conn: Conn, row: ProviderRow): void {
+/** `speakers` left out is off. */
+export function saveProviderRow(
+  conn: Conn,
+  row: Omit<ProviderRow, "speakers"> & { speakers?: boolean },
+): void {
   conn
     .insert(providerSettings)
-    .values(row)
+    .values({ ...row, speakers: row.speakers ?? false })
     .onConflictDoUpdate({
       target: [providerSettings.userId, providerSettings.slot],
       set: {
         provider: row.provider,
         baseUrl: row.baseUrl,
         model: row.model,
+        speakers: row.speakers ?? false,
         apiKeyCipher: row.apiKeyCipher,
         keyHint: row.keyHint,
         updatedAt: row.updatedAt,

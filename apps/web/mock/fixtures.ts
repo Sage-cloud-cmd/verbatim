@@ -100,6 +100,8 @@ export type MockProvider = {
   provider: ProviderKind;
   baseUrl: string | null;
   model: string;
+  /** 百炼 speech slots: also tell who speaks when. */
+  speakers?: boolean;
   apiKey: string;
   updatedAt: string;
 };

@@ -106,6 +106,7 @@ const setting = (
   provider: "dashscope",
   baseUrl: null,
   model: "qwen-audio-3.1-asr-flash",
+  speakers: false,
   keyHint: "7Q2k",
   updatedAt: "2026-10-01T00:00:00.000Z",
   ...over,
@@ -438,6 +439,7 @@ test("a slot that still has its own key for the vendor keeps it and names no oth
     provider: "dashscope",
     baseUrl: null,
     model: "qwen-audio-3.1-asr-flash",
+    speakers: false,
   });
 });
 
@@ -461,5 +463,27 @@ test("an address typed without https:// and a key pasted with blanks around it a
     baseUrl: "https://api.example.com/v1",
     model: "gpt-x",
     apiKey: "sk-good-0123456789abcd",
+  });
+});
+
+test("区分说话人 is offered only on 百炼's speech slots, off until turned on, and saved with the slot", async () => {
+  const api = server();
+  const settings = await openSettings();
+  await settings.open("写笔记的模型");
+  expect(settings.has("区分说话人")).toBe(false);
+  await page.fire(settings.closeButton(), "click");
+
+  await settings.open("语音识别（主）");
+  await settings.choose("siliconflow");
+  expect(settings.has("区分说话人")).toBe(false);
+  await settings.choose("dashscope");
+  expect(settings.has("区分说话人")).toBe(true);
+  await settings.press("区分说话人");
+  await settings.type("key", "sk-first-0123456789abcd");
+  await settings.save();
+  await api.sent("POST", "/asr_primary/test")[0]?.answer(passed);
+  expect(api.sent("PUT", "/asr_primary")[0]?.body).toMatchObject({
+    provider: "dashscope",
+    speakers: true,
   });
 });

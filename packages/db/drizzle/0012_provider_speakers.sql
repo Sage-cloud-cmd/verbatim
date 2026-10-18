@@ -1,0 +1,1 @@
+ALTER TABLE `provider_settings` ADD `speakers` integer DEFAULT false NOT NULL;

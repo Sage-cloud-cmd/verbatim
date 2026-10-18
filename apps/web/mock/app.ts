@@ -772,6 +772,7 @@ export function createMockApp(options: MockOptions = {}) {
         provider: p.provider,
         baseUrl: p.baseUrl,
         model: p.model,
+        speakers: p.speakers === true,
         keyHint: p.apiKey.slice(-4),
         updatedAt: p.updatedAt,
       })),
@@ -1277,6 +1278,7 @@ export function createMockApp(options: MockOptions = {}) {
         provider: body.provider,
         baseUrl: body.provider === "openai_compatible" ? body.baseUrl : null,
         model: body.model,
+        speakers: params.slot !== "llm" && body.provider === "dashscope" && body.speakers === true,
         apiKey,
         updatedAt: new Date().toISOString(),
       };

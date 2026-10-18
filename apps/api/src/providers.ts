@@ -56,11 +56,16 @@ export function createProviders(deps: {
         provider: row.provider,
         baseUrl: row.baseUrl,
         model: row.model,
+        speakers: row.speakers,
         keyHint: row.keyHint || null,
         updatedAt: row.updatedAt.toISOString(),
       })),
     };
   }
+
+  /** Telling who speaks when exists only on 百炼's speech slots. */
+  const offersSpeakers = (slot: ProviderSlot, provider: ProviderDraft["provider"]) =>
+    slot !== "llm" && provider === "dashscope";
 
   /** Refused before any save or call, so a key is never pointed at an internal address. */
   function publicBaseUrl(draft: ProviderDraft): string | null {
@@ -140,6 +145,7 @@ export function createProviders(deps: {
         provider: creds.provider,
         baseUrl: creds.baseUrl,
         model: creds.model,
+        speakers: offersSpeakers(slot, creds.provider) && draft.speakers === true,
         // A typed key, and one taken over from another slot, is sealed for this slot: a
         // ciphertext only opens on the row it was written for.
         apiKeyCipher: stored?.apiKeyCipher ?? box.seal(creds.apiKey, keyContext(userId, slot)),

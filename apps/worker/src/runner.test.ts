@@ -421,23 +421,33 @@ test("a fetched video keeps a cover: the platform's, else one from the media, ne
   expect(cover("none")?.coverAt).toBeNull();
 });
 
-test("a 学丞 lesson is recognised as one voice; other videos may have their speakers told apart", async () => {
+test("speakers are told apart only where the person turned it on for the slot, and never for a 学丞 lesson", async () => {
   configure("asr_primary", "good-key");
-  addVideo("lesson", "https://img.ixuecheng.cn/upload/videos/2026/10/lesson.mp4", "xuecheng");
-  enqueueJob(db, { videoId: "lesson", userId: "u", kind: "transcribe" });
-  queueVideo("talk");
-  const speakers: (boolean | undefined)[] = [];
+  const asked: (boolean | undefined)[] = [];
   const platforms = fakePlatforms();
-  await runAll({
-    ...platforms,
-    async transcribe(audio, ...rest) {
-      speakers.push(audio.speakers);
-      return platforms.transcribe(audio, ...rest);
-    },
-  });
-  expect(speakers).toHaveLength(2);
-  expect(speakers.filter((s) => s === false)).toHaveLength(1);
-  expect(speakers.filter((s) => s === undefined)).toHaveLength(1);
+  const run = () =>
+    runAll({
+      ...platforms,
+      async transcribe(audio, ...rest) {
+        asked.push(audio.speakers);
+        return platforms.transcribe(audio, ...rest);
+      },
+    });
+  const lesson = (id: string) => {
+    addVideo(id, `https://img.ixuecheng.cn/upload/videos/2026/10/${id}.mp4`, "xuecheng");
+    enqueueJob(db, { videoId: id, userId: "u", kind: "transcribe" });
+  };
+
+  // Off unless turned on: a talk is recognised as one voice too.
+  queueVideo("talk-1");
+  await run();
+  // Turned on for the slot: a talk has its speakers told apart, a lesson still does not.
+  db.update(providerSettings).set({ speakers: true }).run();
+  queueVideo("talk-2");
+  await run();
+  lesson("lesson-1");
+  await run();
+  expect(asked).toEqual([false, true, false]);
 });
 
 test("a fetch that names no title keeps the title the import came with, and learns the length", async () => {

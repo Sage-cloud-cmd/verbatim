@@ -167,3 +167,21 @@ test("a slot named in a draft is the caller's own, never another person's", asyn
   expect(calls).toEqual([]);
   expect((await alice("GET", "")).body).toEqual({ slots: [] });
 });
+
+test("telling who speaks when is kept only for 百炼's speech slots, and is off unless asked for", async () => {
+  const { api, as } = recording();
+  const alice = as(await api.signedIn());
+  const speakersOf = (body: { slots: { slot: string; speakers: boolean }[] }) =>
+    Object.fromEntries(body.slots.map((s) => [s.slot, s.speakers]));
+
+  await alice("PUT", "/asr_primary", { ...bailian, apiKey: BAILIAN });
+  await alice("PUT", "/asr_backup", { ...gateway, apiKey: GATEWAY, speakers: true });
+  const saved = await alice("PUT", "/llm", { ...bailian, apiKey: BAILIAN, speakers: true });
+  expect(speakersOf(saved.body)).toEqual({ asr_primary: false, asr_backup: false, llm: false });
+
+  const turnedOn = await alice("PUT", "/asr_primary", { ...bailian, speakers: true });
+  expect(speakersOf(turnedOn.body).asr_primary).toBe(true);
+  // Saved again without saying so: off again.
+  const again = await alice("PUT", "/asr_primary", bailian);
+  expect(speakersOf(again.body).asr_primary).toBe(false);
+});
