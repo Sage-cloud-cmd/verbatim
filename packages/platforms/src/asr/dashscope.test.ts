@@ -8,7 +8,7 @@ const OSS = "https://dashscope-file-mgr.oss-cn-beijing.aliyuncs.com";
 const credentials: Credentials = {
   provider: "dashscope",
   baseUrl: null,
-  model: "qwen-audio-3.0-asr-flash",
+  model: "qwen-audio-3.1-asr-flash",
   apiKey: "sk-test-key-for-fakes",
 };
 const policy: CallPolicy = {

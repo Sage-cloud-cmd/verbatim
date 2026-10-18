@@ -9,7 +9,7 @@ const KEY = "sk-test-key-for-fakes";
 const credentials: Credentials = {
   provider: "dashscope",
   baseUrl: null,
-  model: "qwen-audio-3.0-asr-flash",
+  model: "qwen-audio-3.1-asr-flash",
   apiKey: KEY,
 };
 const DS = "https://dashscope.aliyuncs.com";
@@ -143,7 +143,7 @@ describe("diarizeDashscope", () => {
     ]);
 
     const policy = new URL(seen[0]?.url ?? "");
-    expect(policy.searchParams.get("model")).toBe("qwen-audio-3.0-asr-flash-filetrans");
+    expect(policy.searchParams.get("model")).toBe("qwen-audio-3.1-asr-flash-filetrans");
     const upload = seen.find((s) => s.url.startsWith(OSS));
     const form = upload?.body as FormData;
     expect(await (form.get("file") as File).bytes()).toEqual(audioBytes);
@@ -151,7 +151,7 @@ describe("diarizeDashscope", () => {
     const submit = seen.find((s) => s.url === `${DS}/api/v1/services/audio/asr/transcription`);
     expect(submit?.method).toBe("POST");
     expect(JSON.parse(String(submit?.body))).toEqual({
-      model: "qwen-audio-3.0-asr-flash-filetrans",
+      model: "qwen-audio-3.1-asr-flash-filetrans",
       input: { file_urls: [`oss://${form.get("key")}`] },
       parameters: { channel_id: [0], diarization_enabled: true },
     });

@@ -60,7 +60,7 @@ test("a vendor's key stored in one slot serves a draft for the same vendor in an
   const alice = as(await api.signedIn());
   await alice("PUT", "/asr_primary", {
     ...bailian,
-    model: "qwen-audio-3.0-asr-flash",
+    model: "qwen-audio-3.1-asr-flash",
     apiKey: BAILIAN,
   });
   const borrowing = { ...bailian, keyFrom: "asr_primary" };

@@ -120,7 +120,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
   const credentials: Credentials = {
     provider: "dashscope",
     baseUrl: null,
-    model: "qwen-audio-3.0-asr-flash",
+    model: "qwen-audio-3.1-asr-flash",
     apiKey: KEY,
   };
   const hello = { startMs: 100, endMs: 900, text: "你好。" };
@@ -248,7 +248,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     const { fetch, seen } = fakeFetch(bailian({ ready: () => release }));
     const { done, progress } = run(fetch);
     const result = await done;
-    expect(result.engine).toBe("dashscope/qwen-audio-3.0-asr-flash");
+    expect(result.engine).toBe("dashscope/qwen-audio-3.1-asr-flash");
     expect(result.segments).toStrictEqual(plain);
     expect(progress.at(-1)).toBe(100);
     expect(seen.some((s) => s.url === RESULT)).toBe(false);

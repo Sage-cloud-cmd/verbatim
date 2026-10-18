@@ -183,7 +183,7 @@ export function fakePlatforms(overrides: Partial<Platforms> = {}): Platforms {
       if (credentials.apiKey.includes("bad")) return { ok: false, reason: "auth_failed" };
       return slot === "llm"
         ? { ok: true, models: ["deepseek-chat", "qwen-plus"], filtered: true }
-        : { ok: true, models: ["qwen-audio-3.0-asr-flash"], filtered: true };
+        : { ok: true, models: ["qwen-audio-3.1-asr-flash"], filtered: true };
     },
     ...overrides,
   };
