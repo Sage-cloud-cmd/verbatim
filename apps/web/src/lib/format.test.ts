@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import {
+  cardFailure,
   exportFilename,
   notesWritingLabel,
   ringShare,
@@ -117,4 +118,26 @@ test("a draft cut off mid-stream renders without half-written marks", () => {
   expect(tidyDraftTail("- 见 [官方文档")).toBe("- 见 [官方文档");
   expect(tidyDraftTail("- 乘号写作 **\n- 二")).toBe("- 乘号写作 **\n- 二");
   expect(tidyDraftTail("```ts")).toBe("```ts");
+});
+
+describe("cardFailure", () => {
+  const general = "转录失败：语音识别的余额或免费额度不够了";
+  test("an account refusal shows the primary's own reason, without its HTTP code", () => {
+    const error = {
+      code: "asr_quota_exceeded" as const,
+      detail:
+        "百炼账户欠费：到百炼控制台的费用中心补交后，再重新转录（HTTP 400 Arrearage）；硅基流动余额不足：充值后再重新转录（HTTP 402）",
+    };
+    expect(cardFailure("转录失败", error, general)).toBe(
+      "转录失败：百炼账户欠费：到百炼控制台的费用中心补交后，再重新转录",
+    );
+  });
+  test("other failures, and refusals without a reason, keep the general line", () => {
+    expect(
+      cardFailure("转录失败", { code: "asr_failed", detail: "百炼返回 HTTP 503" }, general),
+    ).toBe(general);
+    expect(cardFailure("转录失败", { code: "asr_quota_exceeded", detail: null }, general)).toBe(
+      general,
+    );
+  });
 });

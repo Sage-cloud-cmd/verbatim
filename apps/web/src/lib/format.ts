@@ -1,4 +1,5 @@
 import type {
+  JobError,
   MediaCleared,
   NotesState,
   Platform,
@@ -6,7 +7,7 @@ import type {
   VideoSummary,
 } from "@verbatim/contract";
 import { formatTimestamp, splitHashtags } from "@verbatim/core";
-import { describeJobError } from "../api/errors";
+import { describeJobError, isSettingsProblem } from "../api/errors";
 import type { IconName } from "../components/icons.gen";
 
 export const platformLabel: Record<Platform, string> = {
@@ -303,4 +304,18 @@ export function isInProgress(v: Pick<VideoSummary, "transcript" | "notes">): boo
     n === "queued" ||
     n === "generating"
   );
+}
+
+/**
+ * Why a job failed, for a card. A refusal for the account carries the provider's own reason in
+ * plain words (欠费, 免费额度用完即停…), which is what the person acts on: the card shows the first
+ * one (the primary's), without its HTTP code; anything else keeps the general line.
+ */
+export function cardFailure(prefix: string, error: JobError, general: string): string {
+  if (!isSettingsProblem(error.code) || !error.detail) return general;
+  const first = error.detail
+    .split("；")[0]
+    ?.replace(/（HTTP [^）]*）$/, "")
+    .trim();
+  return first ? `${prefix}：${first}` : general;
 }

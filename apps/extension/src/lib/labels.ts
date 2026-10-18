@@ -69,7 +69,7 @@ export function statusLine(video: Pick<VideoSummary, "transcript" | "notes">): {
   return { text: notesStatus(n), tone };
 }
 
-/** `转录失败：语音识别的 Key 无效或已过期` */
+/** `转录失败：语音识别服务拒绝了访问` */
 export function failureText(what: "转录" | "笔记生成", error: JobError): string {
   return `${what}失败：${describeJobError(error.code)}`;
 }

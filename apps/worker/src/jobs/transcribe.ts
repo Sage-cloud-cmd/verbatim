@@ -120,7 +120,8 @@ function noteSlotOutcome(ctx: JobContext, slot: AsrSlot, slotSavedAt: number, er
     mine?.delete(slot);
     return;
   }
-  const refusal = { code, slotSavedAt, at: ctx.now() };
+  const detail = error instanceof JobFailure ? error.detail : null;
+  const refusal = { code, detail, slotSavedAt, at: ctx.now() };
   if (mine) mine.set(slot, refusal);
   else asrRefusals.set(job.userId, new Map([[slot, refusal]]));
 }
@@ -129,7 +130,7 @@ function noteSlotOutcome(ctx: JobContext, slot: AsrSlot, slotSavedAt: number, er
  * The failure for a transcription that was queued before every recognizer its owner has set up
  * last refused for its account, each as it is saved now: trying it would only fetch the media
  * (hundreds of megabytes for a lesson) to be refused again. The code is the one the last slot
- * tried gave. A slot saved again since, a slot added, or a transcription asked for after the
+ * tried gave; the detail is every slot's own reason, in the order they are tried. A slot saved again since, a slot added, or a transcription asked for after the
  * refusals (重新转录 once the account is topped up) is tried as usual. Only the job's owner's
  * slots and refusals are looked at.
  */
@@ -138,6 +139,7 @@ function refusedEverywhere(ctx: JobContext): JobFailure | null {
   const mine = ctx.asrRefusals.get(job.userId);
   if (!mine) return null;
   let code: AsrRefusal["code"] | null = null;
+  const details: string[] = [];
   for (const slot of ASR_SLOTS) {
     const row = providerRow(db, job.userId, slot);
     if (!row) continue;
@@ -150,8 +152,9 @@ function refusedEverywhere(ctx: JobContext): JobFailure | null {
       return null;
     }
     code = refusal.code;
+    details.push(refusal.detail ?? REFUSED_DETAIL[refusal.code]);
   }
-  return code === null ? null : new JobFailure(code, REFUSED_DETAIL[code]);
+  return code === null ? null : new JobFailure(code, details.join("；"));
 }
 
 const sameSentence = (a: SegmentInput | undefined, b: SegmentInput) =>
@@ -243,6 +246,8 @@ async function recognizeSpeech(
   const { db, box, job } = ctx;
   // What is thrown if the slots were emptied while the media was being fetched.
   let failure: unknown = noRecognizer();
+  // Each slot's own reason, so a failure after the backup also says why the primary was left.
+  const reasons: string[] = [];
   for (const [index, slot] of ASR_SLOTS.entries()) {
     // Read before the key: a slot saved again in between is then never taken for this one.
     const savedAt = providerRow(db, job.userId, slot)?.updatedAt.getTime() ?? -1;
@@ -263,6 +268,7 @@ async function recognizeSpeech(
       if (ctx.signal.aborted) throw error;
       failure = redactKey(error, credentials);
       noteSlotOutcome(ctx, slot, savedAt, failure);
+      if (failure instanceof JobFailure && failure.detail) reasons.push(failure.detail);
       const next =
         ASR_SLOTS.slice(index + 1).find((later) => providerRow(db, job.userId, later)) ?? null;
       const engine = `${credentials.provider}/${credentials.model}`;
@@ -270,6 +276,9 @@ async function recognizeSpeech(
     } finally {
       soFar.stop();
     }
+  }
+  if (failure instanceof JobFailure && reasons.length > 1) {
+    throw new JobFailure(failure.code, reasons.join("；"));
   }
   throw failure;
 }

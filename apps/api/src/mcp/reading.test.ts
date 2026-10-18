@@ -270,7 +270,7 @@ describe("what is said about notes and speakers that are still on their way", ()
     });
     const failed = await said(id);
     for (const text of [failed.status, failed.actions, failed.notes.text]) {
-      expect(text).toContain("生成失败：写笔记的模型额度用完了");
+      expect(text).toContain("生成失败：写笔记的模型的余额或免费额度不够了");
       expect(text).toContain("用户要求时才调用 generate_video_notes 重试");
     }
 

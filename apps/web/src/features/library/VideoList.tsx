@@ -9,6 +9,7 @@ import { ErrorNote } from "../../components/common";
 import { Icon, type IconName } from "../../components/Icon";
 import { toast } from "../../components/toast";
 import {
+  cardFailure,
   formatDuration,
   formatRelative,
   isInProgress,
@@ -94,7 +95,7 @@ function cardStatus(
   if (t.state === "failed") {
     return {
       icon: "error",
-      text: transcriptLabel(t),
+      text: cardFailure("转录失败", t.error, transcriptLabel(t)),
       tone: "error",
       actions: isSettingsProblem(t.error.code) ? ["settings", "retry"] : ["retry"],
     };
@@ -116,7 +117,7 @@ function cardStatus(
     case "failed":
       return {
         icon: "error",
-        text: notesLabel(n),
+        text: cardFailure("笔记生成失败", n.error, notesLabel(n)),
         tone: "error",
         actions: isSettingsProblem(n.error.code) ? ["settings", "retryNotes"] : ["retryNotes"],
       };

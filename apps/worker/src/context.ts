@@ -9,6 +9,8 @@ import type { WorkerSettings } from "./config";
  */
 export type AsrRefusal = {
   code: "asr_quota_exceeded" | "asr_auth_failed";
+  /** What the provider's refusal meant, in the words the failure carried. */
+  detail: string | null;
   slotSavedAt: number;
   at: number;
 };
