@@ -232,6 +232,11 @@ export const providerSettings = sqliteTable(
     }).notNull(),
     baseUrl: text("base_url"),
     model: text("model").notNull(),
+    /**
+     * Speech slots on 百炼 only: also tell who speaks when, a second paid pass over the whole
+     * audio. Off unless the person turns it on.
+     */
+    speakers: integer("speakers", { mode: "boolean" }).notNull().default(false),
     /** AES-256-GCM, key from the server's secret file. Never returned, never logged. */
     apiKeyCipher: text("api_key_cipher").notNull(),
     keyHint: text("key_hint").notNull(),

@@ -250,13 +250,17 @@ async function recognizeSpeech(
   const reasons: string[] = [];
   for (const [index, slot] of ASR_SLOTS.entries()) {
     // Read before the key: a slot saved again in between is then never taken for this one.
-    const savedAt = providerRow(db, job.userId, slot)?.updatedAt.getTime() ?? -1;
+    const row = providerRow(db, job.userId, slot);
+    const savedAt = row?.updatedAt.getTime() ?? -1;
     const credentials = loadCredentials(db, box, job.userId, slot);
     if (credentials === null) continue;
     const soFar = textSoFarWriter(ctx);
     try {
+      // Who speaks when is a second paid pass: only where the person turned it on for this slot,
+      // and never for audio known to hold one voice.
+      const speakers = audio.speakers !== false && row?.speakers === true;
       const speech = await ctx.platforms.transcribe(
-        audio,
+        { ...audio, speakers },
         credentials,
         ctx.signal,
         (p) => ctx.progress("transcribing", p),

@@ -381,3 +381,10 @@ a.group-row:active {
     font-size: 30px;
   }
 }
+
+/* 区分说话人 in a 百炼 speech slot: the switch, its cost under it. */
+.speakers-switch {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

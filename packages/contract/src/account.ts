@@ -31,6 +31,11 @@ export const ProviderDraft = z.object({
    * vendor, not per slot). Honoured only while that slot's provider and baseUrl equal this draft's.
    */
   keyFrom: ProviderSlot.optional(),
+  /**
+   * Speech slots on 百炼 only: also tell who speaks when (a second paid pass over the audio).
+   * Left out, or on any other slot or provider, it is off.
+   */
+  speakers: z.boolean().optional(),
 });
 export type ProviderDraft = z.infer<typeof ProviderDraft>;
 
@@ -44,6 +49,8 @@ export const ProviderSetting = z.object({
   provider: ProviderKind,
   baseUrl: z.url().nullable(),
   model: ModelId,
+  /** Whether this speech slot also tells who speaks when; always false where that is not offered. */
+  speakers: z.boolean(),
   keyHint: z.string().nullable(),
   updatedAt: IsoDateTime,
 });

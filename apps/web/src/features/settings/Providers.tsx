@@ -20,7 +20,7 @@ import { describeError, describeTestFailure, isApiError } from "../../api/errors
 import { keys, providersQuery } from "../../api/queries";
 import { ErrorNote, LongText } from "../../components/common";
 import { Icon, type IconName } from "../../components/Icon";
-import { Field, Sheet, useSheetGuard } from "../../components/Sheet";
+import { Field, Sheet, Switch, useSheetGuard } from "../../components/Sheet";
 import { markSessionExpired } from "../../components/status";
 import { toast } from "../../components/toast";
 import { formatRelative } from "../../lib/format";
@@ -66,7 +66,7 @@ function settingName(setting: ProviderSetting): string {
 }
 
 /** `vendor`: a listed vendor's id, or `OTHER` with the typed `baseUrl`. */
-type Form = { vendor: string; baseUrl: string; model: string; apiKey: string };
+type Form = { vendor: string; baseUrl: string; model: string; apiKey: string; speakers: boolean };
 /** `save-test`: the test 保存 runs first; `save`: the write itself. */
 type Busy = "test" | "models" | "save-test" | "save" | "delete" | null;
 /** The waits on a provider (up to 20 seconds), which 取消 can end; a write is over at once. */
@@ -82,11 +82,16 @@ type Message = { tone: "ok" | "warn" | "error"; text: string; forceFor?: Form };
  * empty except for the model a vendor has exactly one sensible answer for.
  */
 function formFor(slot: ProviderSlot, saved: ProviderSetting | undefined, vendorId: string): Form {
-  const blank = { vendor: vendorId, baseUrl: "", apiKey: "" };
+  const blank = { vendor: vendorId, baseUrl: "", apiKey: "", speakers: false };
   if (saved) {
     const stored = listedVendor(slot, saved);
     if ((stored?.id ?? OTHER) === vendorId) {
-      return { ...blank, baseUrl: stored ? "" : (saved.baseUrl ?? ""), model: saved.model };
+      return {
+        ...blank,
+        baseUrl: stored ? "" : (saved.baseUrl ?? ""),
+        model: saved.model,
+        speakers: saved.speakers,
+      };
     }
   }
   const vendor = vendorsFor(purposeOf(slot)).find((v) => v.id === vendorId);
@@ -99,7 +104,11 @@ function formFrom(slot: ProviderSlot, saved: ProviderSetting | undefined): Form 
 }
 
 const sameForm = (a: Form, b: Form) =>
-  a.vendor === b.vendor && a.baseUrl === b.baseUrl && a.model === b.model && a.apiKey === b.apiKey;
+  a.vendor === b.vendor &&
+  a.baseUrl === b.baseUrl &&
+  a.model === b.model &&
+  a.apiKey === b.apiKey &&
+  a.speakers === b.speakers;
 
 const tooMany = "操作太频繁：每分钟最多测试或获取模型列表 10 次，请稍后再试";
 const messageIcon = { ok: "check_circle", warn: "warning", error: "error" } as const;
@@ -171,6 +180,8 @@ function SlotEditor({
   const vendors = vendorsFor(purposeOf(slot));
   const vendor = vendors.find((v) => v.id === form.vendor) ?? null;
   const provider = vendor?.provider ?? "openai_compatible";
+  // Telling who speaks when is a second paid pass that only 百炼 offers.
+  const offersSpeakers = slot !== "llm" && provider === "dashscope";
   // Only an address the person typed is shown and checked; a listed vendor's is fixed.
   const needsBaseUrl = vendor === null;
   // A typed one is taken the way people write it: `api.example.com/v1` means https.
@@ -201,6 +212,7 @@ function SlotEditor({
       baseUrl: provider === "openai_compatible" ? baseUrl : null,
       model,
       ...(apiKey ? { apiKey } : lender ? { keyFrom: lender.slot } : {}),
+      ...(offersSpeakers ? { speakers: form.speakers } : {}),
     };
   }
 
@@ -526,6 +538,19 @@ function SlotEditor({
             </div>
           ) : null}
         </Field>
+
+        {offersSpeakers ? (
+          <div className="speakers-switch">
+            <Switch
+              label="区分说话人"
+              checked={form.speakers}
+              onChange={(speakers) => setForm({ ...form, speakers })}
+            />
+            <p className="settings-hint">
+              访谈、对谈这类多人视频才需要。开了会把整段音频另外再识别一遍，费用约多一倍；学丞课程始终不分。
+            </p>
+          </div>
+        ) : null}
 
         {message ? (
           <p
