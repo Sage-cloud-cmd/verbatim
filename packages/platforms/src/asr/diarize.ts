@@ -11,6 +11,16 @@ import type { Turn } from "./speakers";
 export const DASHSCOPE_DIARIZE_MODEL = "qwen-audio-3.1-asr-flash-filetrans";
 
 /**
+ * The file-transcription model of the same family and version as the person's recognizer
+ * (`qwen-audio-3.1-asr-flash` → `qwen-audio-3.1-asr-flash-filetrans`, a dated snapshot without its
+ * date), so a newer recognizer brings its own diarization along. Anything else gets the default.
+ */
+export function diarizeModelFor(recognizer: string): string {
+  const family = /^(.+-asr-flash)(?:-\d{4}-\d{2}-\d{2})?$/.exec(recognizer)?.[1];
+  return family ? `${family}-filetrans` : DASHSCOPE_DIARIZE_MODEL;
+}
+
+/**
  * Longer audio is not diarized: 百炼 advises at most 2 hours with diarization on, past which jobs
  * tend to fail or time out, and the transcript would wait for that.
  */
@@ -122,7 +132,7 @@ async function submit(
   signal: AbortSignal,
 ): Promise<string> {
   const body = JSON.stringify({
-    model: DASHSCOPE_DIARIZE_MODEL,
+    model: diarizeModelFor(credentials.model),
     input: { file_urls: [resource] },
     parameters: { channel_id: [0], diarization_enabled: true },
   });
@@ -238,7 +248,7 @@ export async function diarizeDashscope(
     upload(
       ctx,
       credentials,
-      DASHSCOPE_DIARIZE_MODEL,
+      diarizeModelFor(credentials.model),
       audio,
       "mp3",
       paced(ctx, UPLOAD_POLICY),

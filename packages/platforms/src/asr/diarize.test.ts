@@ -3,7 +3,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Credentials } from "@verbatim/core";
-import { diarizeDashscope, diarizeFailureReason, turnsFromResult } from "./diarize";
+import {
+  DASHSCOPE_DIARIZE_MODEL,
+  diarizeDashscope,
+  diarizeFailureReason,
+  diarizeModelFor,
+  turnsFromResult,
+} from "./diarize";
 
 const KEY = "sk-test-key-for-fakes";
 const credentials: Credentials = {
@@ -134,6 +140,21 @@ describe("diarizeDashscope", () => {
     );
     return { done, seen };
   };
+
+  test("the upload and the job use the filetrans model of the person's own recognizer", async () => {
+    const { fetch, seen } = fakeFetch(bailian({ statuses: ["SUCCEEDED"] }));
+    await diarizeDashscope(
+      { fetch, userAgent: "test", timeScale: 0.001 },
+      { ...credentials, model: "qwen-audio-3.0-asr-flash" },
+      audioPath,
+      new AbortController().signal,
+    );
+    expect(new URL(seen[0]?.url ?? "").searchParams.get("model")).toBe(
+      "qwen-audio-3.0-asr-flash-filetrans",
+    );
+    const submit = seen.find((s) => s.url === `${DS}/api/v1/services/audio/asr/transcription`);
+    expect(JSON.parse(String(submit?.body)).model).toBe("qwen-audio-3.0-asr-flash-filetrans");
+  });
 
   test("uploads for the filetrans model, submits with diarization, waits, reads the result bare", async () => {
     const { done, seen } = run(bailian({ statuses: ["PENDING", "RUNNING", "SUCCEEDED"] }));
@@ -299,4 +320,13 @@ describe("turnsFromResult", () => {
       expect(() => turnsFromResult(payload)).toThrow();
     },
   );
+});
+
+test("who speaks when is told by the whole-file model of the recognizer's own family and version", () => {
+  expect(diarizeModelFor("qwen-audio-3.1-asr-flash")).toBe("qwen-audio-3.1-asr-flash-filetrans");
+  expect(diarizeModelFor("qwen-audio-3.2-asr-flash-2026-12-01")).toBe(
+    "qwen-audio-3.2-asr-flash-filetrans",
+  );
+  expect(diarizeModelFor("qwen3-asr-flash")).toBe("qwen3-asr-flash-filetrans");
+  expect(diarizeModelFor("something-else")).toBe(DASHSCOPE_DIARIZE_MODEL);
 });

@@ -297,3 +297,63 @@ describe("a provider's refusal", () => {
     });
   });
 });
+
+describe("百炼's speech models", () => {
+  /** 百炼's native model list as it answered on 2026-10-18 (the ids, two to a page here). */
+  const LISTED = [
+    "qwen-audio-3.1-asr-flash",
+    "qwen-audio-3.0-asr-flash",
+    "qwen-audio-3.0-asr-flash-filetrans",
+    "fun-asr-flash-2026-06-15",
+    "fun-asr",
+    "fun-asr-realtime-2026-02-28",
+    "speech-biasing",
+    "qwen3-asr-flash-filetrans",
+    "qwen3-asr-flash",
+    "qwen-audio-3.1-asr-flash-filetrans",
+    "qwen-audio-3.1-asr-flash-message",
+    "paraformer-v2",
+    "paraformer-8k-v2",
+  ];
+
+  test("are asked of 百炼 itself, every page, and narrowed to recognizers transcripts can use", async () => {
+    const urls: string[] = [];
+    const fetch = (async (input: string | URL) => {
+      const url = new URL(String(input));
+      urls.push(url.pathname + url.search);
+      const page = Number(url.searchParams.get("page_no"));
+      const size = Number(url.searchParams.get("page_size"));
+      const models = LISTED.slice((page - 1) * size, page * size).map((model) => ({ model }));
+      return Response.json({ output: { total: LISTED.length, models } });
+    }) as unknown as typeof globalThis.fetch;
+    const answer = await listModels(
+      { fetch, userAgent: "test" },
+      "asr_primary",
+      bailianKey,
+      signal(),
+    );
+    expect(answer).toEqual({
+      ok: true,
+      models: [
+        "qwen-audio-3.1-asr-flash",
+        "qwen3-asr-flash",
+        "qwen-audio-3.0-asr-flash",
+        "fun-asr-flash-2026-06-15",
+      ],
+      filtered: true,
+    });
+    expect(urls[0]).toBe("/api/v1/models?capabilities=ASR&page_size=50&page_no=1");
+  });
+
+  test("a model that is not the suggested one is not called missing once 测试 hears it with timed words", async () => {
+    const { ctx } = bailian(() =>
+      recognised([{ begin_time: 0, end_time: 600, text: "今天", punctuation: "。" }]),
+    );
+    const newer = { ...bailianKey, model: "qwen-audio-3.2-asr-flash" };
+    expect(await testProvider(ctx, "asr_primary", newer, signal())).toEqual({
+      ok: true,
+      modelMissing: false,
+      heard: "今天。",
+    });
+  });
+});
