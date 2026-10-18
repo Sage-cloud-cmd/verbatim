@@ -85,7 +85,7 @@ export const VideoDetail = VideoSummary.extend({
   transcriptInfo: z
     .object({
       origin: TranscriptOrigin,
-      /** e.g. "dashscope/qwen-audio-3.0-asr-flash"; null for platform subtitles. */
+      /** e.g. "dashscope/qwen-audio-3.1-asr-flash"; null for platform subtitles. */
       engine: z.string().nullable(),
       segmentCount: z.number().int().nonnegative(),
       revision: z.number().int().positive(),

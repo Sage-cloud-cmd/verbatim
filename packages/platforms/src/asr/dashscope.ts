@@ -12,7 +12,7 @@ import type { Word } from "./sentences";
 
 /** 阿里云百炼 native API. The model below returns per-word timestamps. */
 export const DASHSCOPE_BASE = "https://dashscope.aliyuncs.com";
-export const DASHSCOPE_ASR_MODEL = "qwen-audio-3.0-asr-flash";
+export const DASHSCOPE_ASR_MODEL = "qwen-audio-3.1-asr-flash";
 /**
  * Longest chunk sent in one request. 百炼 takes up to 5 minutes, but a request lasts about a sixth
  * of its audio whatever else is going on, so shorter chunks side by side finish sooner: at 280 s a

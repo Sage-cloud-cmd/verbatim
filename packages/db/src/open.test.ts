@@ -131,3 +131,60 @@ test("0010 signs everyone out once: sessions go, everything else stays, later se
   expect(rows(again.$client, "session")).toHaveLength(1);
   again.$client.close();
 });
+
+test("0011 moves saved 百炼 speech slots on 3.0 to 3.1 and touches nothing else", () => {
+  dir = mkdtempSync(join(tmpdir(), "verbatim-db-"));
+  const path = join(dir, "v.db");
+  const old = new Database(path, { create: true, strict: true });
+  migrate(drizzle({ client: old }), {
+    migrationsFolder: migrationsAsOf("0010_sign_everyone_out"),
+  });
+  for (const id of ["u", "w"]) {
+    old.run("INSERT INTO user (id, name, email) VALUES (?, ?, ?)", [id, id, `${id}@example.test`]);
+  }
+  const slots: [string, string, string, string][] = [
+    ["u", "asr_primary", "dashscope", "qwen-audio-3.0-asr-flash"],
+    ["u", "asr_backup", "siliconflow", "Qwen/Qwen3-ASR-1.7B"],
+    ["u", "llm", "dashscope", "qwen3.8-max"],
+    ["w", "asr_primary", "openai_compatible", "qwen-audio-3.0-asr-flash"],
+    ["w", "asr_backup", "dashscope", "qwen-audio-3.0-asr-flash"],
+  ];
+  for (const [user, slot, provider, model] of slots) {
+    old.run(
+      "INSERT INTO provider_settings (user_id, slot, provider, model, api_key_cipher, key_hint, updated_at) " +
+        "VALUES (?, ?, ?, ?, 'cipher', 'hint', 0)",
+      [user, slot, provider, model],
+    );
+  }
+  old.close();
+
+  const upgraded = openDatabase(path);
+  const after = upgraded.$client
+    .query<{ user_id: string; slot: string; model: string; api_key_cipher: string }, []>(
+      "SELECT user_id, slot, model, api_key_cipher FROM provider_settings ORDER BY user_id, slot",
+    )
+    .all();
+  expect(after).toEqual([
+    { user_id: "u", slot: "asr_backup", model: "Qwen/Qwen3-ASR-1.7B", api_key_cipher: "cipher" },
+    {
+      user_id: "u",
+      slot: "asr_primary",
+      model: "qwen-audio-3.1-asr-flash",
+      api_key_cipher: "cipher",
+    },
+    { user_id: "u", slot: "llm", model: "qwen3.8-max", api_key_cipher: "cipher" },
+    {
+      user_id: "w",
+      slot: "asr_backup",
+      model: "qwen-audio-3.1-asr-flash",
+      api_key_cipher: "cipher",
+    },
+    {
+      user_id: "w",
+      slot: "asr_primary",
+      model: "qwen-audio-3.0-asr-flash",
+      api_key_cipher: "cipher",
+    },
+  ]);
+  upgraded.$client.close();
+});

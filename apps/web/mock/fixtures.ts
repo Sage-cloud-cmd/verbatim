@@ -509,7 +509,7 @@ const LONG_SOURCE_URL =
 
 /** What a provider sends back verbatim when it refuses: long, JSON, no spaces in places. */
 const LONG_JOB_ERROR =
-  '百炼返回 HTTP 400（InvalidParameter）：{"request_id":"7c1e0f3a-9b2d-4e8f-a1c3-5d7e9f0b2a4c","code":"InvalidParameter","message":"The audio duration exceeds the limit for a single request or the file could not be decoded. Supported formats: wav, mp3, m4a, aac, flac, opus, webm; maximum duration per segment is 300 seconds; sample rate must be at least 8000 Hz.","param":"input.audio","details":[{"segment":17,"offset_ms":5100000,"reason":"decode_failed:invalid_data_found_when_processing_input"},{"segment":18,"offset_ms":5400000,"reason":"duration_exceeded"}],"trace":"dashscope-gateway/v2/asr/qwen-audio-3.0-asr-flash/aliyun-cn-beijing-b/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d"}';
+  '百炼返回 HTTP 400（InvalidParameter）：{"request_id":"7c1e0f3a-9b2d-4e8f-a1c3-5d7e9f0b2a4c","code":"InvalidParameter","message":"The audio duration exceeds the limit for a single request or the file could not be decoded. Supported formats: wav, mp3, m4a, aac, flac, opus, webm; maximum duration per segment is 300 seconds; sample rate must be at least 8000 Hz.","param":"input.audio","details":[{"segment":17,"offset_ms":5100000,"reason":"decode_failed:invalid_data_found_when_processing_input"},{"segment":18,"offset_ms":5400000,"reason":"duration_exceeded"}],"trace":"dashscope-gateway/v2/asr/qwen-audio-3.1-asr-flash/aliyun-cn-beijing-b/0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d"}';
 
 const LONG_NOTES_EXTRA = [
   "## 参考链接",
@@ -908,7 +908,7 @@ export function seedProviders(now = Date.now()): Map<string, MockProvider[]> {
           slot: "asr_primary",
           provider: "dashscope",
           baseUrl: null,
-          model: "qwen-audio-3.0-asr-flash",
+          model: "qwen-audio-3.1-asr-flash",
           apiKey: "mock-dashscope-key-7Q2k",
           updatedAt: isoAgo(10 * DAY, now),
         },
@@ -962,7 +962,7 @@ export function seedTokens(now = Date.now()): MockToken[] {
 }
 
 export const speechModels = [
-  "qwen-audio-3.0-asr-flash",
+  "qwen-audio-3.1-asr-flash",
   "paraformer-v2",
   "FunAudioLLM/SenseVoiceSmall",
   "Qwen/Qwen3-ASR-1.7B",

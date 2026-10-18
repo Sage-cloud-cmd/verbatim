@@ -105,7 +105,7 @@ const setting = (
   slot,
   provider: "dashscope",
   baseUrl: null,
-  model: "qwen-audio-3.0-asr-flash",
+  model: "qwen-audio-3.1-asr-flash",
   keyHint: "7Q2k",
   updatedAt: "2026-10-01T00:00:00.000Z",
   ...over,
@@ -437,7 +437,7 @@ test("a slot that still has its own key for the vendor keeps it and names no oth
   expect(api.sent("POST", "/asr_primary/test")[0]?.body).toEqual({
     provider: "dashscope",
     baseUrl: null,
-    model: "qwen-audio-3.0-asr-flash",
+    model: "qwen-audio-3.1-asr-flash",
   });
 });
 

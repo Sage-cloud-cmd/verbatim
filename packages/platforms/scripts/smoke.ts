@@ -19,7 +19,7 @@ import { type Credentials, formatTimestamp, JobFailure } from "@verbatim/core";
 import { createPlatforms } from "../src/index";
 
 const DEFAULT_ASR_MODEL: Record<ProviderKind, string | undefined> = {
-  dashscope: "qwen-audio-3.0-asr-flash",
+  dashscope: "qwen-audio-3.1-asr-flash",
   siliconflow: "FunAudioLLM/SenseVoiceSmall",
   openai_compatible: undefined,
 };
@@ -84,6 +84,17 @@ try {
   for (const segment of recognized.segments.slice(0, 10)) {
     console.log(
       `[${formatTimestamp(segment.startMs)}–${formatTimestamp(segment.endMs)}] ${segment.text}`,
+    );
+  }
+  if (recognized.speakers) {
+    step("speakers");
+    started = Date.now();
+    const cut = await recognized.speakers.ready;
+    const voices = new Set(cut?.map((segment) => segment.speaker));
+    console.log(
+      cut === null
+        ? "none: one voice, or the pass failed (see the warning above)"
+        : `${voices.size} speakers over ${cut.length} segments in ${(Date.now() - started) / 1000}s`,
     );
   }
 

@@ -95,7 +95,7 @@ export const VENDORS: readonly Vendor[] = [
     provider: "dashscope",
     baseUrl: null,
     uses: ["asr", "llm"],
-    model: { asr: "qwen-audio-3.0-asr-flash" },
+    model: { asr: "qwen-audio-3.1-asr-flash" },
   },
   {
     id: "siliconflow",

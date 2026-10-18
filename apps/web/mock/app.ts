@@ -391,7 +391,7 @@ export function createMockApp(options: MockOptions = {}) {
           ? null
           : {
               origin: v.origin,
-              engine: v.origin === "asr" ? "dashscope/qwen-audio-3.0-asr-flash" : null,
+              engine: v.origin === "asr" ? "dashscope/qwen-audio-3.1-asr-flash" : null,
               segmentCount: v.segments.length,
               revision,
               ...(v.speakersPending ? { speakersPending: true } : {}),

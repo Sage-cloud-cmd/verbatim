@@ -6,9 +6,9 @@ import type { Turn } from "./speakers";
 
 /**
  * 百炼's asynchronous file transcription, used only for who speaks when: its sentences carry a
- * `speaker_id` once diarization is on. Same key as the synchronous model, about 0.79 元 an hour.
+ * `speaker_id` once diarization is on. Same key as the synchronous model, billed on its own.
  */
-export const DASHSCOPE_DIARIZE_MODEL = "qwen-audio-3.0-asr-flash-filetrans";
+export const DASHSCOPE_DIARIZE_MODEL = "qwen-audio-3.1-asr-flash-filetrans";
 
 /**
  * Longer audio is not diarized: 百炼 advises at most 2 hours with diarization on, past which jobs

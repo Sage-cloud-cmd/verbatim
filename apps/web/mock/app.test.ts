@@ -233,7 +233,7 @@ test("a vendor's key is lent between slots by the server's rule: the named slot,
   const borrowing = {
     provider: "dashscope",
     baseUrl: null,
-    model: "qwen-audio-3.0-asr-flash",
+    model: "qwen-audio-3.1-asr-flash",
     keyFrom: "asr_primary",
   };
   const saved = await call("PUT", "/api/settings/providers/asr_backup", borrowing);
