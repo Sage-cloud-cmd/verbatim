@@ -260,28 +260,33 @@ export async function transcribeDashscopeChunk(
 }
 
 /**
- * Uploads one second of silence and asks for recognition. 百炼 answers silence with
- * `400 CLIENT_ERROR`; reaching that point proves the key, the account balance and the model.
+ * The settings-page test: a few seconds of real speech (MP3, as transcription sends) through the
+ * same upload and recognition a transcript gets, held to the same rules (every word timed). Returns
+ * what was heard. Silence would prove little: 百炼 can turn it away before running the model, so an
+ * account in arrears or a model that no longer times its words would pass.
  */
 export async function probeDashscope(
   ctx: DashscopeContext,
   credentials: Credentials,
-  silenceWav: Uint8Array,
+  speech: { mp3: Uint8Array; durationMs: number },
   policy: CallPolicy,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<string> {
   const resource = await upload(
     ctx,
     credentials,
     credentials.model,
-    silenceWav,
-    "wav",
+    speech.mp3,
+    "mp3",
     policy,
     signal,
   );
-  try {
-    await recognize(ctx, credentials, resource, "wav", policy, signal);
-  } catch (error) {
-    if (!heardNoVoice(error)) throw error;
-  }
+  const payload = await recognize(ctx, credentials, resource, "mp3", policy, signal);
+  const words = wordsFromResponse(payload, { startMs: 0, endMs: speech.durationMs });
+  const heard = words
+    .map((word) => word.text + word.punctuation)
+    .join("")
+    .trim();
+  if (heard === "") throw invalidResponse("测试语音没有识别出文字");
+  return heard.slice(0, 200);
 }

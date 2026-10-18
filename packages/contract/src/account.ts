@@ -98,7 +98,16 @@ const CorrectedBaseUrl = z.url().optional();
 
 /** A test answers within 20 seconds. `modelMissing`: the key works but the provider does not list this model. */
 export const ProviderTestResult = z.discriminatedUnion("ok", [
-  z.object({ ok: z.literal(true), modelMissing: z.boolean(), baseUrl: CorrectedBaseUrl }),
+  z.object({
+    ok: z.literal(true),
+    modelMissing: z.boolean(),
+    /**
+     * What the provider answered the test with: the words it heard in the test clip (speech) or
+     * its reply (notes model). Absent or empty when there is nothing to show.
+     */
+    heard: z.string().max(400).optional(),
+    baseUrl: CorrectedBaseUrl,
+  }),
   ProviderRefusal,
 ]);
 export type ProviderTestResult = z.infer<typeof ProviderTestResult>;

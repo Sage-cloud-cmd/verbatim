@@ -305,7 +305,12 @@ function SlotEditor({
             tone: "warn",
             text: `Key 可用，但服务商的模型列表里没有「${body.model}」，请检查模型名称。`,
           }
-        : { tone: "ok", text: "测试通过，可以使用。" },
+        : {
+            tone: "ok",
+            text: result.heard
+              ? `测试通过：${slot === "llm" ? "模型回复" : "识别出"}「${result.heard}」。`
+              : "测试通过，可以使用。",
+          },
     );
   }
 
