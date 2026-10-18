@@ -388,3 +388,11 @@ a.group-row:active {
   flex-direction: column;
   gap: 2px;
 }
+
+/* A speech slot refused for its account the last time it was used. */
+.group-text span.group-refused {
+  color: var(--error);
+}
+.group-status[data-refused="true"] {
+  color: var(--error);
+}

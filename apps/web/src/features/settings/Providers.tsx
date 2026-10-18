@@ -122,6 +122,10 @@ function errorText(e: unknown): string {
   });
 }
 
+/** A refusal on one line of the list: the reason without its HTTP code in brackets. */
+const refusalLine = (detail: string) =>
+  detail.split("；")[0]?.replace(/（HTTP [^）]*）$/, "") ?? detail;
+
 const sentence = (text: string) => (/[。！？]$/.test(text) ? text : `${text}。`);
 
 /**
@@ -421,6 +425,15 @@ function SlotEditor({
     // noValidate: what is wrong is said by this form, in one way, not by the browser's own bubble.
     <form className="sheet-form" noValidate onSubmit={save}>
       <fieldset disabled={busy !== null}>
+        {saved?.refused ? (
+          <p className="note note-error" role="status">
+            <Icon name="error" />
+            <LongText
+              className="note-text"
+              text={`${formatRelative(saved.refused.at)}转录时被拒：${saved.refused.detail}。处理好以后保存一次，这条提示就会消失。`}
+            />
+          </p>
+        ) : null}
         <Field label="服务商" htmlFor={`${id}-vendor`}>
           <div className="select">
             <select
@@ -663,9 +676,18 @@ export function ProvidersSection() {
                 ) : (
                   <span>{info.hint}</span>
                 )}
+                {s?.refused ? (
+                  <span className="group-refused" title={s.refused.detail}>
+                    {`${formatRelative(s.refused.at)}被拒：${refusalLine(s.refused.detail)}`}
+                  </span>
+                ) : null}
               </span>
-              <span className="group-status" data-on={s !== undefined}>
-                {providers.isPending ? "" : s ? "已配置" : "未配置"}
+              <span
+                className="group-status"
+                data-on={s !== undefined}
+                data-refused={s?.refused ? "true" : undefined}
+              >
+                {providers.isPending ? "" : s?.refused ? "被拒" : s ? "已配置" : "未配置"}
               </span>
               <Icon name="chevron_right" className="group-chevron" />
             </button>

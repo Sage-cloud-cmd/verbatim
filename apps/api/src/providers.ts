@@ -57,6 +57,10 @@ export function createProviders(deps: {
         baseUrl: row.baseUrl,
         model: row.model,
         speakers: row.speakers,
+        refused:
+          row.refusedDetail && row.refusedAt
+            ? { detail: row.refusedDetail, at: row.refusedAt.toISOString() }
+            : null,
         keyHint: row.keyHint || null,
         updatedAt: row.updatedAt.toISOString(),
       })),

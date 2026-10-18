@@ -107,6 +107,7 @@ const setting = (
   baseUrl: null,
   model: "qwen-audio-3.1-asr-flash",
   speakers: false,
+  refused: null,
   keyHint: "7Q2k",
   updatedAt: "2026-10-01T00:00:00.000Z",
   ...over,
@@ -486,4 +487,24 @@ test("区分说话人 is offered only on 百炼's speech slots, off until turned
     provider: "dashscope",
     speakers: true,
   });
+});
+
+test("a speech slot refused the last time it was used says so in the list and in its panel", async () => {
+  server([
+    setting("asr_primary", {
+      refused: {
+        detail: "百炼账户欠费：到百炼控制台的费用中心补交后，再重新转录（HTTP 400 Arrearage）",
+        at: new Date().toISOString(),
+      },
+    }),
+    setting("asr_backup", { provider: "siliconflow", model: "FunAudioLLM/SenseVoiceSmall" }),
+  ]);
+  const settings = await openSettings();
+  const primary = settings.row("语音识别（主）");
+  expect(primary).toContain("被拒：百炼账户欠费：到百炼控制台的费用中心补交后，再重新转录");
+  expect(primary).not.toContain("HTTP 400");
+  expect(primary).not.toContain("已配置");
+  expect(settings.row("语音识别（备用）")).toContain("已配置");
+  await settings.open("语音识别（主）");
+  expect(settings.note()).toContain("转录时被拒：百炼账户欠费");
 });

@@ -65,6 +65,7 @@ export function detail(
       ? {
           origin: transcript.origin,
           engine: transcript.engine,
+          ...(transcript.backupBecause ? { backupBecause: transcript.backupBecause } : {}),
           segmentCount: transcript.segmentCount,
           revision: transcript.revision,
           updatedAt: transcript.updatedAt.toISOString(),

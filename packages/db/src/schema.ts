@@ -107,6 +107,11 @@ export const transcripts = sqliteTable("transcripts", {
     .references(() => videos.id, { onDelete: "cascade" }),
   origin: text("origin", { enum: ["asr", "platform_subtitles"] }).notNull(),
   engine: text("engine"),
+  /**
+   * Set when the backup recognizer made this transcript: why the primary was left, in the words
+   * its failure carried (欠费, 超时…). Null when the primary made it, and for platform subtitles.
+   */
+  backupBecause: text("backup_because"),
   language: text("language"),
   /** Bumped whenever the segments are replaced; notes remember the revision they were written from. */
   revision: integer("revision").notNull(),
@@ -237,6 +242,13 @@ export const providerSettings = sqliteTable(
      * audio. Off unless the person turns it on.
      */
     speakers: integer("speakers", { mode: "boolean" }).notNull().default(false),
+    /**
+     * Speech slots: the last time this slot was refused for its account (欠费, 免费额度用完, Key
+     * 无效…) and what was said, for the settings page. Cleared when the slot works again or is
+     * saved again.
+     */
+    refusedDetail: text("refused_detail"),
+    refusedAt: ms("refused_at"),
     /** AES-256-GCM, key from the server's secret file. Never returned, never logged. */
     apiKeyCipher: text("api_key_cipher").notNull(),
     keyHint: text("key_hint").notNull(),

@@ -102,6 +102,8 @@ export type MockProvider = {
   model: string;
   /** 百炼 speech slots: also tell who speaks when. */
   speakers?: boolean;
+  /** Speech slots: the last refusal for the account, as the settings page shows it. */
+  refused?: { detail: string; at: string } | null;
   apiKey: string;
   updatedAt: string;
 };

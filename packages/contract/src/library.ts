@@ -87,6 +87,11 @@ export const VideoDetail = VideoSummary.extend({
       origin: TranscriptOrigin,
       /** e.g. "dashscope/qwen-audio-3.1-asr-flash"; null for platform subtitles. */
       engine: z.string().nullable(),
+      /**
+       * Set when the backup recognizer made this transcript: why the primary was left (欠费,
+       * 超时…), in plain words. Absent or null when the primary made it.
+       */
+      backupBecause: z.string().nullable().optional(),
       segmentCount: z.number().int().nonnegative(),
       revision: z.number().int().positive(),
       updatedAt: IsoDateTime.optional(),

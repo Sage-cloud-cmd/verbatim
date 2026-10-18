@@ -27,11 +27,11 @@ export function providerRow(conn: Conn, userId: string, slot: ProviderSlot) {
 /** `speakers` left out is off. */
 export function saveProviderRow(
   conn: Conn,
-  row: Omit<ProviderRow, "speakers"> & { speakers?: boolean },
+  row: Omit<ProviderRow, "speakers" | "refusedDetail" | "refusedAt"> & { speakers?: boolean },
 ): void {
   conn
     .insert(providerSettings)
-    .values({ ...row, speakers: row.speakers ?? false })
+    .values({ ...row, speakers: row.speakers ?? false, refusedDetail: null, refusedAt: null })
     .onConflictDoUpdate({
       target: [providerSettings.userId, providerSettings.slot],
       set: {
@@ -39,6 +39,9 @@ export function saveProviderRow(
         baseUrl: row.baseUrl,
         model: row.model,
         speakers: row.speakers ?? false,
+        // Saved again: whatever refused it before is the person's to find out anew.
+        refusedDetail: null,
+        refusedAt: null,
         apiKeyCipher: row.apiKeyCipher,
         keyHint: row.keyHint,
         updatedAt: row.updatedAt,
@@ -73,4 +76,30 @@ export function loadCredentials(
     model: row.model,
     apiKey: box.open(row.apiKeyCipher, keyContext(userId, slot)),
   };
+}
+
+/**
+ * How a speech slot's last call went, for the settings page: `detail` when it was refused for its
+ * account, null when it worked. Only the saving of the slot that was used is touched: a slot
+ * saved again meanwhile keeps its fresh state.
+ */
+export function noteSlotRefusal(
+  conn: Conn,
+  userId: string,
+  slot: ProviderSlot,
+  slotSavedAt: number,
+  detail: string | null,
+  at: number,
+): void {
+  conn
+    .update(providerSettings)
+    .set({ refusedDetail: detail, refusedAt: detail === null ? null : new Date(at) })
+    .where(
+      and(
+        eq(providerSettings.userId, userId),
+        eq(providerSettings.slot, slot),
+        eq(providerSettings.updatedAt, new Date(slotSavedAt)),
+      ),
+    )
+    .run();
 }
