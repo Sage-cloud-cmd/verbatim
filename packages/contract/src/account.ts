@@ -51,6 +51,11 @@ export const ProviderSetting = z.object({
   model: ModelId,
   /** Whether this speech slot also tells who speaks when; always false where that is not offered. */
   speakers: z.boolean(),
+  /**
+   * Speech slots: when this slot was last refused for its account (欠费, 免费额度用完, Key 无效…)
+   * and what was said. Null once it has worked again or been saved again.
+   */
+  refused: z.object({ detail: z.string(), at: IsoDateTime }).nullable(),
   keyHint: z.string().nullable(),
   updatedAt: IsoDateTime,
 });

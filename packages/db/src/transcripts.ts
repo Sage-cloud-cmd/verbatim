@@ -36,6 +36,8 @@ export function saveTranscript(
   input: {
     origin: TranscriptOrigin;
     engine: string | null;
+    /** Why the primary recognizer was left for the backup; absent or null when it was not. */
+    backupBecause?: string | null;
     language: string | null;
     segments: readonly SegmentInput[];
     speakersPending?: boolean;
@@ -62,6 +64,7 @@ export function saveTranscript(
   const row = {
     origin: input.origin,
     engine: input.engine,
+    backupBecause: input.backupBecause ?? null,
     language: input.language,
     revision,
     segmentCount: rows.length,

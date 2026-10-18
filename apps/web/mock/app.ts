@@ -773,6 +773,7 @@ export function createMockApp(options: MockOptions = {}) {
         baseUrl: p.baseUrl,
         model: p.model,
         speakers: p.speakers === true,
+        refused: p.refused ?? null,
         keyHint: p.apiKey.slice(-4),
         updatedAt: p.updatedAt,
       })),

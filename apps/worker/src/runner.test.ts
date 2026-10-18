@@ -357,6 +357,46 @@ test("the refusals hold back only what was queued before them, and only until a 
   expect(fetched).toContain("bilibili:v4");
 });
 
+test("a transcript the backup made says why the primary was left, and the refused slot says so until it works again", async () => {
+  configure("asr_primary", "u-primary");
+  configure("asr_backup", "u-backup");
+  const answers: Record<string, JobFailure | undefined> = { "u-primary": arrears() };
+  const { platforms } = answering(answers);
+  const run = oneWorker(platforms);
+  const refusedOf = (slot: ProviderSlot) => providerRow(db, "u", slot)?.refusedDetail ?? null;
+
+  queueVideo("v1", Date.now() - 1_000);
+  await run();
+  expect(findTranscript(db, "v1")?.backupBecause).toBe("百炼返回 HTTP 400（Arrearage）");
+  expect(refusedOf("asr_primary")).toBe("百炼返回 HTTP 400（Arrearage）");
+  expect(providerRow(db, "u", "asr_primary")?.refusedAt).toBeInstanceOf(Date);
+  expect(refusedOf("asr_backup")).toBeNull();
+
+  // Topped up: the primary works again, its transcript is its own and the note is gone.
+  answers["u-primary"] = undefined;
+  queueVideo("v2", Date.now() + 1_000);
+  await run();
+  expect(findTranscript(db, "v2")?.backupBecause).toBeNull();
+  expect(refusedOf("asr_primary")).toBeNull();
+});
+
+test("a slot that only timed out is not marked as refused, and saving a slot clears what refused it", async () => {
+  configure("asr_primary", "u-primary");
+  configure("asr_backup", "u-backup");
+  const { platforms } = answering({
+    "u-primary": new JobFailure("asr_failed", "百炼响应超时"),
+    "u-backup": outOfBalance(),
+  });
+  queueVideo("v1", Date.now() - 1_000);
+  await oneWorker(platforms)();
+  expect(providerRow(db, "u", "asr_primary")?.refusedDetail).toBeNull();
+  expect(providerRow(db, "u", "asr_backup")?.refusedDetail).toBe("硅基流动返回 HTTP 402");
+
+  const backup = providerRow(db, "u", "asr_backup");
+  if (backup) saveProviderRow(db, { ...backup, updatedAt: new Date() });
+  expect(providerRow(db, "u", "asr_backup")?.refusedDetail).toBeNull();
+});
+
 test("one recognizer refused for the account while another failed for some other reason holds nothing back", async () => {
   configure("asr_primary", "u-primary");
   configure("asr_backup", "u-backup");

@@ -298,6 +298,10 @@
   font-size: 12px;
   color: var(--mute);
 }
+/* The backup made this transcript: the reason is worth seeing, the primary needs attention. */
+.transcript-note.transcript-backup {
+  color: var(--warn);
+}
 .transcript-body {
   flex: 1;
   min-height: 0;

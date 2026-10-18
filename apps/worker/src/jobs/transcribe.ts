@@ -12,6 +12,7 @@ import type { SegmentInput, TranscriptOrigin } from "@verbatim/contract";
 import {
   audioMime,
   type Credentials,
+  describeJobError,
   type FetchedMedia,
   JobFailure,
   type MediaInput,
@@ -29,6 +30,7 @@ import {
   finishJob,
   loadCredentials,
   mediaRetentionMs,
+  noteSlotRefusal,
   providerRow,
   recordTranscript,
   saveMediaFile,
@@ -85,6 +87,8 @@ type Speech = {
   segments: SegmentInput[];
   language: string | null;
   engine: string | null;
+  /** Why the slots before the one that worked were left, when it was not the first. */
+  backupBecause?: string;
   speakers?: SpeakersLater;
 };
 
@@ -115,6 +119,12 @@ function noteSlotOutcome(ctx: JobContext, slot: AsrSlot, slotSavedAt: number, er
     (error.code === "asr_quota_exceeded" || error.code === "asr_auth_failed")
       ? error.code
       : null;
+  // What the settings page shows for the slot: refused for its account, or working again. Other
+  // trouble (a timeout, a broken answer) says nothing about the account and changes neither.
+  if (code !== null || error === null) {
+    const detail = code === null ? null : ((error as JobFailure).detail ?? REFUSED_DETAIL[code]);
+    noteSlotRefusal(ctx.db, job.userId, slot, slotSavedAt, detail, ctx.now());
+  }
   const mine = asrRefusals.get(job.userId);
   if (code === null) {
     mine?.delete(slot);
@@ -267,12 +277,16 @@ async function recognizeSpeech(
         soFar.take,
       );
       noteSlotOutcome(ctx, slot, savedAt, null);
-      return speech;
+      return reasons.length > 0 ? { ...speech, backupBecause: reasons.join("；") } : speech;
     } catch (error) {
       if (ctx.signal.aborted) throw error;
       failure = redactKey(error, credentials);
       noteSlotOutcome(ctx, slot, savedAt, failure);
-      if (failure instanceof JobFailure && failure.detail) reasons.push(failure.detail);
+      reasons.push(
+        failure instanceof JobFailure
+          ? (failure.detail ?? describeJobError(failure.code))
+          : describeJobError("internal"),
+      );
       const next =
         ASR_SLOTS.slice(index + 1).find((later) => providerRow(db, job.userId, later)) ?? null;
       const engine = `${credentials.provider}/${credentials.model}`;
@@ -355,7 +369,12 @@ async function keepCover(ctx: JobContext, video: VideoRow, fetched: FetchedMedia
 }
 
 /** What a stored transcript is described by, apart from its segments. */
-type TranscriptHead = { origin: TranscriptOrigin; engine: string | null; language: string | null };
+type TranscriptHead = {
+  origin: TranscriptOrigin;
+  engine: string | null;
+  backupBecause: string | null;
+  language: string | null;
+};
 
 /**
  * Speakers that arrive after the text was stored as `revision`: the same transcript is stored
@@ -503,7 +522,12 @@ async function transcribeFetched(
     if (segments.length === 0) throw new JobFailure("asr_failed", "没有识别出任何文字");
 
     const kept = keepAudio(ctx, video.id, fetched.audioPath);
-    const head = { origin: result.origin, engine: result.engine, language: result.language };
+    const head = {
+      origin: result.origin,
+      engine: result.engine,
+      backupBecause: result.backupBecause ?? null,
+      language: result.language,
+    };
     const at = ctx.now();
     const revision = db.transaction(
       (tx) => {

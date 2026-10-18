@@ -211,6 +211,11 @@ export function Transcript({
           正在区分说话人，完成后会自动标上
         </p>
       ) : null}
+      {t.state === "ready" && info?.backupBecause ? (
+        <p className="transcript-note transcript-backup" title={info.backupBecause}>
+          这次是备用服务识别的，主服务没用上：{info.backupBecause}
+        </p>
+      ) : null}
 
       <div className="transcript-body">
         {status.state !== "ready" ? (
