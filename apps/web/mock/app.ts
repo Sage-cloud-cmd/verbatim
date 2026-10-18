@@ -1300,7 +1300,12 @@ export function createMockApp(options: MockOptions = {}) {
       const refused = providerRefusal(body.baseUrl, key);
       if (refused) return refused;
       const known = params.slot === "llm" ? chatModels : speechModels;
-      return { ok: true, modelMissing: !known.includes(body.model), ...apiBase(body) };
+      return {
+        ok: true,
+        modelMissing: !known.includes(body.model),
+        heard: params.slot === "llm" ? "好" : "今天天气很好，我们一起学习英语。",
+        ...apiBase(body),
+      };
     },
     listProviderModels: async ({ me, params, body }) => {
       throttleTests(me.id);

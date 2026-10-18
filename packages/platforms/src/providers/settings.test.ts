@@ -150,10 +150,7 @@ describe("a typed address that answers with a web page", () => {
       ok: false,
       reason: "invalid_response",
     });
-    expect(urls).toEqual([
-      "https://gw.example.com/v1/models",
-      "https://gw.example.com/v1/audio/transcriptions",
-    ]);
+    expect(urls).toEqual(["https://gw.example.com/v1/audio/transcriptions"]);
   });
 
   test("an LLM test passes at /v1 and tells the page to use it", async () => {
@@ -166,8 +163,121 @@ describe("a typed address that answers with a web page", () => {
     expect(await testProvider(ctx, "llm", credentials, signal())).toStrictEqual({
       ok: true,
       modelMissing: false,
+      heard: "O",
       baseUrl: "https://gw.example.com/v1",
     });
+  });
+});
+
+/** 百炼 as the test meets it: the upload policy, OSS, then recognition answering `answer`. */
+function bailian(answer: () => Response) {
+  const asked: { url: string; body: unknown }[] = [];
+  const fetch = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    asked.push({ url, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
+    if (url.startsWith("https://dashscope.aliyuncs.com/api/v1/uploads?")) {
+      return Response.json({
+        data: {
+          policy: "p",
+          signature: "s",
+          upload_dir: "dashscope-instant/abc",
+          upload_host: "https://dashscope-file-mgr.oss-cn-beijing.aliyuncs.com",
+          oss_access_key_id: "id",
+          x_oss_object_acl: "private",
+          x_oss_forbid_overwrite: "true",
+        },
+      });
+    }
+    if (url.startsWith("https://dashscope-file-mgr.")) return new Response("");
+    return answer();
+  }) as unknown as typeof globalThis.fetch;
+  return { ctx: { fetch, userAgent: "test" }, asked };
+}
+const bailianKey: Credentials = {
+  provider: "dashscope",
+  baseUrl: null,
+  model: "qwen-audio-3.1-asr-flash",
+  apiKey: "sk-test-key",
+};
+const recognised = (words: unknown[], text = "今天天气很好。") =>
+  Response.json({ output: { text, sentence: { words } } });
+
+describe("the speech test", () => {
+  test("on 百炼 plays real speech as MP3, as transcripts do, and shows what was heard", async () => {
+    const { ctx, asked } = bailian(() =>
+      recognised([
+        { begin_time: 0, end_time: 600, text: "今天", punctuation: "" },
+        { begin_time: 600, end_time: 1300, text: "天气很好", punctuation: "。" },
+      ]),
+    );
+    expect(await testProvider(ctx, "asr_primary", bailianKey, signal())).toEqual({
+      ok: true,
+      modelMissing: false,
+      heard: "今天天气很好。",
+    });
+    const recognition = asked.at(-1)?.body as { parameters: { format: string } };
+    expect(recognition.parameters.format).toBe("mp3");
+  });
+
+  test("on 百炼 fails when the model no longer times its words, as a transcript would", async () => {
+    const { ctx } = bailian(() =>
+      Response.json({ output: { text: "今天天气很好。", sentence: { words: [] } } }),
+    );
+    expect(await testProvider(ctx, "asr_primary", bailianKey, signal())).toEqual({
+      ok: false,
+      reason: "invalid_response",
+    });
+  });
+
+  test("on 百炼 fails on an account in arrears, which silence could not show", async () => {
+    const { ctx } = bailian(() =>
+      Response.json({ code: "Arrearage", message: "Access denied" }, { status: 400 }),
+    );
+    const result = await testProvider(ctx, "asr_primary", bailianKey, signal());
+    expect(result).toMatchObject({ ok: false, reason: "quota_exceeded" });
+  });
+
+  test("elsewhere has to come back with text; an empty answer does not pass", async () => {
+    const answers = [{ text: "  " }, { text: "今天天气很好" }];
+    const { ctx, urls } = fakeProvider({
+      "https://gw.example.com/v1/audio/transcriptions": () =>
+        Response.json(answers.shift() ?? { text: "" }),
+    });
+    const credentials = typed("https://gw.example.com/v1", "whisper-1");
+    expect(await testProvider(ctx, "asr_primary", credentials, signal())).toMatchObject({
+      ok: false,
+    });
+    expect(await testProvider(ctx, "asr_primary", credentials, signal())).toEqual({
+      ok: true,
+      modelMissing: false,
+      heard: "今天天气很好",
+    });
+    // No model list is asked for: it would prove nothing about the balance.
+    expect(urls.every((url) => url.endsWith("/audio/transcriptions"))).toBe(true);
+  });
+});
+
+describe("the notes-model test", () => {
+  test("asks for a short reply with thinking off, and again without the switch for a model that refuses it", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fetch = (async (_input: string | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      if ("enable_thinking" in body) {
+        return Response.json(
+          { error: { code: "invalid_parameter", message: "enable_thinking must be true" } },
+          { status: 400 },
+        );
+      }
+      return Response.json({ choices: [{ message: { role: "assistant", content: "好" } }] });
+    }) as unknown as typeof globalThis.fetch;
+    const credentials: Credentials = { ...bailianKey, model: "qwq-plus" };
+    expect(await testProvider({ fetch, userAgent: "test" }, "llm", credentials, signal())).toEqual({
+      ok: true,
+      modelMissing: false,
+      heard: "好",
+    });
+    expect(bodies.map((body) => body.enable_thinking)).toEqual([false, undefined]);
   });
 });
 

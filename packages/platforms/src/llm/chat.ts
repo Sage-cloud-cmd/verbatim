@@ -550,22 +550,41 @@ export async function probeChat(
   credentials: Credentials,
   policy: CallPolicy,
   signal: AbortSignal,
-): Promise<void> {
-  const body = JSON.stringify({
-    model: credentials.model,
-    temperature: 0,
-    max_tokens: 1,
-    messages: [{ role: "user", content: "OK" }],
-  });
-  const payload = parseJson(
-    await callProvider({
-      fetch: ctx.fetch,
-      url: `${base}/chat/completions`,
-      init: { method: "POST", body, headers: headers(ctx, credentials) },
-      policy,
-      signal,
-      secret: credentials.apiKey,
-    }),
-  );
+): Promise<string> {
+  const ask = async (switchOff: boolean) => {
+    const body = JSON.stringify({
+      model: credentials.model,
+      temperature: 0,
+      // Room for a short answer, and for a model that thinks a little before giving it.
+      max_tokens: 64,
+      ...(switchOff ? { enable_thinking: false } : {}),
+      messages: [{ role: "user", content: "请只回答一个字：好" }],
+    });
+    return parseJson(
+      await callProvider({
+        fetch: ctx.fetch,
+        url: `${base}/chat/completions`,
+        init: { method: "POST", body, headers: headers(ctx, credentials) },
+        policy,
+        signal,
+        secret: credentials.apiKey,
+      }),
+    );
+  };
+  // Thinking is switched off where the provider takes that switch, as notes do; a model that
+  // refuses to have it switched off is asked again without it, as notes are.
+  const switchOff = hasThinkingSwitch(credentials, base);
+  let payload: unknown;
+  try {
+    payload = await ask(switchOff);
+  } catch (error) {
+    if (!switchOff || !refusesThinkingSwitch(error)) throw error;
+    payload = await ask(false);
+  }
   if (!isRecord(payload) || !Array.isArray(payload.choices)) throw invalidResponse();
+  const first = payload.choices[0];
+  const message = isRecord(first) && isRecord(first.message) ? first.message : null;
+  const reply = typeof message?.content === "string" ? message.content.trim() : "";
+  // A thinking model may spend all of its room thinking: it still answered, with nothing to show.
+  return reply.slice(0, 40);
 }

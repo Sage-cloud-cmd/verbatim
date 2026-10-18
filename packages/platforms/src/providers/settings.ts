@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type {
   ModelList,
   ProviderRefusal,
@@ -10,7 +12,6 @@ import { DASHSCOPE_ASR_MODEL, probeDashscope } from "../asr/dashscope";
 import { transcribeWav } from "../asr/openai";
 import { HttpFailure, invalidResponse, type Stage, testFailureReason } from "../failures";
 import { probeChat } from "../llm/chat";
-import { silenceWav } from "../media/wav";
 import {
   type CallPolicy,
   callProvider,
@@ -24,6 +25,21 @@ import { openAiBase, siliconflowSubType, versionedBase } from "./endpoints";
 export type SettingsContext = { fetch: Fetch; userAgent: string };
 
 type Listed = Extract<ModelList, { ok: true }>;
+
+/**
+ * What the connection test plays to a speech provider: a woman saying 「今天天气很好，我们一起学习
+ * 英语。」(3.7 s, made with macOS `say -v Tingting`), as 16 kHz mono MP3 (what transcription sends
+ * 百炼) and WAV (what it sends OpenAI-style providers). Read once, when first needed.
+ */
+let probeClip: { mp3: Uint8Array; wav: Uint8Array; durationMs: number } | null = null;
+function speechClip() {
+  probeClip ??= {
+    mp3: readFileSync(join(import.meta.dir, "probe-speech.mp3")),
+    wav: readFileSync(join(import.meta.dir, "probe-speech.wav")),
+    durationMs: 3_711,
+  };
+  return probeClip;
+}
 
 const SPEECH_MODEL = /asr|whisper|transcri|sensevoice|paraformer|stt/i;
 const NOT_CHAT_MODEL = /embed|rerank|tts|whisper|asr|image|video|moderation/i;
@@ -173,9 +189,9 @@ export async function listModels(
 }
 
 /**
- * Speech providers other than 百炼: the model list, or a second of silence through the real
- * recognition when the address has no model list (404/405) or answers it with something else.
- * A web page answering 200 proves nothing about the key. Returns whether the model is missing.
+ * Speech providers other than 百炼: the test clip through the real recognition, which must come
+ * back with text. A model list proves little (it usually answers with no balance at all). Returns
+ * what was heard.
  */
 async function probeSpeech(
   ctx: SettingsContext,
@@ -183,23 +199,19 @@ async function probeSpeech(
   credentials: Credentials,
   policy: CallPolicy,
   signal: AbortSignal,
-): Promise<boolean> {
-  let ids: unknown[];
-  try {
-    ids = await fetchModelIds(ctx, base, "asr", credentials, policy, signal);
-  } catch (error) {
-    if (!noModelList(error)) throw error;
-    await transcribeWav(ctx, base, credentials, silenceWav(), policy, signal);
-    return false;
-  }
-  const models = ids.filter((id) => typeof id === "string");
-  return models.length > 0 && !models.includes(credentials.model);
+): Promise<string> {
+  const heard = (
+    await transcribeWav(ctx, base, credentials, speechClip().wav, policy, signal)
+  ).trim();
+  if (heard === "") throw invalidResponse("测试语音没有识别出文字");
+  return heard.slice(0, 200);
 }
 
 /**
- * The settings-page connection test, answering within 20 seconds. Speech on 百炼: a second of
- * silence through the real upload and recognition. Other speech providers: see `probeSpeech`.
- * LLM: a one-token completion.
+ * The settings-page connection test, answering within 20 seconds. Each one is a real, billed call
+ * that has to give a real answer, so what fails later in a transcript or notes fails here first:
+ * speech hears a few seconds of real speech (on 百炼 with every word timed, as transcripts need),
+ * the notes model writes a short reply. What was heard or replied is returned for the page to show.
  */
 export async function testProvider(
   ctx: SettingsContext,
@@ -211,16 +223,20 @@ export async function testProvider(
   const policy = probePolicy();
   try {
     if (stage === "asr" && credentials.provider === "dashscope") {
-      await probeDashscope(ctx, credentials, silenceWav(), policy, signal);
-      return { ok: true, modelMissing: credentials.model !== DASHSCOPE_ASR_MODEL };
+      const heard = await probeDashscope(ctx, credentials, speechClip(), policy, signal);
+      return { ok: true, modelMissing: credentials.model !== DASHSCOPE_ASR_MODEL, heard };
     }
     const typed = openAiBase(credentials, stage);
-    const { value: modelMissing, base } = await atApiBase(credentials, typed, async (at) => {
-      if (stage === "asr") return probeSpeech(ctx, at, credentials, policy, signal);
-      await probeChat(ctx, at, credentials, policy, signal);
-      return false;
-    });
-    return base === typed ? { ok: true, modelMissing } : { ok: true, modelMissing, baseUrl: base };
+    const { value: heard, base } = await atApiBase(credentials, typed, (at) =>
+      stage === "asr"
+        ? probeSpeech(ctx, at, credentials, policy, signal)
+        : probeChat(ctx, at, credentials, policy, signal),
+    );
+    // It answered with this very model, so the model is there whatever a list would say.
+    const modelMissing = false;
+    return base === typed
+      ? { ok: true, modelMissing, heard }
+      : { ok: true, modelMissing, heard, baseUrl: base };
   } catch (error) {
     return refused(error);
   }
