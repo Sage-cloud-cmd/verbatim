@@ -8,6 +8,7 @@ import {
   type ListPage,
   loadLibrary,
   loadVideoPage,
+  meFromSignIn,
   transcriptQuery,
   videoQuery,
   whoIsSignedIn,
@@ -64,6 +65,30 @@ test("not reaching the server is not the same as being signed out", async () => 
     throw new TypeError("Failed to fetch");
   });
   await expect(whoIsSignedIn(newClient())).rejects.toMatchObject({ code: "network" });
+});
+
+/** Better Auth's user in the answer to signing in, with the admin plugin's fields. */
+const answered = (fields: Record<string, unknown>) => {
+  const user = { id: "u1", email: "a@verbatim.test", name: "A", image: null, banned: false };
+  return { ...user, ...fields } as typeof user;
+};
+
+test("the answer to signing in says who it is, by the server's rule for roles", () => {
+  expect<unknown>(meFromSignIn(answered({ role: "admin" }))).toEqual({ ...me, role: "admin" });
+  expect<unknown>(meFromSignIn(answered({ role: "member" }))).toEqual(me);
+  // Any other role is a member's, as on the server.
+  expect<unknown>(meFromSignIn(answered({ role: "user" }))).toEqual(me);
+  // An answer that does not say the role, or not in the contract's shape: ask the server instead.
+  expect(meFromSignIn(answered({}))).toBeNull();
+  expect(meFromSignIn(answered({ email: "not an address", role: "admin" }))).toBeNull();
+});
+
+test("whoever signed in is let through at once, without asking who it is first", async () => {
+  const seen = serve(() => json(me));
+  const client = newClient();
+  client.setQueryData(keys.me, meFromSignIn(answered({ role: "member" })));
+  expect<unknown>(await whoIsSignedIn(client)).toEqual(me);
+  expect(seen).toEqual([]);
 });
 
 // ---------------------------------------------------------------- opening a video

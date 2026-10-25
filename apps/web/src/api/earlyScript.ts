@@ -17,14 +17,17 @@ declare global {
 /**
  * Runs in the page as text: it may use nothing but its arguments and the browser. The library asks
  * for who is signed in, the list in the URL's category and order, the category counts and the
- * limits; a video page for the video, its notes and its whole transcript.
+ * limits; a video page for the video, its notes and its whole transcript. `at`: the address of the
+ * page about to be opened, when that is not the one the browser shows (the sign-in page, as it
+ * lets the person in); the address bar's otherwise.
  */
-export function startEarly(pageSize: number, transcriptLimit: number): void {
+export function startEarly(pageSize: number, transcriptLimit: number, at?: string): void {
   const urls = ["/api/me"];
-  const path = location.pathname;
+  const page = at === undefined ? location : new URL(at, location.origin);
+  const path = page.pathname;
   const video = /^\/videos\/([^/]+)\/?$/.exec(path);
   if (path === "/") {
-    const search = new URLSearchParams(location.search);
+    const search = new URLSearchParams(page.search);
     const query = new URLSearchParams({ limit: String(pageSize) });
     const category = search.get("category") ?? "";
     if (/^(active|failed|untagged|#[^\s#]{1,100})$/.test(category)) query.set("category", category);
