@@ -1,5 +1,5 @@
 import type { Credentials } from "@verbatim/core";
-import { HttpFailure, invalidResponse, safeCode } from "../failures";
+import { classifyProblem, HttpFailure, invalidResponse, safeCode } from "../failures";
 import { type CallPolicy, callProvider, isRecord, parseJson, sleep } from "../net/http";
 import { aliyunUrl, authHeaders, DASHSCOPE_BASE, type DashscopeContext, upload } from "./dashscope";
 import type { Turn } from "./speakers";
@@ -290,4 +290,23 @@ export function diarizeFailureReason(error: unknown): string {
     return problem.kind;
   }
   return error instanceof Error ? error.name : "unknown";
+}
+
+/**
+ * Why voices were not told apart after the pass failed, in a few plain words for the person who
+ * asked for them (`Recognized.speakersMissing`): the kind of trouble, never the provider's own
+ * words, a key or a link.
+ */
+export function speakersFailedBecause(error: unknown, label: string): string {
+  const cause = error instanceof DiarizeStepFailure ? error.reason : error;
+  const why = (what: string) => `说话人分离没有完成：${label}${what}`;
+  if (cause instanceof DiarizeJobFailure) return why("的分离任务失败了");
+  if (cause instanceof HttpFailure) {
+    const problem = cause.problem;
+    if (problem.kind === "timeout" || problem.kind === "deadline") return why("超时了");
+    const kind = classifyProblem(problem);
+    if (kind === "quota") return why("余额不足或欠费");
+    if (kind === "auth") return why("拒绝了这个 Key，或没有开通分离用的模型");
+  }
+  return why("出错了");
 }

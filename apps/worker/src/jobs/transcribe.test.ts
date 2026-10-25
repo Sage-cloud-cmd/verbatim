@@ -3,12 +3,13 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProviderKind, ProviderSlot } from "@verbatim/contract";
+import type { ProviderKind, ProviderSlot, SegmentInput } from "@verbatim/contract";
 import {
   type AudioSpan,
   JobFailure,
   type Platforms,
   type Recognized,
+  type SpeakersLater,
   type Unfinished,
   UnfinishedRecognition,
 } from "@verbatim/core";
@@ -71,7 +72,12 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function configure(slot: ProviderSlot, apiKey: string, provider: ProviderKind = "siliconflow") {
+function configure(
+  slot: ProviderSlot,
+  apiKey: string,
+  provider: ProviderKind = "siliconflow",
+  speakers = false,
+) {
   db.insert(providerSettings)
     .values({
       userId: "u",
@@ -81,6 +87,7 @@ function configure(slot: ProviderSlot, apiKey: string, provider: ProviderKind = 
       model: `${slot}-model`,
       apiKeyCipher: box.seal(apiKey, keyContext("u", slot)),
       keyHint: "",
+      speakers,
       updatedAt: new Date(),
     })
     .run();
@@ -320,6 +327,136 @@ describe("a primary that stops short", () => {
       "超时 ***（只有 02:00–04:00 由备用服务识别，其余是主服务识别的）",
     );
     expect(lines.join("\n")).not.toContain("LEAKY");
+  });
+});
+
+describe("speakers that do not come", () => {
+  /**
+   * Speakers to follow the text: `settle` hands them over (or none, with why), and calling them off
+   * resolves them with nothing and no reason, as the real ones do.
+   */
+  function later() {
+    const { promise, resolve } = Promise.withResolvers<SegmentInput[] | null>();
+    let missing: string | null = null;
+    const speakers = {
+      ready: promise,
+      cancel: () => resolve(null),
+      missing: () => missing,
+    };
+    const settle = (segments: SegmentInput[] | null, why: string | null = null) => {
+      missing = why;
+      resolve(segments);
+    };
+    return { speakers, settle };
+  }
+  const speaking = (speakers: SpeakersLater): Platforms => {
+    const base = fakePlatforms();
+    return {
+      ...base,
+      async transcribe(audio, credentials, signal, onProgress) {
+        return { ...(await base.transcribe(audio, credentials, signal, onProgress)), speakers };
+      },
+    };
+  };
+
+  test("why they did not come is kept with the transcript, and speakers that do come clear it", async () => {
+    configure("asr_primary", "primary-key", "dashscope", true);
+    queueVideo();
+    const first = later();
+    const { worker } = startWorker(speaking(first.speakers));
+    await until(() => findTranscript(db, "v") !== undefined, "the text is stored");
+    expect(findTranscript(db, "v")?.speakersMissing).toBeNull();
+    first.settle(null, "只听出一个人的声音");
+    await worker.idle();
+    expect(findTranscript(db, "v")).toMatchObject({
+      speakersMissing: "只听出一个人的声音",
+      speakersPendingAt: null,
+    });
+
+    // Transcribed again, the speakers come this time.
+    enqueueJob(db, { videoId: "v", userId: "u", kind: "transcribe" }, Date.now());
+    const second = later();
+    const again = startWorker(speaking(second.speakers)).worker;
+    await until(() => findTranscript(db, "v")?.revision === 2, "the new text is stored");
+    const told = allSegments(db, "v").map((s, i) => ({ ...s, speaker: i % 2 }));
+    second.settle(
+      told.map(({ startMs, endMs, text, speaker }) => ({ startMs, endMs, text, speaker })),
+    );
+    await again.idle();
+    expect(findTranscript(db, "v")).toMatchObject({ revision: 3, speakersMissing: null });
+  });
+
+  test("a wait called off because the worker stops says that a restart interrupted it", async () => {
+    configure("asr_primary", "primary-key", "dashscope", true);
+    queueVideo();
+    const { speakers } = later();
+    const { worker } = startWorker(speaking(speakers));
+    await until(() => findTranscript(db, "v") !== undefined, "the text is stored");
+    await worker.stop();
+    expect(findTranscript(db, "v")).toMatchObject({
+      speakersMissing: "说话人分离被服务重启打断了，「重新转录」可以补上",
+      speakersPendingAt: null,
+    });
+  });
+
+  test("a reason that comes with the text is stored with it", async () => {
+    configure("asr_primary", "primary-key", "dashscope", true);
+    queueVideo();
+    const base = fakePlatforms();
+    const platforms: Platforms = {
+      ...base,
+      async transcribe(audio, credentials, signal, onProgress) {
+        const speech = await base.transcribe(audio, credentials, signal, onProgress);
+        return { ...speech, speakersMissing: "音频超过 2 小时，说话人分离只做 2 小时以内的音频" };
+      },
+    };
+    const { worker } = startWorker(platforms);
+    await worker.idle();
+    expect(findTranscript(db, "v")).toMatchObject({
+      speakersMissing: "音频超过 2 小时，说话人分离只做 2 小时以内的音频",
+      speakersPendingAt: null,
+    });
+  });
+
+  test("voices the primary was to tell apart, which a backup that started over did not: says so", async () => {
+    configure("asr_primary", "primary-key", "dashscope", true);
+    configure("asr_backup", "backup-key");
+    queueVideo();
+    const base = fakePlatforms();
+    const platforms: Platforms = {
+      ...base,
+      async transcribe(audio, credentials, signal, onProgress) {
+        if (credentials.apiKey === "primary-key") {
+          throw new JobFailure("asr_failed", "百炼返回 HTTP 503");
+        }
+        return base.transcribe(audio, credentials, signal, onProgress);
+      },
+    };
+    const { worker } = startWorker(platforms);
+    await worker.idle();
+    expect(findTranscript(db, "v")).toMatchObject({
+      engine: "siliconflow/asr_backup-model",
+      speakersMissing: "主服务没用上，这次由备用服务从头识别，没有区分说话人",
+    });
+  });
+
+  test("nobody asked for voices: nothing is said to be missing", async () => {
+    configure("asr_primary", "primary-key", "dashscope");
+    configure("asr_backup", "backup-key");
+    queueVideo();
+    const base = fakePlatforms();
+    const platforms: Platforms = {
+      ...base,
+      async transcribe(audio, credentials, signal, onProgress) {
+        if (credentials.apiKey === "primary-key") {
+          throw new JobFailure("asr_failed", "百炼返回 HTTP 503");
+        }
+        return base.transcribe(audio, credentials, signal, onProgress);
+      },
+    };
+    const { worker } = startWorker(platforms);
+    await worker.idle();
+    expect(findTranscript(db, "v")?.speakersMissing).toBeNull();
   });
 });
 

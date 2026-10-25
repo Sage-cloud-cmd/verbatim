@@ -84,6 +84,11 @@ export function saveTranscript(
     backupBecause?: string | null;
     /** Stretches with sound but no text (see `Recognized.gaps`); absent or null when none. */
     gaps?: readonly Span[] | null;
+    /**
+     * Why voices were not told apart although they were asked for (see
+     * `Recognized.speakersMissing`); absent or null when they were, or still may be.
+     */
+    speakersMissing?: string | null;
     language: string | null;
     segments: readonly SegmentInput[];
     speakersPending?: boolean;
@@ -112,6 +117,7 @@ export function saveTranscript(
     engine: input.engine,
     backupBecause: input.backupBecause ?? null,
     gaps: gapsColumn(input.gaps),
+    speakersMissing: input.speakersMissing ?? null,
     language: input.language,
     revision,
     segmentCount: rows.length,
@@ -151,14 +157,19 @@ export function recordTranscript(
 
 /**
  * The speakers that were owed for `revision` have settled without changing the text (one voice,
- * or the pass came to nothing). False when the transcript has moved on since, which is then left
- * alone.
+ * or the pass came to nothing): `speakersMissing` is why, in plain words. False when the
+ * transcript has moved on since, which is then left alone.
  */
-export function settleSpeakers(conn: Conn, videoId: string, revision: number): boolean {
+export function settleSpeakers(
+  conn: Conn,
+  videoId: string,
+  revision: number,
+  speakersMissing: string | null = null,
+): boolean {
   return (
     conn
       .update(transcripts)
-      .set({ speakersPendingAt: null })
+      .set({ speakersPendingAt: null, speakersMissing })
       .where(and(eq(transcripts.videoId, videoId), eq(transcripts.revision, revision)))
       .returning({ videoId: transcripts.videoId })
       .all().length === 1
