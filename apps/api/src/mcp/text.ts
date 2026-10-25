@@ -146,6 +146,7 @@ export function nextStepText(
   publicOrigin: string,
   video: Pick<VideoSummary, "id" | "platform" | "transcript" | "durationMs" | "notes"> & {
     transcribeAgain?: boolean;
+    transcriptInfo?: VideoDetail["transcriptInfo"];
   },
   { next, etaSeconds, etaBasis, ageSeconds, serverStopping }: Verdict,
   page: Page | null = null,
@@ -159,9 +160,12 @@ export function nextStepText(
       if (retried) return retryFailedStep(publicOrigin, video, retried, page);
       const ask = "用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。";
       if (!page) {
-        return `下一步：用 get_transcript 读原文（video_id: \`${video.id}\`），然后回答用户的问题；${ask}`;
+        return `下一步：用 get_transcript 读原文（video_id: \`${video.id}\`），然后回答用户的问题；${missingNote(video)}${ask}`;
       }
-      if (!page.has_more) return `下一步：上面就是完整原文，直接据此回答用户的问题；${ask}`;
+      if (!page.has_more) {
+        const whole = gapCount(video) > 0 ? "上面是识别出来的全部原文" : "上面就是完整原文";
+        return `下一步：${whole}，直接据此回答用户的问题；${missingNote(video)}${ask}`;
+      }
       const end = formatTimestamp((page.returned_range?.to_seconds ?? 0) * 1000);
       const length = video.durationMs === null ? "" : `，全长 ${formatTimestamp(video.durationMs)}`;
       const notes = video.notes.state;
@@ -171,7 +175,7 @@ export function nextStepText(
           : notes === "queued" || notes === "generating"
             ? "笔记生成后可用 get_video_notes 看全貌；"
             : "";
-      return `下一步：上面只是原文的第一页（到 ${end}${length}），不要把它当成全文。问题涉及后面的内容或整个视频时，用 get_transcript 接着读（video_id: \`${video.id}\`，from_seconds=${page.next_from_seconds}，expected_revision=${page.transcript_revision ?? "当前版本"}）；${overview}找具体内容用 search_videos（带 video_id）。没读完全文就回答时，要说明只依据到哪个时间点。${ask}`;
+      return `下一步：上面只是原文的第一页（到 ${end}${length}），不要把它当成全文。${missingNote(video)}问题涉及后面的内容或整个视频时，用 get_transcript 接着读（video_id: \`${video.id}\`，from_seconds=${page.next_from_seconds}，expected_revision=${page.transcript_revision ?? "当前版本"}）；${overview}找具体内容用 search_videos（带 video_id）。没读完全文就回答时，要说明只依据到哪个时间点。${ask}`;
     }
     case "wait": {
       const eta = etaSeconds === null ? "" : `，预计还要约 ${etaText(etaSeconds)}`;
@@ -216,7 +220,10 @@ export function nextStepText(
  */
 function retryFailedStep(
   publicOrigin: string,
-  video: Pick<VideoSummary, "id" | "durationMs"> & { transcribeAgain?: boolean },
+  video: Pick<VideoSummary, "id" | "durationMs"> & {
+    transcribeAgain?: boolean;
+    transcriptInfo?: VideoDetail["transcriptInfo"];
+  },
   error: JobError,
   page: Page | null,
 ): string {
@@ -224,10 +231,29 @@ function retryFailedStep(
   if (!page) {
     return `${told}用 get_transcript 读它（video_id: \`${video.id}\`），据此回答用户的问题。`;
   }
-  if (!page.has_more) return `${told}就是上面这份完整原文，据此回答用户的问题。`;
+  if (!page.has_more) {
+    const whole = gapCount(video) > 0 ? "就是上面这份原文" : "就是上面这份完整原文";
+    return `${told}${whole}，据此回答用户的问题；${missingNote(video)}`.replace(/；$/, "。");
+  }
   const end = formatTimestamp((page.returned_range?.to_seconds ?? 0) * 1000);
   const length = video.durationMs === null ? "" : `，全长 ${formatTimestamp(video.durationMs)}`;
   return `${told}上面是它的第一页（到 ${end}${length}），不是全文；问题涉及后面的内容时用 get_transcript 接着读（video_id: \`${video.id}\`，from_seconds=${page.next_from_seconds}，expected_revision=${page.transcript_revision ?? "当前版本"}）。没读完全文就回答时，要说明只依据到哪个时间点。`;
+}
+
+/** How many stretches with sound the transcript has no text for. */
+function gapCount(video: { transcriptInfo?: VideoDetail["transcriptInfo"] }): number {
+  return video.transcriptInfo?.gaps?.length ?? 0;
+}
+
+/**
+ * For a next step about a transcript with missing stretches: they are not to be read as the
+ * video saying nothing there, nor the text as all there is. Empty when nothing is missing.
+ */
+function missingNote(video: { transcriptInfo?: VideoDetail["transcriptInfo"] }): string {
+  const count = gapCount(video);
+  return count === 0
+    ? ""
+    : `注意有 ${count} 段没识别出来（原文开头写了是哪几段）：问到那几段时要告诉用户那里没有文字，不要说视频里没讲；`;
 }
 
 /**
@@ -524,7 +550,13 @@ const GAPS_NAMED = 10;
 export function howMade(video: VideoDetail): string[] {
   const info = video.transcriptInfo;
   const lines: string[] = [];
-  if (info?.backupBecause) lines.push(`这次是备用服务识别的：${oneLine(info.backupBecause)}。`);
+  if (info?.backupBecause) {
+    // A backup that took over some chunks only is named with the primary ("a + b"), and its
+    // reason says which stretches it made.
+    const partly = info.engine?.includes(" + ") === true;
+    const who = partly ? "部分片段由备用服务识别" : "这次是备用服务识别的";
+    lines.push(`${who}：${oneLine(info.backupBecause)}。`);
+  }
   const gaps = info?.gaps ?? [];
   if (gaps.length > 0) {
     const named = gaps

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mcpTools, type VideoDetail } from "@verbatim/contract";
-import { claimNextJob, finishJob, recordHeartbeat, user } from "@verbatim/db";
+import { claimNextJob, finishJob, recordHeartbeat, saveTranscript, user } from "@verbatim/db";
 import { testServer } from "../testing";
 import { fakeLibrary, fakePipeline, fakeSegments, fakeVideo, noUploadLinks } from "./fake-library";
 import { dbPipeline } from "./index";
@@ -172,11 +172,71 @@ describe("how a transcript was made", () => {
     expect(context).toContain("没有分出说话人：音频超过 2 小时，没有区分。");
   });
 
+  test("a backup that made some stretches only is said to have made those, not the whole", async () => {
+    const page = (
+      await reading({
+        engine: "dashscope/qwen-audio-3.1-asr-flash + siliconflow/Qwen/Qwen3-ASR-1.7B",
+        backupBecause: "百炼响应超时（只有 02:05–04:00 由备用服务识别，其余是主服务识别的）",
+      }).page()
+    ).text;
+    expect(page).toContain(
+      "部分片段由备用服务识别：百炼响应超时（只有 02:05–04:00 由备用服务识别，其余是主服务识别的）。",
+    );
+    expect(page).not.toContain("这次是备用服务识别的");
+  });
+
   test("many missing stretches: the first ten, and how many in all", async () => {
     const gaps = Array.from({ length: 12 }, (_, i) => minutes(i * 2, i * 2 + 1));
     const page = (await reading({ gaps }).page()).text;
     expect(page).toContain("18:00–19:00等共 12 段");
     expect(page).not.toContain("20:00–21:00");
+  });
+
+  test("a ready transcript with missing minutes is never handed over as the complete text", async () => {
+    const server = testServer();
+    try {
+      server.db.insert(user).values({ id: "alice", name: "alice", email: "a@example.test" }).run();
+      const { video } = await server.library.importFromExtension("alice", {
+        kind: "subtitles",
+        pageUrl: "https://www.bilibili.com/video/BV1ab411c7d9",
+        title: "访谈",
+        language: "zh",
+        segments: [{ startMs: 0, endMs: 4000, text: "开场。" }],
+      });
+      saveTranscript(server.db, video.id, {
+        origin: "asr",
+        engine: "dashscope/x",
+        language: "zh",
+        segments: [
+          { startMs: 0, endMs: 9_000, text: "大家好，今天聊学习方法。" },
+          { startMs: 40_000, endMs: 48_000, text: "最后总结一下。" },
+        ],
+        gaps: [{ startMs: 10_000, endMs: 40_000 }],
+      });
+      const ctx: ToolContext = {
+        library: server.library,
+        uploadLinks: server.uploadLinks.owner,
+        pipeline: dbPipeline(server.db),
+        userId: "alice",
+        publicOrigin: "https://v.example.test",
+        defaultWaitSeconds: 0,
+      };
+      const status = await toolHandlers.get_video_status(ctx, { video_id: video.id });
+      expect(status.structured.next).toBe("read");
+      expect(status.text).toContain("这几段没识别出来：00:10–00:40，原文里没有这些时间的内容");
+      const step = lastLine(status.text);
+      expect(step).toStartWith(
+        "下一步：上面是识别出来的全部原文，直接据此回答用户的问题；注意有 1 段没识别出来",
+      );
+      expect(step).not.toContain("完整原文");
+      const page = await toolHandlers.get_transcript(
+        ctx,
+        mcpTools.get_transcript.input.parse({ video_id: video.id }),
+      );
+      expect(page.text).toContain("这几段没识别出来：00:10–00:40");
+    } finally {
+      server.cleanup();
+    }
   });
 
   test("a transcript made the usual way says none of it", async () => {
