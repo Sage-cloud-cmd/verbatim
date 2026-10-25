@@ -205,3 +205,50 @@ test("on a phone the tap after 粘贴 does not send what was just pasted", async
     restore();
   }
 });
+
+// ---------------------------------------------------------------- ⌘V anywhere on the library
+
+const SHARED = "【线性代数】特征值的几何意义 https://b23.tv/AbC123x 复制这段话打开哔哩哔哩";
+
+/** ⌘V with `text` on the clipboard, wherever the focus is: whether the page took it. */
+const pasteOnPage = async (text: string) => {
+  const event = await page.fire(page.document, "paste", {
+    clipboardData: { getData: (kind: string) => (kind === "text/plain" ? text : "") },
+  });
+  return event.defaultPrevented;
+};
+
+test("on a computer a link pasted on the page fills the box and puts the cursor there, unsent", async () => {
+  const composer = await openComposer();
+  expect(await pasteOnPage(SHARED)).toBe(true);
+  expect(composer.field().value).toBe(SHARED);
+  expect(page.focused()).toBe(composer.field());
+  await page.wait(500);
+  expect(page.api.calls.filter((c) => c.route === "POST /api/videos")).toHaveLength(0);
+});
+
+test("a paste meant for a field, or without a link in it, is left where it was going", async () => {
+  const composer = await openComposer();
+  // Text that holds no link: not the composer's.
+  expect(await pasteOnPage("这一段没有链接")).toBe(false);
+  expect(composer.field().value).toBe("");
+  // The search box (or any field) has the cursor: the paste is its own.
+  const search = page.document.createElement("input");
+  search.setAttribute("type", "search");
+  page.document.body.append(search);
+  search.focus();
+  expect(await pasteOnPage(SHARED)).toBe(false);
+  expect(composer.field().value).toBe("");
+  search.remove();
+});
+
+test("on a phone a paste on the page is not taken: 粘贴 is the way there", async () => {
+  const restore = onAPhone(SHARED);
+  try {
+    const composer = await openComposer();
+    expect(await pasteOnPage(SHARED)).toBe(false);
+    expect(composer.field().value).toBe("");
+  } finally {
+    restore();
+  }
+});
