@@ -1,0 +1,21 @@
+{
+  "version": "0.6.0",
+  "files": {
+    "assets/runtime-DrtS5B22.css": "b2b0d924e14e865fceb56b82e1d2ffcd668342220a7bbfa18747b8810f2c059f",
+    "background.js": "54551529f3ec0a6dc779b056914eb0902605462a49d520fd35c0c32e4fe4053c",
+    "chunks/options-C9slh78D.js": "85f4775f93d019692e0e2077acfcdfbbc712234ab53f6b6c81cb876b7d6f44ef",
+    "chunks/popup-3uFOesi_.js": "60208265e85f696e2ec7ebd7a2975a2ca281305be573b1357a11a56605322bf3",
+    "chunks/runtime-B2kiigXK.js": "2451ba57d4548344fbfc954cfe6bd46f3f6788dbb8c778b43a953892cca77d9d",
+    "content-scripts/douyin-hook.js": "11e38c401b867541b80a6ae95223ceabfb5bec996fc93d51d3ae53947d49150f",
+    "content-scripts/platform.js": "7684dadb2fd346b0f9712226e6a01e81767c45100e6a7b2bd775d0ebd2aca1a2",
+    "content-scripts/verbatim.js": "58b20a871a447580b4315cc77356da42dbb488f7de39c3319805583a2792fff3",
+    "content-scripts/xiaoe-hook.js": "acee6ec92064d6d83432811ef2baded78a3c4691ed1468d5f7f7aebf9882c647",
+    "icon/128.png": "6b43848a06cec7b45676cd5034a3d4f10d2b89b6d5da1f89fe172064abb8a02c",
+    "icon/16.png": "a09b95f0c3b9200f47ac5e60f10b42f0062f019620f46d5a1849c011b560e533",
+    "icon/32.png": "caf90d26b7e07619d98a3058411031c893342bc7300a110ea4ae867e747e7aee",
+    "icon/48.png": "ee3ba0d2f211aed4eabbcb064c663bd608396a1b235948a0ce1354df78d6fd6d",
+    "manifest.json": "837b2cfeb1e6c0a1220a2924b32d20cfe7fa9ca5a0a88cc7bf6b450857f76954",
+    "options.html": "36009f071183c30fba7463a78a47ca667f14f85b4f809fa9c8983466c04c26b4",
+    "popup.html": "05a8adeb92c25e10177d8b1f6c66a8c20376c0c383c0eb08f145109f5e125637"
+  }
+}
