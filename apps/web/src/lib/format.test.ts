@@ -69,9 +69,21 @@ test("a link or file taken is announced as the answer has it, promising nothing 
   }
   // Already in the library: what became of it.
   expect(taken({ state: "ready" }, true)).toBe("这个视频已经在库里了");
-  expect(taken({ state: "queued", position: 2 }, true)).toBe(
-    "这个视频已在库里，上次转录失败，已重新排队",
-  );
+});
+
+test("a link already in the library is said to be queued again only if it had failed", () => {
+  const queued = { state: "queued", position: 2 } as const;
+  const answer = { video: { transcript: queued }, reused: true };
+  const held = (transcript: TranscriptState) => ({ transcript });
+  expect(
+    submittedText(answer, held({ state: "failed", error: { code: "asr_failed", detail: null } })),
+  ).toBe("这个视频已在库里，上次转录失败，已重新排队");
+  // Queued anyway: sent again while the server restarted after the first try had gone through,
+  // or still waiting from before. Nothing failed.
+  expect(submittedText(answer)).toBe("已提交，排第 2 位");
+  expect(submittedText(answer, held(queued))).toBe("已提交，排第 2 位");
+  const running: TranscriptState = { state: "transcribing", progress: 5 };
+  expect(submittedText({ video: { transcript: running }, reused: true })).toBe("已提交，正在转录");
 });
 
 const BILIBILI =

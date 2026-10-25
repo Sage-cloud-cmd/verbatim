@@ -5,6 +5,7 @@ import { discardEarly } from "../api/early";
 import { describeError } from "../api/errors";
 import { forgetKept } from "../api/persistStore";
 import { forgetWhoIsSignedIn, keys, meQuery, whoIsSignedIn } from "../api/queries";
+import { NOT_UPLOADABLE } from "../api/upload";
 import { ErrorNote } from "../components/common";
 import { Icon } from "../components/Icon";
 import {
@@ -117,7 +118,7 @@ function AppLayout() {
           showToast(
             why === "install"
               ? "安装包要拖到浏览器的扩展管理页上松手，不是这个页面"
-              : `「${truncate(file.name, 24)}」不是视频或音频文件，传不了`,
+              : `「${truncate(file.name, 24)}」${NOT_UPLOADABLE}`,
             { tone: "info" },
           ),
       }),

@@ -143,20 +143,21 @@ export function transcriptLabel(t: TranscriptState, workerDown = false): string 
 /**
  * The toast once a link or a file has been taken: where its transcript stands, as the answer
  * says, and nothing it does not say. A place in the queue only when the answer gives one; none
- * (not ready to be picked up yet) promises no time.
+ * (not ready to be picked up yet) promises no time. `before`: the video as the page held it
+ * before this answer, if it did. A link already in the library (`reused`) is queued again only
+ * when its transcription had failed (apps/api library.ts `reuse`); queued or under way for
+ * another reason, it is told as a link just taken, which it may well be: sent again while the
+ * server restarted, after the first try had gone through.
  */
-export function submittedText({
-  video,
-  reused,
-}: {
-  video: Pick<VideoSummary, "transcript">;
-  reused: boolean;
-}): string {
+export function submittedText(
+  { video, reused }: { video: Pick<VideoSummary, "transcript">; reused: boolean },
+  before?: Pick<VideoSummary, "transcript">,
+): string {
   const t = video.transcript;
   if (reused) {
-    return t.state === "queued"
-      ? "这个视频已在库里，上次转录失败，已重新排队"
-      : "这个视频已经在库里了";
+    if (t.state === "queued" && before?.transcript.state === "failed")
+      return "这个视频已在库里，上次转录失败，已重新排队";
+    if (t.state === "ready" || t.state === "failed") return "这个视频已经在库里了";
   }
   switch (t.state) {
     case "queued":

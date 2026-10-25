@@ -232,3 +232,14 @@ test("a video the browser gives no type for (an mkv) is taken by its name", asyn
   expect(uploadsAsked()).toHaveLength(1);
   expect(refused).toEqual([]);
 });
+
+test("a sound file the server takes no such format of (an .amr) is refused, as 上传 refuses it", async () => {
+  await library();
+  for (const type of ["", "audio/amr"]) {
+    await drag("dragenter", true, undefined, type);
+    await drag("drop", true, new File(["amr"], "录音.amr", { type }), type);
+  }
+  await page.wait(50);
+  expect(uploadsAsked()).toHaveLength(0);
+  expect(refused).toEqual(["录音.amr not-media", "录音.amr not-media"]);
+});
