@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ImportRequest, Platform } from "@verbatim/contract";
+import type { ImportRequest, Platform, TranscriptState } from "@verbatim/contract";
 import {
   DomainError,
   JobFailure,
@@ -387,6 +387,32 @@ test("a course's lessons, retries included, wait behind the videos their owner s
   clock.now = 6_000;
   const later = await one("alice", "BV1ab411c7d3");
   expect(claimEverything()).toEqual([later, first]);
+});
+
+test("the place a submission answers with is the place workers take it in, and stays so", async () => {
+  const { clock, clocked } = clockedLibrary();
+  const place = (response: { video: { transcript: TranscriptState } }) =>
+    response.video.transcript.state === "queued" ? response.video.transcript.position : null;
+  const lesson = (stem: string) =>
+    clocked.importFromExtension("alice", {
+      kind: "link",
+      pageUrl: `https://img.ixuecheng.cn/upload/videos/2026/09/${stem.repeat(16)}.mp4`,
+    });
+  const one = (who: string, bv: string) =>
+    clocked.submit(who, { kind: "url", url: `https://www.bilibili.com/video/${bv}` });
+
+  const first = await lesson("ab");
+  clock.now = 2_000;
+  const second = await lesson("cd");
+  clock.now = 3_000;
+  const bobs = await one("bob", "BV1ab411c7d1");
+  clock.now = 4_000;
+  const single = await one("alice", "BV1ab411c7d2");
+  expect([first, second, bobs, single].map(place)).toEqual([1, 2, 2, 1]);
+  // Bob was told 第 2 位 before Alice sent her single video, and it is still true after it.
+  const order = claimEverything();
+  expect(order.indexOf(bobs.video.id) + 1).toBe(2);
+  expect(order.indexOf(single.video.id) + 1).toBe(1);
 });
 
 test("a link import of another platform keeps its address as the title until the worker knows better", async () => {
