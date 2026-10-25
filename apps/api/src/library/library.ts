@@ -572,9 +572,12 @@ export function createLibrary(deps: LibraryDeps): Library {
 
     async search(userId, query, first = "lines") {
       if (query.videoId !== undefined) owned(userId, query.videoId);
-      // A cursor belongs to one search in one order: handed to another it is refused.
+      // A cursor belongs to one search in one order: handed to another it is refused. Across the
+      // library the order became videos taking turns ("turns"): a cursor from before that would
+      // continue somewhere else in it, so it is refused too.
+      const order = query.videoId === undefined ? [first, "turns"] : [first];
       const scope = createHash("sha256")
-        .update(JSON.stringify([userId, query.q, query.videoId ?? null, first]))
+        .update(JSON.stringify([userId, query.q, query.videoId ?? null, ...order]))
         .digest("base64url");
       let offset = 0;
       if (query.cursor !== undefined) {
@@ -592,14 +595,17 @@ export function createLibrary(deps: LibraryDeps): Library {
           throw new DomainError("validation_failed");
         }
       }
-      const result = searchPage(
-        db,
-        userId,
-        query.q,
-        query.videoId,
-        offset,
-        query.limit,
-        first === "titles" ? "titles_first" : "lines_first",
+      // The counts and the page are read as of one moment, whatever the worker stores meanwhile.
+      const result = db.transaction((tx) =>
+        searchPage(
+          tx,
+          userId,
+          query.q,
+          query.videoId,
+          offset,
+          query.limit,
+          first === "titles" ? "titles_first" : "lines_first",
+        ),
       );
       const hits: SearchHit[] = result.hits.map((hit) => ({
         videoId: hit.videoId,
@@ -620,6 +626,7 @@ export function createLibrary(deps: LibraryDeps): Library {
           next < result.total
             ? Buffer.from(JSON.stringify({ scope, offset: next })).toString("base64url")
             : null,
+        ...(result.videos ? { videos: result.videos } : {}),
       };
     },
   };
