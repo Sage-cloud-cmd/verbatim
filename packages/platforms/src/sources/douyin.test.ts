@@ -9,8 +9,9 @@ import { createPlatforms } from "../index";
 import {
   checkDouyinCoverUrl,
   checkDouyinMediaUrl,
-  DOUYIN_USER_AGENT,
+  chromeMajor,
   douyinRefusal,
+  douyinUserAgent,
   fetchDouyin,
 } from "./douyin";
 import { DouyinGate, type GateClock } from "./douyin-gate";
@@ -167,7 +168,10 @@ const HOURS = 3_600_000;
 const signal = new AbortController().signal;
 
 /** Fetches of the one video against scripted answers, through one gate, with what the gate logged. */
-function scene(routes: Record<string, () => Response>, limits: { maxDownloadBytes?: number } = {}) {
+function scene(
+  routes: Record<string, () => Response>,
+  limits: { maxDownloadBytes?: number; chromeAgent?: string } = {},
+) {
   const script = scripted(routes);
   const time = fakeClock();
   const logged: string[] = [];
@@ -180,6 +184,7 @@ function scene(routes: Record<string, () => Response>, limits: { maxDownloadByte
         tools,
         maxDurationMs: 3 * HOURS,
         maxDownloadBytes: limits.maxDownloadBytes ?? 10_000_000,
+        chromeAgent: limits.chromeAgent ?? null,
       },
       gate,
       source,
@@ -254,7 +259,7 @@ test("the detail request is the player's own: its headers and two parameters, no
     ["aid", "6383"],
   ]);
   expect(sent?.headers).toEqual({
-    "user-agent": DOUYIN_USER_AGENT,
+    "user-agent": douyinUserAgent(),
     accept: "application/json, text/plain, */*",
     origin: "https://open.douyin.com",
     referer: "https://open.douyin.com/",
@@ -262,11 +267,44 @@ test("the detail request is the player's own: its headers and two parameters, no
     "sec-fetch-mode": "cors",
     "sec-fetch-dest": "empty",
   });
-  expect(DOUYIN_USER_AGENT).toMatch(
+  expect(douyinUserAgent()).toMatch(
     /^Mozilla\/5\.0 \([^)]+\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/\d+\.0\.0\.0 Safari\/537\.36$/,
   );
   // A redirect (to a verification page, say) is never followed.
   expect(sent?.redirect).toBe("manual");
+});
+
+test("the Chrome Douyin hears of is the version of the day: it moves on with the calendar, never ahead of what is out", () => {
+  const DAY = 24 * HOURS;
+  const noon = (date: string) => Date.parse(`${date}T12:00:00Z`);
+  // Google's calendar: 153 on 2026-09-08, then a new version every two weeks.
+  const released = (at: number) => 153 + Math.floor((at - noon("2026-09-08")) / (14 * DAY));
+  // The day it was written (156 out for five days, still reaching people), and a year on.
+  expect(chromeMajor(noon("2026-10-25"))).toBe(155);
+  expect(chromeMajor(noon("2027-09-08"))).toBe(176);
+  expect(douyinUserAgent(noon("2026-10-25"))).toContain(" Chrome/155.0.0.0 ");
+  let before = chromeMajor(noon("2026-09-08"));
+  for (let at = noon("2026-09-08"); at < noon("2029-09-08"); at += DAY) {
+    const major = chromeMajor(at);
+    // Never a version that is not out yet, and never more than a few behind in a year.
+    expect(major).toBeLessThanOrEqual(released(at));
+    expect(major).toBeGreaterThanOrEqual(
+      released(at) - 1 - Math.ceil((at - noon("2026-09-08")) / (120 * DAY)),
+    );
+    expect(major).toBeGreaterThanOrEqual(before);
+    before = major;
+  }
+});
+
+test("an agent set for Douyin is what every Douyin request carries", async () => {
+  const { fetchInto, requests } = scene(
+    { [DETAIL]: () => Response.json({ aweme_detail: null }) },
+    { chromeAgent: "Mozilla/5.0 (Macintosh) Chrome/999.0.0.0" },
+  );
+  await failure(fetchInto(NOWHERE));
+  expect(requests.map((sent) => sent.headers["user-agent"])).toEqual([
+    "Mozilla/5.0 (Macintosh) Chrome/999.0.0.0",
+  ]);
 });
 
 describe("what Douyin answers about the video", () => {
@@ -581,7 +619,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchDouyin", () => {
     // Every download goes out as the web page's player would ask, without a cookie.
     for (const sent of requests.slice(1)) {
       expect(sent.headers).toEqual({
-        "user-agent": DOUYIN_USER_AGENT,
+        "user-agent": douyinUserAgent(),
         referer: "https://www.douyin.com/",
         "accept-encoding": "identity",
       });
@@ -814,6 +852,21 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchDouyin", () => {
     const media = await platforms.fetchMedia({ kind: "source", source }, work, signal, () => {});
     expect(media.title).toBe("三分钟讲清楚复利 #理财 #复利");
     expect(await kept(work)).toEqual(["audio.mp3", "cover.jpg"]);
+    // The agent set in the configuration reaches Douyin; without one it is the Chrome of the day.
+    const set = scripted({
+      [DETAIL]: answer(),
+      [cdn("v5-hl-zenl-ov.zjcdn.com", "default")]: video,
+    });
+    const told = createPlatforms({
+      fetch: set.fetch,
+      ffmpegPath: tools.ffmpeg,
+      ffprobePath: tools.ffprobe,
+      douyinUserAgent: " Mozilla/5.0 (X11) Chrome/1.0.0.0 ",
+    });
+    await told.fetchMedia({ kind: "source", source }, await workDir("told"), signal, () => {});
+    expect(new Set(set.requests.map((sent) => sent.headers["user-agent"]))).toEqual(
+      new Set(["Mozilla/5.0 (X11) Chrome/1.0.0.0"]),
+    );
     for (const other of [
       {
         platform: "xiaoe",
