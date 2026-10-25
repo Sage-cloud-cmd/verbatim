@@ -118,7 +118,7 @@ export async function videoContext(
         ]
       : [
           video.transcript.state === "failed"
-            ? failedAdvice(video).replace(/^下一步：/, "")
+            ? failedAdvice(ctx.publicOrigin, video).replace(/^下一步：/, "")
             : "调用 get_video_status：它会等待转录并报告进度，然后按返回的 next 做。",
         ];
   // Notes are only ever written from a ready transcript; what to do about them follows from where
