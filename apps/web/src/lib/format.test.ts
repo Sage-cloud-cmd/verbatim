@@ -42,6 +42,19 @@ test("while the worker is not running, a place in the queue is not shown as a wa
   expect(transcriptLabel({ state: "transcribing", progress: 40 }, true)).toBe("转录中 40%");
 });
 
+test("fetching says how much of the audio has arrived when that is known, and only then", () => {
+  expect(transcriptLabel({ state: "fetching", progress: 45 })).toBe("正在获取音频 45%");
+  expect(transcriptLabel({ state: "fetching", progress: 0 })).toBe("正在获取音频 0%");
+  expect(transcriptLabel({ state: "fetching", progress: null })).toBe("正在获取音频");
+  expect(transcriptLabel({ state: "fetching" })).toBe("正在获取音频");
+  // A transcript there is to read, though transcribing it again failed: still 已转录.
+  const failedAgain = {
+    state: "ready",
+    retryFailed: { code: "asr_failed", detail: null },
+  } as const;
+  expect(transcriptLabel(failedAgain)).toBe("已转录");
+});
+
 test("a link or file taken is announced as the answer has it, promising nothing more", () => {
   const taken = (transcript: TranscriptState, reused = false) =>
     submittedText({ video: { transcript }, reused });
