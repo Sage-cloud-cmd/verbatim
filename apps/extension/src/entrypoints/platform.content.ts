@@ -59,7 +59,7 @@ export default defineContentScript({
         if (recognizePage(location.href)?.pageUrl !== page.pageUrl) {
           return { ok: false, message: "页面已经换到别的视频了，请在这个视频上再点一次。" };
         }
-        return mediaImport(page, outcome, pageCover());
+        return mediaImport(page, outcome, pageCover(), relay.misses(page.videoId));
       }
       return { ok: false, message: "这个页面由扩展后台读取。" };
     }
