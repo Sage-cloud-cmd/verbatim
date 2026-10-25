@@ -108,12 +108,14 @@ export const NO_ANSWER =
 
 /**
  * `transcriptInfo.backupBecause`: the backup recognizer made this transcript, and why the primary
- * was left (欠费, 超时…), in the website's words. `partial`: it made only some stretches of it,
- * which the reason then names (「…（只有 02:05–04:00 由备用服务识别，其余是主服务识别的）」).
+ * was left (欠费, 超时…), in the website's words. `partial`: the backup was used for some stretches
+ * only, which the reason then names; it may have heard nothing there either (「…备用服务也没识别出
+ * 文字」), so it is said to have been used, not to have recognised them. The same words as the
+ * website and MCP.
  */
 export function backupText(reason: string, partial = false): string {
   return partial
-    ? `部分片段由备用服务识别：${reason}`
+    ? `部分片段用了备用服务：${reason}`
     : `这次是备用服务识别的，主服务没用上：${reason}`;
 }
 
