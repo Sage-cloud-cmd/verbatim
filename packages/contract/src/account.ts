@@ -316,5 +316,12 @@ export const Health = z.object({
   ok: z.boolean(),
   version: z.string(),
   worker: z.object({ alive: z.boolean(), lastSeenAt: IsoDateTime.nullable() }),
+  /**
+   * The worker's start-up check of its own half of a transcription, on a speech clip that ships
+   * with the code (nobody's audio, no provider asked, nothing paid): the clip made into the job's
+   * audio, its silences found, the audio cut into chunks and each read out for a recognizer.
+   * Whether that worked, and when it ran; absent until a worker that runs it has started.
+   */
+  selfTest: z.object({ ok: z.boolean(), at: IsoDateTime }).optional(),
 });
 export type Health = z.infer<typeof Health>;

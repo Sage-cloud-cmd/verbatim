@@ -5,6 +5,7 @@ import {
   type Db,
   findUserRow,
   latestHeartbeat,
+  latestSelfTest,
   mediaRetentionDays,
   mediaRetentionMs,
 } from "@verbatim/db";
@@ -65,6 +66,8 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
 
   mount(routes.health, async () => {
     const lastSeen = latestHeartbeat(db);
+    // What failed stays in the worker's log: this answer is public.
+    const selfTest = latestSelfTest(deps.paths);
     return {
       ok: true,
       version: VERSION,
@@ -72,6 +75,9 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
         alive: lastSeen !== null && Date.now() - lastSeen.getTime() < WORKER_ALIVE_MS,
         lastSeenAt: lastSeen?.toISOString() ?? null,
       },
+      ...(selfTest
+        ? { selfTest: { ok: selfTest.ok, at: new Date(selfTest.at).toISOString() } }
+        : {}),
     };
   });
   mount(routes.limits, async () => ({

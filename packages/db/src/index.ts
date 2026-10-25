@@ -13,6 +13,7 @@ export * from "./queue";
 export * from "./schema";
 export * from "./search";
 export * from "./secrets";
+export * from "./self-test";
 export * from "./settings";
 export * from "./so-far";
 export * from "./tokens";
