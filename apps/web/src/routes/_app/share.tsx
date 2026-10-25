@@ -4,7 +4,7 @@ import type { CreateVideoResponse } from "@verbatim/contract";
 import { useMemo } from "react";
 import { api } from "../../api/client";
 import { describeError, isApiError } from "../../api/errors";
-import { keys } from "../../api/queries";
+import { heldVideo, keys } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { TopBarBack } from "../../components/TopBar";
 import { showToast } from "../../components/toast";
@@ -30,8 +30,8 @@ export const Route = createFileRoute("/_app/share")({
 });
 
 /** Same words as the library's composer, which announces with a toast too. */
-function announce(result: CreateVideoResponse) {
-  showToast(submittedText(result), { tone: result.reused ? "info" : "success" });
+function announce(result: CreateVideoResponse, before: ReturnType<typeof heldVideo>) {
+  showToast(submittedText(result, before), { tone: result.reused ? "info" : "success" });
 }
 
 function SharePage() {
@@ -46,7 +46,7 @@ function SharePage() {
   const submit = useMutation({
     mutationFn: (url: string) => api("createVideo", { body: { kind: "url", url } }),
     onSuccess: async (result) => {
-      announce(result);
+      announce(result, heldVideo(queryClient, result.video.id));
       void queryClient.invalidateQueries({ queryKey: keys.videos });
       await navigate({ to: "/videos/$id", params: { id: result.video.id }, replace: true });
     },
