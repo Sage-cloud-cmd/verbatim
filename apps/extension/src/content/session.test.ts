@@ -664,6 +664,24 @@ describe("the text recognised so far, while the video is transcribed", () => {
     expect(asked(p)).toEqual([{ type: "panel_so_far", videoId: "a", after: 3 }]);
   });
 
+  test("is read only while the 原文 tab is showing; the status goes on either way", async () => {
+    const p = page();
+    await p.started({ video: transcribing });
+    p.session.setOpen(true);
+    expect(p.s.tabChoice).toBe("transcript");
+    await p.answer("panel_so_far", soFar([line(0, "第一句")], 3));
+    p.session.pickTab("notes");
+    for (let round = 0; round < 3; round++) {
+      await p.advance(BUSY_MS);
+      expect(p.waiting("panel_video")).toHaveLength(1);
+      await p.answer("panel_video", { ok: true, value: record() });
+    }
+    expect(asked(p)).toEqual([]);
+    // Back on 原文: what came meanwhile is asked for at once, from where it stood.
+    p.session.pickTab("transcript");
+    expect(asked(p)).toEqual([{ type: "panel_so_far", videoId: "a", after: 3 }]);
+  });
+
   test("stays until the transcript itself has been read, which then takes its place", async () => {
     const p = page();
     await p.started({ video: transcribing });
