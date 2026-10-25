@@ -400,6 +400,37 @@ export function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+/**
+ * The video a link to its page on this site names (`<origin>/videos/<id>`, as answers and the
+ * website give them), and the moment `?t=` (milliseconds) points at; null for any other link.
+ */
+export function ownVideoLink(
+  publicOrigin: string,
+  url: string,
+): { id: string; ms: number | null } | null {
+  let link: URL;
+  let home: URL;
+  try {
+    link = new URL(url);
+    home = new URL(publicOrigin);
+  } catch {
+    return null;
+  }
+  // Hosts compare as `URL` writes them: lower case, default port left out.
+  if (link.host !== home.host) return null;
+  const path = /^\/videos\/([^/]+)\/?$/.exec(link.pathname)?.[1];
+  if (!path) return null;
+  let id: string;
+  try {
+    id = decodeURIComponent(path);
+  } catch {
+    return null;
+  }
+  const t = link.searchParams.get("t");
+  const ms = t === null || t.trim() === "" ? Number.NaN : Number(t);
+  return { id, ms: Number.isFinite(ms) && ms >= 0 ? Math.floor(ms) : null };
+}
+
 export function detailLink(publicOrigin: string, videoId: string): string {
   return `${publicOrigin.replace(/\/+$/, "")}/videos/${encodeURIComponent(videoId)}`;
 }
