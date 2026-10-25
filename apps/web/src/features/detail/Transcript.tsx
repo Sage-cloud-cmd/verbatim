@@ -228,7 +228,12 @@ export function Transcript({
       ) : null}
       {t.state === "ready" && info?.backupBecause ? (
         <p className="transcript-note transcript-backup" title={info.backupBecause}>
-          这次是备用服务识别的，主服务没用上：{info.backupBecause}
+          {/* Both recognizers named (" + "): the backup only finished the stretches the primary
+              left, and the reason says which. */}
+          {info.engine?.includes(" + ")
+            ? "部分片段由备用服务识别："
+            : "这次是备用服务识别的，主服务没用上："}
+          {info.backupBecause}
         </p>
       ) : null}
       {t.state === "ready" && info?.speakersMissing ? (
