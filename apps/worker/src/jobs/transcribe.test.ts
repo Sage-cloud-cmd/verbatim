@@ -22,10 +22,12 @@ import {
   findJob,
   findTranscript,
   keyContext,
+  latestJobs,
   openDatabase,
   providerSettings,
   readTextSoFar,
   SecretBox,
+  saveTranscript,
   transcriptGaps,
   user,
   videos,
@@ -327,6 +329,58 @@ describe("a primary that stops short", () => {
       "超时 ***（只有 02:00–04:00 由备用服务识别，其余是主服务识别的）",
     );
     expect(lines.join("\n")).not.toContain("LEAKY");
+  });
+});
+
+describe("transcribing again", () => {
+  const earlier = [0, 1, 2, 3].map((i) => ({
+    startMs: i * 2_500,
+    endMs: i * 2_500 + 2_000,
+    text: `原来的第 ${i + 1} 句。`,
+  }));
+  /** A recognizer whose transcript has only two sentences, after 10 s, and nothing before. */
+  const withGap = (gaps: AudioSpan[]): Platforms => ({
+    ...fakePlatforms(),
+    async transcribe() {
+      return {
+        segments: [
+          { startMs: 10_000, endMs: 12_000, text: "新的一句。" },
+          { startMs: 12_000, endMs: 14_000, text: "新的又一句。" },
+        ],
+        language: null,
+        engine: "dashscope/asr_primary-model",
+        gaps,
+      };
+    },
+  });
+
+  test("an attempt missing stretches where the transcript there has text fails, and that transcript stays as it was, notes and all", async () => {
+    configure("asr_primary", "primary-key", "dashscope");
+    configure("llm", "llm-key");
+    const jobId = queueVideo();
+    saveTranscript(db, "v", { origin: "asr", engine: "x", language: null, segments: earlier });
+    const { worker } = startWorker(withGap([{ startMs: 0, endMs: 9_000 }]));
+    await worker.idle();
+    expect(findJob(db, jobId)).toMatchObject({
+      state: "failed",
+      errorCode: "asr_failed",
+      errorDetail: "重新转录有 1 段没有识别出来（00:00–00:09），原来的转录保留不变",
+    });
+    expect(findTranscript(db, "v")).toMatchObject({ revision: 1, gaps: null, segmentCount: 4 });
+    expect(allSegments(db, "v").map((s) => s.text)).toEqual(earlier.map((s) => s.text));
+    expect(latestJobs(db, ["v"], "notes").get("v")).toBeUndefined();
+  });
+
+  test("where the transcript there had no text either, the new one with its gaps takes its place", async () => {
+    configure("asr_primary", "primary-key", "dashscope");
+    const jobId = queueVideo();
+    saveTranscript(db, "v", { origin: "asr", engine: "x", language: null, segments: earlier });
+    const { worker } = startWorker(withGap([{ startMs: 20_000, endMs: 30_000 }]));
+    await worker.idle();
+    expect(findJob(db, jobId)?.state).toBe("succeeded");
+    const stored = findTranscript(db, "v");
+    expect(stored?.revision).toBe(2);
+    expect(stored && transcriptGaps(stored)).toEqual([{ startMs: 20_000, endMs: 30_000 }]);
   });
 });
 
