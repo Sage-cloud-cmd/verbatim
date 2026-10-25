@@ -78,6 +78,12 @@ export const jobs = sqliteTable(
     }).notNull(),
     stage: text("stage", { enum: ["fetching", "transcribing", "generating"] }),
     progress: integer("progress").notNull().default(0),
+    /**
+     * 0 for what a person asked for one at a time; 1 for lessons of a whole course sent in bulk.
+     * Within one person's queue the 0s go first, so a single video sent after a 45-lesson course
+     * is not 45th; across people the queue stays fair as before.
+     */
+    priority: integer("priority").notNull().default(0),
     attempt: integer("attempt").notNull().default(0),
     errorCode: text("error_code"),
     errorDetail: text("error_detail"),
@@ -112,6 +118,16 @@ export const transcripts = sqliteTable("transcripts", {
    * its failure carried (欠费, 超时…). Null when the primary made it, and for platform subtitles.
    */
   backupBecause: text("backup_because"),
+  /**
+   * JSON `[[startMs, endMs], …]`: stretches that held sound but came back without text even after
+   * a retry and the backup. Null when nothing is missing.
+   */
+  gaps: text("gaps"),
+  /**
+   * Why voices were not told apart although the person asked for it (the separate pass failed,
+   * the audio was too long for it…). Null when they were, or were not asked for.
+   */
+  speakersMissing: text("speakers_missing"),
   language: text("language"),
   /** Bumped whenever the segments are replaced; notes remember the revision they were written from. */
   revision: integer("revision").notNull(),

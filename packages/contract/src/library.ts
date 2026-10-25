@@ -19,12 +19,20 @@ export type Platform = z.infer<typeof Platform>;
 /**
  * Transcript progress. A video has one transcript; `ready` means segments can be read.
  * `position` is the 1-based place in the shared queue, null once a worker holds the job.
+ * `fetching.progress` is how much of the audio has arrived (0–100) when the source says how big
+ * it is; absent or null when that is unknown (a stream, a link that names no size).
+ * `ready.retryFailed` is set when the video was sent to be transcribed again and that attempt
+ * failed: the transcript there is to read is the earlier one, untouched, and this says why the
+ * new attempt did not finish. Absent while the latest attempt is the one that made the transcript.
  */
 export const TranscriptState = z.discriminatedUnion("state", [
   z.object({ state: z.literal("queued"), position: z.number().int().positive().nullable() }),
-  z.object({ state: z.literal("fetching") }),
+  z.object({
+    state: z.literal("fetching"),
+    progress: z.number().int().min(0).max(100).nullable().optional(),
+  }),
   z.object({ state: z.literal("transcribing"), progress: z.number().int().min(0).max(100) }),
-  z.object({ state: z.literal("ready") }),
+  z.object({ state: z.literal("ready"), retryFailed: JobError.optional() }),
   z.object({ state: z.literal("failed"), error: JobError }),
 ]);
 export type TranscriptState = z.infer<typeof TranscriptState>;
@@ -92,6 +100,22 @@ export const VideoDetail = VideoSummary.extend({
        * 超时…), in plain words. Absent or null when the primary made it.
        */
       backupBecause: z.string().nullable().optional(),
+      /**
+       * Stretches of the audio that held sound but came back without text, even after a retry
+       * and the backup recognizer (a refused chunk, an empty answer). The transcript simply has
+       * nothing there; this is how a reader learns that minutes are missing. Absent or empty when
+       * nothing is missing.
+       */
+      gaps: z
+        .array(z.object({ startMs: Milliseconds, endMs: Milliseconds }))
+        .max(200)
+        .optional(),
+      /**
+       * Set when voices were to be told apart (the person turned it on) but the transcript has
+       * none: why, in plain words (the separate pass failed, the audio was too long for it…).
+       * Absent or null in every other case.
+       */
+      speakersMissing: z.string().nullable().optional(),
       segmentCount: z.number().int().nonnegative(),
       revision: z.number().int().positive(),
       updatedAt: IsoDateTime.optional(),
@@ -380,9 +404,26 @@ export const SearchHit = z.object({
 });
 export type SearchHit = z.infer<typeof SearchHit>;
 
+/**
+ * `hits`: without `videoId`, pages take turns across videos (a video's best few matches, then the
+ * next video's), so one video with many matches cannot fill the first page on its own.
+ * `videos`: present when the search is not limited to one video — every video with a match and
+ * how many matches it has, most first (at most 50), so a reader sees at once how far a topic
+ * reaches. Absent when `videoId` is given.
+ */
 export const SearchResult = z.object({
   hits: z.array(SearchHit),
   total: z.number().int().nonnegative().optional(),
   nextCursor: Cursor.nullable().optional(),
+  videos: z
+    .array(
+      z.object({
+        videoId: Id,
+        title: z.string(),
+        hits: z.number().int().positive(),
+      }),
+    )
+    .max(50)
+    .optional(),
 });
 export type SearchResult = z.infer<typeof SearchResult>;
