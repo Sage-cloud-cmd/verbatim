@@ -214,8 +214,10 @@ function expectNoAddress(text: string) {
   }
 }
 
-const REFUSED = "抖音暂时拒绝了服务器的请求，可以稍后重试，或把视频保存到手机后上传";
-const UNREACHABLE = "连接抖音失败，请稍后重试，或把视频保存到手机后上传";
+const REFUSED =
+  "抖音暂时拒绝了服务器的请求，可以稍后重试，或在电脑上用浏览器扩展交给 Verbatim，或把视频保存下来后上传";
+const UNREACHABLE =
+  "连接抖音失败，请稍后重试，或在电脑上用浏览器扩展交给 Verbatim，或把视频保存下来后上传";
 
 test("only Douyin saying no is a refusal: a 4xx or a redirect, never a request that did not get through", () => {
   const status = (code: number): HttpProblem => ({ kind: "status", status: code, code: null });
@@ -435,7 +437,7 @@ describe("when Douyin turns the server away", () => {
       const paused = await failure(fetchInto(NOWHERE));
       expect(paused.code).toBe("download_failed");
       expect(paused.detail).toBe(
-        "抖音暂时拒绝了服务器的请求，约 30 分钟后可再试，或把视频保存到手机后上传",
+        "抖音暂时拒绝了服务器的请求，约 30 分钟后可再试，或在电脑上用浏览器扩展交给 Verbatim，或把视频保存下来后上传",
       );
       expect(urls()).toEqual([DETAIL]);
       expect(sleeps).toEqual([]);
@@ -490,7 +492,7 @@ describe("when the request does not get through", () => {
     // Refused again: the second refusal in a row, so an hour, not half of one nor two.
     expect((await failure(fetchInto(NOWHERE))).detail).toBe(REFUSED);
     expect((await failure(fetchInto(NOWHERE))).detail).toBe(
-      "抖音暂时拒绝了服务器的请求，约 1 小时后可再试，或把视频保存到手机后上传",
+      "抖音暂时拒绝了服务器的请求，约 1 小时后可再试，或在电脑上用浏览器扩展交给 Verbatim，或把视频保存下来后上传",
     );
     expect(urls()).toEqual([DETAIL, DETAIL, DETAIL]);
   });

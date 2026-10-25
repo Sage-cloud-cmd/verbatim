@@ -148,14 +148,14 @@ test("a refusal pauses everything: nothing is sent until the pause is over, and 
   const turnedAway = await failure(send(refused));
   expect(turnedAway.code).toBe("download_failed");
   expect(turnedAway.detail).toBe(
-    "抖音暂时拒绝了服务器的请求，可以稍后重试，或把视频保存到手机后上传",
+    "抖音暂时拒绝了服务器的请求，可以稍后重试，或在电脑上用浏览器扩展交给 Verbatim，或把视频保存下来后上传",
   );
   expect(sent.count).toBe(1);
 
   const atOnce = await failure(send());
   expect(atOnce.code).toBe("download_failed");
   expect(atOnce.detail).toBe(
-    "抖音暂时拒绝了服务器的请求，约 30 分钟后可再试，或把视频保存到手机后上传",
+    "抖音暂时拒绝了服务器的请求，约 30 分钟后可再试，或在电脑上用浏览器扩展交给 Verbatim，或把视频保存下来后上传",
   );
   // Rounded up: 20 minutes and 20 seconds are left.
   pass(9 * MINUTE + 40_000);
@@ -248,7 +248,9 @@ test("a day has 300 requests; past them nothing is sent until the next UTC day",
 
   const over = await failure(send());
   expect(over.code).toBe("download_failed");
-  expect(over.detail).toBe("今天取抖音的次数已到上限，明天再试，或把视频保存到手机后上传");
+  expect(over.detail).toBe(
+    "今天取抖音的次数已到上限，明天再试，或在电脑上用浏览器扩展交给 Verbatim，或把视频保存下来后上传",
+  );
   pass(midnight + DAY - 1 - clock.now());
   await failure(send());
   expect(sent.count).toBe(300);

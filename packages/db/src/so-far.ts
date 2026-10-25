@@ -7,8 +7,9 @@ import { jobs, transcriptSoFar } from "./schema";
 // The text a running transcription has recognised so far (the `transcript_so_far` table): written
 // by the worker that holds the job, read by the video's owner while they wait. Everything about
 // it is here. What makes it safe to show:
-//   - It is never a transcript. Nothing else reads this table, so search, export, notes and the
-//     MCP tools cannot come across it, and the video's transcript state is not derived from it.
+//   - It is never a transcript. Search, export and notes never read this table, and the video's
+//     transcript state is not derived from it. The MCP tools show it only as what it is: the
+//     start of a transcript still being made, labelled partial with how far it reaches.
 //   - It only grows, at its end: an append names the attempt it belongs to and the position it
 //     continues from, and is refused anywhere else. So there is no hole, no reordering, no
 //     rewriting of what was shown, and an attempt that was given up cannot add to its successor.
