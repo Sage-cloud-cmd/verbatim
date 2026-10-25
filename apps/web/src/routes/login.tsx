@@ -5,14 +5,17 @@ import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 
 import { authClient, replaceWeakPassword } from "../api/auth";
 import { describeAuthError, describeReplaceError } from "../api/authErrors";
 import { discardEarly } from "../api/early";
-import { whoIsSignedIn } from "../api/queries";
+import { startEarly } from "../api/earlyScript";
+import { keys, meFromSignIn, meQuery, whoIsSignedIn } from "../api/queries";
+import { PAGE_SIZE, TRANSCRIPT_LIMIT } from "../api/sizes";
 import { CopyButton } from "../components/CopyButton";
 import { Icon } from "../components/Icon";
 import { initialOf } from "../components/TopBar";
 import { TranscriptDemo } from "../features/login/TranscriptDemo";
 import { randomPassword } from "../lib/password";
 import { safeRedirect } from "../lib/redirect";
-import { useMediaQuery, useReducedMotion } from "../lib/useMediaQuery";
+import { useMediaQuery } from "../lib/useMediaQuery";
+import { useTitle } from "../lib/useTitle";
 import "../features/login/login.css";
 import { Logo } from "../components/Logo";
 
@@ -44,16 +47,18 @@ type Phase =
   | { kind: "done"; name: string }
   | { kind: "entering"; name: string };
 
-/** After the check mark shows, the welcome screen, then the page the person was headed to. */
-const DONE_MS = 700;
-const ENTER_MS = 1_600;
+/**
+ * How long the check mark is shown before the page the person was headed to: it rises in 0.4 s.
+ * That page is got ready meanwhile; when it takes longer, the welcome stands in while it does.
+ */
+const CUE_MS = 450;
 
 function LoginPage() {
   const { redirect: target, expired } = Route.useSearch();
   const router = useRouter();
   const queryClient = useQueryClient();
   const wide = useMediaQuery("(min-width: 1024px)");
-  const reduced = useReducedMotion();
+  useTitle("登录");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -83,7 +88,7 @@ function LoginPage() {
   }
 
   // A pane opens with the cursor where the typing goes: the new password, or, back at signing
-  // in, the field the message is about. Not on arrival: the page itself opens without a focus.
+  // in, the field the message is about.
   const shownPane = useRef(pane);
   useEffect(() => {
     if (shownPane.current === pane) return;
@@ -92,16 +97,45 @@ function LoginPage() {
     input.current?.focus();
   }, [pane, failure]);
 
-  /** Signed in: what follows is the check mark, the welcome, and the page they were headed to. */
-  function enter(name: string) {
-    // What was asked for before belongs to nobody now. The page being entered is got ready
-    // while the welcome shows (who this is, its code, its first data), not after.
+  // On a computer the page opens with the cursor in 邮箱, ready to type. Not on a phone: there the
+  // keyboard would come up over the page before the person has looked at it.
+  const typesOnKeyboard = useMediaQuery("(hover: hover) and (pointer: fine)");
+  const focusedOnArrival = useRef(false);
+  useEffect(() => {
+    if (!typesOnKeyboard || focusedOnArrival.current) return;
+    focusedOnArrival.current = true;
+    if (document.activeElement === null || document.activeElement === document.body)
+      emailRef.current?.focus();
+  }, [typesOnKeyboard]);
+
+  /** The page being entered: got ready since signing in, and whether it is. */
+  const entry = useRef<{ ready: Promise<unknown>; done: boolean } | null>(null);
+
+  /** Signed in: the check mark, then the page they were headed to as soon as it is ready. */
+  function enter(user: { id: string; email: string; name: string }) {
+    // What was asked for before belongs to nobody now.
     discardEarly();
     queryClient.clear();
-    // An address rather than a typed route, as `navigate` below takes it.
+    // Who this is, from the answer to signing in: the page is not held up asking the server
+    // first. It is asked all the same, and its word takes over (also what lets the page be kept
+    // for the next visit).
+    const me = meFromSignIn(user);
+    if (me) queryClient.setQueryData(keys.me, me);
+    // The first data of the page being entered is asked for at once, all of it together, as when
+    // a page is opened from its address (api/earlyScript.ts); its own queries take the answers.
+    startEarly(PAGE_SIZE, TRANSCRIPT_LIMIT, destination);
+    void queryClient.fetchQuery({ ...meQuery, staleTime: 0 }).catch(() => undefined);
+    // An address rather than a typed route, as `navigate` takes it.
     const entering = { href: destination } as Parameters<typeof router.preloadRoute>[0];
-    void router.preloadRoute(entering).catch(() => undefined);
-    setPhase({ kind: "done", name: name.trim() || email.trim() });
+    const page = { ready: Promise.resolve() as Promise<unknown>, done: false };
+    page.ready = router
+      .preloadRoute(entering)
+      .catch(() => undefined)
+      .finally(() => {
+        page.done = true;
+      });
+    entry.current = page;
+    setPhase({ kind: "done", name: user.name.trim() || email.trim() });
   }
 
   function showPane(next: Pane) {
@@ -135,7 +169,7 @@ function LoginPage() {
         if (code === "INVALID_EMAIL") return fail(message, "email");
         return fail(message, null);
       }
-      enter(result.data.user.name);
+      enter(result.data.user);
     } catch {
       fail("网络连接失败，请检查网络后重试。", null);
     }
@@ -170,7 +204,7 @@ function LoginPage() {
     setPassword(newPassword);
     try {
       const result = await authClient.signIn.email({ email: address, password: newPassword });
-      if (!result.error) return enter(result.data.user.name);
+      if (!result.error) return enter(result.data.user);
     } catch {
       // Told the same way as a sign-in the server refused.
     }
@@ -190,23 +224,31 @@ function LoginPage() {
     newRef.current?.focus();
   }
 
-  // done → (check mark) → entering → (welcome, progress bar) → navigate.
+  // done → (the check mark, CUE_MS) → the page they were headed to, as soon as it is ready. Not a
+  // fixed wait: it usually is ready by then. When it is not yet (a slow line, who this is still
+  // being asked), the welcome says what is going on until it is.
   useEffect(() => {
-    if (phase.kind === "done") {
-      const timer = window.setTimeout(
-        () => setPhase({ kind: "entering", name: phase.name }),
-        DONE_MS,
-      );
-      return () => window.clearTimeout(timer);
-    }
+    const page = entry.current;
+    if (!page || (phase.kind !== "done" && phase.kind !== "entering")) return;
+    let live = true;
+    const go = () => {
+      if (live) void router.navigate({ href: destination, replace: true });
+    };
     if (phase.kind === "entering") {
-      const timer = window.setTimeout(
-        () => void router.navigate({ href: destination, replace: true }),
-        reduced ? 0 : ENTER_MS,
-      );
-      return () => window.clearTimeout(timer);
+      void page.ready.then(go);
+      return () => {
+        live = false;
+      };
     }
-  }, [phase, reduced, router, destination]);
+    const timer = window.setTimeout(() => {
+      if (page.done) go();
+      else setPhase({ kind: "entering", name: phase.name });
+    }, CUE_MS);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [phase, router, destination]);
 
   function edit(field: Field, value: string) {
     (field === "email" ? setEmail : field === "newPassword" ? setNewPassword : setPassword)(value);

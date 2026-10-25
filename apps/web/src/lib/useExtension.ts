@@ -49,17 +49,49 @@ const PING_TIMEOUT_MS = 1_500;
 /** How often the install page asks while it waits for the extension to appear or update. */
 const POLL_MS = 2_000;
 
+/** Where this browser keeps what the extension last answered here: a page opens on it. */
+const LAST_KEY = "verbatim:extension";
+
 /**
- * Whether this browser has the extension: undefined until the first answer, null when nothing
- * answers. Asks again whenever the page comes back into view (the person may have installed it in
- * another tab). With `poll`, also asks every `POLL_MS` while the page is visible and `poll` says
- * so for the latest answer: a freshly installed extension reaches open pages on its own, so the
- * install page notices without a reload.
+ * What the extension last answered in this browser: null when nothing did (not installed);
+ * undefined when it has never been asked here, or this browser keeps nothing (private browsing).
+ */
+export function lastPresence(): ExtensionPresence | null | undefined {
+  try {
+    const kept = localStorage.getItem(LAST_KEY);
+    if (kept === "absent") return null;
+    const { paired, version } = JSON.parse(kept ?? "null") as Record<string, unknown>;
+    return typeof paired === "boolean" && typeof version === "string"
+      ? { paired, version }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function rememberPresence(presence: ExtensionPresence | null): void {
+  try {
+    const { paired, version } = presence ?? {};
+    localStorage.setItem(LAST_KEY, presence ? JSON.stringify({ paired, version }) : "absent");
+  } catch {
+    // Storage is closed: the next page asks again from nothing.
+  }
+}
+
+/**
+ * Whether this browser has the extension: null when nothing answers. A page opens on what it
+ * answered last time in this browser (undefined only when it was never asked here), so "not
+ * installed" or "connected" shows at once instead of after the second and a half a silent
+ * extension takes to time out; `live` says the page has heard from it (or timed out) itself.
+ * Asks again whenever the page comes back into view (the person may have installed it in another
+ * tab). With `poll`, also asks every `POLL_MS` while the page is visible and `poll` says so for
+ * the latest answer: a freshly installed extension reaches open pages on its own, so the install
+ * page notices without a reload.
  */
 export function useExtensionPresence(poll?: (presence: ExtensionPresence | null) => boolean) {
-  const [presence, setPresence] = useState<ExtensionPresence | null | undefined>(undefined);
-  const latest = useRef(presence);
-  latest.current = presence;
+  const [seen, setSeen] = useState(() => ({ presence: lastPresence(), live: false }));
+  const latest = useRef(seen.presence);
+  latest.current = seen.presence;
   const shouldPoll = useRef(poll);
   shouldPoll.current = poll;
   const polling = poll !== undefined;
@@ -71,7 +103,11 @@ export function useExtensionPresence(poll?: (presence: ExtensionPresence | null)
     if (!inflight.current) {
       inflight.current = pingExtension(PING_TIMEOUT_MS).then((next) => {
         inflight.current = null;
-        if (alive.current) setPresence((prev) => (samePresence(prev, next) ? prev : next));
+        rememberPresence(next);
+        if (alive.current)
+          setSeen((prev) =>
+            prev.live && samePresence(prev.presence, next) ? prev : { presence: next, live: true },
+          );
         return next;
       });
     }
@@ -103,5 +139,5 @@ export function useExtensionPresence(poll?: (presence: ExtensionPresence | null)
     };
   }, [check, polling]);
 
-  return { presence, recheck: check };
+  return { presence: seen.presence, live: seen.live, recheck: check };
 }

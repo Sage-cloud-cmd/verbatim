@@ -99,6 +99,29 @@ test("a later answer never shows less progress for the same step", () => {
   });
 });
 
+test("the share of the audio that has arrived does not go back, nor get lost", () => {
+  const fetching = (progress?: number | null) =>
+    video("a", { transcript: { state: "fetching", progress } });
+  expect(keepProgress(fetching(60), fetching(40)).transcript).toEqual({
+    state: "fetching",
+    progress: 60,
+  });
+  expect(keepProgress(fetching(60), fetching(75)).transcript).toEqual({
+    state: "fetching",
+    progress: 75,
+  });
+  // An answer that does not know the share keeps the one already shown.
+  expect(keepProgress(fetching(60), fetching(null)).transcript).toEqual({
+    state: "fetching",
+    progress: 60,
+  });
+  // Unknown all along stays unknown.
+  expect(keepProgress(fetching(), fetching(null)).transcript).toEqual({
+    state: "fetching",
+    progress: null,
+  });
+});
+
 function clientShowing(videos: VideoSummary[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData<InfiniteData<ListPage>>(keys.videoList(undefined, "newest"), {

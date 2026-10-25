@@ -146,6 +146,41 @@ export function routeUrl<N extends RouteName>(
 }
 
 const gatewayStatuses = new Set([502, 503, 504]);
+/**
+ * The proxy answering 502 or 503 for the API: it is not taking requests (a release restarts it;
+ * apps/api shutdown.ts), so this one never reached it. 504 is the proxy giving up on an API that
+ * was working on the request, which may have been done.
+ */
+const restartStatuses = new Set([502, 503]);
+
+/** The server was not reached because it is restarting: sending the same request again is safe. */
+export const isRestartAnswer = (error: unknown): boolean =>
+  error instanceof ApiError &&
+  error.code === "network" &&
+  error.status !== null &&
+  restartStatuses.has(error.status);
+
+/**
+ * How long to wait before sending a request the restarting server did not take, each time: most
+ * restarts are over within the first few seconds. After the last the request fails, given up on.
+ */
+const RESTART_WAITS_MS = [1_500, 3_000, 5_000];
+
+/** Waits `ms`, or fails as `fetch` does when the caller gives up first. */
+function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException("已取消", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop, { once: true });
+  });
+}
 
 const statusToCode = new Map<number, ApiErrorCode>(
   Object.entries(apiErrorStatus).map(([code, status]) => [status, code as ApiErrorCode]),
@@ -167,7 +202,11 @@ export function errorFromBody(status: number, text: string, statusText = ""): Ap
   const parsed = ApiErrorBody.safeParse(body);
   // A proxy in front of the API answering for it (502/503/504) means the API was not reached.
   if (!parsed.success && gatewayStatuses.has(status))
-    return new ApiError("network", statusText || `HTTP ${status}`, status);
+    return new ApiError(
+      "network",
+      restartStatuses.has(status) ? "服务器正在重启" : "服务器没有及时回应",
+      status,
+    );
   if (parsed.success)
     return new ApiError(parsed.data.error.code, parsed.data.error.message, status, true);
   return new ApiError(
@@ -197,6 +236,7 @@ export function createApiClient({
   fetch: fetchImpl = (input, init) => globalThis.fetch(input, init),
   early,
   patience = { read: READ, write: WRITE },
+  restartWaits = RESTART_WAITS_MS,
 }: {
   baseUrl?: string;
   fetch?: (input: string, init: RequestInit) => Promise<Response>;
@@ -204,6 +244,8 @@ export function createApiClient({
   early?: (url: string) => Promise<Response> | undefined;
   /** How long reads (GET) and writes may take; raw uploads take as long as they take. */
   patience?: { read: Patience; write: Patience };
+  /** The waits before each new try while the server restarts (see `RESTART_WAITS_MS`). */
+  restartWaits?: readonly number[];
 } = {}): ApiClient {
   return async function call<N extends RouteName>(
     name: N,
@@ -222,32 +264,51 @@ export function createApiClient({
     }
 
     const wait = def.body === "raw" ? undefined : patience[def.method === "GET" ? "read" : "write"];
-    const clock = deadline(init?.signal);
-    try {
-      let res: Response;
+    async function once(): Promise<Output<N>> {
+      const clock = deadline(init?.signal);
       try {
-        const started = def.method === "GET" ? early?.(url) : undefined;
-        res = await clock.within(
-          wait?.answer,
-          started ??
-            fetchImpl(url, {
-              method: def.method,
-              headers,
-              body,
-              credentials: "include",
-              signal: clock.signal,
-              keepalive: init?.keepalive,
-            }),
-        );
-      } catch (error) {
-        // Out of time: not reached, like a dropped connection, so the page says so and retries.
-        if (error instanceof ApiError) throw error;
-        if (error instanceof DOMException && error.name === "AbortError") throw error;
-        throw new ApiError("network", "网络连接失败", null);
+        let res: Response;
+        try {
+          const started = def.method === "GET" ? early?.(url) : undefined;
+          res = await clock.within(
+            wait?.answer,
+            started ??
+              fetchImpl(url, {
+                method: def.method,
+                headers,
+                body,
+                credentials: "include",
+                signal: clock.signal,
+                keepalive: init?.keepalive,
+              }),
+          );
+        } catch (error) {
+          // Out of time: not reached, like a dropped connection, so the page says so and retries.
+          if (error instanceof ApiError) throw error;
+          if (error instanceof DOMException && error.name === "AbortError") throw error;
+          throw new ApiError("network", "网络连接失败", null);
+        }
+        return await clock.within(wait?.body, read<N>(name, def, res, clock.expired));
+      } finally {
+        clock.done();
       }
-      return await clock.within(wait?.body, read<N>(name, def, res, clock.expired));
-    } finally {
-      clock.done();
+    }
+
+    // The server restarting (a release) did not take the request: it is sent again, read or write
+    // alike, until it is back. An upload's bytes are not: its own card offers to send them again.
+    for (let tries = 0; ; tries += 1) {
+      try {
+        return await once();
+      } catch (error) {
+        if (!isRestartAnswer(error) || def.body === "raw") throw error;
+        const before = restartWaits[tries];
+        // Given up on: the page says so, and nothing behind it sends this one again at once.
+        if (before === undefined) {
+          const { message, status } = error as ApiError;
+          throw new ApiError("network", message, status, false, true);
+        }
+        await pause(before, init?.signal);
+      }
     }
   };
 }

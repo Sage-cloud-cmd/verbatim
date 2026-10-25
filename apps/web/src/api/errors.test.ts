@@ -42,3 +42,26 @@ test("a read that waited out its time limit is not asked again behind the page's
   const timedOut = new ApiError("network", "等了太久，服务器没有回应", null, false, true);
   expect(retryRead(0, timedOut)).toBe(false);
 });
+
+test("a server restarting, or slow to answer, is not told as the person's network failing", () => {
+  const page = { network: "网络断了。连上网后点「重试」" };
+  // The proxy answering for the API while a release restarts it.
+  const restarting = new ApiError("network", "服务器正在重启", 502);
+  expect(describeError(restarting, page)).toBe("服务器正在重启，过几秒再试一次");
+  expect(describeError(new ApiError("network", "服务器正在重启", 503, false, true))).toBe(
+    "服务器正在重启，过几秒再试一次",
+  );
+  // A page with words of its own for it (an upload that can be sent again).
+  expect(describeError(restarting, { ...page, restarting: "过几秒点「重试」" })).toBe(
+    "过几秒点「重试」",
+  );
+  // The proxy gave up waiting on a server that was working on it.
+  expect(describeError(new ApiError("network", "服务器没有及时回应", 504), page)).toBe(
+    "服务器这次没有及时回应，请稍后再试",
+  );
+  // No answer at all is still the network.
+  expect(describeError(new ApiError("network", "网络连接失败", null), page)).toBe(page.network);
+  expect(describeError(new ApiError("network", "网络连接失败", null))).toBe(
+    "连不上服务器，请检查网络后重试",
+  );
+});

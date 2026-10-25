@@ -17,5 +17,7 @@ export function loadPlatforms(env: Record<string, string | undefined> = process.
     maxDownloadBytes: intFromEnv(env, "VERBATIM_MAX_UPLOAD_MB", 4096) * 1024 * 1024,
     ffmpegPath: env.VERBATIM_FFMPEG || "ffmpeg",
     ffprobePath: env.VERBATIM_FFPROBE || "ffprobe",
+    // A whole User-Agent for Douyin, for when the dated Chrome one stops being accepted.
+    douyinUserAgent: env.VERBATIM_DOUYIN_USER_AGENT,
   });
 }

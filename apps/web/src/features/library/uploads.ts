@@ -114,6 +114,7 @@ async function send(item: Held, context: UploadContext, signal: AbortSignal) {
     const reason = describeError(e, {
       limit_reached: limitMessage(max),
       network: "网络断了。连上网后点「重试」，不用重新选文件",
+      restarting: "服务器正在重启。过几秒点「重试」，不用重新选文件",
       payload_too_large: maxUpload
         ? `文件超过上传上限（${formatBytes(maxUpload)}）`
         : "文件超过上传上限",

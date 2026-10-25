@@ -4,6 +4,7 @@ import { AccountSection, ExtensionSection } from "../../features/settings/Accoun
 import { ProvidersSection } from "../../features/settings/Providers";
 import { StorageSection } from "../../features/settings/Storage";
 import { TokensSection } from "../../features/settings/Tokens";
+import { useTitle } from "../../lib/useTitle";
 import "../../features/settings/settings.css";
 
 export const Route = createFileRoute("/_app/settings")({
@@ -28,6 +29,7 @@ function SettingsPage() {
   const hash = useRouterState({ select: (s) => s.location.hash });
   const navigate = useNavigate();
   const tab = tabFromHash(hash);
+  useTitle("设置");
 
   return (
     <main className="settings">

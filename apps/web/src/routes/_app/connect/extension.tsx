@@ -19,6 +19,7 @@ import { currentBrowser } from "../../../lib/browser";
 import { type ExtensionPresence, pairExtension } from "../../../lib/extension";
 import { useExtensionPresence, useExtensionRelease } from "../../../lib/useExtension";
 import { useReducedMotion } from "../../../lib/useMediaQuery";
+import { useTitle } from "../../../lib/useTitle";
 import { createExtensionToken, extensionTokenName } from "./-pairing";
 import "../../../features/connect/connect.css";
 
@@ -54,6 +55,7 @@ const isOutdated = (presence: ExtensionPresence, release: ExtensionRelease | nul
   release ? isNewerVersion(release.version, presence.version) : false;
 
 function ConnectExtensionPage() {
+  useTitle("浏览器扩展");
   const queryClient = useQueryClient();
   const reduced = useReducedMotion();
   const env = useMemo(currentBrowser, []);
@@ -63,7 +65,9 @@ function ConnectExtensionPage() {
   releaseRef.current = release;
   // Keep asking while there is something to wait for: the extension appearing, or a newer
   // version being loaded over the installed one.
-  const { presence, recheck } = useExtensionPresence((p) =>
+  // What it answered last time in this browser shows at once (lib/useExtension.ts); `live` once it
+  // has answered this page.
+  const { presence, live, recheck } = useExtensionPresence((p) =>
     p === null ? canInstall : isOutdated(p, releaseRef.current),
   );
   const [pair, setPair] = useState<Pair>({ kind: "idle" });
@@ -116,19 +120,22 @@ function ConnectExtensionPage() {
 
   // Installed but not connected: connect straight away, once (pairing creates a token, so not
   // twice under StrictMode's double effects, nor again after a refusal: that waits for 重试).
+  // Only on the extension's own word on this page: what it said last time may be out of date,
+  // and a token made for an extension that is gone would be left unused.
   useEffect(() => {
-    if (!presence || presence.paired || autoPaired.current) return;
+    if (!live || !presence || presence.paired || autoPaired.current) return;
     autoPaired.current = true;
     void runPair();
-  }, [presence, runPair]);
+  }, [live, presence, runPair]);
 
   const mode = modeOf({
     presence,
+    live,
     release,
     pair,
     canInstall,
     outdated,
-    pairPending: presence != null && !presence.paired && !autoPaired.current,
+    pairPending: live && presence != null && !presence.paired && !autoPaired.current,
   });
 
   // The steps are long: once the extension shows up and they go away, bring the status into view.
@@ -243,6 +250,7 @@ function ConnectExtensionPage() {
 
 function modeOf({
   presence,
+  live,
   release,
   pair,
   canInstall,
@@ -250,6 +258,8 @@ function modeOf({
   pairPending,
 }: {
   presence: ExtensionPresence | null | undefined;
+  /** `presence` is the extension's word on this page, not what it said last time. */
+  live: boolean;
   release: ExtensionRelease | null | undefined;
   pair: Pair;
   canInstall: boolean;
@@ -263,6 +273,9 @@ function modeOf({
   if (presence === null || (presence === undefined && !canInstall))
     return canInstall ? { kind: "install" } : { kind: "blocked" };
   if (presence === undefined) return { kind: "checking" };
+  // Installed but not connected, last time: whether it still is decides what happens next (the
+  // page connects it on its own), so that waits for the extension's word.
+  if (!live && !presence.paired) return { kind: "checking" };
   if (pairPending) return { kind: "connecting", pair: { kind: "idle" } };
   if (outdated && release) return { kind: "update", from: presence.version, to: release.version };
   // Whether it is the latest is not known until the release info is in: wait rather than flip.
