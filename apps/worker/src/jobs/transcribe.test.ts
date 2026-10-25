@@ -281,6 +281,35 @@ describe("a primary that stops short", () => {
     expect(stored && transcriptGaps(stored)).toEqual([LEFT]);
   });
 
+  test("a backup that filled part of what was left and was refused for the rest says both", async () => {
+    configure("asr_primary", "primary-key", "dashscope");
+    configure("asr_backup", "backup-key");
+    queueVideo();
+    const { unfinished } = leftover();
+    const rest = { startMs: 180_000, endMs: 240_000 };
+    const after = leftover(() => ({
+      segments: [A, B, C],
+      language: null,
+      engine: BOTH,
+      gaps: [rest],
+      tookOver: { spans: [{ startMs: 120_000, endMs: 180_000 }], all: false },
+    }));
+    const platforms: Platforms = {
+      ...fakePlatforms(),
+      async transcribe(_audio, credentials) {
+        if (credentials.apiKey === "primary-key") {
+          throw new UnfinishedRecognition("asr_failed", "百炼响应超时", unfinished);
+        }
+        throw new UnfinishedRecognition("asr_quota_exceeded", "硅基流动余额不足", after.unfinished);
+      },
+    };
+    const { worker } = startWorker(platforms);
+    await worker.idle();
+    expect(findTranscript(db, "v")?.backupBecause).toBe(
+      "百炼响应超时（只有 02:00–03:00 由备用服务识别，其余是主服务识别的；03:00–04:00 备用服务没补上：硅基流动余额不足）",
+    );
+  });
+
   test("with no backup, what came back is settled into the transcript and its gaps are kept; no backup is named", async () => {
     configure("asr_primary", "primary-key", "dashscope");
     const jobId = queueVideo();

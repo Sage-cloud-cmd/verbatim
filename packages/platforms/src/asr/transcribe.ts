@@ -651,7 +651,8 @@ async function hear(
  * This recognizer's turn: every piece of the work still without text (cut to its measure first),
  * side by side. A piece that fails is left for whoever comes next and the others go on, until the
  * recognizer is refused for its account or looks down (`DOWN_AFTER`): then no more are started,
- * and the pieces it never started are left for the same reason.
+ * and the pieces it never started are left for the same reason. Returns why this recognizer left
+ * anything (its own refusal or failure, not an earlier one's), null when it left nothing.
  */
 async function takeTurn(
   ctx: TranscribeContext,
@@ -660,7 +661,7 @@ async function takeTurn(
   label: string,
   onProgress: Progress,
   onPartial: PartialText | undefined,
-): Promise<void> {
+): Promise<unknown> {
   const round = work.rounds.length - 1;
   work.pieces = work.pieces.flatMap((piece) =>
     piece.heard === null && piece.endMs - piece.startMs > engine.maxChunkMs
@@ -688,6 +689,8 @@ async function takeTurn(
   // Pieces this turn has finished, whatever came of them, and those that failed with trouble.
   let finished = 0;
   let troubled = 0;
+  // What went wrong here, piece by piece, whether or not it became the piece's reason.
+  const own = new Map<Piece, { short: Short; failure: unknown }>();
   await runEach(
     todo,
     () => width,
@@ -717,8 +720,14 @@ async function takeTurn(
         piece.emptiedBy = round;
         return;
       }
-      piece.short = outcome.short;
-      piece.failure = outcome.failure;
+      // Refused for its account, this recognizer did not have a say: an earlier one's reason for
+      // the piece stands, as if there had been no recognizer after it.
+      own.set(piece, outcome);
+      const asBefore = outcome.short === "account" && before.get(piece) != null;
+      if (!asBefore) {
+        piece.short = outcome.short;
+        piece.failure = outcome.failure;
+      }
       if (outcome.troubled) troubled++;
       const down = troubled >= DOWN_AFTER && troubled * 2 >= finished;
       if (outcome.short === "account" || down) halt.why ??= outcome;
@@ -727,8 +736,11 @@ async function takeTurn(
   const stop = halt.why;
   const unstarted = todo.filter((piece) => !started.has(piece));
   for (const piece of unstarted) {
-    piece.short = stop?.short ?? piece.short;
-    piece.failure = stop?.failure ?? piece.failure;
+    // Never tried here: why an earlier recognizer left it still stands; otherwise why this one stopped.
+    if (stop !== null && before.get(piece) == null) {
+      piece.short = stop.short;
+      piece.failure = stop.failure;
+    }
   }
   // What the log needs: counts, times and codes, never what was said.
   const where = (pieces: readonly Piece[]) => {
@@ -768,6 +780,15 @@ async function takeTurn(
       `${label}有 ${failed.size} 段没有识别出来（${[...codes].join("、")}）：${where([...failed])}`,
     );
   }
+  const mine = todo.flatMap((piece) => own.get(piece) ?? []);
+  const first = (short: Short) => mine.find((outcome) => outcome.short === short)?.failure;
+  const left = first("failed") ?? first("unheard");
+  if (stop !== null) return stop.failure;
+  if (left !== undefined) return left;
+  if (emptied.length > 0) {
+    return new JobFailure("asr_failed", `${label}在前面没识别出来的段里也没识别出文字`);
+  }
+  return null;
 }
 
 /**
@@ -849,15 +870,17 @@ export async function transcribe(
       work.voices = { none: noVoicesBecause(engine, audio) };
     }
   }
+  let why: unknown;
   try {
-    await takeTurn(ctx, engine, work, label, onProgress, onPartial);
+    why = await takeTurn(ctx, engine, work, label, onProgress, onPartial);
   } catch (error) {
     // The job's abort (or a bug): what runs beside goes with it.
     await stopVoices(work);
     throw providerFailure("asr", label, error);
   }
   if (work.pieces.some((piece) => piece.heard === null)) {
-    throw stoppedShort(work, reasonOf(work.pieces));
+    // Said as this recognizer's own reason, for whoever keeps track of how each one fares.
+    throw stoppedShort(work, why ?? reasonOf(work.pieces));
   }
   if (!work.pieces.some((piece) => hasText(piece.heard))) {
     await stopVoices(work);
