@@ -151,11 +151,29 @@ export function createLibrary(deps: LibraryDeps): Library {
     );
   }
 
+  /** Nothing to read: transcribing failed and there is no earlier transcript either. */
   function failed(video: VideoRow): boolean {
     return summary(db, video).transcript.state === "failed";
   }
 
-  /** An already-known source: returned as is, re-queued first if its transcription failed. */
+  /**
+   * The latest transcription did not finish, whether or not an earlier transcript is still there
+   * to read (`retryFailed`): an import from the video's page may then try again with what it
+   * brings, as it always could after a failure.
+   */
+  function lastAttemptFailed(video: VideoRow): boolean {
+    const { transcript } = summary(db, video);
+    return (
+      transcript.state === "failed" ||
+      (transcript.state === "ready" && transcript.retryFailed !== undefined)
+    );
+  }
+
+  /**
+   * An already-known source: returned as is, re-queued first if there is nothing to read. A video
+   * with a transcript is not transcribed again just because its link came by once more (as
+   * DeepTutor does when asked about it): only 「重新转录」 does that.
+   */
   function reuse(video: VideoRow): CreateVideoResponse {
     if (failed(video) && canRefetch(video)) queueTranscription(video);
     return { video: summary(db, video), reused: true };
@@ -266,8 +284,10 @@ export function createLibrary(deps: LibraryDeps): Library {
     }
     return locks.run(`${userId}:${source.sourceKey}`, async () => {
       const existing = findVideoBySource(db, userId, source.sourceKey);
-      // Already there and not failed: done, being transcribed, or this very import asked twice.
-      if (existing && !failed(existing)) return { video: summary(db, existing), reused: true };
+      // Already there and its latest transcription did not fail: done, being transcribed, or this
+      // very import asked twice.
+      if (existing && !lastAttemptFailed(existing))
+        return { video: summary(db, existing), reused: true };
       const { video, jobId } = db.transaction(
         (tx) => {
           assertCanQueue(tx, userId);
@@ -317,7 +337,8 @@ export function createLibrary(deps: LibraryDeps): Library {
     const cover = request.coverUrl ?? youtubeThumbnail(source.canonicalUrl);
     return locks.run(`${userId}:${source.sourceKey}`, async () => {
       const existing = findVideoBySource(db, userId, source.sourceKey);
-      if (existing && !failed(existing)) return { video: summary(db, existing), reused: true };
+      if (existing && !lastAttemptFailed(existing))
+        return { video: summary(db, existing), reused: true };
       const video = db.transaction(
         (tx) => {
           const row =

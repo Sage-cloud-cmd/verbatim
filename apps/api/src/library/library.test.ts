@@ -132,6 +132,80 @@ test("the same source returns the existing video; a failed one is queued again",
   expect(retried.video.transcript).toEqual({ state: "queued", position: 1 });
 });
 
+/** Fails the next queued transcription as if the person's speech account had run dry. */
+function failNextTranscription() {
+  const job = claimNextJob(server.db, "w", 60_000);
+  expect(job?.kind).toBe("transcribe");
+  finishJob(server.db, job?.id ?? "", "w", {
+    state: "failed",
+    code: "asr_quota_exceeded",
+    detail: "欠费",
+  });
+}
+
+test("transcribing again and failing keeps the transcript and notes readable, and out of 失败", async () => {
+  const { video } = await library.importFromExtension("alice", subtitles(BILI));
+  writeGeneratedNotes(server.db, {
+    videoId: video.id,
+    markdown: "## 概要",
+    model: "m",
+    transcriptRevision: 1,
+    requestedAt: 0,
+  });
+  await library.retry("alice", video.id);
+  failNextTranscription();
+
+  const after = await library.getVideo("alice", video.id);
+  expect(after.transcript).toEqual({
+    state: "ready",
+    retryFailed: { code: "asr_quota_exceeded", detail: "欠费" },
+  });
+  expect(after.notes).toEqual({ state: "ready", edited: false, stale: false });
+  expect((await library.transcript("alice", video.id, { limit: 10 })).segments).toHaveLength(2);
+  expect((await library.notes("alice", video.id)).markdown).toBe("## 概要");
+  // Not a failed video: the 失败 category and the state filter see a ready one.
+  const ids = async (query: Partial<Parameters<Library["listVideos"]>[1]>) =>
+    (await library.listVideos("alice", { limit: 30, ...query })).items.map((v) => v.id);
+  expect(await ids({ category: "failed" })).toEqual([]);
+  expect(await ids({ transcriptState: "failed" })).toEqual([]);
+  expect(await ids({ transcriptState: "ready" })).toEqual([video.id]);
+  expect((await library.libraryCategories("alice")).failed).toBe(0);
+  // Its link coming by again (DeepTutor asking about it) does not transcribe it once more.
+  const again = await library.submit("alice", { kind: "url", url: BILI });
+  expect(again).toMatchObject({ reused: true, video: { transcript: { state: "ready" } } });
+  expect(claimNextJob(server.db, "w", 60_000)).toBeNull();
+});
+
+test("a page import may try again after a failed retry, as after any failed transcription", async () => {
+  const media: ImportRequest = {
+    kind: "media",
+    pageUrl: "https://www.douyin.com/video/7300000000000000009",
+    title: "抖音视频",
+    mediaUrl: "https://v26.douyinvod.com/audio/abc",
+  };
+  const { video } = await library.importFromExtension("alice", media);
+  await server.downloads.idle();
+  const first = claimNextJob(server.db, "w", 60_000);
+  finishJob(server.db, first?.id ?? "", "w", { state: "succeeded" });
+  recordTranscript(
+    server.db,
+    { id: video.id, userId: "alice" },
+    {
+      origin: "asr",
+      engine: null,
+      language: null,
+      segments: [{ startMs: 0, endMs: 1, text: "字" }],
+    },
+  );
+  await library.retry("alice", video.id);
+  failNextTranscription();
+
+  const imported = await library.importFromExtension("alice", media);
+  expect(imported).toMatchObject({ reused: true, video: { id: video.id } });
+  expect(imported.video.transcript.state).toBe("fetching");
+  await server.downloads.idle();
+});
+
 test("a Douyin link is queued for the server to fetch; 小鹅通 and YouTube links still need the extension", async () => {
   const page = "https://www.douyin.com/video/7300000000000000005";
   const pasted = await library.submit("alice", {
