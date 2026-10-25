@@ -19,6 +19,7 @@ import { currentBrowser } from "../../../lib/browser";
 import { type ExtensionPresence, pairExtension } from "../../../lib/extension";
 import { useExtensionPresence, useExtensionRelease } from "../../../lib/useExtension";
 import { useReducedMotion } from "../../../lib/useMediaQuery";
+import { useTitle } from "../../../lib/useTitle";
 import { createExtensionToken, extensionTokenName } from "./-pairing";
 import "../../../features/connect/connect.css";
 
@@ -54,6 +55,7 @@ const isOutdated = (presence: ExtensionPresence, release: ExtensionRelease | nul
   release ? isNewerVersion(release.version, presence.version) : false;
 
 function ConnectExtensionPage() {
+  useTitle("浏览器扩展");
   const queryClient = useQueryClient();
   const reduced = useReducedMotion();
   const env = useMemo(currentBrowser, []);

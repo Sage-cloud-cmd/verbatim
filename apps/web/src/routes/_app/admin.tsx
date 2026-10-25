@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { Icon } from "../../components/Icon";
 import { SystemAdmin } from "../../features/admin/System";
 import { UsersAdmin } from "../../features/admin/Users";
+import { useTitle } from "../../lib/useTitle";
 import "../../features/admin/admin.css";
 
 export const Route = createFileRoute("/_app/admin")({
@@ -10,6 +11,7 @@ export const Route = createFileRoute("/_app/admin")({
 
 function AdminPage() {
   const { me } = Route.useRouteContext();
+  useTitle(me.role === "admin" ? "管理" : "没有权限");
   if (me.role !== "admin") {
     return (
       <main className="message-page">
