@@ -231,6 +231,10 @@ export function cachedSummary(client: QueryClient, id: string): VideoSummary | u
   return undefined;
 }
 
+/** A video as the page holds it: its own page's answer, else what a loaded list says. */
+export const heldVideo = (client: QueryClient, id: string): VideoSummary | undefined =>
+  client.getQueryData<VideoDetail>(keys.video(id)) ?? cachedSummary(client, id);
+
 /** Puts a fresh summary in place of the old one wherever a held list shows the video. */
 function patchLists(client: QueryClient, summary: VideoSummary) {
   client.setQueriesData<InfiniteData<ListPage>>({ queryKey: keys.videoLists }, (old) =>
