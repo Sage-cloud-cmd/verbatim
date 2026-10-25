@@ -8,7 +8,7 @@ import {
   statSync,
 } from "node:fs";
 import { basename, extname, join } from "node:path";
-import type { SegmentInput, TranscriptOrigin } from "@verbatim/contract";
+import type { Segment, SegmentInput, TranscriptOrigin } from "@verbatim/contract";
 import {
   type AudioSpan,
   audioMime,
@@ -26,6 +26,7 @@ import {
   UnfinishedRecognition,
 } from "@verbatim/core";
 import {
+  allSegments,
   appendTextSoFar,
   beginTextSoFar,
   DAY_MS,
@@ -288,6 +289,37 @@ function slotFailedLine(
   return `job ${jobId}: ${slot} ${engine} failed, ${why}${next ? `; trying ${next}` : ""}`;
 }
 
+/**
+ * How many sentences of the earlier transcript lie where the new one has nothing (`gaps`), going
+ * by where the middle of each falls. A transcription asked for again must not trade them for
+ * nothing; where the earlier one had no text either (music, or the same stretch missing), the new
+ * one gives nothing up.
+ */
+export function sentencesGivenUp(earlier: readonly Segment[], gaps: readonly AudioSpan[]): number {
+  return earlier.filter((sentence) => {
+    const middle = (sentence.startMs + sentence.endMs) / 2;
+    return gaps.some((gap) => gap.startMs <= middle && middle < gap.endMs);
+  }).length;
+}
+
+/** What of `spans` lies outside every one of `cut`. */
+function outside(spans: readonly AudioSpan[], cut: readonly AudioSpan[]): AudioSpan[] {
+  return spans.flatMap((span) =>
+    cut.reduce<AudioSpan[]>(
+      (left, c) =>
+        left.flatMap((part) =>
+          c.endMs <= part.startMs || c.startMs >= part.endMs
+            ? [part]
+            : [
+                ...(c.startMs > part.startMs ? [{ startMs: part.startMs, endMs: c.startMs }] : []),
+                ...(c.endMs < part.endMs ? [{ startMs: c.endMs, endMs: part.endMs }] : []),
+              ],
+        ),
+      [{ startMs: span.startMs, endMs: span.endMs }],
+    ),
+  );
+}
+
 /** Stretches for people to read: the first few, then how many more. */
 function stretches(spans: readonly AudioSpan[]): string {
   const shown = spans
@@ -311,9 +343,26 @@ function asSpeech(
 ): Speech {
   const { tookOver, ...rest } = speech;
   let backupBecause: string | undefined;
-  if (reasons.length > 0 && (whole || tookOver?.all)) backupBecause = reasons.join("；");
+  if (reasons.length > 0 && whole) backupBecause = reasons.join("；");
   else if (reasons.length > 0 && tookOver) {
-    backupBecause = `${reasons[0]}（只有 ${stretches(tookOver.spans)} 由备用服务识别，其余是主服务识别的）`;
+    // Only what the backup did, and why it was asked: nothing about the rest, which may have
+    // gaps of its own (listed with the transcript).
+    const parts: string[] = [];
+    if (tookOver.spans.length > 0 && !tookOver.all) {
+      parts.push(`${stretches(tookOver.spans)}（${reasons[0]}）`);
+    } else if (!tookOver.all) {
+      parts.push(reasons[0] ?? "");
+    }
+    // Where the backup was asked and came back without text too: it was used there all the same.
+    if (tookOver.emptied?.length) {
+      parts.push(`${stretches(tookOver.emptied)} 备用服务也没识别出文字`);
+    }
+    // What is still missing beyond that, when the backup stopped short itself (欠费, say).
+    const unfilled = outside(rest.gaps ?? [], tookOver.emptied ?? []);
+    if (unfilled.length > 0 && reasons.length > 1) {
+      parts.push(`${stretches(unfilled)} 备用服务没补上：${reasons[1]}`);
+    }
+    backupBecause = tookOver.all && parts.length === 0 ? reasons.join("；") : parts.join("；");
   }
   const voiceless =
     voicesAsked &&
@@ -646,6 +695,17 @@ async function transcribeFetched(
     await cover;
     const segments = normalizeSegments(result.segments);
     if (segments.length === 0) throw new JobFailure("asr_failed", "没有识别出任何文字");
+    // Transcribed again with stretches missing where the transcript there has text: that one is
+    // kept as it is, and this attempt fails saying why (the video stays readable, `retryFailed`).
+    const gaps = result.gaps ?? [];
+    if (gaps.length > 0 && findTranscript(db, video.id)) {
+      if (sentencesGivenUp(allSegments(db, video.id), gaps) > 0) {
+        throw new JobFailure(
+          "asr_failed",
+          `重新转录有 ${gaps.length} 段没有识别出来（${stretches(gaps)}），原来的转录保留不变`,
+        );
+      }
+    }
 
     const kept = keepAudio(ctx, video.id, fetched.audioPath);
     const head = {

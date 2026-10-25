@@ -118,9 +118,11 @@ export type Recognized = {
   speakersMissing?: string;
   /**
    * Set when recognizers after the first one did part of the audio (see `Unfinished`): the
-   * stretches they recognised, in order, and whether that was all of what came back.
+   * stretches they recognised, in order, and whether that was all of what came back. `emptied`:
+   * stretches the first one failed at that came back without text from them too, which are among
+   * the `gaps`.
    */
-  tookOver?: { spans: AudioSpan[]; all: boolean };
+  tookOver?: { spans: AudioSpan[]; all: boolean; emptied?: AudioSpan[] };
 };
 
 /**
