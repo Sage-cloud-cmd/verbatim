@@ -4,11 +4,14 @@ import { ToolFailure } from "./errors";
 import {
   detailLink,
   failedAdvice,
+  howMade,
+  jobErrorText,
   linkTimestamps,
   momentLink,
   notesAdvice,
   notesLabel,
   oneLine,
+  retryAgainAdvice,
   stamp,
   toMcpVideo,
   transcriptLabel,
@@ -127,6 +130,12 @@ export async function videoContext(
       nextActions.push("新版笔记正在生成，下面是上一版；不要调用 generate_video_notes。");
     }
   }
+  const retried = video.transcript.state === "ready" ? video.transcript.retryFailed : undefined;
+  if (retried) {
+    nextActions.unshift(
+      `最近一次重新转录没有成功（${jobErrorText(retried)}）；${retryAgainAdvice(ctx.publicOrigin, retried.code, video.transcribeAgain)}之前那份原文还在，照常读。`,
+    );
+  }
   if (notes?.stale) nextActions.push("笔记过时，事实以当前转录原文为准。");
   if (markdown !== preview) nextActions.push("笔记预览被截短，用 get_video_notes 读取完整笔记。");
   const structured = {
@@ -159,11 +168,14 @@ export async function videoContext(
     chapters_truncated: chaptersTruncated,
     next_actions: nextActions,
   };
+  const missing = video.transcriptInfo?.speakersMissing;
   const lines = [
     `# ${oneLine(video.title)}`,
     `video_id: ${video.id} · ${transcriptLabel(video.transcript)} · ${notesLabel(video.notes)}`,
     `详情：${structured.detail_url}`,
     `原文来源：${video.transcriptInfo?.origin ?? "尚无转录"}；版本：${video.transcriptInfo?.revision ?? "无"}；语言：${video.language ?? "未知"}${video.transcriptInfo?.speakersPending ? "；说话人还在区分，一两分钟内补上，届时版本会变" : ""}`,
+    ...(missing ? [`没有分出说话人：${oneLine(missing)}。`] : []),
+    ...howMade(video).filter((line) => !line.startsWith("最近一次重新转录")),
     "",
     "AI 笔记仅作概览和目录；事实、数字、说话人身份与引用请核对原文。",
     "",

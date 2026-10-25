@@ -2,7 +2,7 @@ import { MCP_PAGE_CHARS, type VideoDetail } from "@verbatim/contract";
 import { formatTimestamp, groupParagraphs, type Paragraph, speakerLabel } from "@verbatim/core";
 import { ToolFailure } from "./errors";
 import { readySegments } from "./materials";
-import { momentLink, oneLine, stamp } from "./text";
+import { howMade, momentLink, oneLine, stamp } from "./text";
 import type { ToolContext, ToolOutput } from "./tools";
 import { transcriptPage } from "./transcript-page";
 
@@ -13,16 +13,28 @@ export type Reading = { text: string; structured: ToolOutput<"get_transcript"> }
 export type PageInfo = NonNullable<ToolOutput<"get_video_status">["transcript"]>;
 
 /** What kind of text this is and what to keep in mind reading it; one line at the top of a page. */
-function provenance(video: VideoDetail, speakers: boolean): string {
-  const kind =
-    video.transcriptInfo?.origin === "platform_subtitles" ? "平台字幕原文" : "语音识别原文";
+function voices(video: VideoDetail, speakers: boolean): string {
+  const info = video.transcriptInfo;
+  const kind = info?.origin === "platform_subtitles" ? "平台字幕原文" : "语音识别原文";
   if (speakers) {
     return `${kind}：说话人按声音区分并编号，编号不代表身份，谁是主持人、谁是嘉宾要结合上下文判断；专名和术语可能有同音错字。`;
   }
-  if (video.transcriptInfo?.speakersPending) {
+  if (info?.speakersPending) {
     return `${kind}：说话人还在区分，一两分钟内补上，届时转录版本会变；需要分清是谁说的就到时重读，不需要就直接用。专名和术语可能有同音错字。`;
   }
+  if (info?.speakersMissing) {
+    return `${kind}：没有分出说话人（${oneLine(info.speakersMissing)}），专名和术语可能有同音错字。`;
+  }
   return `${kind}：没有标注说话人，专名和术语可能有同音错字。`;
+}
+
+/**
+ * The lines at the top of every page of a transcript: what kind of text it is, and what its reader
+ * must know about how it was made: that the backup recognizer made it and why, the minutes with
+ * sound that have no text, and a later attempt to make it again that failed.
+ */
+export function provenance(video: VideoDetail, speakers: boolean): string {
+  return [voices(video, speakers), ...howMade(video)].join("\n");
 }
 
 /**
@@ -38,12 +50,12 @@ export async function readTranscript(
   const all = groupParagraphs(await readySegments(ctx, video));
   const render = (p: Paragraph) =>
     `${stamp(ctx.publicOrigin, video, p.startMs)} ${p.speaker === undefined ? "" : `${speakerLabel(p.speaker)}：`}${p.text}`;
-  const voices = provenance(
+  const about = provenance(
     video,
     all.some((p) => p.speaker !== undefined),
   );
   const header = (startMs: number) =>
-    `# ${oneLine(video.title)} — 原文（从 ${formatTimestamp(startMs)} 起）\n\n${voices}\n\n`;
+    `# ${oneLine(video.title)} — 原文（从 ${formatTimestamp(startMs)} 起）\n\n${about}\n\n`;
   const page = transcriptPage({
     paragraphs: all,
     fromMs: range.fromMs,
