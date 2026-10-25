@@ -13,7 +13,6 @@ afterEach(async () => {
   await page.finish();
   jest.useRealTimers();
 });
-afterAll(page.close);
 const uploads = (await import(untyped("./uploads.ts"))) as { dismissUpload: () => void };
 const { Composer } = (await import(untyped("./Composer.tsx"))) as {
   Composer: FunctionComponent<{
@@ -21,6 +20,20 @@ const { Composer } = (await import(untyped("./Composer.tsx"))) as {
     activeJobs: number;
   }>;
 };
+// Files dropped on the page reach the composer through the app's own listeners (the layout
+// installs them); a file going up brings the composer into view, which the stand-in page cannot.
+const drops = (await import(untyped("./FileDrop.tsx"))) as {
+  installFileDrops: (elsewhere: (file: File) => void) => () => void;
+};
+afterAll(drops.installFileDrops(() => undefined));
+const elements = (page.window as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement
+  .prototype as unknown as Record<string, unknown>;
+elements.scrollIntoView = () => undefined;
+afterAll(() => {
+  delete elements.scrollIntoView;
+});
+// Last: the page's globals go once nothing needs them any more.
+afterAll(page.close);
 
 const LIMITS = { maxActiveJobsPerUser: 3, maxUploadBytes: 500 * 1024 * 1024 };
 const YOUTUBE = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";

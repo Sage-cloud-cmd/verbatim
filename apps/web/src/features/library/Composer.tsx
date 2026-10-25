@@ -12,8 +12,9 @@ import { showToast, toast } from "../../components/toast";
 import { UploadCard } from "../../components/UploadCard";
 import { UPLOAD_ACCEPT } from "../../lib/audio/prepare";
 import { formatBytes, truncate } from "../../lib/format";
-import { useMediaQuery } from "../../lib/useMediaQuery";
+import { useMediaQuery, useReducedMotion } from "../../lib/useMediaQuery";
 import { ImportHint } from "../mobile/ImportHint";
+import { receiveFiles, takeHandedOver, useFileDragging } from "./FileDrop";
 import { clearUploadError } from "./uploads";
 import { useUpload } from "./useUpload";
 
@@ -75,7 +76,9 @@ export function Composer({
   const navigate = useNavigate();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const dragging = useFileDragging();
+  const reduced = useReducedMotion();
+  const section = useRef<HTMLElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLInputElement>(null);
   /** When 粘贴 last filled the box. */
@@ -182,51 +185,27 @@ export function Composer({
     const file = files?.[0];
     if (file) void upload.start(file);
   }
-  const pick = useRef(pickFile);
-  pick.current = pickFile;
 
-  // The error belongs to the visit: it does not wait on the page for the next one.
-
-  // The error belongs to the visit: it does not wait on the page for the next one.
+  /**
+   * A file dropped anywhere on the page, or brought from another page: it goes up, and the card
+   * that follows it comes into view (it is here, at the top, however far down the page was).
+   */
+  function takeFile(file: File) {
+    void upload.start(file);
+    requestAnimationFrame(() =>
+      section.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" }),
+    );
+  }
+  const take = useRef(takeFile);
+  take.current = takeFile;
+  useEffect(() => {
+    const handed = takeHandedOver();
+    if (handed) take.current(handed);
+    return receiveFiles((file) => take.current(file));
+  }, []);
 
   // The error belongs to the visit: it does not wait on the page for the next one.
   useEffect(() => clearUploadError, []);
-
-  // A file can be dropped anywhere on the page, which also keeps the browser from opening it.
-  useEffect(() => {
-    let depth = 0;
-    const carriesFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
-    const enter = (e: DragEvent) => {
-      if (!carriesFiles(e)) return;
-      depth += 1;
-      setDragging(true);
-    };
-    const leave = (e: DragEvent) => {
-      if (!carriesFiles(e)) return;
-      depth = Math.max(0, depth - 1);
-      if (depth === 0) setDragging(false);
-    };
-    const over = (e: DragEvent) => {
-      if (carriesFiles(e)) e.preventDefault();
-    };
-    const drop = (e: DragEvent) => {
-      if (!carriesFiles(e)) return;
-      e.preventDefault();
-      depth = 0;
-      setDragging(false);
-      pick.current(e.dataTransfer?.files ?? null);
-    };
-    window.addEventListener("dragenter", enter);
-    window.addEventListener("dragleave", leave);
-    window.addEventListener("dragover", over);
-    window.addEventListener("drop", drop);
-    return () => {
-      window.removeEventListener("dragenter", enter);
-      window.removeEventListener("dragleave", leave);
-      window.removeEventListener("dragover", over);
-      window.removeEventListener("drop", drop);
-    };
-  }, []);
 
   const phone = useMediaQuery("(max-width: 719px)");
   const touch = useMediaQuery("(hover: none) and (pointer: coarse)");
@@ -264,7 +243,7 @@ export function Composer({
   const sending = submit.isPending && inFlight.current.has(extractUrl(text) ?? "");
 
   return (
-    <section className="composer" aria-label="添加视频">
+    <section ref={section} className="composer" aria-label="添加视频">
       <form className="composer-row" onSubmit={onSubmit}>
         <div
           className="composer-field"

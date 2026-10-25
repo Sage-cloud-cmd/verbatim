@@ -39,6 +39,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* Brought into view under the floating top bar when a file dropped far down starts going up. */
+  scroll-margin-top: calc(var(--content-top) + 12px);
 }
 .composer-row {
   display: flex;

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Outlet, redirect, useNavigate, useRouter } from "@tanstack/react-router";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { discardEarly } from "../api/early";
 import { describeError } from "../api/errors";
 import { forgetKept } from "../api/persistStore";
@@ -16,6 +16,8 @@ import {
 import { TopBar } from "../components/TopBar";
 import { dismissToast, showToast, toast } from "../components/toast";
 import { flushDeletes } from "../features/library/deleteQueue";
+import { FileDropZone, handOver, installFileDrops } from "../features/library/FileDrop";
+import { truncate } from "../lib/format";
 
 // Everything under here needs a signed-in person; the login page is outside.
 export const Route = createFileRoute("/_app")({
@@ -93,6 +95,26 @@ function AppLayout() {
     void navigate({ to: "/login", search: { redirect: here, expired: true } });
   }
 
+  // A file dragged onto any page: the library takes it at once (features/library/FileDrop.tsx);
+  // anywhere else it is kept, and goes up only if the person takes it there.
+  useEffect(
+    () =>
+      installFileDrops((file) => {
+        showToast(`「${truncate(file.name, 24)}」要到视频库上传`, {
+          tone: "info",
+          durationMs: 10_000,
+          action: {
+            label: "去上传",
+            onClick: () => {
+              handOver(file);
+              void navigate({ to: "/" });
+            },
+          },
+        });
+      }),
+    [navigate],
+  );
+
   return (
     <div className="shell" data-offline={offline}>
       <TopBar me={me} onSignOut={signOut}>
@@ -102,6 +124,7 @@ function AppLayout() {
         </div>
       </TopBar>
       <SessionExpiredDialog onSignIn={signInAgain} />
+      <FileDropZone />
     </div>
   );
 }
