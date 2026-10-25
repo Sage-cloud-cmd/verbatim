@@ -22,7 +22,7 @@ import { DEFAULT_PREFS, type Prefs } from "../lib/prefs";
 import { type CourseSession, type CourseSlot, createCourseSession } from "./course-session";
 import { button, h, trusted } from "./dom";
 import { createLauncher } from "./launcher";
-import { call, Dropped, NoAnswer, StaleExtension } from "./link";
+import { call, Dropped, NoAnswer, readPrefs, StaleExtension } from "./link";
 import { clampPosition, DEFAULT_POSITION } from "./model";
 import { css } from "./styles";
 
@@ -556,16 +556,12 @@ export function createCourseUi() {
   window.addEventListener("focus", onFocus);
   const watcher = setInterval(navigated, 1_000);
 
-  call({ type: "prefs_get" }).then(
-    (stored) => {
-      prefs = stored;
-      prefsKnown = true;
-      render();
-    },
-    (error: unknown) => {
-      if (error instanceof StaleExtension) lost();
-    },
-  );
+  // No answer: the defaults will do. Waiting for them for good would never show the launcher.
+  readPrefs().then((stored) => {
+    prefs = stored;
+    prefsKnown = true;
+    render();
+  }, lost);
   render();
 
   return {

@@ -640,6 +640,22 @@ describe("the page moves to another video", () => {
 });
 
 describe("requests that get no answer", () => {
+  test("stored preferences that never arrive leave the defaults, launcher and all", async () => {
+    const p = page();
+    p.session.start();
+    expect(p.s.prefsKnown).toBe(false);
+    await p.fail("prefs_get", new NoAnswer());
+    // The launcher waits for the preferences (it may be switched off); not for good.
+    expect(p.s.prefsKnown).toBe(true);
+    expect(p.s.prefs.launcher).toBe(true);
+    expect(p.s.stale).toBe(false);
+    // Only an extension that is gone from under the page is something else.
+    const gone = page();
+    gone.session.start();
+    await gone.fail("prefs_get", new StaleExtension());
+    expect(gone.s.stale).toBe(true);
+  });
+
   test("a status read that timed out says so and is made again at the busy rhythm, not after half a minute", async () => {
     const p = page();
     await p.started({ video: summary() });
