@@ -622,8 +622,10 @@ export function howMade(video: VideoDetail): string[] {
   if (info?.backupBecause) {
     // A backup that took over some chunks only is named with the primary ("a + b"), and its
     // reason says which stretches it made.
+    // Where the backup took over, it may have recognised nothing either (the reason then says
+    // so), so a partial one is not said to have made those stretches.
     const partly = info.engine?.includes(" + ") === true;
-    const who = partly ? "部分片段由备用服务识别" : "这次是备用服务识别的";
+    const who = partly ? "部分片段用了备用服务" : "这次是备用服务识别的，主服务没用上";
     lines.push(`${who}：${oneLine(info.backupBecause)}。`);
   }
   const gaps = info?.gaps ?? [];
