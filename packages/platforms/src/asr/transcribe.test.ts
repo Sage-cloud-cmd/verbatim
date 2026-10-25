@@ -563,6 +563,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       audio: Audio,
       answers: Record<number, () => Response> = {},
       script: Script = { statuses: ["RUNNING"] },
+      backupText = "备用。",
     ) {
       const route = bailian(script);
       const uploaded = new Map<string, number | "whole">();
@@ -582,7 +583,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
           const file = (request.body as FormData).get("file") as File;
           // 16 kHz mono 16-bit WAV: 32 bytes a millisecond after its header.
           sent.push((file.size - 44) / 32_000);
-          return Response.json({ text: "备用。" });
+          return Response.json({ text: backupText });
         }
         if (request.url.startsWith(OSS)) {
           const form = request.body as FormData;
@@ -721,9 +722,36 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
         Response.json({ code: "CLIENT_ERROR", message: "no speech" }, { status: 400 });
       const { fetch, asked } = providers(six, { 1: refused, 2: refused });
       const stop = await stoppedShort(recognise(fetch, six, credentials, { lanes: 1 }).done);
-      // Each of the two asked twice, and every chunk after them still asked.
-      expect(asked).toEqual([0, 1, 1, 2, 2, 3, 4, 5]);
+      // Each asked once, and every chunk after them still asked.
+      expect(asked).toEqual([0, 1, 2, 3, 4, 5]);
       expect(stop.unfinished.left).toEqual([span(six, 1, 2)]);
+    });
+
+    test("a chunk the first recognizer failed at that the next one hears nothing in stays missing, counts as missing, and the takeover says so", async () => {
+      const one = providers(six, { 0: invalid }, undefined, "");
+      const first = await stoppedShort(recognise(one.fetch, six, credentials).done);
+      const after = await stoppedShort(
+        recognise(one.fetch, six, backup, { unfinished: first.unfinished }).done,
+      );
+      // The real cause is still the first recognizer's.
+      expect(after.detail).toBe("百炼返回 HTTP 400（InvalidParameter）");
+      const result = after.unfinished.settle();
+      expect(result.gaps).toEqual([span(six, 0)]);
+      expect(result.tookOver).toEqual({ spans: [], all: false, emptied: [span(six, 0)] });
+      expect(result.engine).toBe(BOTH);
+
+      // Two such chunks are a third of the audio: too much, and the failure is the real one.
+      const two = providers(six, { 0: invalid, 3: invalid }, undefined, "");
+      const stop = await stoppedShort(recognise(two.fetch, six, credentials).done);
+      const again = await stoppedShort(
+        recognise(two.fetch, six, backup, { unfinished: stop.unfinished }).done,
+      );
+      expect(() => again.unfinished.settle()).toThrow(
+        expect.objectContaining({
+          code: "asr_failed",
+          detail: "百炼返回 HTTP 400（InvalidParameter）",
+        }),
+      );
     });
 
     test("with no recognizer left, what came back is the transcript and what is missing its gaps, up to a fifth of the audio; more is the failure", async () => {
@@ -965,12 +993,12 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       expect(logged()[0]).toMatch(SECOND);
     });
 
-    test("百炼 turns away a chunk that holds sound: asked once more, it is left for the next recognizer, not taken for silence", async () => {
+    test("百炼 turns away a chunk that holds sound: not asked again (the same request gets the same answer), it is left for the next recognizer", async () => {
       const { fetch, seen } = twoAnswers(null, refusal);
       const stop = await stoppedShort(run(fetch, undefined, twoChunks).done);
       expect(stop).toMatchObject({ code: "asr_failed", detail: UNHEARD });
-      // The first chunk once, the second twice.
-      expect(generations(seen)).toBe(3);
+      // Each chunk once.
+      expect(generations(seen)).toBe(2);
       expect(stop.unfinished.left).toHaveLength(1);
       expect(
         logged().some((line) => line.includes("有声音却没有听出文字") && SECOND.test(line)),
@@ -983,10 +1011,10 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       expect(result.gaps).toEqual([...stop.unfinished.left]);
     });
 
-    test("a chunk the next recognizer finds no words in either is a gap; words from it are the transcript", async () => {
-      for (const [backupText, gaps] of [
-        ["", 1],
-        ["备用。", 0],
+    test("a chunk 百炼 hears no voice in goes to the next recognizer: its words are used, and its silence agrees, so there is no gap", async () => {
+      for (const [backupText, more] of [
+        ["", false],
+        ["备用。", true],
       ] as const) {
         const { fetch } = twoAnswers(null, refusal, backupText);
         const stop = await stoppedShort(run(fetch, undefined, twoChunks).done);
@@ -1004,11 +1032,11 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
           undefined,
           { unfinished: stop.unfinished },
         );
-        const result = gaps === 0 ? await next : (await stoppedShort(next)).unfinished.settle();
+        const result = await next;
         result.speakers?.cancel();
-        expect(result.gaps?.length ?? 0).toBe(gaps);
+        expect(result.gaps).toBeUndefined();
         expect(result.segments.slice(0, 2)).toStrictEqual(plain);
-        expect(result.segments.length > 2).toBe(gaps === 0);
+        expect(result.segments.length > 2).toBe(more);
       }
     });
 

@@ -247,6 +247,40 @@ describe("a primary that stops short", () => {
     });
   });
 
+  test("where the backup was asked and came back without text too, the transcript says it was used there", async () => {
+    configure("asr_primary", "primary-key", "dashscope");
+    configure("asr_backup", "backup-key");
+    queueVideo();
+    const { unfinished } = leftover();
+    const platforms: Platforms = {
+      ...fakePlatforms(),
+      async transcribe(_audio, credentials) {
+        if (credentials.apiKey === "primary-key") {
+          throw new UnfinishedRecognition(
+            "asr_failed",
+            "百炼返回 HTTP 400（InvalidParameter）",
+            unfinished,
+          );
+        }
+        return {
+          segments: [A, C],
+          language: null,
+          engine: BOTH,
+          gaps: [LEFT],
+          tookOver: { spans: [], all: false, emptied: [LEFT] },
+        };
+      },
+    };
+    const { worker } = startWorker(platforms);
+    await worker.idle();
+    const stored = findTranscript(db, "v");
+    expect(stored).toMatchObject({
+      engine: BOTH,
+      backupBecause: "百炼返回 HTTP 400（InvalidParameter）（02:00–04:00 备用服务也没识别出文字）",
+    });
+    expect(stored && transcriptGaps(stored)).toEqual([LEFT]);
+  });
+
   test("with no backup, what came back is settled into the transcript and its gaps are kept; no backup is named", async () => {
     configure("asr_primary", "primary-key", "dashscope");
     const jobId = queueVideo();
