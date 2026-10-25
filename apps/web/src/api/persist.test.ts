@@ -2,8 +2,8 @@
 // is the app's own, answered by the mock through the contract, so what is kept and put back has
 // the shapes the pages really hold.
 import { afterEach, expect, test } from "bun:test";
-import { type InfiniteData, QueryClient } from "@tanstack/react-query";
-import type { Limits, VideoDetail } from "@verbatim/contract";
+import { type InfiniteData, InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
+import type { LibraryCategory, LibrarySort, Limits, VideoDetail } from "@verbatim/contract";
 import { createMockApp } from "../../mock/app";
 import { seedUsers } from "../../mock/fixtures";
 import { keepQueries, loadKept, type Shelf, type Snapshot } from "./persist";
@@ -131,12 +131,12 @@ async function visit(client: QueryClient): Promise<string> {
   return withNotes.id;
 }
 
-/** A visit by `role` in a first tab, written to the shelf. */
-async function visited(role: "admin" | "member" = "admin") {
+/** A visit by `role` in a first tab, written to the shelf. `now`: the keeper's clock. */
+async function visited(role: "admin" | "member" = "admin", now: () => number = Date.now) {
   const world = server();
   const owner = await world.signIn(role);
   const store = memoryShelf();
-  const first = tab(store.shelf);
+  const first = tab(store.shelf, now);
   const videoId = await visit(first.client);
   await first.keeper.flush();
   return { world, owner, store, first, videoId };
@@ -217,8 +217,30 @@ function another(client: QueryClient, video: VideoDetail, id: string, at: number
   client.setQueryData(keys.video(id), { ...video, id }, { updatedAt: at });
 }
 
+/** The library showing the list in `category` and `sort`, as its page reads it, then another. */
+function look(client: QueryClient, category: LibraryCategory | undefined, sort: LibrarySort) {
+  const page = new InfiniteQueryObserver(client, {
+    ...videosQuery(category, sort),
+    enabled: false,
+  });
+  page.subscribe(() => undefined)();
+}
+
+/** Each kept list, with how many of its pages are kept. */
+const keptLists = (snapshot: Snapshot | undefined) =>
+  (snapshot?.queries ?? []).flatMap((q) =>
+    q.kind === "list" ? `${q.category} ${q.sort} ${1 + (q.more?.length ?? 0)}` : [],
+  );
+
+/** Every held list changed at one moment, as when one of its videos changes (`patchLists`). */
+function changeEveryList(client: QueryClient) {
+  const moment = Date.now() + 3_600_000;
+  client.setQueriesData({ queryKey: keys.videoLists }, (old) => old, { updatedAt: moment });
+}
+
 test("of many lists and videos, the ones looked at last are kept", async () => {
-  const { store, first, videoId } = await visited();
+  let clock = Date.now();
+  const { store, first, videoId } = await visited("admin", () => clock);
   const { client } = first;
   const video = client.getQueryData<VideoDetail>(keys.video(videoId));
   const page = client.getQueryData(list.queryKey);
@@ -229,12 +251,14 @@ test("of many lists and videos, the ones looked at last are kept", async () => {
     another(client, video, `v${i}`, t + i);
     if (i % 2 === 0) client.setQueryData(keys.notes(`v${i}`), null, { updatedAt: t + i });
   }
-  // Six more lists, the hashtag ones viewed last.
-  const sorts = ["oldest", "longest", "recent_transcript"] as const;
-  sorts.forEach((sort, i) => {
-    client.setQueryData(keys.videoList(undefined, sort), page, { updatedAt: t + i });
-    client.setQueryData(keys.videoList("#数学", sort), page, { updatedAt: t + 10 + i });
-  });
+  // Six more lists looked at, the hashtag ones last.
+  for (const category of [undefined, "#数学"] as const) {
+    for (const sort of ["oldest", "longest", "recent_transcript"] as const) {
+      client.setQueryData(keys.videoList(category, sort), page);
+      clock += 1_000;
+      look(client, category, sort);
+    }
+  }
   await first.keeper.flush();
 
   const queries = store.lying()?.queries ?? [];
@@ -244,10 +268,7 @@ test("of many lists and videos, the ones looked at last are kept", async () => {
   expect(ids("notes")).toEqual(["v18", "v16", "v14", "v12", "v10", "v8"]);
   // Each list with how many pages it keeps: the one looked at last all it had loaded (it is the
   // one a reload comes back to), the others their first.
-  const lists = queries.flatMap((q) =>
-    q.kind === "list" ? `${q.category} ${q.sort} ${1 + (q.more?.length ?? 0)}` : [],
-  );
-  expect(lists).toEqual([
+  expect(keptLists(store.lying())).toEqual([
     "#数学 recent_transcript 2",
     "#数学 longest 1",
     "#数学 oldest 1",
@@ -255,18 +276,89 @@ test("of many lists and videos, the ones looked at last are kept", async () => {
   ]);
 });
 
-test("a list scrolled far down keeps its later pages only as far as their room goes", async () => {
+test("the list looked at last keeps its pages, though every list changed at the same moment", async () => {
+  let clock = Date.now();
+  const { store, first } = await visited("admin", () => clock);
+  const { client } = first;
+  // The newest videos (two pages), then the oldest ones, scrolled down once.
+  clock += 1_000;
+  look(client, undefined, "newest");
+  await client.fetchInfiniteQuery({ ...videosQuery(undefined, "oldest"), pages: 2 });
+  clock += 1_000;
+  look(client, undefined, "oldest");
+  changeEveryList(client);
+  await first.keeper.flush();
+  expect(keptLists(store.lying())).toEqual(["null oldest 2", "null newest 1"]);
+});
+
+test("with four lists put back from last time, the next one looked at is kept too", async () => {
+  let clock = Date.now();
+  const { store, first } = await visited("admin", () => clock);
+  for (const sort of ["newest", "oldest", "longest", "recent_transcript"] as const) {
+    await first.client.fetchInfiniteQuery(videosQuery(undefined, sort));
+    clock += 1_000;
+    look(first.client, undefined, sort);
+  }
+  await first.keeper.flush();
+  const before = ["null recent_transcript 1", "null longest 1", "null oldest 1", "null newest 1"];
+  expect(keptLists(store.lying())).toEqual(before);
+
+  const next = tab(store.shelf, () => clock);
+  const kept = await loadKept(store.shelf);
+  if (kept) next.keeper.restore(kept);
+  await next.client.fetchQuery(meQuery);
+  // A fifth list, looked at in this visit; then a video changes in all five at once.
+  await next.client.fetchInfiniteQuery(videosQuery("untagged", "newest"));
+  clock += 1_000;
+  look(next.client, "untagged", "newest");
+  changeEveryList(next.client);
+  await next.keeper.flush();
+  expect(keptLists(store.lying())).toEqual(["untagged newest 1", ...before.slice(0, 3)]);
+});
+
+test("which list was looked at when is kept from one visit to the next", async () => {
+  let clock = Date.now();
+  const { store, first } = await visited("admin", () => clock);
+  const page = first.client.getQueryData(list.queryKey);
+  // Four lists looked at one after the other, the one looked at first holding the newest data.
+  const sorts = ["newest", "oldest", "longest", "recent_transcript"] as const;
+  const fetched = Date.now();
+  sorts.forEach((sort, i) => {
+    first.client.setQueryData(keys.videoList(undefined, sort), page, {
+      updatedAt: fetched - i * 1_000,
+    });
+    clock += 1_000;
+    look(first.client, undefined, sort);
+  });
+  await first.keeper.flush();
+
+  const next = tab(store.shelf, () => clock);
+  const kept = await loadKept(store.shelf);
+  if (kept) next.keeper.restore(kept);
+  await next.client.fetchQuery(meQuery);
+  await next.client.fetchInfiniteQuery(videosQuery("untagged", "newest"));
+  clock += 1_000;
+  look(next.client, "untagged", "newest");
+  await next.keeper.flush();
+  // The one looked at longest ago gives way, not the one whose data is oldest.
+  expect(keptLists(store.lying())).toEqual([
+    "untagged newest 1",
+    "null recent_transcript 1",
+    "null longest 1",
+    "null oldest 1",
+  ]);
+});
+
+/** `count` pages of a list, each leading on to the next, made from `first`. */
+const chained = (first: ListPage, count: number) =>
+  Array.from({ length: count }, (_, i) => ({ ...first, nextCursor: `page-${i + 1}` }));
+
+test("a list scrolled far down keeps its first three pages: put back, it asks for three again", async () => {
   const { store, first } = await visited();
   const { client } = first;
   const firstPage = client.getQueryData(list.queryKey)?.pages[0];
   if (!firstPage) throw new Error("nothing was fetched");
-  // Forty full pages, each leading on to the next: more than there is room for.
-  const pages = Array.from({ length: 40 }, (_, i) => ({
-    ...firstPage,
-    nextCursor: `page-${i + 1}`,
-  }));
-  const size = JSON.stringify(pages[1]).length;
-  expect(39 * size).toBeGreaterThan(300_000);
+  const pages = chained(firstPage, 27);
   client.setQueryData<InfiniteData<ListPage>>(list.queryKey, {
     pages,
     pageParams: [undefined, ...pages.slice(0, -1).map((p) => p.nextCursor)],
@@ -274,24 +366,59 @@ test("a list scrolled far down keeps its later pages only as far as their room g
   await first.keeper.flush();
 
   const kept = store.lying()?.queries.find((q) => q.kind === "list");
-  const more = kept?.kind === "list" ? (kept.more ?? []) : [];
-  // As many as fit in their room, and not one more.
-  const room = (n: number) =>
-    pages.slice(1, n + 1).reduce((s, p) => s + JSON.stringify(p).length, 0);
-  expect(more.length).toBeLessThan(39);
-  expect(room(more.length)).toBeLessThanOrEqual(300_000);
-  expect(room(more.length + 1)).toBeGreaterThan(300_000);
+  expect(kept?.kind === "list" ? kept.more : null).toHaveLength(2);
   const next = tab(store.shelf);
   const restored = await loadKept(store.shelf);
   if (restored) next.keeper.restore(restored);
   const back = next.client.getQueryData<InfiniteData<ListPage>>(list.queryKey);
-  // The pages that fit, in order, the last of them still leading on (加载更多 picks up from there).
-  expect(back?.pages.length).toBe(more.length + 1);
-  expect(back?.pageParams).toEqual([
-    undefined,
-    ...pages.slice(0, more.length).map((p) => p.nextCursor),
-  ]);
-  expect(back?.pages.at(-1)?.nextCursor).toBe(`page-${more.length + 1}`);
+  // Each page held is asked for again when the list is opened: three requests, not twenty-seven.
+  // The last of them still leads on, so 加载更多 picks up from there.
+  expect(back?.pageParams).toEqual([undefined, "page-1", "page-2"]);
+  expect(back?.pages.at(-1)?.nextCursor).toBe("page-3");
+});
+
+test("a library scrolled further than is kept is not one a reload would bring back as it was", async () => {
+  let clock = Date.now();
+  const { first } = await visited("admin", () => clock);
+  const { client, keeper } = first;
+  const firstPage = client.getQueryData(list.queryKey)?.pages[0];
+  if (!firstPage) throw new Error("nothing was fetched");
+  look(client, undefined, "newest");
+  const hold = (count: number) => {
+    const pages = chained(firstPage, count);
+    client.setQueryData<InfiniteData<ListPage>>(list.queryKey, {
+      pages,
+      pageParams: [undefined, ...pages.slice(0, -1).map((p) => p.nextCursor)],
+    });
+  };
+  hold(3);
+  expect(keeper.keepsWhole()).toBe(true);
+  hold(4);
+  expect(keeper.keepsWhole()).toBe(false);
+  // Gone on to another list, near its top: that is the one a reload would come back to.
+  await client.fetchInfiniteQuery(videosQuery(undefined, "oldest"));
+  clock += 1_000;
+  look(client, undefined, "oldest");
+  expect(keeper.keepsWhole()).toBe(true);
+});
+
+test("a list kept deeper by an earlier build comes back with three pages too", async () => {
+  const { store } = await visited();
+  const good = store.lying();
+  if (!good) throw new Error("nothing was written");
+  store.put({
+    ...good,
+    queries: good.queries.map((q) => {
+      if (q.kind !== "list") return q;
+      const head = { ...(q.data as ListPage), nextCursor: "page-0" };
+      return { ...q, data: head, more: chained(head, 10) };
+    }),
+  });
+  const next = tab(store.shelf);
+  const kept = await loadKept(store.shelf);
+  if (kept) next.keeper.restore(kept);
+  const back = next.client.getQueryData<InfiniteData<ListPage>>(list.queryKey);
+  expect(back?.pageParams).toEqual([undefined, "page-0", "page-1"]);
 });
 
 test("a kept page that does not follow from the one before it is not put back", async () => {

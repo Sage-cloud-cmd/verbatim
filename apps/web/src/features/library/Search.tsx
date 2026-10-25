@@ -10,7 +10,14 @@ import { ErrorNote, TitleTags } from "../../components/common";
 import { Icon } from "../../components/Icon";
 import { platformLabel, splitHashtags } from "../../lib/format";
 import { CoverImage } from "./Cover";
-import { groupHits, videoCount } from "./searchGroups";
+import {
+  groupHits,
+  type HitGroup,
+  linesInAll,
+  nextPageBrings,
+  videoCount,
+  withLines,
+} from "./searchGroups";
 import { useLoadMoreInView } from "./useLoadMoreInView";
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -29,7 +36,7 @@ const hitKey = (hit: SearchHit) => `${hit.videoId}-${hit.match}-${hit.startMs ??
 /**
  * Every page loaded so far as one list, grouped by video, and how many hits the server has in
  * all (the last page's word: the library may have changed since the first), with its count per
- * video when it gave one.
+ * video when it gave one, and what the next page would bring.
  */
 function collect(pages: SearchResult[]) {
   const seen = new Set<string>();
@@ -40,7 +47,40 @@ function collect(pages: SearchResult[]) {
   const videos = pages.findLast((page) => page.videos !== undefined)?.videos;
   const groups = groupHits(hits, videos);
   const total = Math.max(hits.length, pages.at(-1)?.total ?? 0);
-  return { hits, groups, total, videos: videoCount(groups, videos), counted: videos !== undefined };
+  return {
+    hits,
+    groups,
+    total,
+    videos: videoCount(groups, videos),
+    counted: videos !== undefined,
+    brings: nextPageBrings(pages, groups, videos),
+  };
+}
+
+/** The most of one video's lines asked for at once when its row is opened (the server's most). */
+const VIDEO_PAGE_SIZE = 50;
+
+/**
+ * The rest of one video's matching lines, asked for when its row is opened while some of them
+ * are not loaded: the library's pages take turns across videos, so 加载更多 would bring them a
+ * few at a time between other videos' lines.
+ */
+function useVideoLines(q: string, videoId: string, wanted: boolean) {
+  return useInfiniteQuery({
+    queryKey: [...keys.search(q), { videoId }],
+    queryFn: ({ signal, pageParam }) =>
+      api(
+        "search",
+        { query: { q, videoId, limit: VIDEO_PAGE_SIZE, cursor: pageParam } },
+        { signal },
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    select: (data) => data.pages.flatMap((page) => page.hits),
+    enabled: wanted,
+    staleTime: 30_000,
+    gcTime: 30 * 60_000,
+  });
 }
 
 /**
@@ -210,17 +250,107 @@ export function SearchBox({
   );
 }
 
+type Found = ReturnType<typeof collect>;
+
 /**
- * 「前 30 条，共 120 条，来自 12 个视频」 while the hits shown are not all of them, else how many
- * there are and from how many videos. Without the server's count per video, the videos are told
- * only once every hit is loaded.
+ * How many hits there are and from how many videos (the server counts both). From a server that
+ * does not count per video: 「前 30 条，共 120 条」 while the hits loaded are not all of them, and
+ * the videos only once every hit is loaded.
  */
-function countOf(found: ReturnType<typeof collect>, complete: boolean): string {
+function countOf(found: Found, complete: boolean): string {
   const shown = found.hits.length;
-  const hits = found.total > shown ? `前 ${shown} 条，共 ${found.total} 条` : `${found.total} 条`;
+  const partly = !found.counted && found.total > shown;
+  const hits = partly ? `前 ${shown} 条，共 ${found.total} 条` : `${found.total} 条`;
   if (!found.counted && !complete) return hits;
   const { count, atLeast } = found.videos;
   return `${hits}，来自${atLeast ? "至少 " : " "}${count} 个视频`;
+}
+
+/** What 加载更多 says it would add: more videos, when the server says how many there are. */
+function moreOf(found: Found): string {
+  if (!found.counted) return `已显示 ${found.hits.length} / ${found.total} · 加载更多`;
+  const { count, atLeast } = found.videos;
+  const shown = found.groups.length;
+  return atLeast
+    ? `已显示 ${shown} 个视频 · 加载更多`
+    : `已显示 ${shown} / ${count} 个视频 · 加载更多`;
+}
+
+/**
+ * One video's row: its cover and title, how many matches it has, and its lines (the first few
+ * until opened). Opened while some of its lines are not loaded, it asks for them itself.
+ */
+function HitRow({
+  group,
+  q,
+  open,
+  onToggle,
+}: {
+  group: HitGroup;
+  q: string;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const video = { to: "/videos/$id", params: { id: group.videoId } } as const;
+  const inAll = linesInAll(group);
+  const rest = useVideoLines(q, group.videoId, open && group.lines.length < inAll);
+  const lines = open ? withLines(group, rest.data ?? []) : group.firstLines;
+  // Not loaded yet: lines the server counts that the page does not have.
+  const missing = Math.max(0, inAll - lines.length);
+  return (
+    <article className="hit">
+      {/* The title is the same link, for keyboards and screen readers. */}
+      <Link {...video} className="hit-cover" tabIndex={-1} aria-hidden="true">
+        <CoverImage url={group.coverUrl} />
+      </Link>
+      <div className="hit-body">
+        <Link {...video} className="hit-head">
+          <HitTitle title={group.title} term={q} />
+        </Link>
+        <span className="hit-meta">
+          <span>{platformLabel[group.platform]}</span>
+          <span>{group.count} 处</span>
+          {group.titleMatch ? <span className="hit-at">标题</span> : null}
+        </span>
+        {lines.length > 0 ? (
+          <ul className="hit-lines">
+            {lines.map((line) => (
+              <li key={line.startMs}>
+                <Link {...video} search={{ t: line.startMs }} className="hit-line">
+                  <span className="hit-at">{formatTimestamp(line.startMs)}</span>
+                  <span className="hit-snippet">
+                    <Highlight text={line.snippet} term={q} />
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {open ? (
+          <div className="hit-more-row">
+            {missing === 0 ? null : rest.isFetching ? (
+              <span className="hit-more-note">正在加载其余 {missing} 处…</span>
+            ) : rest.isError ? (
+              <button type="button" className="hit-more" onClick={() => void rest.refetch()}>
+                其余 {missing} 处没加载出来 · 点一下再试
+              </button>
+            ) : rest.hasNextPage ? (
+              <button type="button" className="hit-more" onClick={() => void rest.fetchNextPage()}>
+                还有 {missing} 处没加载 · 加载
+              </button>
+            ) : null}
+            <button type="button" className="hit-more" aria-expanded={true} onClick={onToggle}>
+              收起
+            </button>
+          </div>
+        ) : inAll > lines.length ? (
+          <button type="button" className="hit-more" aria-expanded={false} onClick={onToggle}>
+            还有 {inAll - lines.length} 处 · 展开
+          </button>
+        ) : null}
+      </div>
+    </article>
+  );
 }
 
 /** The heading, one row per video with its matching lines, and 加载更多 while the server has more. */
@@ -246,8 +376,10 @@ export function SearchResults({
       if (!ids.delete(id)) ids.add(id);
       return { q, ids };
     });
+  // By itself only while the next page would bring another video's row: when it would only add
+  // lines to the rows shown (they stay folded), it waits to be asked.
   const more = useLoadMoreInView<HTMLButtonElement>(
-    counted !== null &&
+    counted?.brings.rows === true &&
       search.hasNextPage &&
       !search.isFetchingNextPage &&
       !search.isFetchNextPageError,
@@ -273,57 +405,19 @@ export function SearchResults({
         ) : hits.length === 0 ? (
           <p className="list-line list-quiet">没有找到「{q}」。</p>
         ) : (
-          found?.groups.map((group) => {
-            const video = { to: "/videos/$id", params: { id: group.videoId } } as const;
-            const open = isOpen(group.videoId);
-            const hidden = group.lines.length - group.firstLines.length;
-            const lines = open ? group.lines : group.firstLines;
-            return (
-              <article key={group.videoId} className="hit">
-                {/* The title is the same link, for keyboards and screen readers. */}
-                <Link {...video} className="hit-cover" tabIndex={-1} aria-hidden="true">
-                  <CoverImage url={group.coverUrl} />
-                </Link>
-                <div className="hit-body">
-                  <Link {...video} className="hit-head">
-                    <HitTitle title={group.title} term={q} />
-                  </Link>
-                  <span className="hit-meta">
-                    <span>{platformLabel[group.platform]}</span>
-                    <span>{group.count} 处</span>
-                    {group.titleMatch ? <span className="hit-at">标题</span> : null}
-                  </span>
-                  {lines.length > 0 ? (
-                    <ul className="hit-lines">
-                      {lines.map((line) => (
-                        <li key={line.startMs}>
-                          <Link {...video} search={{ t: line.startMs }} className="hit-line">
-                            <span className="hit-at">{formatTimestamp(line.startMs)}</span>
-                            <span className="hit-snippet">
-                              <Highlight text={line.snippet} term={q} />
-                            </span>
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                  {hidden > 0 ? (
-                    <button
-                      type="button"
-                      className="hit-more"
-                      aria-expanded={open}
-                      onClick={() => toggle(group.videoId)}
-                    >
-                      {open ? "收起" : `还有 ${hidden} 处 · 展开`}
-                    </button>
-                  ) : null}
-                </div>
-              </article>
-            );
-          })
+          found?.groups.map((group) => (
+            <HitRow
+              key={group.videoId}
+              group={group}
+              q={q}
+              open={isOpen(group.videoId)}
+              onToggle={() => toggle(group.videoId)}
+            />
+          ))
         )}
       </section>
-      {counted && search.hasNextPage ? (
+      {/* Every video has its row: what is left are more of their lines, each row's own 展开. */}
+      {counted && search.hasNextPage && counted.brings.videos ? (
         <div className="list-more">
           <button
             ref={more}
@@ -336,7 +430,7 @@ export function SearchResults({
               ? "加载中…"
               : search.isFetchNextPageError
                 ? "没加载出来 · 点一下再试"
-                : `已显示 ${counted.hits.length} / ${counted.total} · 加载更多`}
+                : moreOf(counted)}
           </button>
         </div>
       ) : null}

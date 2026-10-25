@@ -14,7 +14,7 @@ import { UPLOAD_ACCEPT } from "../../lib/audio/prepare";
 import { formatBytes, submittedText, truncate } from "../../lib/format";
 import { useMediaQuery, useReducedMotion } from "../../lib/useMediaQuery";
 import { ImportHint } from "../mobile/ImportHint";
-import { receiveFiles, takeHandedOver, useFileDragging } from "./FileDrop";
+import { receiveFiles, useFileDragging } from "./FileDrop";
 import { clearUploadError } from "./uploads";
 import { useUpload } from "./useUpload";
 
@@ -193,11 +193,7 @@ export function Composer({
   }
   const take = useRef(takeFile);
   take.current = takeFile;
-  useEffect(() => {
-    const handed = takeHandedOver();
-    if (handed) take.current(handed);
-    return receiveFiles((file) => take.current(file));
-  }, []);
+  useEffect(() => receiveFiles((file) => take.current(file)), []);
 
   // The error belongs to the visit: it does not wait on the page for the next one.
   useEffect(() => clearUploadError, []);
