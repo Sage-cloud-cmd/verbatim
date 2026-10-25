@@ -11,6 +11,7 @@ import {
   notesAdvice,
   notesLabel,
   oneLine,
+  remaking,
   retryAgainAdvice,
   stamp,
   toMcpVideo,
@@ -119,7 +120,9 @@ export async function videoContext(
       : [
           video.transcript.state === "failed"
             ? failedAdvice(ctx.publicOrigin, video).replace(/^下一步：/, "")
-            : "调用 get_video_status：它会等待转录并报告进度，然后按返回的 next 做。",
+            : remaking(video)
+              ? "正在重新转录：之前的原文照常可用 get_transcript 读（转好后版本号会变）；要等新的一版就调用 get_video_status。"
+              : "调用 get_video_status：它会等待转录并报告进度，然后按返回的 next 做。",
         ];
   // Notes are only ever written from a ready transcript; what to do about them follows from where
   // they stand, so that notes on their way are neither waited for nor asked for again.

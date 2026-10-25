@@ -135,6 +135,21 @@ function notReady(ctx: ToolContext, video: VideoDetail): ToolFailure {
   return new ToolFailure(lines.join("\n"));
 }
 
+/**
+ * What transcribing a video again costs and changes, said when it is asked for (there is no step
+ * to confirm it first): the whole video is recognised again on the person's own service, and a
+ * transcript that is there is replaced, its AI notes written again from the new one.
+ */
+function retryCost(video: VideoDetail): string {
+  const charge = "这会用用户自己的语音识别服务把整个视频重新识别一遍，按时长再计一次费";
+  if (video.transcriptInfo === null) return `${charge}。`;
+  const notes =
+    video.notes.state === "unconfigured"
+      ? ""
+      : "，AI 笔记也会按新原文重写一遍（写笔记的模型同样计费；人工改过的笔记不会被覆盖，只标为过时）";
+  return `${charge}；转好后原文换成新的一版${notes}。转好之前，之前的原文和笔记照常可读。`;
+}
+
 /** A transcript being made: nothing to submit again, something to wait for. */
 function inProgress(video: VideoSummary): boolean {
   return ["queued", "fetching", "transcribing"].includes(video.transcript.state);
@@ -401,7 +416,11 @@ export const toolHandlers: Handlers = {
 
   async get_video_notes(ctx, input) {
     const video = await ctx.library.getVideo(ctx.userId, input.video_id);
-    if (video.transcript.state !== "ready") throw notReady(ctx, video);
+    // The transcript there is, also while it is being made again: the old one stays until the
+    // new one replaces it, and a page names its revision.
+    if (video.transcript.state !== "ready" && video.transcriptInfo === null) {
+      throw notReady(ctx, video);
+    }
     let notes: Notes;
     try {
       notes = await ctx.library.notes(ctx.userId, video.id);
@@ -452,7 +471,11 @@ export const toolHandlers: Handlers = {
       throw new ToolFailure("to_seconds 必须大于 from_seconds。");
     }
     const video = await ctx.library.getVideo(ctx.userId, input.video_id);
-    if (video.transcript.state !== "ready") throw notReady(ctx, video);
+    // The transcript there is, also while it is being made again: the old one stays until the
+    // new one replaces it, and a page names its revision.
+    if (video.transcript.state !== "ready" && video.transcriptInfo === null) {
+      throw notReady(ctx, video);
+    }
 
     if (
       input.expected_revision !== undefined &&
@@ -486,7 +509,11 @@ export const toolHandlers: Handlers = {
           throw error;
         });
     return {
-      text: `${reused ? "复用正在处理的转录任务" : "已请求重新转录"}：${oneLine(video.title)}。下一步：现在就调用 get_video_status（video_id: \`${video.id}\`），它会等待转录并报告进度；若失败先解释原因，不要无限重试。`,
+      text: [
+        `${reused ? "复用正在处理的转录任务，没有再提交，不会多计费" : "已请求重新转录"}：${oneLine(video.title)}。`,
+        ...(reused ? [] : [retryCost(detail)]),
+        `下一步：${reused ? "" : "把上面这些告诉用户，然后"}调用 get_video_status（video_id: \`${video.id}\`），它会等待转录并报告进度；若失败先解释原因，不要无限重试。`,
+      ].join("\n"),
       structured: { video: toMcpVideo(video), reused },
     };
   },

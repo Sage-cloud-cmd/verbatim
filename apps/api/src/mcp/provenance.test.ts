@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mcpTools, type VideoDetail } from "@verbatim/contract";
-import { claimNextJob, finishJob, recordHeartbeat, saveTranscript, user } from "@verbatim/db";
+import {
+  claimNextJob,
+  finishJob,
+  providerSettings,
+  recordHeartbeat,
+  saveTranscript,
+  user,
+} from "@verbatim/db";
 import { testServer } from "../testing";
 import { fakeLibrary, fakePipeline, fakeSegments, fakeVideo, noUploadLinks } from "./fake-library";
 import { dbPipeline } from "./index";
@@ -247,5 +254,131 @@ describe("how a transcript was made", () => {
       expect(text).not.toContain("没有分出说话人");
       expect(text).not.toContain("重新转录没有成功");
     }
+  });
+});
+
+describe("transcribing a video again", () => {
+  let server: ReturnType<typeof testServer>;
+  let ctx: ToolContext;
+  beforeEach(() => {
+    server = testServer();
+    server.db.insert(user).values({ id: "alice", name: "alice", email: "a@example.test" }).run();
+    recordHeartbeat(server.db, "w");
+    ctx = {
+      library: server.library,
+      uploadLinks: server.uploadLinks.owner,
+      pipeline: dbPipeline(server.db),
+      userId: "alice",
+      publicOrigin: "https://v.example.test",
+      defaultWaitSeconds: 0,
+    };
+  });
+  afterEach(() => server.cleanup());
+
+  async function transcribed(llm: boolean) {
+    if (llm) {
+      server.db
+        .insert(providerSettings)
+        .values({
+          userId: "alice",
+          slot: "llm",
+          provider: "siliconflow",
+          model: "m",
+          apiKeyCipher: "unused",
+          keyHint: "",
+          updatedAt: new Date(),
+        })
+        .run();
+    }
+    const { video } = await server.library.importFromExtension("alice", {
+      kind: "subtitles",
+      pageUrl: "https://www.bilibili.com/video/BV1ab411c7d9",
+      title: "访谈",
+      language: "zh",
+      segments: [{ startMs: 0, endMs: 4000, text: "大家好，今天聊学习方法。" }],
+    });
+    return video.id;
+  }
+
+  test("of one already transcribed: says it is charged again and rewrites the notes, and the old transcript stays readable", async () => {
+    const id = await transcribed(true);
+    const asked = await toolHandlers.retry_transcription(ctx, { video_id: id });
+    expect(asked.structured.reused).toBe(false);
+    expect(asked.text.split("\n")).toEqual([
+      "已请求重新转录：访谈。",
+      "这会用用户自己的语音识别服务把整个视频重新识别一遍，按时长再计一次费；转好后原文换成新的一版，AI 笔记也会按新原文重写一遍（写笔记的模型同样计费；人工改过的笔记不会被覆盖，只标为过时）。转好之前，之前的原文和笔记照常可读。",
+      `下一步：把上面这些告诉用户，然后调用 get_video_status（video_id: \`${id}\`），它会等待转录并报告进度；若失败先解释原因，不要无限重试。`,
+    ]);
+
+    // While the new one is on its way, the old one is read as usual, said to be the old one.
+    const page = await toolHandlers.get_transcript(
+      ctx,
+      mcpTools.get_transcript.input.parse({ video_id: id }),
+    );
+    expect(page.text).toContain("大家好，今天聊学习方法。");
+    expect(page.text).toContain(
+      "这个视频正在重新转录：下面是之前那份原文，新的一版转好后会换掉它，版本号会变。",
+    );
+    const context = await toolHandlers.get_video_context(
+      ctx,
+      mcpTools.get_video_context.input.parse({ video_id: id }),
+    );
+    expect(context.structured.next_actions[0]).toStartWith(
+      "正在重新转录：之前的原文照常可用 get_transcript 读",
+    );
+
+    // Asked again meanwhile: the same task, nothing charged twice.
+    const again = await toolHandlers.retry_transcription(ctx, { video_id: id });
+    expect(again.structured.reused).toBe(true);
+    expect(again.text).toStartWith("复用正在处理的转录任务，没有再提交，不会多计费：访谈。");
+    expect(again.text).not.toContain("再计一次费");
+  });
+
+  test("without a notes model, or of one that never had a transcript, nothing is said of notes being rewritten", async () => {
+    // A video whose only transcription failed: there is nothing to replace.
+    const failedOnce = await toolHandlers.transcribe_video(ctx, {
+      url: "https://www.bilibili.com/video/BV1ab411c7d1",
+      wait_seconds: 0,
+    });
+    const job = claimNextJob(server.db, "w", 90_000);
+    expect(job?.videoId).toBe(failedOnce.structured.video.video_id);
+    finishJob(server.db, job?.id ?? "", "w", { state: "failed", code: "asr_failed", detail: null });
+    const retried = await toolHandlers.retry_transcription(ctx, {
+      video_id: failedOnce.structured.video.video_id,
+    });
+    expect(retried.text).toContain("按时长再计一次费。");
+    expect(retried.text).not.toContain("换成新的一版");
+
+    const id = await transcribed(false);
+    const asked = await toolHandlers.retry_transcription(ctx, { video_id: id });
+    expect(asked.text).toContain("按时长再计一次费；转好后原文换成新的一版。转好之前");
+    expect(asked.text).not.toContain("AI 笔记");
+  });
+
+  test("one too far off to wait for: the old transcript is offered to answer from meanwhile", async () => {
+    const remade: ToolContext = {
+      library: fakeLibrary([
+        fakeVideo(
+          "alice",
+          "v1",
+          {
+            durationMs: 7_200_000,
+            transcript: { state: "transcribing", progress: 5 },
+            transcriptInfo: { origin: "asr", engine: "x", segmentCount: 20, revision: 1 },
+          },
+          fakeSegments(20),
+        ),
+      ]),
+      uploadLinks: noUploadLinks,
+      pipeline: fakePipeline(),
+      userId: "alice",
+      publicOrigin: "https://v.example.test",
+      defaultWaitSeconds: 25,
+    };
+    const status = await toolHandlers.get_video_status(remade, { video_id: "v1", wait_seconds: 0 });
+    expect(status.structured.next).toBe("later");
+    expect(lastLine(status.text)).toContain(
+      "之前那份原文还在，用户的问题可以先用 get_transcript 读它来回答（video_id: `v1`）；然后告诉用户",
+    );
   });
 });

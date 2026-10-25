@@ -327,7 +327,7 @@ export const mcpTools = {
   retry_transcription: tool({
     title: "Retry transcription",
     description:
-      "Request transcription again only when the user asks to retry or rerecord this video. Reuses an active task. Requires a fetchable source or retained audio; may incur ASR charges. Read status to diagnose failures; do not automatically retry on a normal read failure. Existing edited notes follow the library's stale-note rule.",
+      "Request transcription again only when the user asks to retry or redo this video (for example to tell speakers apart). Reuses an active task. Requires a fetchable source or retained audio. It charges the user's speech-recognition service for the whole video again; for a video already transcribed, the new transcript replaces the old one once done and the AI notes are written again from it (notes a person edited are only marked stale), while until then the old transcript and notes stay readable. Read status to diagnose failures; do not automatically retry on a normal read failure.",
     input: z.object({ video_id: Id }),
     output: z.object({ video: McpVideo, reused: z.boolean() }),
   }),

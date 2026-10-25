@@ -189,10 +189,13 @@ export function nextStepText(
       // Always a number (see `Awaited` in the contract): the model repeats it and never makes one up.
       const wait = etaText(etaSeconds ?? 0);
       const back = `这一轮不要再等；他回来后调用 ${again}。`;
-      // What is recognised already is an answer the person can have now, said for what it is.
+      // What is recognised already, or the transcript being replaced, is an answer the person can
+      // have now, said for what it is.
       const meanwhile = soFar
         ? `上面是已经识别出来的前 ${formatTimestamp(soFar.shownToMs)}（不是完整原文）：用户的问题这部分能回答的，就先据此回答，并说明只依据到 ${formatTimestamp(soFar.shownToMs)}；然后`
-        : "";
+        : video.transcriptInfo && remaking({ ...video, transcriptInfo: video.transcriptInfo })
+          ? `之前那份原文还在，用户的问题可以先用 get_transcript 读它来回答（video_id: \`${video.id}\`）；然后`
+          : "";
       if (etaBasis === "recheck") {
         const queued = video.transcript.state === "queued";
         const spent =
@@ -617,5 +620,17 @@ export function howMade(video: VideoDetail): string[] {
       `最近一次重新转录没有成功：${jobErrorText(retried)}；下面是之前那份原文，没有被改动。`,
     );
   }
+  if (info && remaking(video)) {
+    lines.push("这个视频正在重新转录：下面是之前那份原文，新的一版转好后会换掉它，版本号会变。");
+  }
   return lines;
+}
+
+/** Being transcribed again while an earlier transcript is there to read. */
+export function remaking(video: Pick<VideoDetail, "transcript" | "transcriptInfo">): boolean {
+  const state = video.transcript.state;
+  return (
+    video.transcriptInfo !== null &&
+    (state === "queued" || state === "fetching" || state === "transcribing")
+  );
 }
