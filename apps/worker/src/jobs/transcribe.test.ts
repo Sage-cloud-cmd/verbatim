@@ -215,7 +215,7 @@ describe("a primary that stops short", () => {
     expect(findJob(db, jobId)?.state).toBe("succeeded");
     expect(findTranscript(db, "v")).toMatchObject({
       engine: BOTH,
-      backupBecause: "百炼响应超时（只有 02:05–04:00 由备用服务识别，其余是主服务识别的）",
+      backupBecause: "02:05–04:00（百炼响应超时）",
       gaps: null,
     });
     expect(allSegments(db, "v").map((s) => s.text)).toEqual([A.text, B.text, C.text]);
@@ -276,7 +276,7 @@ describe("a primary that stops short", () => {
     const stored = findTranscript(db, "v");
     expect(stored).toMatchObject({
       engine: BOTH,
-      backupBecause: "百炼返回 HTTP 400（InvalidParameter）（02:00–04:00 备用服务也没识别出文字）",
+      backupBecause: "百炼返回 HTTP 400（InvalidParameter）；02:00–04:00 备用服务也没识别出文字",
     });
     expect(stored && transcriptGaps(stored)).toEqual([LEFT]);
   });
@@ -306,7 +306,7 @@ describe("a primary that stops short", () => {
     const { worker } = startWorker(platforms);
     await worker.idle();
     expect(findTranscript(db, "v")?.backupBecause).toBe(
-      "百炼响应超时（只有 02:00–03:00 由备用服务识别，其余是主服务识别的；03:00–04:00 备用服务没补上：硅基流动余额不足）",
+      "02:00–03:00（百炼响应超时）；03:00–04:00 备用服务没补上：硅基流动余额不足",
     );
   });
 
@@ -388,9 +388,7 @@ describe("a primary that stops short", () => {
     await worker.idle();
     expect(handed).toBe(unfinished);
     const stored = findTranscript(db, "v");
-    expect(stored?.backupBecause).toBe(
-      "超时 ***（只有 02:00–04:00 由备用服务识别，其余是主服务识别的）",
-    );
+    expect(stored?.backupBecause).toBe("02:00–04:00（超时 ***）");
     expect(lines.join("\n")).not.toContain("LEAKY");
   });
 });
@@ -686,7 +684,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("through the real recognizers, scripted", (
     const stored = findTranscript(db, "v");
     expect(stored?.engine).toBe(BOTH);
     expect(stored?.backupBecause).toMatch(
-      /^百炼返回 HTTP 400（InvalidParameter）（只有 02:3\d–04:0\d 由备用服务识别，其余是主服务识别的）$/,
+      /^02:3\d–04:0\d（百炼返回 HTTP 400（InvalidParameter））$/,
     );
     expect(stored?.gaps).toBeNull();
     // The job's log says which job, which stretch and why; never what was said, a key or a link.

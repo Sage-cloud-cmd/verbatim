@@ -345,9 +345,13 @@ function asSpeech(
   let backupBecause: string | undefined;
   if (reasons.length > 0 && whole) backupBecause = reasons.join("；");
   else if (reasons.length > 0 && tookOver) {
+    // Only what the backup did, and why it was asked: nothing about the rest, which may have
+    // gaps of its own (listed with the transcript).
     const parts: string[] = [];
     if (tookOver.spans.length > 0 && !tookOver.all) {
-      parts.push(`只有 ${stretches(tookOver.spans)} 由备用服务识别，其余是主服务识别的`);
+      parts.push(`${stretches(tookOver.spans)}（${reasons[0]}）`);
+    } else if (!tookOver.all) {
+      parts.push(reasons[0] ?? "");
     }
     // Where the backup was asked and came back without text too: it was used there all the same.
     if (tookOver.emptied?.length) {
@@ -358,7 +362,7 @@ function asSpeech(
     if (unfilled.length > 0 && reasons.length > 1) {
       parts.push(`${stretches(unfilled)} 备用服务没补上：${reasons[1]}`);
     }
-    backupBecause = parts.length > 0 ? `${reasons[0]}（${parts.join("；")}）` : reasons.join("；");
+    backupBecause = tookOver.all && parts.length === 0 ? reasons.join("；") : parts.join("；");
   }
   const voiceless =
     voicesAsked &&
