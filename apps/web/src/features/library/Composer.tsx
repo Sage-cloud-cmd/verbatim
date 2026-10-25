@@ -20,6 +20,16 @@ import { useUpload } from "./useUpload";
 /** How long a submit is ignored after 粘贴: a double tap is quicker than this, a look is not. */
 const PASTE_SETTLE_MS = 400;
 
+/** Inputs that hold a choice, not text: a paste with one of them focused is nobody's. */
+const CHOICE_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "file"]);
+
+/** Whether `element` takes what is typed or pasted into it (a field, an editor). */
+function takesTyping(element: Element | null): boolean {
+  if (element?.tagName === "TEXTAREA") return true;
+  if (element?.tagName === "INPUT") return !CHOICE_INPUTS.has((element as HTMLInputElement).type);
+  return (element as HTMLElement | null)?.isContentEditable === true;
+}
+
 /**
  * Where a phrase in a hint or an error leads: the page that installs the extension, or the phone
  * guide. Not 「上传」 or 「录屏」 alone: 「上传失败：…」 starts every upload error.
@@ -220,6 +230,32 @@ export function Composer({
 
   const phone = useMediaQuery("(max-width: 719px)");
   const touch = useMediaQuery("(hover: none) and (pointer: coarse)");
+
+  // On a computer a link is pasted wherever the cursor is: ⌘V or Ctrl+V on the page, with no
+  // field taking it, fills the box and puts the cursor there. Not sent: the person looks first,
+  // as after pasting into the box itself. Only text with a link in it; anything else stays out.
+  const takePaste = useRef<(pasted: string) => boolean>(() => false);
+  takePaste.current = (pasted) => {
+    if (extractUrl(pasted) === null) return false;
+    setText(pasted);
+    setError(null);
+    upload.clearError();
+    field.current?.focus();
+    return true;
+  };
+  useEffect(() => {
+    if (touch) return;
+    const onPaste = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || takesTyping(document.activeElement)) return;
+      // Something open over the page (a dialog, a sheet) is what the person is busy with.
+      if (document.querySelector("dialog[open]")) return;
+      const pasted = event.clipboardData?.getData("text/plain").trim() ?? "";
+      if (takePaste.current(pasted)) event.preventDefault();
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [touch]);
+
   const busyUploading = upload.state !== null;
   const maxUpload = limits ? formatBytes(limits.maxUploadBytes) : null;
   const u = upload.state;

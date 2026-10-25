@@ -85,7 +85,7 @@ function LoginPage() {
   }
 
   // A pane opens with the cursor where the typing goes: the new password, or, back at signing
-  // in, the field the message is about. Not on arrival: the page itself opens without a focus.
+  // in, the field the message is about.
   const shownPane = useRef(pane);
   useEffect(() => {
     if (shownPane.current === pane) return;
@@ -93,6 +93,17 @@ function LoginPage() {
     const input = pane === "replace" ? newRef : failure?.field === "email" ? emailRef : passwordRef;
     input.current?.focus();
   }, [pane, failure]);
+
+  // On a computer the page opens with the cursor in 邮箱, ready to type. Not on a phone: there the
+  // keyboard would come up over the page before the person has looked at it.
+  const typesOnKeyboard = useMediaQuery("(hover: hover) and (pointer: fine)");
+  const focusedOnArrival = useRef(false);
+  useEffect(() => {
+    if (!typesOnKeyboard || focusedOnArrival.current) return;
+    focusedOnArrival.current = true;
+    if (document.activeElement === null || document.activeElement === document.body)
+      emailRef.current?.focus();
+  }, [typesOnKeyboard]);
 
   /** Signed in: what follows is the check mark, the welcome, and the page they were headed to. */
   function enter(name: string) {
