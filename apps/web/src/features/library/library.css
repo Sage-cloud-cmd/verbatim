@@ -747,6 +747,18 @@
 .hit-line > .hit-snippet {
   -webkit-line-clamp: 2;
 }
+/* 「还有 N 处 · 展开」: quiet, under the lines it would add to; the accent once pointed at. */
+.hit-more {
+  align-self: flex-start;
+  padding: 2px 0;
+  color: var(--mute);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: color 0.2s;
+}
+.hit-more:hover {
+  color: var(--accent);
+}
 .hit-cover .cover-empty {
   font-size: 24px;
 }

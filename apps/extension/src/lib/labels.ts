@@ -108,10 +108,21 @@ export const NO_ANSWER =
 
 /**
  * `transcriptInfo.backupBecause`: the backup recognizer made this transcript, and why the primary
- * was left (欠费, 超时…). The website's words, so both say the same.
+ * was left (欠费, 超时…), in the website's words. `partial`: it made only some stretches of it,
+ * which the reason then names (「…（只有 02:05–04:00 由备用服务识别，其余是主服务识别的）」).
  */
-export function backupText(reason: string): string {
-  return `这次是备用服务识别的，主服务没用上：${reason}`;
+export function backupText(reason: string, partial = false): string {
+  return partial
+    ? `部分片段由备用服务识别：${reason}`
+    : `这次是备用服务识别的，主服务没用上：${reason}`;
+}
+
+/**
+ * Whether more than one recognizer made the transcript: its `engine` then names each, joined by
+ * " + " (the primary for most of it, the backup for the stretches the primary failed).
+ */
+export function enginesShared(engine: string | null): boolean {
+  return engine?.includes(" + ") === true;
 }
 
 /** `transcriptInfo.speakersMissing`: voices were to be told apart, and the transcript has none. */

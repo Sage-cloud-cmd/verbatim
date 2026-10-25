@@ -22,6 +22,18 @@ test("hits are grouped by video in the order the server first named each", () =>
   expect(groups.map((g) => g.count)).toEqual([2, 2]);
 });
 
+test("a row first shows the three lines the server named first, in spoken order", () => {
+  // The server names a video's best matches first; a later page adds more of them.
+  const seconds = [50, 10, 30, 5, 70, 40];
+  const [group] = groupHits(seconds.map((s) => hit("a", s * 1_000)));
+  expect(group?.firstLines.map((l) => l.startMs / 1_000)).toEqual([10, 30, 50]);
+  // Opened, all of them, in spoken order.
+  expect(group?.lines.map((l) => l.startMs / 1_000)).toEqual([5, 10, 30, 40, 50, 70]);
+  // Three or fewer: nothing is held back.
+  const [few] = groupHits([hit("b", 9_000), hit("b", 2_000)]);
+  expect(few?.firstLines).toEqual(few?.lines ?? []);
+});
+
 test("the server's count per video wins over what is loaded, never below it", () => {
   const videos = [
     { videoId: "a", title: "视频 a", hits: 12 },

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  enginesShared,
   importStageText,
   keepPageOpen,
   launcherLabel,
@@ -100,4 +101,12 @@ test("the launcher and the status line say how much of the audio has arrived, on
   );
   expect(transcriptStatus({ state: "fetching", progress: 0 })).toBe("正在获取音频 0%");
   expect(transcriptStatus({ state: "fetching" })).toBe("正在获取音频");
+});
+
+test("a transcript two recognizers made is told apart from one the backup made alone", () => {
+  expect(enginesShared("dashscope/qwen-audio-3.1-asr-flash + siliconflow/Qwen3-ASR-1.7B")).toBe(
+    true,
+  );
+  expect(enginesShared("siliconflow/Qwen3-ASR-1.7B")).toBe(false);
+  expect(enginesShared(null)).toBe(false);
 });

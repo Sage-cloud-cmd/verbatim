@@ -6,14 +6,17 @@
 // when the version goes up, so new contents under an old version reach nobody, and the site's zip
 // for that version changes under the same name. apps/extension/packed.json records what the
 // current version holds (each built file's SHA-256); packing stops when the build no longer
-// matches it, and says what to do.
+// matches it, and says what to do. The live site's extension.json says whether the version is out
+// already: then only a new version will do (it is read with a short deadline, and left out when
+// the site cannot be reached).
 //
 // Usage: bun deploy/pack-extension.ts            build, compare with the record, pack (ship.sh)
 //        bun deploy/pack-extension.ts --record   build and record what this version holds
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-// deploy is not a workspace: reach the contract and core by path.
+// deploy is not a workspace: reach the contract, core and the extension's constants by path.
+import { DEFAULT_SERVER } from "../apps/extension/src/config";
 import { EXTENSION_RELEASE_PATH, ExtensionRelease } from "../packages/contract/src/account";
 import { isNewerVersion } from "../packages/core/src/domain/versions";
 
@@ -69,8 +72,37 @@ export function changedFiles(before: Contents, after: Contents): string[] {
   return [...paths].filter((path) => before[path] !== after[path]).sort();
 }
 
-/** Whether a build of `version` holding `files` may be packed, given the record; if not, why. */
-export function packVerdict(record: Packed | null, version: string, files: Contents): Verdict {
+/**
+ * The version the live site offers friends' extensions (its extension.json), or null when that
+ * cannot be told: offline, slow (`timeoutMs`), or an answer that is not a release.
+ */
+export async function liveVersion(
+  site: string,
+  get: (url: string, init: RequestInit) => Promise<Response> = fetch,
+  timeoutMs = 3_000,
+): Promise<string | null> {
+  try {
+    const response = await get(`${site}${EXTENSION_RELEASE_PATH}`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) return null;
+    const release = ExtensionRelease.safeParse(await response.json());
+    return release.success ? release.data.version : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a build of `version` holding `files` may be packed, given the record and the version
+ * the live site offers (`live`, null when unknown); if not, why.
+ */
+export function packVerdict(
+  record: Packed | null,
+  version: string,
+  files: Contents,
+  live: string | null = null,
+): Verdict {
   if (record === null || record.version !== version) {
     const recorded = record ? record.version : "（没有记录）";
     return {
@@ -82,6 +114,12 @@ export function packVerdict(record: Packed | null, version: string, files: Conte
   if (changed.length === 0) return { ok: true };
   const named =
     changed.slice(0, 5).join("、") + (changed.length > 5 ? ` 等 ${changed.length} 个` : "");
+  if (live === version) {
+    return {
+      ok: false,
+      message: `扩展 ${version} 已经在线上了（${EXTENSION_RELEASE_PATH} 写的就是 ${version}），这次构建的内容却和记录的不一样（${named}）。把 apps/extension/package.json 的 version 升一级，运行 ${RECORD_COMMAND}，提交后再发布；不能只重新记下 ${version}，那会换掉朋友已经装着的这个版本的安装包。`,
+    };
+  }
   return {
     ok: false,
     message: [
@@ -92,12 +130,28 @@ export function packVerdict(record: Packed | null, version: string, files: Conte
   };
 }
 
-/** Whether the record may say `version` from now on: never a version older than the one it has. */
-export function recordVerdict(record: Packed | null, version: string): Verdict {
+/**
+ * Whether the record may say `version` holds `files` from now on: never for a version older than
+ * the one it has, and not new contents for the version the live site already offers (`live`).
+ */
+export function recordVerdict(
+  record: Packed | null,
+  version: string,
+  files: Contents | null = null,
+  live: string | null = null,
+): Verdict {
   if (record && record.version !== version && !isNewerVersion(version, record.version)) {
     return {
       ok: false,
       message: `扩展的版本 ${version} 比 ${RECORD} 记的 ${record.version} 还旧：版本号只能往上升。`,
+    };
+  }
+  const replacing =
+    files !== null && record?.version === version && changedFiles(record.files, files).length > 0;
+  if (replacing && live === version) {
+    return {
+      ok: false,
+      message: `扩展 ${version} 已经在线上了，不能换掉它记下的内容：把 apps/extension/package.json 的 version 升一级，再运行 ${RECORD_COMMAND}。`,
     };
   }
   return { ok: true };
@@ -130,9 +184,11 @@ async function main(): Promise<void> {
   const version: string = manifest.version;
   const files = contentsOf(built);
   const record = parsePacked(existsSync(recordFile) ? readFileSync(recordFile, "utf8") : null);
+  // The site friends' extensions ask for updates; ship.sh checks the same one afterwards.
+  const live = await liveVersion(process.env.VERBATIM_SITE ?? DEFAULT_SERVER);
 
   if (process.argv.includes("--record")) {
-    const allowed = recordVerdict(record, version);
+    const allowed = recordVerdict(record, version, files, live);
     if (!allowed.ok) stop(allowed.message);
     const replaced = record?.version === version && changedFiles(record.files, files).length > 0;
     writeFileSync(recordFile, `${JSON.stringify({ version, files }, null, 2)}\n`);
@@ -144,7 +200,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const verdict = packVerdict(record, version, files);
+  const verdict = packVerdict(record, version, files, live);
   if (!verdict.ok) stop(verdict.message);
 
   // Files at the zip's root: unzipping makes one folder that has manifest.json directly inside,
