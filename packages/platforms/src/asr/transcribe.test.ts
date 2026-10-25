@@ -643,6 +643,16 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       expect(kept.unfinished.left).toEqual([span(six, 1), span(six, 3)]);
     });
 
+    test("chunks with sound that 百炼 hears no voice in, one after another, do not stop it: they say nothing about its state", async () => {
+      const refused = () =>
+        Response.json({ code: "CLIENT_ERROR", message: "no speech" }, { status: 400 });
+      const { fetch, asked } = providers(six, { 1: refused, 2: refused });
+      const stop = await stoppedShort(recognise(fetch, six, credentials, { lanes: 1 }).done);
+      // Each of the two asked twice, and every chunk after them still asked.
+      expect(asked).toEqual([0, 1, 1, 2, 2, 3, 4, 5]);
+      expect(stop.unfinished.left).toEqual([span(six, 1, 2)]);
+    });
+
     test("with no recognizer left, what came back is the transcript and what is missing its gaps, up to a fifth of the audio; more is the failure", async () => {
       const one = providers(six, { 0: invalid });
       const small = await stoppedShort(recognise(one.fetch, six, credentials).done);
@@ -793,42 +803,56 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     const wordless = () => Response.json({ output: { text: "", sentence: { words: [] } } });
 
     let twoChunks = { path: "", durationMs: 0 };
+    let hushedSecond = { path: "", durationMs: 0 };
     let warn: Mock<typeof console.warn>;
-    beforeAll(async () => {
-      // 70 s of tone, a pause, 60 s of tone: two chunks for 百炼, the second one the shorter.
+    /** 70 s of tone, a pause, 60 s of tone (at `level`): two chunks for 百炼, the second the shorter. */
+    async function twoTones(name: string, level = "") {
       const graph =
-        "sine=f=440:d=70[a];anullsrc=r=44100:cl=mono:d=1[b];sine=f=660:d=60[c];" +
+        `sine=f=440:d=70[a];anullsrc=r=44100:cl=mono:d=1[b];sine=f=660:d=60${level}[c];` +
         "[a][b][c]concat=n=3:v=0:a=1[out]";
       const made = Bun.spawnSync([
         tools.ffmpeg,
-        ...["-v", "error", "-filter_complex", graph, "-map", "[out]", join(dir, "two.wav")],
+        ...["-v", "error", "-filter_complex", graph, "-map", "[out]", join(dir, `${name}.wav`)],
       ]);
       expect(made.exitCode).toBe(0);
-      const work = join(dir, "two");
+      const work = join(dir, name);
       await Bun.write(join(work, ".keep"), "");
       const prepared = await prepareAudio(
         tools,
-        join(dir, "two.wav"),
+        join(dir, `${name}.wav`),
         work,
         600_000,
         new AbortController().signal,
       );
-      twoChunks = { path: prepared.audioPath, durationMs: prepared.durationMs };
+      return { path: prepared.audioPath, durationMs: prepared.durationMs };
+    }
+    beforeAll(async () => {
+      twoChunks = await twoTones("two");
+      // The second tone under the level of an ordinary pause, though not dead silence.
+      hushedSecond = await twoTones("hushed-second", ",volume=-25dB");
     });
     beforeEach(() => {
       warn = spyOn(console, "warn").mockImplementation(() => {});
     });
     afterEach(() => warn.mockRestore());
+    const logged = () => warn.mock.calls.map((call) => String(call[0]));
 
     /**
      * 百炼 answering each of the two chunks its own way (null: with the usual words), told apart
-     * by what was uploaded for them: the second chunk is the smallest upload of the three (the
-     * whole file goes up too, for the speakers).
+     * by what was uploaded for them: the second chunk is the smallest upload (the whole file goes
+     * up too, for the speakers). 硅基流动, when asked, answers `backupText`.
      */
-    function twoAnswers(first: (() => Response) | null, second: (() => Response) | null) {
+    function twoAnswers(
+      first: (() => Response) | null,
+      second: (() => Response) | null,
+      backupText = "备用。",
+    ) {
       const route = bailian({ statuses: ["RUNNING"] });
       const sizes = new Map<string, number>();
       return fakeFetch(async (request) => {
+        if (request.url.startsWith("https://api.siliconflow.cn/")) {
+          return Response.json({ text: backupText });
+        }
         if (request.url.startsWith(OSS)) {
           const form = request.body as FormData;
           sizes.set(String(form.get("key")), (form.get("file") as File).size);
@@ -843,35 +867,108 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       });
     }
 
-    test.each([
-      ["refuses a chunk with 400 CLIENT_ERROR", refusal],
-      ["answers a chunk without words", wordless],
-    ])("百炼 %s: that chunk is empty, the rest is the transcript", async (_, answer) => {
-      const { fetch, seen } = twoAnswers(null, answer);
+    const stoppedShort = async (done: Promise<unknown>) => {
+      const error = await done.then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(UnfinishedRecognition);
+      return error as UnfinishedRecognition;
+    };
+    const UNHEARD = "百炼说有声音的一段里没有人声（HTTP 400 CLIENT_ERROR）";
+    // Where the second chunk is: after the first tone and its pause, to the end.
+    const SECOND = /01:1\d–02:1\d/;
+
+    test("百炼 answers a chunk without words: that chunk is empty, the rest is the transcript", async () => {
+      const { fetch, seen } = twoAnswers(null, wordless);
       const result = await run(fetch, undefined, twoChunks).done;
       result.speakers?.cancel();
       expect(result.segments).toStrictEqual(plain);
+      expect(result.gaps).toBeUndefined();
       expect(generations(seen)).toBe(2);
-      // One log line: how many chunks were empty, of how many.
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0]?.[0])).toMatch(/^百炼有 1 段没有识别出文字（共 2 段）/);
+      // One log line: how many chunks were empty, of how many, and where; never what.
+      expect(logged()).toHaveLength(1);
+      expect(logged()[0]).toMatch(/^百炼有 1 段没有识别出文字（共 2 段），按没有人说话处理：/);
+      expect(logged()[0]).toMatch(SECOND);
     });
 
-    test("百炼 refuses one chunk and finds no words in the other: the refusal is the failure", async () => {
+    test("百炼 turns away a chunk that holds sound: asked once more, it is left for the next recognizer, not taken for silence", async () => {
+      const { fetch, seen } = twoAnswers(null, refusal);
+      const stop = await stoppedShort(run(fetch, undefined, twoChunks).done);
+      expect(stop).toMatchObject({ code: "asr_failed", detail: UNHEARD });
+      // The first chunk once, the second twice.
+      expect(generations(seen)).toBe(3);
+      expect(stop.unfinished.left).toHaveLength(1);
+      expect(
+        logged().some((line) => line.includes("有声音却没有听出文字") && SECOND.test(line)),
+      ).toBe(true);
+      // With no recognizer left it is marked missing, however much of the audio it is: a
+      // recognizer that answered "nobody speaks" will not answer otherwise next time.
+      const result = stop.unfinished.settle();
+      result.speakers?.cancel();
+      expect(result.segments).toStrictEqual(plain);
+      expect(result.gaps).toEqual([...stop.unfinished.left]);
+    });
+
+    test("a chunk the next recognizer finds no words in either is a gap; words from it are the transcript", async () => {
+      for (const [backupText, gaps] of [
+        ["", 1],
+        ["备用。", 0],
+      ] as const) {
+        const { fetch } = twoAnswers(null, refusal, backupText);
+        const stop = await stoppedShort(run(fetch, undefined, twoChunks).done);
+        const next = transcribe(
+          { fetch, userAgent: "test", tools, concurrency: 4, retryTimeScale: 0.001 },
+          twoChunks,
+          {
+            provider: "siliconflow",
+            baseUrl: null,
+            model: "FunAudioLLM/SenseVoiceSmall",
+            apiKey: KEY,
+          },
+          new AbortController().signal,
+          () => {},
+          undefined,
+          { unfinished: stop.unfinished },
+        );
+        const result = gaps === 0 ? await next : (await stoppedShort(next)).unfinished.settle();
+        result.speakers?.cancel();
+        expect(result.gaps?.length ?? 0).toBe(gaps);
+        expect(result.segments.slice(0, 2)).toStrictEqual(plain);
+        expect(result.segments.length > 2).toBe(gaps === 0);
+      }
+    });
+
+    test("百炼 turning away a chunk quieter than a pause is believed: not asked again, no gap", async () => {
+      const { fetch, seen } = twoAnswers(null, refusal);
+      const result = await run(fetch, undefined, hushedSecond).done;
+      result.speakers?.cancel();
+      expect(result.segments).toStrictEqual(plain);
+      expect(result.gaps).toBeUndefined();
+      expect(generations(seen)).toBe(2);
+    });
+
+    test("百炼 turns away one chunk and finds no words in the other: the refusal is the failure", async () => {
       const { fetch } = twoAnswers(refusal, wordless);
-      await expect(run(fetch, undefined, twoChunks).done).rejects.toMatchObject({
-        code: "asr_failed",
-        detail: "百炼返回 HTTP 400（CLIENT_ERROR）",
-      });
+      const stop = await stoppedShort(run(fetch, undefined, twoChunks).done);
+      expect(stop).toMatchObject({ code: "asr_failed", detail: UNHEARD });
+      expect(() => stop.unfinished.settle()).toThrow(
+        expect.objectContaining({ code: "asr_failed", detail: UNHEARD }),
+      );
     });
 
-    test("another kind of 400 fails the transcript even when other chunks have words", async () => {
+    test("another kind of 400 is a failure of that chunk, and counts as missing", async () => {
       const invalid = () => Response.json({ code: "InvalidParameter" }, { status: 400 });
       const { fetch } = twoAnswers(null, invalid);
-      await expect(run(fetch, undefined, twoChunks).done).rejects.toMatchObject({
+      const stop = await stoppedShort(run(fetch, undefined, twoChunks).done);
+      expect(stop).toMatchObject({
         code: "asr_failed",
         detail: "百炼返回 HTTP 400（InvalidParameter）",
       });
+      // Nearly half the audio: too much to pass off as the transcript.
+      expect(() => stop.unfinished.settle()).toThrow(
+        expect.objectContaining({ detail: "百炼返回 HTTP 400（InvalidParameter）" }),
+      );
     });
 
     test("百炼 finds no words in any chunk: no segments, and the speakers are called off", async () => {

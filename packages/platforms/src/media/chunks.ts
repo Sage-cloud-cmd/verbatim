@@ -15,8 +15,12 @@ export type Span = { startMs: number; endMs: number };
  */
 export type Silences = { dead: Span[]; silent: Span[]; quiet: Span[]; soft: Span[] };
 
-/** A piece of audio sent to a recognizer. `speechMs` is how much of it is not dead silence. */
-export type PlannedChunk = Span & { speechMs: number };
+/**
+ * A piece of audio sent to a recognizer. `speechMs` is how much of it is not dead silence;
+ * `soundMs` how much is louder than an ordinary pause (outside every `silent` span), which is
+ * what a recognizer saying it hears nobody is weighed against.
+ */
+export type PlannedChunk = Span & { speechMs: number; soundMs: number };
 
 /** Margin kept around sound when a chunk is trimmed to a dead span, so soft onsets survive. */
 const PAD_MS = 150;
@@ -134,8 +138,10 @@ export function planChunks(durationMs: number, silences: Silences, maxMs: number
       ? Math.max(span.startMs, Math.min(span.endMs, tail.startMs + PAD_MS))
       : span.endMs;
     const trimmed = { startMs: span.startMs, endMs };
-    const speechMs = endMs - span.startMs - dead.reduce((sum, s) => sum + overlap(s, trimmed), 0);
-    if (speechMs > 0) chunks.push({ ...trimmed, speechMs });
+    const outside = (spans: readonly Span[]) =>
+      endMs - span.startMs - spans.reduce((sum, s) => sum + overlap(s, trimmed), 0);
+    const speechMs = outside(dead);
+    if (speechMs > 0) chunks.push({ ...trimmed, speechMs, soundMs: outside(silences.silent) });
   }
   return chunks;
 }
