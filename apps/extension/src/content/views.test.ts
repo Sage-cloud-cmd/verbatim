@@ -84,6 +84,7 @@ const input = (over: Partial<TranscriptInput> = {}): TranscriptInput => ({
   busy: null,
   stage: null,
   error: null,
+  info: null,
   ...over,
 });
 
@@ -136,5 +137,60 @@ describe("a transcription again that did not work out", () => {
 
   test("nothing is said while the latest transcription is the one shown", () => {
     expect(text(transcriptTop(input(), actions))).not.toContain("重新转录");
+  });
+});
+
+describe("how the transcript came about", () => {
+  const info = (over: Partial<NonNullable<TranscriptInput["info"]>> = {}) => ({
+    backupBecause: null,
+    gaps: [],
+    speakersMissing: null,
+    ...over,
+  });
+
+  test("made by the backup recognizer: why the primary was left, and the way to settings", () => {
+    clicked.length = 0;
+    const nodes = transcriptTop(input({ info: info({ backupBecause: "百炼账户欠费" }) }), actions);
+    expect(text(nodes)).toContain("这次是备用服务识别的，主服务没用上：百炼账户欠费");
+    buttons(nodes)
+      .find((node) => node.textContent === "去设置")
+      ?.click();
+    expect(clicked).toEqual(["settings"]);
+  });
+
+  test("minutes that came back without text are named, a few of them, and voices not told apart say why", () => {
+    const gaps = [
+      { startMs: 185_000, endMs: 220_000 },
+      { startMs: 600_000, endMs: 630_000 },
+      { startMs: 3_600_000, endMs: 3_660_000 },
+      { startMs: 4_000_000, endMs: 4_010_000 },
+    ];
+    const said = text(
+      transcriptTop(
+        input({ info: info({ gaps, speakersMissing: "音频太长，没法区分" }) }),
+        actions,
+      ),
+    );
+    expect(said).toContain("有 4 段没识别出文字");
+    expect(said).toContain("03:05–03:40、10:00–10:30、1:00:00–1:01:00 等");
+    expect(said).not.toContain("1:06:40");
+    expect(said).toContain("没有分出说话人：音频太长，没法区分");
+  });
+
+  test("a transcript made as asked says nothing more, nor does one still being made", () => {
+    const plain = text(transcriptTop(input({ info: info() }), actions));
+    expect(plain).not.toContain("备用");
+    expect(plain).not.toContain("没识别出");
+    expect(plain).not.toContain("说话人");
+    // While transcribing again, what is known is about the transcript being replaced.
+    const running = transcriptTop(
+      input({
+        state: { state: "transcribing", progress: 10 },
+        info: info({ backupBecause: "超时", gaps: [{ startMs: 0, endMs: 1_000 }] }),
+      }),
+      actions,
+    );
+    expect(text(running)).not.toContain("备用");
+    expect(text(running)).not.toContain("没识别出");
   });
 });
