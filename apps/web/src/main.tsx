@@ -78,7 +78,11 @@ window.addEventListener("online", () => {
 const router = createRouter({
   routeTree,
   context: { queryClient },
+  // A link the pointer rests on (or the keyboard focuses) gets its page ready: its code, and what
+  // the page reads (the video page's loader). After 150 ms: a pointer only passing over a card on
+  // its way to another fetches nothing. A finger down on a link starts at once.
   defaultPreload: "intent",
+  defaultPreloadDelay: 150,
   defaultPreloadStaleTime: 0,
   scrollRestoration: true,
 });

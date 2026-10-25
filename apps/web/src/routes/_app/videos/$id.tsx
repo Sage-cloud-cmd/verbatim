@@ -2,7 +2,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { describeError, isApiError } from "../../../api/errors";
-import { cachedSummary, limitsQuery, loadVideoPage, videoQuery } from "../../../api/queries";
+import {
+  cachedSummary,
+  fetchVideoAhead,
+  limitsQuery,
+  loadVideoPage,
+  videoQuery,
+} from "../../../api/queries";
 import { ErrorNote, Loading } from "../../../components/common";
 import { Icon } from "../../../components/Icon";
 import { Segmented } from "../../../components/Segmented";
@@ -45,9 +51,12 @@ export const Route = createFileRoute("/_app/videos/$id")({
     return Number.isFinite(t) && t >= 0 ? { t: Math.floor(t) } : {};
   },
   // Nothing is waited for: the page opens at once on what a list already knows about the video,
-  // while the video, its notes and its transcript are fetched side by side.
+  // while the video, its notes and its transcript are fetched side by side. A link to it about to
+  // be followed (main.tsx: the pointer resting on it, the keyboard focus, a finger down) fetches
+  // them ahead, so the click finds them there.
   loader: ({ context, params, preload }) => {
-    loadVideoPage(context.queryClient, params.id, !preload);
+    if (preload) fetchVideoAhead(context.queryClient, params.id);
+    else loadVideoPage(context.queryClient, params.id, true);
   },
   component: DetailPage,
 });

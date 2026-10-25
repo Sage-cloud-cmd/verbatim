@@ -1,13 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
-import { type InfiniteData, QueryClient } from "@tanstack/react-query";
+import { type InfiniteData, QueryClient, QueryObserver } from "@tanstack/react-query";
 import type { VideoSummary } from "@verbatim/contract";
 import type { EarlyStore } from "./earlyScript";
 import {
+  fetchVideoAhead,
   keys,
   type ListPage,
   loadLibrary,
   loadVideoPage,
   transcriptQuery,
+  videoQuery,
   whoIsSignedIn,
 } from "./queries";
 
@@ -203,6 +205,83 @@ test("resting on a link fetches ahead only what the browser will keep", async ()
   ]);
   // Nothing known (a search hit outside the loaded pages): only the video itself.
   expect(await pageAsks(newClient(), false)).toEqual(["/"]);
+});
+
+/**
+ * A server that never answers, as on a slow line: every request waits. What was asked, by path
+ * under /api/videos, and which of those the page gave up on.
+ */
+function slowServer() {
+  const asked: { path: string; dropped: boolean }[] = [];
+  globalThis.fetch = ((input: string, init: RequestInit = {}) => {
+    const request = {
+      path: input.replace("/api/videos/", "").replace(/\?.*$/, ""),
+      dropped: false,
+    };
+    asked.push(request);
+    return new Promise((_, reject) => {
+      init.signal?.addEventListener("abort", () => {
+        request.dropped = true;
+        reject(new DOMException("aborted", "AbortError"));
+      });
+    });
+  }) as unknown as typeof fetch;
+  return {
+    /** The paths still on their way. */
+    waiting: () => asked.filter((r) => !r.dropped).map((r) => r.path),
+    dropped: () => asked.filter((r) => r.dropped).map((r) => r.path),
+  };
+}
+
+/** A library list holding these videos, all with notes and a transcript to read. */
+function libraryOf(...ids: string[]) {
+  const client = newClient();
+  client.setQueryData<InfiniteData<ListPage>>(keys.videoList(undefined, "newest"), {
+    pages: [
+      { items: ids.map((id) => ({ ...listed, id })), nextCursor: null, total: 1, sort: "newest" },
+    ],
+    pageParams: [undefined],
+  });
+  return client;
+}
+
+test("a pointer drawn across the cards leaves at most two videos being fetched ahead", async () => {
+  const server = slowServer();
+  const client = libraryOf("a", "b", "c");
+  fetchVideoAhead(client, "a");
+  fetchVideoAhead(client, "b");
+  await Bun.sleep(0);
+  expect(server.dropped()).toEqual([]);
+  // A third: the first one pointed at gives way, the last two go on.
+  fetchVideoAhead(client, "c");
+  await Bun.sleep(0);
+  expect(server.dropped().toSorted()).toEqual(["a", "a/notes", "a/transcript"]);
+  expect(server.waiting().toSorted()).toEqual([
+    "b",
+    "b/notes",
+    "b/transcript",
+    "c",
+    "c/notes",
+    "c/transcript",
+  ]);
+});
+
+test("pointing at a card again keeps its place; an open page keeps what it reads", async () => {
+  const server = slowServer();
+  const client = libraryOf("a", "b", "c", "d");
+  // The page of `a` is open (something reads its video).
+  const reading = new QueryObserver(client, videoQuery("a")).subscribe(() => undefined);
+  fetchVideoAhead(client, "a");
+  fetchVideoAhead(client, "b");
+  // Back on `b`: still two, nothing given up.
+  fetchVideoAhead(client, "b");
+  await Bun.sleep(0);
+  expect(server.dropped()).toEqual([]);
+  fetchVideoAhead(client, "c");
+  await Bun.sleep(0);
+  // `a` gives way, but not the video its open page reads.
+  expect(server.dropped().toSorted()).toEqual(["a/notes", "a/transcript"]);
+  reading();
 });
 
 // ---------------------------------------------------------------- getting the library ready
