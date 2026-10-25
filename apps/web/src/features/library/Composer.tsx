@@ -11,14 +11,25 @@ import { Icon } from "../../components/Icon";
 import { showToast, toast } from "../../components/toast";
 import { UploadCard } from "../../components/UploadCard";
 import { UPLOAD_ACCEPT } from "../../lib/audio/prepare";
-import { formatBytes, truncate } from "../../lib/format";
-import { useMediaQuery } from "../../lib/useMediaQuery";
+import { formatBytes, submittedText, truncate } from "../../lib/format";
+import { useMediaQuery, useReducedMotion } from "../../lib/useMediaQuery";
 import { ImportHint } from "../mobile/ImportHint";
+import { receiveFiles, takeHandedOver, useFileDragging } from "./FileDrop";
 import { clearUploadError } from "./uploads";
 import { useUpload } from "./useUpload";
 
 /** How long a submit is ignored after 粘贴: a double tap is quicker than this, a look is not. */
 const PASTE_SETTLE_MS = 400;
+
+/** Inputs that hold a choice, not text: a paste with one of them focused is nobody's. */
+const CHOICE_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "file"]);
+
+/** Whether `element` takes what is typed or pasted into it (a field, an editor). */
+function takesTyping(element: Element | null): boolean {
+  if (element?.tagName === "TEXTAREA") return true;
+  if (element?.tagName === "INPUT") return !CHOICE_INPUTS.has((element as HTMLInputElement).type);
+  return (element as HTMLElement | null)?.isContentEditable === true;
+}
 
 /**
  * Where a phrase in a hint or an error leads: the page that installs the extension, or the phone
@@ -65,23 +76,20 @@ export function Composer({
   const navigate = useNavigate();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [dragging, setDragging] = useState(false);
+  const dragging = useFileDragging();
+  const reduced = useReducedMotion();
+  const section = useRef<HTMLElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLInputElement>(null);
   /** When 粘贴 last filled the box. */
   const pastedAt = useRef(Number.NEGATIVE_INFINITY);
 
-  function announce({ video, reused }: CreateVideoResponse) {
+  function announce(result: CreateVideoResponse) {
     const open = {
       label: "打开",
-      onClick: () => void navigate({ to: "/videos/$id", params: { id: video.id } }),
+      onClick: () => void navigate({ to: "/videos/$id", params: { id: result.video.id } }),
     };
-    const text = !reused
-      ? "已提交，马上开始转录"
-      : video.transcript.state === "queued"
-        ? "这个视频已在库里，上次转录失败，已重新排队"
-        : "这个视频已经在库里了";
-    showToast(text, { tone: reused ? "info" : "success", action: open });
+    showToast(submittedText(result), { tone: result.reused ? "info" : "success", action: open });
   }
 
   const upload = useUpload({ limits, activeJobs, onCreated: announce });
@@ -172,54 +180,56 @@ export function Composer({
     const file = files?.[0];
     if (file) void upload.start(file);
   }
-  const pick = useRef(pickFile);
-  pick.current = pickFile;
 
-  // The error belongs to the visit: it does not wait on the page for the next one.
-
-  // The error belongs to the visit: it does not wait on the page for the next one.
+  /**
+   * A file dropped anywhere on the page, or brought from another page: it goes up, and the card
+   * that follows it comes into view (it is here, at the top, however far down the page was).
+   */
+  function takeFile(file: File) {
+    void upload.start(file);
+    requestAnimationFrame(() =>
+      section.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" }),
+    );
+  }
+  const take = useRef(takeFile);
+  take.current = takeFile;
+  useEffect(() => {
+    const handed = takeHandedOver();
+    if (handed) take.current(handed);
+    return receiveFiles((file) => take.current(file));
+  }, []);
 
   // The error belongs to the visit: it does not wait on the page for the next one.
   useEffect(() => clearUploadError, []);
 
-  // A file can be dropped anywhere on the page, which also keeps the browser from opening it.
-  useEffect(() => {
-    let depth = 0;
-    const carriesFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files") ?? false;
-    const enter = (e: DragEvent) => {
-      if (!carriesFiles(e)) return;
-      depth += 1;
-      setDragging(true);
-    };
-    const leave = (e: DragEvent) => {
-      if (!carriesFiles(e)) return;
-      depth = Math.max(0, depth - 1);
-      if (depth === 0) setDragging(false);
-    };
-    const over = (e: DragEvent) => {
-      if (carriesFiles(e)) e.preventDefault();
-    };
-    const drop = (e: DragEvent) => {
-      if (!carriesFiles(e)) return;
-      e.preventDefault();
-      depth = 0;
-      setDragging(false);
-      pick.current(e.dataTransfer?.files ?? null);
-    };
-    window.addEventListener("dragenter", enter);
-    window.addEventListener("dragleave", leave);
-    window.addEventListener("dragover", over);
-    window.addEventListener("drop", drop);
-    return () => {
-      window.removeEventListener("dragenter", enter);
-      window.removeEventListener("dragleave", leave);
-      window.removeEventListener("dragover", over);
-      window.removeEventListener("drop", drop);
-    };
-  }, []);
-
   const phone = useMediaQuery("(max-width: 719px)");
   const touch = useMediaQuery("(hover: none) and (pointer: coarse)");
+
+  // On a computer a link is pasted wherever the cursor is: ⌘V or Ctrl+V on the page, with no
+  // field taking it, fills the box and puts the cursor there. Not sent: the person looks first,
+  // as after pasting into the box itself. Only text with a link in it; anything else stays out.
+  const takePaste = useRef<(pasted: string) => boolean>(() => false);
+  takePaste.current = (pasted) => {
+    if (extractUrl(pasted) === null) return false;
+    setText(pasted);
+    setError(null);
+    upload.clearError();
+    field.current?.focus();
+    return true;
+  };
+  useEffect(() => {
+    if (touch) return;
+    const onPaste = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || takesTyping(document.activeElement)) return;
+      // Something open over the page (a dialog, a sheet) is what the person is busy with.
+      if (document.querySelector("dialog[open]")) return;
+      const pasted = event.clipboardData?.getData("text/plain").trim() ?? "";
+      if (takePaste.current(pasted)) event.preventDefault();
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [touch]);
+
   const busyUploading = upload.state !== null;
   const maxUpload = limits ? formatBytes(limits.maxUploadBytes) : null;
   const u = upload.state;
@@ -228,7 +238,7 @@ export function Composer({
   const sending = submit.isPending && inFlight.current.has(extractUrl(text) ?? "");
 
   return (
-    <section className="composer" aria-label="添加视频">
+    <section ref={section} className="composer" aria-label="添加视频">
       <form className="composer-row" onSubmit={onSubmit}>
         <div
           className="composer-field"

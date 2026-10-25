@@ -437,6 +437,25 @@ function writeChoice(audio: boolean): void {
   }
 }
 
+/** Where this browser remembers that the offer to jump with the audio was turned down. */
+const JUMP_HINT_KEY = "verbatim:bili-jump-hint";
+
+function jumpHintDeclined(): boolean {
+  try {
+    return localStorage.getItem(JUMP_HINT_KEY) === "declined";
+  } catch {
+    return false;
+  }
+}
+
+function declineJumpHint(): void {
+  try {
+    localStorage.setItem(JUMP_HINT_KEY, "declined");
+  } catch {
+    // Storage is closed: the offer is gone for this page only.
+  }
+}
+
 /**
  * Whether this viewer is on our audio wherever a video has any: they chose it, or never chose and
  * the platform's player cannot jump. The page asks before it draws a platform's player from a
@@ -466,6 +485,13 @@ export function Player({
   const last = useRef(initialMs);
   /** Where a player that is put up anew begins, and whether it plays at once. */
   const [start, setStart] = useState({ ms: initialMs, play: false });
+  /**
+   * The B 站 player loads its page again at every jump. Where the audio is there too, the first
+   * jump on the page offers it instead, until the person turns the offer down for good.
+   */
+  const [jumpHint, setJumpHint] = useState(false);
+  const switchable = useRef(false);
+  switchable.current = canSwitchToAudio(video);
   const report = useCallback(
     (ms: number) => {
       last.current = ms;
@@ -477,12 +503,21 @@ export function Player({
     (control: PlayerControl | null) => {
       const seek = (ms: number) => {
         last.current = ms;
+        if (control?.kind === "bilibili" && switchable.current && !jumpHintDeclined())
+          setJumpHint(true);
         return control?.seek(ms) ?? "unsupported";
       };
       onControl(control && { ...control, seek });
     },
     [onControl],
   );
+  /** To the other player, where this one is; the choice stays from now on. */
+  const switchTo = (audio: boolean, play: boolean) => {
+    setStart({ ms: last.current, play });
+    setChoice(audio);
+    writeChoice(audio);
+    setJumpHint(false);
+  };
   const retry = useCallback((ms?: number) => {
     setStart({ ms: ms ?? last.current, play: ms !== undefined });
     setFailed(null);
@@ -532,20 +567,42 @@ export function Player({
       ) : (
         <NoneSurface key={key} ready={video.transcript.state === "ready"} {...props} />
       )}
+      {jumpHint && playback.kind === "bilibili" ? (
+        <div className="note player-hint" role="status">
+          <Icon name="info" />
+          <span className="note-text">B 站播放器每跳一次都要重新加载。</span>
+          {/* Plays on from the moment just jumped to: the person was about to watch it. */}
+          <button
+            type="button"
+            className="btn btn-tinted btn-sm"
+            onClick={() => switchTo(true, true)}
+          >
+            改用音频，跳转不用重新加载
+          </button>
+          <button
+            type="button"
+            className="btn btn-gray btn-sm"
+            onClick={() => {
+              setJumpHint(false);
+              declineJumpHint();
+            }}
+          >
+            不用了
+          </button>
+        </div>
+      ) : null}
       <div className="player-foot">
         {fellBack ? <span>播放器加载失败，已改为原站链接。</span> : null}
-        {playback.kind === "bilibili" ? <span>B 站播放器跳转时会重新加载。</span> : null}
+        {/* Said once on the page: the offer above says it while it is up. */}
+        {playback.kind === "bilibili" && !jumpHint ? (
+          <span>B 站播放器跳转时会重新加载。</span>
+        ) : null}
         {playback.kind === "douyin" ? <span>抖音播放器不支持跳转，请手动拖动进度条。</span> : null}
         {canSwitchToAudio(video) ? (
           <button
             type="button"
             className="player-switch"
-            onClick={() => {
-              // The other player takes over where this one is, and stays the choice from now on.
-              setStart({ ms: last.current, play: false });
-              setChoice(!preferAudio);
-              writeChoice(!preferAudio);
-            }}
+            onClick={() => switchTo(!preferAudio, false)}
           >
             {preferAudio ? "改用原站播放器" : "改用音频播放（可精确跳转）"}
           </button>

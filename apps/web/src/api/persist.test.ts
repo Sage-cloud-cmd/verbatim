@@ -160,12 +160,14 @@ test("the next visit opens on what the last one showed, and asks for all of it a
   const notes: unknown = before.getQueryData(keys.notes(videoId));
   expect(notes).toMatchObject({ markdown: expect.any(String) });
   expect<unknown>(after.getQueryData(keys.notes(videoId))).toEqual(notes);
-  // The list comes back as its first page only, as a fresh visit would fetch it.
-  const firstPage = before.getQueryData(list.queryKey)?.pages[0];
-  expect(firstPage?.items.length).toBeGreaterThan(0);
+  // The list comes back with both pages that were loaded, each asked for by the cursor the page
+  // before it ended with: going on with 加载更多, or refreshing, continues where it stood.
+  const shown = before.getQueryData(list.queryKey);
+  expect(shown?.pages[0]?.items.length).toBeGreaterThan(0);
+  expect(shown?.pages[0]?.nextCursor).toEqual(expect.any(String));
   expect<unknown>(after.getQueryData(list.queryKey)).toEqual({
-    pages: [firstPage],
-    pageParams: [undefined],
+    pages: shown?.pages,
+    pageParams: [undefined, shown?.pages[0]?.nextCursor],
   });
 
   // Last known, not current: each one is out of date however recently it was fetched, with the
@@ -240,13 +242,73 @@ test("of many lists and videos, the ones looked at last are kept", async () => {
   expect(ids("video")).toEqual(["v19", "v18", "v17", "v16", "v15", "v14", "v13", "v12", "v11", "v10", "v9", "v8"]); // biome-ignore format: one row reads better
   // Notes stay with their video, and go with it.
   expect(ids("notes")).toEqual(["v18", "v16", "v14", "v12", "v10", "v8"]);
-  const lists = queries.flatMap((q) => (q.kind === "list" ? `${q.category} ${q.sort}` : []));
+  // Each list with how many pages it keeps: the one looked at last all it had loaded (it is the
+  // one a reload comes back to), the others their first.
+  const lists = queries.flatMap((q) =>
+    q.kind === "list" ? `${q.category} ${q.sort} ${1 + (q.more?.length ?? 0)}` : [],
+  );
   expect(lists).toEqual([
-    "#数学 recent_transcript",
-    "#数学 longest",
-    "#数学 oldest",
-    "null recent_transcript",
+    "#数学 recent_transcript 2",
+    "#数学 longest 1",
+    "#数学 oldest 1",
+    "null recent_transcript 1",
   ]);
+});
+
+test("a list scrolled far down keeps its later pages only as far as their room goes", async () => {
+  const { store, first } = await visited();
+  const { client } = first;
+  const firstPage = client.getQueryData(list.queryKey)?.pages[0];
+  if (!firstPage) throw new Error("nothing was fetched");
+  // Forty full pages, each leading on to the next: more than there is room for.
+  const pages = Array.from({ length: 40 }, (_, i) => ({
+    ...firstPage,
+    nextCursor: `page-${i + 1}`,
+  }));
+  const size = JSON.stringify(pages[1]).length;
+  expect(39 * size).toBeGreaterThan(300_000);
+  client.setQueryData<InfiniteData<ListPage>>(list.queryKey, {
+    pages,
+    pageParams: [undefined, ...pages.slice(0, -1).map((p) => p.nextCursor)],
+  });
+  await first.keeper.flush();
+
+  const kept = store.lying()?.queries.find((q) => q.kind === "list");
+  const more = kept?.kind === "list" ? (kept.more ?? []) : [];
+  // As many as fit in their room, and not one more.
+  const room = (n: number) =>
+    pages.slice(1, n + 1).reduce((s, p) => s + JSON.stringify(p).length, 0);
+  expect(more.length).toBeLessThan(39);
+  expect(room(more.length)).toBeLessThanOrEqual(300_000);
+  expect(room(more.length + 1)).toBeGreaterThan(300_000);
+  const next = tab(store.shelf);
+  const restored = await loadKept(store.shelf);
+  if (restored) next.keeper.restore(restored);
+  const back = next.client.getQueryData<InfiniteData<ListPage>>(list.queryKey);
+  // The pages that fit, in order, the last of them still leading on (加载更多 picks up from there).
+  expect(back?.pages.length).toBe(more.length + 1);
+  expect(back?.pageParams).toEqual([
+    undefined,
+    ...pages.slice(0, more.length).map((p) => p.nextCursor),
+  ]);
+  expect(back?.pages.at(-1)?.nextCursor).toBe(`page-${more.length + 1}`);
+});
+
+test("a kept page that does not follow from the one before it is not put back", async () => {
+  const { store } = await visited();
+  const good = store.lying();
+  if (!good) throw new Error("nothing was written");
+  const broken = good.queries.map((q) => {
+    if (q.kind !== "list") return q;
+    // The first page says it is the last one: whatever is kept after it is not its continuation.
+    const head = { ...(q.data as ListPage), nextCursor: null };
+    return { ...q, data: head };
+  });
+  store.put({ ...good, queries: broken });
+  const next = tab(store.shelf);
+  const kept = await loadKept(store.shelf);
+  if (kept) next.keeper.restore(kept);
+  expect(next.client.getQueryData<InfiniteData<ListPage>>(list.queryKey)?.pages).toHaveLength(1);
 });
 
 test("what is kept stays within its size: the latest videos that fit", async () => {
@@ -460,6 +522,30 @@ test("answers that change nothing are not written again", async () => {
   await settled();
   await first.keeper.flush();
   expect(store.writes()).toBe(before + 1);
+});
+
+test("a card that changes on a later page of the list is written too", async () => {
+  const { store, first } = await visited();
+  const { client } = first;
+  const before = store.writes();
+  // A card on the second page finishes; the first page is untouched.
+  client.setQueryData<InfiniteData<ListPage>>(list.queryKey, (old) =>
+    old
+      ? {
+          ...old,
+          pages: old.pages.map((page, i) =>
+            i === 1
+              ? { ...page, items: page.items.map((v) => ({ ...v, title: "改过的标题" })) }
+              : page,
+          ),
+        }
+      : old,
+  );
+  await settled();
+  await first.keeper.flush();
+  expect(store.writes()).toBe(before + 1);
+  const kept = store.lying()?.queries.find((q) => q.kind === "list");
+  expect(JSON.stringify(kept?.kind === "list" ? kept.more : null)).toContain("改过的标题");
 });
 
 test("someone else signing in finds nothing of the person before", async () => {

@@ -129,13 +129,44 @@ export function transcriptLabel(t: TranscriptState, workerDown = false): string 
       if (workerDown) return WORKER_DOWN;
       return t.position ? `排队中 · 第 ${t.position} 位` : "排队中";
     case "fetching":
-      return "正在获取音频";
+      // How much of the audio has arrived, when the source says how big it is.
+      return typeof t.progress === "number" ? `正在获取音频 ${t.progress}%` : "正在获取音频";
     case "transcribing":
       return `转录中 ${t.progress}%`;
     case "ready":
       return "已转录";
     case "failed":
       return `转录失败：${describeJobError(t.error.code)}`;
+  }
+}
+
+/**
+ * The toast once a link or a file has been taken: where its transcript stands, as the answer
+ * says, and nothing it does not say. A place in the queue only when the answer gives one; none
+ * (not ready to be picked up yet) promises no time.
+ */
+export function submittedText({
+  video,
+  reused,
+}: {
+  video: Pick<VideoSummary, "transcript">;
+  reused: boolean;
+}): string {
+  const t = video.transcript;
+  if (reused) {
+    return t.state === "queued"
+      ? "这个视频已在库里，上次转录失败，已重新排队"
+      : "这个视频已经在库里了";
+  }
+  switch (t.state) {
+    case "queued":
+      return t.position ? `已提交，排第 ${t.position} 位` : "已提交，等待转录";
+    case "fetching":
+      return "已提交，正在获取音频";
+    case "transcribing":
+      return "已提交，正在转录";
+    default:
+      return "已提交";
   }
 }
 

@@ -1,5 +1,12 @@
-import { expect, test } from "bun:test";
-import { type PageFacts, safeToReload, shouldMoveOn, shouldReload } from "./newBuild";
+import { afterAll, beforeEach, expect, test } from "bun:test";
+import { openPage } from "../testing/page";
+import {
+  installBuildReload,
+  type PageFacts,
+  safeToReload,
+  shouldMoveOn,
+  shouldReload,
+} from "./newBuild";
 
 test("a page that fails to load after a release reloads the tab once, not in a loop", () => {
   const now = Date.parse("2026-10-10T12:00:00Z");
@@ -43,31 +50,129 @@ const quiet: PageFacts = {
   uploading: false,
   typed: false,
   library: true,
-  scrolled: false,
 };
 
-test("the library at rest reloads in the background; any page does when the person leaves it", () => {
-  expect(safeToReload("hidden", quiet)).toBe(true);
-  expect(safeToReload("navigated", quiet)).toBe(true);
+test("the library in the background reloads onto the new build", () => {
+  expect(safeToReload(quiet)).toBe(true);
 });
 
-test("nothing that would be lost or interrupted is reloaded over, at either moment", () => {
+test("nothing that would be lost or interrupted is reloaded over", () => {
   const costly: (keyof PageFacts)[] = ["objects", "open", "uploading", "typed"];
   for (const fact of costly) {
-    for (const moment of ["hidden", "navigated"] as const) {
-      expect([fact, moment, safeToReload(moment, { ...quiet, [fact]: true })]).toEqual([
-        fact,
-        moment,
-        false,
-      ]);
-    }
+    expect([fact, safeToReload({ ...quiet, [fact]: true })]).toEqual([fact, false]);
   }
 });
 
-test("a tab in the background keeps what it was in the middle of; leaving the page gives it up", () => {
-  // A video (it may be playing), a guide half-way through: not the library.
-  expect(safeToReload("hidden", { ...quiet, library: false })).toBe(false);
-  // The library, read some way down.
-  expect(safeToReload("hidden", { ...quiet, scrolled: true })).toBe(false);
-  expect(safeToReload("navigated", { ...quiet, library: false, scrolled: true })).toBe(true);
+test("a video or a guide in the background keeps what it was in the middle of", () => {
+  expect(safeToReload({ ...quiet, library: false })).toBe(false);
+});
+
+// ---------------------------------------------------------------- the tab itself
+
+const page = await openPage();
+const scope = globalThis as unknown as Record<string, unknown>;
+const stored = new Map<string, string>();
+const before = { Event: scope.Event, sessionStorage: scope.sessionStorage };
+// The page's own events (the tab asks itself `beforeunload`), and a tab's storage.
+const PageEvent = (page.window as unknown as { Event: typeof Event }).Event;
+scope.Event = PageEvent;
+scope.sessionStorage = {
+  getItem: (name: string) => stored.get(name) ?? null,
+  setItem: (name: string, value: string) => void stored.set(name, value),
+};
+afterAll(async () => {
+  for (const [name, value] of Object.entries(before)) {
+    if (value === undefined) delete scope[name];
+    else scope[name] = value;
+  }
+  await page.close();
+});
+let reloads = 0;
+const location = Object.getOwnPropertyDescriptor(page.window, "location");
+Object.defineProperty(page.window, "location", {
+  configurable: true,
+  writable: true,
+  value: { reload: () => void reloads++ },
+});
+afterAll(() => {
+  if (location) Object.defineProperty(page.window, "location", location);
+  else delete (page.window as unknown as Record<string, unknown>).location;
+});
+let visibility: "visible" | "hidden" = "visible";
+Object.defineProperty(page.document, "visibilityState", {
+  configurable: true,
+  get: () => visibility,
+});
+function setVisibility(next: "visible" | "hidden") {
+  visibility = next;
+  page.document.dispatchEvent(new PageEvent("visibilitychange"));
+}
+
+/** A tab running build `a`, on the library unless told otherwise. */
+function runningTab(library = true) {
+  const kept: string[] = [];
+  let finish: () => void = () => undefined;
+  const builds = installBuildReload({
+    running: "a",
+    uploading: () => false,
+    onLibrary: () => library,
+    keep: () => {
+      kept.push("keep");
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    },
+  });
+  return {
+    builds,
+    kept,
+    /** What the page keeps has been written. */
+    finishKeeping: () => page.settle(() => finish()),
+    hide: () => page.settle(() => setVisibility("hidden")),
+    show: () => page.settle(() => setVisibility("visible")),
+  };
+}
+
+beforeEach(() => {
+  reloads = 0;
+  stored.clear();
+  visibility = "visible";
+});
+
+test("a new build waits while the tab is looked at, then the library reloads once put away", async () => {
+  const tab = runningTab();
+  await page.settle(() => tab.builds.shellReady("b"));
+  // In front of the person: nothing happens, whatever they click.
+  expect([tab.kept, reloads]).toEqual([[], 0]);
+
+  await tab.hide();
+  // What the library holds is written first; only then does the tab reload onto the new build.
+  expect([tab.kept, reloads]).toEqual([["keep"], 0]);
+  await tab.finishKeeping();
+  expect(reloads).toBe(1);
+});
+
+test("a tab looked at again while it was writing does not reload under the person", async () => {
+  const tab = runningTab();
+  await page.settle(() => tab.builds.shellReady("b"));
+  await tab.hide();
+  await tab.show();
+  await tab.finishKeeping();
+  expect(reloads).toBe(0);
+});
+
+test("a video page put away keeps playing on the build it has", async () => {
+  const tab = runningTab(false);
+  await page.settle(() => tab.builds.shellReady("b"));
+  await tab.hide();
+  expect([tab.kept, reloads]).toEqual([[], 0]);
+});
+
+test("a build that turns up while the library is in the background is moved to then", async () => {
+  const tab = runningTab();
+  await tab.hide();
+  expect(tab.kept).toEqual([]);
+  await page.settle(() => tab.builds.shellReady("b"));
+  await tab.finishKeeping();
+  expect(reloads).toBe(1);
 });

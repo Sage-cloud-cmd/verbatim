@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { TranscriptState } from "@verbatim/contract";
 import {
   cardFailure,
   exportFilename,
@@ -6,6 +7,7 @@ import {
   ringShare,
   shortTitle,
   splitHashtags,
+  submittedText,
   thinkingTitle,
   tidyDraftTail,
   titleSize,
@@ -38,6 +40,38 @@ test("while the worker is not running, a place in the queue is not shown as a wa
   // Only the queue is renamed: what is known to be so stays as it is.
   expect(transcriptLabel({ state: "ready" }, true)).toBe("已转录");
   expect(transcriptLabel({ state: "transcribing", progress: 40 }, true)).toBe("转录中 40%");
+});
+
+test("fetching says how much of the audio has arrived when that is known, and only then", () => {
+  expect(transcriptLabel({ state: "fetching", progress: 45 })).toBe("正在获取音频 45%");
+  expect(transcriptLabel({ state: "fetching", progress: 0 })).toBe("正在获取音频 0%");
+  expect(transcriptLabel({ state: "fetching", progress: null })).toBe("正在获取音频");
+  expect(transcriptLabel({ state: "fetching" })).toBe("正在获取音频");
+  // A transcript there is to read, though transcribing it again failed: still 已转录.
+  const failedAgain = {
+    state: "ready",
+    retryFailed: { code: "asr_failed", detail: null },
+  } as const;
+  expect(transcriptLabel(failedAgain)).toBe("已转录");
+});
+
+test("a link or file taken is announced as the answer has it, promising nothing more", () => {
+  const taken = (transcript: TranscriptState, reused = false) =>
+    submittedText({ video: { transcript }, reused });
+  expect(taken({ state: "queued", position: 4 })).toBe("已提交，排第 4 位");
+  // No place yet (not ready to be picked up): no time is promised either.
+  expect(taken({ state: "queued", position: null })).toBe("已提交，等待转录");
+  // An extension import: its audio is on its way first.
+  expect(taken({ state: "fetching" })).toBe("已提交，正在获取音频");
+  expect(taken({ state: "transcribing", progress: 0 })).toBe("已提交，正在转录");
+  for (const said of [taken({ state: "queued", position: 1 }), taken({ state: "fetching" })]) {
+    expect(said).not.toContain("马上");
+  }
+  // Already in the library: what became of it.
+  expect(taken({ state: "ready" }, true)).toBe("这个视频已经在库里了");
+  expect(taken({ state: "queued", position: 2 }, true)).toBe(
+    "这个视频已在库里，上次转录失败，已重新排队",
+  );
 });
 
 const BILIBILI =

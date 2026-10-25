@@ -4,14 +4,39 @@ import { openPage, untyped } from "../testing/page";
 
 const page = await openPage();
 afterAll(page.close);
-const { SessionExpiredDialog, markSessionExpired, clearSessionExpired } = (await import(
-  untyped("./status.tsx")
-)) as {
+const {
+  SessionExpiredDialog,
+  markSessionExpired,
+  clearSessionExpired,
+  OfflineBanner,
+  markServerDown,
+  markServerUp,
+} = (await import(untyped("./status.tsx"))) as {
   SessionExpiredDialog: FunctionComponent<{ onSignIn: () => void }>;
   markSessionExpired: () => void;
   clearSessionExpired: () => void;
+  OfflineBanner: FunctionComponent;
+  markServerDown: (why?: "unreachable" | "restarting") => void;
+  markServerUp: () => void;
 };
 afterAll(clearSessionExpired);
+afterAll(markServerUp);
+const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+
+test("the banner says the server is restarting when that is why it cannot be reached", async () => {
+  const view = await page.mount(
+    createElement(QueryClientProvider, { client: new QueryClient() }, createElement(OfflineBanner)),
+  );
+  expect(view.container.textContent).toBe("");
+  await page.settle(() => markServerDown("restarting"));
+  expect(view.container.textContent).toContain("服务器正在重启，5 秒后自动重试");
+  expect(view.container.textContent).not.toContain("连不上");
+  await page.settle(() => markServerDown("unreachable"));
+  expect(view.container.textContent).toContain("连不上服务器，5 秒后自动重试");
+  await page.settle(markServerUp);
+  expect(view.container.textContent).toBe("");
+  await view.unmount();
+});
 
 test("the 登录已过期 dialog cannot be dismissed into a dead page", async () => {
   let signIns = 0;

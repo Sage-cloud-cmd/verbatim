@@ -3,10 +3,12 @@ import { ApiError, createApiClient, routeUrl } from "./client";
 
 type Seen = { url: string; init: RequestInit };
 
-function clientReturning(response: () => Response) {
+/** `restartWaits`: how long to wait before each new try while the server restarts (short here). */
+function clientReturning(response: () => Response, restartWaits: readonly number[] = [1, 1, 1]) {
   const seen: Seen[] = [];
   const call = createApiClient({
     baseUrl: "http://verbatim.test",
+    restartWaits,
     fetch: async (url, init) => {
       seen.push({ url, init });
       return response();
@@ -111,10 +113,63 @@ test("empty routes resolve to undefined and file routes carry the download name"
   expect(await result.blob.text()).toBe("WEBVTT");
 });
 
-test("a proxy answering 502/503/504 for an unreachable API counts as a network failure", async () => {
-  const { call } = clientReturning(() => new Response("Bad Gateway", { status: 502 }));
+// ---------------------------------------------------------------- the server restarting (a release)
+
+/** Answers 502 (the proxy, while the API restarts) `times` times, then `then`. */
+const restartingFor = (times: number, then: () => Response) => {
+  let left = times;
+  return () =>
+    left-- > 0 ? new Response("<html>502 Bad Gateway</html>", { status: 502 }) : then();
+};
+
+test("while the server restarts a request is sent again until it is back: reads and writes", async () => {
+  const read = clientReturning(
+    restartingFor(2, () => json({ id: "u1", email: "a@verbatim.test", name: "A", role: "member" })),
+  );
+  expect((await read.call("me")).name).toBe("A");
+  expect(read.seen).toHaveLength(3);
+
+  // The proxy answered for an API that took nothing: sending a link again is safe.
+  const write = clientReturning(restartingFor(1, () => json({ video, reused: false })));
+  const sent = await write.call("createVideo", { body: { kind: "url", url: "https://e.com/x" } });
+  expect(sent.reused).toBe(false);
+  expect(write.seen.map((s) => s.init.method)).toEqual(["POST", "POST"]);
+});
+
+test("a server still restarting after the waits is given up on, as not reached", async () => {
+  const { call, seen } = clientReturning(() => new Response("", { status: 503 }));
   const error = await call("me").catch((e: unknown) => e);
+  expect(error).toMatchObject({ code: "network", status: 503, timedOut: true });
+  // The first try and one after each wait.
+  expect(seen).toHaveLength(4);
+});
+
+test("a 504 may come after the work was done: a write is not sent twice", async () => {
+  const { call, seen } = clientReturning(() => new Response("Gateway Timeout", { status: 504 }));
+  const error = await call("createVideo", { body: { kind: "url", url: "https://e.com/x" } }).catch(
+    (e: unknown) => e,
+  );
+  expect(error).toMatchObject({ code: "network", status: 504, timedOut: false });
+  expect(seen).toHaveLength(1);
+});
+
+test("an upload's bytes are not sent again by the client: its card offers 重试", async () => {
+  const { call, seen } = clientReturning(() => new Response("", { status: 502 }));
+  const error = await call("putUpload", { params: { id: "u1" }, body: new Blob(["x"]) }).catch(
+    (e: unknown) => e,
+  );
   expect(error).toMatchObject({ code: "network", status: 502 });
+  expect(seen).toHaveLength(1);
+});
+
+test("a caller that gives up while the client waits for the server stops it there", async () => {
+  const { call, seen } = clientReturning(() => new Response("", { status: 502 }), [60_000]);
+  const stop = new AbortController();
+  const asked = call("me", {}, { signal: stop.signal }).catch((e: unknown) => e);
+  await Bun.sleep(5);
+  stop.abort();
+  expect(await asked).toMatchObject({ name: "AbortError" });
+  expect(seen).toHaveLength(1);
 });
 
 // ---------------------------------------------------------------- nothing waits forever

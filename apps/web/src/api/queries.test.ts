@@ -1,18 +1,24 @@
 import { afterEach, expect, test } from "bun:test";
-import { type InfiniteData, QueryClient } from "@tanstack/react-query";
+import { type InfiniteData, QueryClient, QueryObserver } from "@tanstack/react-query";
 import type { VideoSummary } from "@verbatim/contract";
+import type { EarlyStore } from "./earlyScript";
 import {
+  fetchVideoAhead,
   keys,
   type ListPage,
   loadLibrary,
   loadVideoPage,
+  meFromSignIn,
   transcriptQuery,
+  videoQuery,
   whoIsSignedIn,
 } from "./queries";
 
 const realFetch = globalThis.fetch;
+const globals = globalThis as { window?: unknown };
 afterEach(() => {
   globalThis.fetch = realFetch;
+  delete globals.window;
 });
 
 const json = (body: unknown, status = 200) =>
@@ -59,6 +65,30 @@ test("not reaching the server is not the same as being signed out", async () => 
     throw new TypeError("Failed to fetch");
   });
   await expect(whoIsSignedIn(newClient())).rejects.toMatchObject({ code: "network" });
+});
+
+/** Better Auth's user in the answer to signing in, with the admin plugin's fields. */
+const answered = (fields: Record<string, unknown>) => {
+  const user = { id: "u1", email: "a@verbatim.test", name: "A", image: null, banned: false };
+  return { ...user, ...fields } as typeof user;
+};
+
+test("the answer to signing in says who it is, by the server's rule for roles", () => {
+  expect<unknown>(meFromSignIn(answered({ role: "admin" }))).toEqual({ ...me, role: "admin" });
+  expect<unknown>(meFromSignIn(answered({ role: "member" }))).toEqual(me);
+  // Any other role is a member's, as on the server.
+  expect<unknown>(meFromSignIn(answered({ role: "user" }))).toEqual(me);
+  // An answer that does not say the role, or not in the contract's shape: ask the server instead.
+  expect(meFromSignIn(answered({}))).toBeNull();
+  expect(meFromSignIn(answered({ email: "not an address", role: "admin" }))).toBeNull();
+});
+
+test("whoever signed in is let through at once, without asking who it is first", async () => {
+  const seen = serve(() => json(me));
+  const client = newClient();
+  client.setQueryData(keys.me, meFromSignIn(answered({ role: "member" })));
+  expect<unknown>(await whoIsSignedIn(client)).toEqual(me);
+  expect(seen).toEqual([]);
 });
 
 // ---------------------------------------------------------------- opening a video
@@ -127,6 +157,43 @@ test("a transcript too long for one answer is followed to its end, in the same r
   expect(data.segments.length).toBe(2);
 });
 
+/**
+ * The video's page opened from its address: the inline script asked for the whole transcript
+ * (without a revision, which it cannot know) while the app was still loading.
+ */
+function openedFromAddress(answer: Response) {
+  const store: EarlyStore = {
+    at: Date.now(),
+    requests: { "/api/videos/v1/transcript?limit=10000": Promise.resolve(answer) },
+  };
+  globals.window = { __verbatimEarly: store };
+}
+
+test("a reload of a video whose revision is known reads the transcript asked for early, once", async () => {
+  openedFromAddress(transcriptPage(7));
+  const seen = serve(() => transcriptPage(7));
+  // What the browser kept from last time says revision 7.
+  const data = await clientHolding(listed).fetchQuery(transcriptQuery("v1"));
+  expect(seen).toEqual([]);
+  expect(data).toEqual({ revision: 7, segments: [segment] });
+});
+
+test("the early answer is the latest: a newer revision than the one known is read as it is", async () => {
+  openedFromAddress(transcriptPage(8));
+  const seen = serve(() => transcriptPage(8));
+  const data = await clientHolding(listed).fetchQuery(transcriptQuery("v1"));
+  expect(seen).toEqual([]);
+  expect(data.revision).toBe(8);
+});
+
+test("an early answer that did not work out leaves the transcript to be asked for by revision", async () => {
+  openedFromAddress(json({ error: { code: "internal", message: "出错了" } }, 500));
+  const seen = serve(() => transcriptPage(7));
+  const data = await clientHolding(listed).fetchQuery(transcriptQuery("v1"));
+  expect(seen).toEqual(["/api/videos/v1/transcript?limit=10000&expectedRevision=7"]);
+  expect(data.revision).toBe(7);
+});
+
 /** What `loadVideoPage` asks for, as paths under the video. */
 async function pageAsks(client: QueryClient, opening: boolean): Promise<string[]> {
   const seen = serve(() => json({}, 500));
@@ -163,6 +230,83 @@ test("resting on a link fetches ahead only what the browser will keep", async ()
   ]);
   // Nothing known (a search hit outside the loaded pages): only the video itself.
   expect(await pageAsks(newClient(), false)).toEqual(["/"]);
+});
+
+/**
+ * A server that never answers, as on a slow line: every request waits. What was asked, by path
+ * under /api/videos, and which of those the page gave up on.
+ */
+function slowServer() {
+  const asked: { path: string; dropped: boolean }[] = [];
+  globalThis.fetch = ((input: string, init: RequestInit = {}) => {
+    const request = {
+      path: input.replace("/api/videos/", "").replace(/\?.*$/, ""),
+      dropped: false,
+    };
+    asked.push(request);
+    return new Promise((_, reject) => {
+      init.signal?.addEventListener("abort", () => {
+        request.dropped = true;
+        reject(new DOMException("aborted", "AbortError"));
+      });
+    });
+  }) as unknown as typeof fetch;
+  return {
+    /** The paths still on their way. */
+    waiting: () => asked.filter((r) => !r.dropped).map((r) => r.path),
+    dropped: () => asked.filter((r) => r.dropped).map((r) => r.path),
+  };
+}
+
+/** A library list holding these videos, all with notes and a transcript to read. */
+function libraryOf(...ids: string[]) {
+  const client = newClient();
+  client.setQueryData<InfiniteData<ListPage>>(keys.videoList(undefined, "newest"), {
+    pages: [
+      { items: ids.map((id) => ({ ...listed, id })), nextCursor: null, total: 1, sort: "newest" },
+    ],
+    pageParams: [undefined],
+  });
+  return client;
+}
+
+test("a pointer drawn across the cards leaves at most two videos being fetched ahead", async () => {
+  const server = slowServer();
+  const client = libraryOf("a", "b", "c");
+  fetchVideoAhead(client, "a");
+  fetchVideoAhead(client, "b");
+  await Bun.sleep(0);
+  expect(server.dropped()).toEqual([]);
+  // A third: the first one pointed at gives way, the last two go on.
+  fetchVideoAhead(client, "c");
+  await Bun.sleep(0);
+  expect(server.dropped().toSorted()).toEqual(["a", "a/notes", "a/transcript"]);
+  expect(server.waiting().toSorted()).toEqual([
+    "b",
+    "b/notes",
+    "b/transcript",
+    "c",
+    "c/notes",
+    "c/transcript",
+  ]);
+});
+
+test("pointing at a card again keeps its place; an open page keeps what it reads", async () => {
+  const server = slowServer();
+  const client = libraryOf("a", "b", "c", "d");
+  // The page of `a` is open (something reads its video).
+  const reading = new QueryObserver(client, videoQuery("a")).subscribe(() => undefined);
+  fetchVideoAhead(client, "a");
+  fetchVideoAhead(client, "b");
+  // Back on `b`: still two, nothing given up.
+  fetchVideoAhead(client, "b");
+  await Bun.sleep(0);
+  expect(server.dropped()).toEqual([]);
+  fetchVideoAhead(client, "c");
+  await Bun.sleep(0);
+  // `a` gives way, but not the video its open page reads.
+  expect(server.dropped().toSorted()).toEqual(["a/notes", "a/transcript"]);
+  reading();
 });
 
 // ---------------------------------------------------------------- getting the library ready
