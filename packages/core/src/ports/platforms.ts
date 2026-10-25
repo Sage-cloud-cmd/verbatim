@@ -79,12 +79,24 @@ export type NotesInput = {
 export type SpeakersLater = {
   ready: Promise<SegmentInput[] | null>;
   cancel: () => void;
+  /**
+   * Once `ready` has resolved with null: why no voices were told apart, in a few plain words (as
+   * `Recognized.speakersMissing`); null when the wait was called off. Absent from recognizers that
+   * cannot say.
+   */
+  missing?: () => string | null;
 };
+
+/** A stretch of the audio, in milliseconds from its start. */
+export type AudioSpan = { startMs: number; endMs: number };
 
 export type Recognized = {
   segments: SegmentInput[];
   language: string | null;
-  /** `<provider>/<model>`, shown to people as the engine that produced the text. */
+  /**
+   * `<provider>/<model>`, shown to people as the engine that produced the text; both, joined by
+   * " + ", when a second recognizer finished what the first left (`tookOver`).
+   */
   engine: string;
   /**
    * Set when the recognizer tells voices apart in a separate pass that was not finished when the
@@ -92,7 +104,42 @@ export type Recognized = {
    * carry speakers, or never will.
    */
   speakers?: SpeakersLater;
+  /**
+   * Stretches that held sound but have no text: every recognizer that had them failed there or
+   * heard nothing. In order and apart from each other; the segments have nothing there. Absent
+   * when nothing is missing.
+   */
+  gaps?: AudioSpan[];
+  /**
+   * Set when voices were to be told apart but the segments carry none and none will follow: why,
+   * in a few plain words (one voice, the separate pass failed, the audio is too long for it).
+   * Never a provider's own words, a key or a link.
+   */
+  speakersMissing?: string;
+  /**
+   * Set when recognizers after the first one did part of the audio (see `Unfinished`): the
+   * stretches they recognised, in order, and whether that was all of what came back.
+   */
+  tookOver?: { spans: AudioSpan[]; all: boolean };
 };
+
+/**
+ * A recognition of an audio file that stopped short (see `UnfinishedRecognition`). The stretches
+ * that came back are kept; only `left` needs another recognizer.
+ */
+export interface Unfinished {
+  /** The stretches still without text, in order. */
+  readonly left: readonly AudioSpan[];
+  /**
+   * For when no recognizer is left to try: what came back as the transcript, `left` becoming its
+   * gaps. Throws the failure that stopped recognition instead when that would pass too little off
+   * as the transcript: stretches left because an account was refused, or too large a share of the
+   * audio. Either way it lets go of what it holds.
+   */
+  settle(): Recognized;
+  /** Lets go of what it holds (a speaker pass still running) when it is neither handed on nor settled. */
+  cancel(): void;
+}
 
 /**
  * Every external system Verbatim talks to: video platforms, speech recognition, LLMs.
@@ -145,6 +192,13 @@ export interface Platforms {
    * `onPartial`, when given, is handed the text so far as it grows (see `PartialText`).
    * `audio.speakers: false` says only one voice is expected (a lecture): no paid speaker
    * separation is run beside recognition, and the result has no `speakers`.
+   *
+   * A piece of the audio that fails does not fail the rest: when some of it cannot be recognised,
+   * this throws an `UnfinishedRecognition` holding what came back. `options.unfinished` is such a
+   * one from an earlier recognizer of the same audio: then only its `left` stretches are
+   * recognised here, everything else is kept as it came back (text so far and progress go on from
+   * there), and this call owns it from then on. `options.log` takes lines for the job's log:
+   * times, counts and codes, never text, keys or links.
    */
   transcribe(
     audio: { path: string; durationMs: number; speakers?: boolean },
@@ -152,6 +206,7 @@ export interface Platforms {
     signal: AbortSignal,
     onProgress: Progress,
     onPartial?: PartialText,
+    options?: { unfinished?: Unfinished; log?: (line: string) => void },
   ): Promise<Recognized>;
   /**
    * `onDraft` receives the whole text written so far each time more arrives, so people can watch
@@ -185,5 +240,21 @@ export class JobFailure extends Error {
   ) {
     super(detail ?? code);
     this.name = "JobFailure";
+  }
+}
+
+/**
+ * `transcribe` failed after part of the audio came back. `unfinished` holds that part, for the
+ * next recognizer to finish (`transcribe`'s `options.unfinished`) or, with none left, to `settle`.
+ * Code and detail say why recognition stopped, as any failure's do.
+ */
+export class UnfinishedRecognition extends JobFailure {
+  constructor(
+    code: JobErrorCode,
+    detail: string | null,
+    readonly unfinished: Unfinished,
+  ) {
+    super(code, detail);
+    this.name = "UnfinishedRecognition";
   }
 }

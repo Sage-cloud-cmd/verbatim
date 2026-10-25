@@ -10,15 +10,20 @@ import {
 import { basename, extname, join } from "node:path";
 import type { SegmentInput, TranscriptOrigin } from "@verbatim/contract";
 import {
+  type AudioSpan,
   audioMime,
   type Credentials,
   describeJobError,
   type FetchedMedia,
+  formatTimestamp,
   JobFailure,
   type MediaInput,
   noAudioReason,
   normalizeSegments,
+  type Recognized,
   type SpeakersLater,
+  type Unfinished,
+  UnfinishedRecognition,
 } from "@verbatim/core";
 import {
   appendTextSoFar,
@@ -90,7 +95,16 @@ type Speech = {
   /** Why the slots before the one that worked were left, when it was not the first. */
   backupBecause?: string;
   speakers?: SpeakersLater;
+  /** Stretches with sound but no text (see `Recognized.gaps`). */
+  gaps?: AudioSpan[];
+  /** Why voices were not told apart although they were asked for (see `Recognized.speakersMissing`). */
+  speakersMissing?: string;
 };
+
+/** Why a transcript has no speakers when the backup started over from nothing without them. */
+const BACKUP_WITHOUT_VOICES = "主服务没用上，这次由备用服务从头识别，没有区分说话人";
+/** Why a transcript has no speakers when the wait for them was called off by the worker stopping. */
+const VOICES_INTERRUPTED = "说话人分离被服务重启打断了，「重新转录」可以补上";
 
 /** A person's speech-recognition slots, in the order they are tried. */
 const ASR_SLOTS = ["asr_primary", "asr_backup"] as const;
@@ -171,15 +185,17 @@ const sameSentence = (a: SegmentInput | undefined, b: SegmentInput) =>
   a !== undefined && a.startMs === b.startMs && a.endMs === b.endMs && a.text === b.text;
 
 /**
- * Saves the text one recognizer hands over while it works (`PartialText`), for the owner to read
+ * Saves the text the recognizers hand over while they work (`PartialText`), for the owner to read
  * in the meantime: at most once every `soFarEveryMs`, the newest hand-over each time, and of it
- * only the sentences not saved before, cleaned as a transcript's are. Starting it empties whatever
- * an earlier recognizer of the same job had got to.
+ * only the sentences not saved before, cleaned as a transcript's are. `restart` empties whatever
+ * was there before: for the first recognizer, and for one that starts from nothing. A recognizer
+ * that takes over what the one before left goes on with the same text, which only ever grows.
  *
  * The text shown must never contradict itself, whatever the recognizer does: a hand-over that does
- * not begin with what was saved, or that goes back in time, ends the saving for this recognizer,
- * as does the database refusing an append (the job is no longer ours). What is there then stays
- * as it is until the job's outcome removes it. None of this ever fails the transcription.
+ * not begin with what was saved, or that goes back in time, ends the saving until the next
+ * `restart`, as does the database refusing an append (the job is no longer ours). What is there
+ * then stays as it is until the job's outcome removes it. None of this ever fails the
+ * transcription.
  */
 function textSoFarWriter(ctx: JobContext) {
   const { db, job, settings } = ctx;
@@ -218,9 +234,38 @@ function textSoFarWriter(ctx: JobContext) {
       // A busy database: the next save does what this one could not.
     }
   });
-  // Nothing handed over yet: this only empties what an earlier recognizer left.
-  saved.push([]);
-  return { take: saved.push, stop: saved.stop };
+  return {
+    /**
+     * What one recognizer hands its text over through, for as long as its call lasts: once
+     * `close`d, whatever it still hands over (a callback that fires late) is dropped.
+     */
+    hand: () => {
+      let closed = false;
+      return {
+        take: (sentences: readonly SegmentInput[]) => {
+          if (!closed) saved.push(sentences);
+        },
+        close: () => {
+          closed = true;
+        },
+      };
+    },
+    /**
+     * For a recognizer that starts from nothing: what an earlier one (or an earlier attempt at
+     * the job) got to goes, and the text starts over. One that takes over from where the last one
+     * stopped short goes on with the same text instead.
+     */
+    restart: () => {
+      run = null;
+      taken = 0;
+      last = null;
+      stored = 0;
+      open = true;
+      // Nothing handed over yet: this only empties what was there.
+      saved.push([]);
+    },
+    stop: saved.stop,
+  };
 }
 
 /**
@@ -243,10 +288,53 @@ function slotFailedLine(
   return `job ${jobId}: ${slot} ${engine} failed, ${why}${next ? `; trying ${next}` : ""}`;
 }
 
+/** Stretches for people to read: the first few, then how many more. */
+function stretches(spans: readonly AudioSpan[]): string {
+  const shown = spans
+    .slice(0, 3)
+    .map((span) => `${formatTimestamp(span.startMs)}–${formatTimestamp(span.endMs)}`);
+  return spans.length > 3 ? `${shown.join("、")} 等 ${spans.length} 段` : shown.join("、");
+}
+
+/**
+ * The speech as the transcript keeps it, with why the backup was used when it was. `reasons` are
+ * why each slot before the one that made it was left. When a recognizer took over only part of
+ * the audio (`tookOver`), that says which part; `whole` is a backup that started from nothing.
+ * `voicesAsked`: a slot before it was to tell voices apart, which a backup that started over
+ * without them did not do.
+ */
+function asSpeech(
+  speech: Recognized,
+  reasons: readonly string[],
+  whole: boolean,
+  voicesAsked = false,
+): Speech {
+  const { tookOver, ...rest } = speech;
+  let backupBecause: string | undefined;
+  if (reasons.length > 0 && (whole || tookOver?.all)) backupBecause = reasons.join("；");
+  else if (reasons.length > 0 && tookOver) {
+    backupBecause = `${reasons[0]}（只有 ${stretches(tookOver.spans)} 由备用服务识别，其余是主服务识别的）`;
+  }
+  const voiceless =
+    voicesAsked &&
+    whole &&
+    rest.speakers === undefined &&
+    rest.speakersMissing === undefined &&
+    !rest.segments.some((segment) => segment.speaker !== undefined);
+  return {
+    ...rest,
+    ...(backupBecause === undefined ? {} : { backupBecause }),
+    ...(voiceless ? { speakersMissing: BACKUP_WITHOUT_VOICES } : {}),
+  };
+}
+
 /**
  * `asr_primary`, then `asr_backup` if the primary fails (or is not set). Each slot's key is
- * decrypted for its own call only, and each recognizer's text so far is its own: the backup starts
- * from nothing, never on top of what the primary had got to. A slot that fails leaves one log line
+ * decrypted for its own call only. A recognizer that stops short with part of the audio done
+ * (`UnfinishedRecognition`) hands that part on: the backup recognises only what is left, the text
+ * so far goes on growing from where it was, and with no backup to go on the part that was done is
+ * settled into the transcript when that is acceptable (`Unfinished.settle`). Only a recognizer
+ * that starts from nothing starts the text so far over. A slot that fails leaves one log line
  * (`slotFailedLine`), whether or not another is tried: the job keeps only the last failure.
  */
 async function recognizeSpeech(
@@ -258,42 +346,70 @@ async function recognizeSpeech(
   let failure: unknown = noRecognizer();
   // Each slot's own reason, so a failure after the backup also says why the primary was left.
   const reasons: string[] = [];
-  for (const [index, slot] of ASR_SLOTS.entries()) {
-    // Read before the key: a slot saved again in between is then never taken for this one.
-    const row = providerRow(db, job.userId, slot);
-    const savedAt = row?.updatedAt.getTime() ?? -1;
-    const credentials = loadCredentials(db, box, job.userId, slot);
-    if (credentials === null) continue;
-    const soFar = textSoFarWriter(ctx);
-    try {
-      // Who speaks when is a second paid pass: only where the person turned it on for this slot,
-      // and never for audio known to hold one voice.
-      const speakers = audio.speakers !== false && row?.speakers === true;
-      const speech = await ctx.platforms.transcribe(
-        { ...audio, speakers },
-        credentials,
-        ctx.signal,
-        (p) => ctx.progress("transcribing", p),
-        soFar.take,
-      );
-      noteSlotOutcome(ctx, slot, savedAt, null);
-      return reasons.length > 0 ? { ...speech, backupBecause: reasons.join("；") } : speech;
-    } catch (error) {
-      if (ctx.signal.aborted) throw error;
-      failure = redactKey(error, credentials);
-      noteSlotOutcome(ctx, slot, savedAt, failure);
-      reasons.push(
-        failure instanceof JobFailure
-          ? (failure.detail ?? describeJobError(failure.code))
-          : describeJobError("internal"),
-      );
-      const next =
-        ASR_SLOTS.slice(index + 1).find((later) => providerRow(db, job.userId, later)) ?? null;
-      const engine = `${credentials.provider}/${credentials.model}`;
-      ctx.log(slotFailedLine(job.id, slot, engine, failure, next));
-    } finally {
-      soFar.stop();
+  const log = (line: string) => ctx.log(`job ${job.id}: ${line}`);
+  const soFar = textSoFarWriter(ctx);
+  // What the recognizer before left for the next one to finish.
+  let unfinished: Unfinished | null = null;
+  // Whether a slot already tried was to tell voices apart.
+  let voicesAsked = false;
+  try {
+    for (const [index, slot] of ASR_SLOTS.entries()) {
+      // Read before the key: a slot saved again in between is then never taken for this one.
+      const row = providerRow(db, job.userId, slot);
+      const savedAt = row?.updatedAt.getTime() ?? -1;
+      const credentials = loadCredentials(db, box, job.userId, slot);
+      if (credentials === null) continue;
+      const handedOn: Unfinished | null = unfinished;
+      unfinished = null;
+      if (handedOn === null) soFar.restart();
+      const hand = soFar.hand();
+      try {
+        // Who speaks when is a second paid pass: only where the person turned it on for this
+        // slot, and never for audio known to hold one voice.
+        const speakers = audio.speakers !== false && row?.speakers === true;
+        const asked = voicesAsked;
+        voicesAsked ||= speakers;
+        const speech = await ctx.platforms.transcribe(
+          { ...audio, speakers },
+          credentials,
+          ctx.signal,
+          (p) => ctx.progress("transcribing", p),
+          hand.take,
+          handedOn === null ? { log } : { unfinished: handedOn, log },
+        );
+        noteSlotOutcome(ctx, slot, savedAt, null);
+        return asSpeech(speech, reasons, handedOn === null, asked);
+      } catch (error) {
+        if (ctx.signal.aborted) throw error;
+        unfinished = error instanceof UnfinishedRecognition ? error.unfinished : null;
+        failure = redactKey(error, credentials);
+        noteSlotOutcome(ctx, slot, savedAt, failure);
+        reasons.push(
+          failure instanceof JobFailure
+            ? (failure.detail ?? describeJobError(failure.code))
+            : describeJobError("internal"),
+        );
+        const next =
+          ASR_SLOTS.slice(index + 1).find((later) => providerRow(db, job.userId, later)) ?? null;
+        const engine = `${credentials.provider}/${credentials.model}`;
+        ctx.log(slotFailedLine(job.id, slot, engine, failure, next));
+      } finally {
+        hand.close();
+      }
     }
+    if (unfinished !== null) {
+      // No recognizer left: what came back may still make the transcript, its gaps marked.
+      const left: Unfinished = unfinished;
+      unfinished = null;
+      try {
+        return asSpeech(left.settle(), reasons, false);
+      } catch (error) {
+        failure = error;
+      }
+    }
+  } finally {
+    unfinished?.cancel();
+    soFar.stop();
   }
   if (failure instanceof JobFailure && reasons.length > 1) {
     throw new JobFailure(failure.code, reasons.join("；"));
@@ -373,6 +489,8 @@ type TranscriptHead = {
   origin: TranscriptOrigin;
   engine: string | null;
   backupBecause: string | null;
+  gaps: AudioSpan[] | null;
+  speakersMissing: string | null;
   language: string | null;
 };
 
@@ -380,8 +498,9 @@ type TranscriptHead = {
  * Speakers that arrive after the text was stored as `revision`: the same transcript is stored
  * again with every segment's speaker, which bumps the revision and has the notes rewritten by the
  * usual rules (edited ones are only marked stale). One voice, a failed pass or a worker that is
- * stopping change nothing but the "still being told apart" mark. A transcript that has moved on
- * in the meantime (transcribed again, deleted) is left alone.
+ * stopping change nothing but the "still being told apart" mark, and leave why in its place
+ * (`speakersMissing`). A transcript that has moved on in the meantime (transcribed again,
+ * deleted) is left alone.
  */
 async function addSpeakers(
   ctx: Pick<JobContext, "db" | "now" | "log">,
@@ -402,16 +521,23 @@ async function addSpeakers(
     signal.removeEventListener("abort", stop);
   }
   const segments = found === null ? [] : normalizeSegments(found);
+  // Why there are none, for the person who asked for them: called off only when the worker stops.
+  const missing =
+    segments.length > 0
+      ? null
+      : signal.aborted
+        ? VOICES_INTERRUPTED
+        : (speakers.missing?.() ?? null);
   const at = ctx.now();
   const outcome = ctx.db.transaction(
     (tx) => {
       const current = findTranscript(tx, video.id);
       if (!current || current.revision !== revision) return "the transcript has moved on";
       if (segments.length === 0) {
-        settleSpeakers(tx, video.id, revision);
+        settleSpeakers(tx, video.id, revision, missing);
         return signal.aborted ? "called off" : "nothing to add";
       }
-      recordTranscript(tx, video, { ...head, segments }, at);
+      recordTranscript(tx, video, { ...head, segments, speakersMissing: null }, at);
       return `added to ${segments.length} segments`;
     },
     { behavior: "immediate" },
@@ -526,6 +652,8 @@ async function transcribeFetched(
       origin: result.origin,
       engine: result.engine,
       backupBecause: result.backupBecause ?? null,
+      gaps: result.gaps ?? null,
+      speakersMissing: result.speakersMissing ?? null,
       language: result.language,
     };
     const at = ctx.now();

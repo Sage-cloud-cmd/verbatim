@@ -24,6 +24,12 @@ export type PlatformsConfig = {
    */
   providerUserAgent?: string;
   /**
+   * Sent with the server's own Douyin requests (the player's detail request, the video and cover
+   * downloads) in place of a desktop Chrome of the current version (`douyinUserAgent`), for when
+   * Douyin turns that away. Default: none, the current Chrome.
+   */
+  douyinUserAgent?: string;
+  /**
    * Most recognition requests in flight per transcription. Default 8, at most 16. A 百炼 request
    * lasts about a sixth of its audio, so this is what sets the speed of a long video: eight
    * two-minute chunks at a time are about 25 requests a minute, of the 600 百炼 allows. Engines
@@ -40,7 +46,9 @@ export type PlatformsConfig = {
   fetch?: typeof fetch;
 };
 
-export type ResolvedConfig = Required<PlatformsConfig>;
+export type ResolvedConfig = Required<Omit<PlatformsConfig, "douyinUserAgent">> & {
+  douyinUserAgent: string | null;
+};
 
 export function resolveConfig(config: PlatformsConfig = {}): ResolvedConfig {
   const maxDownloadBytes = config.maxDownloadBytes ?? 4 * 1024 ** 3;
@@ -52,6 +60,7 @@ export function resolveConfig(config: PlatformsConfig = {}): ResolvedConfig {
     maxEphemeralBytes: Math.min(config.maxEphemeralBytes ?? 512 * 1024 ** 2, maxDownloadBytes),
     platformUserAgent: config.platformUserAgent ?? "Verbatim/1.0",
     providerUserAgent: config.providerUserAgent ?? "Mozilla/5.0 (compatible; Verbatim/1.0)",
+    douyinUserAgent: config.douyinUserAgent?.trim() || null,
     asrConcurrency: clampInt(config.asrConcurrency ?? 8, 1, 16),
     notesConcurrency: clampInt(config.notesConcurrency ?? 4, 1, 4),
     fetch: config.fetch ?? fetch,
