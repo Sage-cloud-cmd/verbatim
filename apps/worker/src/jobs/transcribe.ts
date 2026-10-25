@@ -424,7 +424,14 @@ async function recognizeSpeech(
           ctx.signal,
           (p) => ctx.progress("transcribing", p),
           hand.take,
-          handedOn === null ? { log } : { unfinished: handedOn, log },
+          {
+            ...(handedOn === null ? {} : { unfinished: handedOn }),
+            // A later slot set up is who may take over when this provider looks down.
+            handOver: ASR_SLOTS.slice(index + 1).some((later) =>
+              providerRow(db, job.userId, later),
+            ),
+            log,
+          },
         );
         noteSlotOutcome(ctx, slot, savedAt, null);
         return asSpeech(speech, reasons, handedOn === null, asked);

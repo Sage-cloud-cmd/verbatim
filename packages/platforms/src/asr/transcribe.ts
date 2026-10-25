@@ -664,6 +664,7 @@ async function takeTurn(
   label: string,
   onProgress: Progress,
   onPartial: PartialText | undefined,
+  handOver: boolean,
 ): Promise<unknown> {
   const round = work.rounds.length - 1;
   work.pieces = work.pieces.flatMap((piece) =>
@@ -736,7 +737,9 @@ async function takeTurn(
         piece.short = outcome.short;
         piece.failure = outcome.failure;
       }
-      if (outcome.short === "account" || down) halt.why ??= outcome;
+      // Stopping a provider that looks down only helps when another can take the rest: alone,
+      // every piece it is still sent may yet come back, and one it is not sent never does.
+      if (outcome.short === "account" || (down && handOver)) halt.why ??= outcome;
     },
   );
   const stop = halt.why;
@@ -832,7 +835,7 @@ export async function transcribe(
   signal: AbortSignal,
   onProgress: Progress,
   onPartial?: PartialText,
-  options: { unfinished?: Unfinished; log?: (line: string) => void } = {},
+  options: { unfinished?: Unfinished; handOver?: boolean; log?: (line: string) => void } = {},
 ): Promise<Recognized> {
   throwIfAborted(signal);
   const log = options.log ?? ((line: string) => console.warn(line));
@@ -878,7 +881,15 @@ export async function transcribe(
   }
   let why: unknown;
   try {
-    why = await takeTurn(ctx, engine, work, label, onProgress, onPartial);
+    why = await takeTurn(
+      ctx,
+      engine,
+      work,
+      label,
+      onProgress,
+      onPartial,
+      options.handOver === true,
+    );
   } catch (error) {
     // The job's abort (or a bug): what runs beside goes with it.
     await stopVoices(work);

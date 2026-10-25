@@ -199,7 +199,9 @@ export interface Platforms {
    * this throws an `UnfinishedRecognition` holding what came back. `options.unfinished` is such a
    * one from an earlier recognizer of the same audio: then only its `left` stretches are
    * recognised here, everything else is kept as it came back (text so far and progress go on from
-   * there), and this call owns it from then on. `options.log` takes lines for the job's log:
+   * there), and this call owns it from then on. `options.handOver`: another recognizer is there to
+   * take what this one leaves, so it may stop early when its provider looks down; without one it
+   * keeps going (only an account refusal stops it). `options.log` takes lines for the job's log:
    * times, counts and codes, never text, keys or links.
    */
   transcribe(
@@ -208,7 +210,7 @@ export interface Platforms {
     signal: AbortSignal,
     onProgress: Progress,
     onPartial?: PartialText,
-    options?: { unfinished?: Unfinished; log?: (line: string) => void },
+    options?: { unfinished?: Unfinished; handOver?: boolean; log?: (line: string) => void },
   ): Promise<Recognized>;
   /**
    * `onDraft` receives the whole text written so far each time more arrives, so people can watch
