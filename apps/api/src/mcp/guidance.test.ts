@@ -20,19 +20,29 @@ afterEach(() => {
   opened = false;
 });
 
-/** The tools as alice on a real library, with a worker that is there but takes nothing itself. */
+/**
+ * The tools as alice on a real library, with a worker that is there but takes nothing itself.
+ * Calls hold on for the server's usual 25 seconds on a clock that does not really wait.
+ */
 function world(platforms?: Partial<Platforms>, shiftMs = 0): ToolContext {
   server = testServer({ platforms: fakePlatforms(platforms) });
   opened = true;
   server.db.insert(user).values({ id: "alice", name: "alice", email: "a@example.test" }).run();
   recordHeartbeat(server.db, "w");
+  let now = 0;
   return {
     library: server.library,
     uploadLinks: server.uploadLinks.owner,
     pipeline: dbPipeline(server.db, () => Date.now() + shiftMs),
     userId: "alice",
     publicOrigin: "https://v.example.test",
-    defaultWaitSeconds: 0,
+    defaultWaitSeconds: 25,
+    clock: {
+      now: () => now,
+      async sleep(ms) {
+        now += ms;
+      },
+    },
   };
 }
 
@@ -81,6 +91,108 @@ describe("a link that could not be turned into a video", () => {
     expect(other).toContain("服务器抓不到这个链接");
     expect(other).not.toContain("短链接");
     expect(jobCount()).toBe(0);
+  });
+});
+
+describe("handing a video over when the server cannot get it: the computer first", () => {
+  const extension = "https://v.example.test/connect/extension";
+  const sameLinkAgain =
+    "交过去之后用同一个链接再调用一次 transcribe_video，它会找到这个视频并等它转完，不用去搜";
+
+  test.each([
+    ["https://www.youtube.com/watch?v=dQw4w9WgXcQ", "YouTube 视频页"],
+    ["https://app9.h5.xet.pomoho.com/p/course/video/v_abcdef123", "小鹅通课程的播放页"],
+  ])("%s: the extension on a computer, then a recording on a phone", async (url, page) => {
+    const said = (await refusal(toolHandlers.transcribe_video(world(), { url }))) ?? "";
+    const [first, computer, phone] = said.split("\n");
+    expect(first).toContain("把下面两种办法都告诉用户，电脑上的优先");
+    expect(computer).toStartWith(`- 在电脑上（推荐），请他用 Chrome 打开这个${page}`);
+    expect(computer).toContain("点页面右侧 Verbatim 的「转文字」");
+    expect(computer).toContain(extension);
+    expect(computer).toContain(sameLinkAgain);
+    expect(phone).toStartWith("- 在手机或平板上：");
+    expect(phone).toContain("create_upload_link");
+    expect(said).not.toContain("search_videos");
+  });
+
+  test("a site the extension does not work on: the file itself, through an upload link, and no extension", async () => {
+    const said =
+      (await refusal(
+        toolHandlers.transcribe_video(world(), { url: "https://www.xiaohongshu.com/explore/66aa" }),
+      )) ?? "";
+    expect(said).toContain(
+      "Verbatim 浏览器扩展也只支持 B 站、抖音、YouTube、小鹅通和学丞，这个网站不在其中",
+    );
+    expect(said).toContain("下载下来（下载不了就连声音录屏），再调用 create_upload_link");
+    expect(said).not.toContain("「转文字」");
+    expect(said).not.toContain("在电脑上（推荐）");
+  });
+
+  test("a 学丞 course page: the extension hands the course over, and the lessons are listed after", async () => {
+    const said =
+      (await refusal(
+        toolHandlers.transcribe_video(world(), { url: "https://ixuecheng.cn/course/detail?id=88" }),
+      )) ?? "";
+    expect(said).toContain("「转录整门课」");
+    expect(said).toContain(extension);
+    expect(said).toContain("用 list_videos 找到这些课");
+    expect(said.indexOf("在电脑上")).toBeLessThan(said.indexOf("在手机上"));
+  });
+
+  test("a Bilibili or Douyin page that is not one video: ask for that video's link", async () => {
+    for (const url of [
+      "https://space.bilibili.com/123456",
+      "https://www.douyin.com/user/MS4wLjABAAAA",
+    ]) {
+      const said = (await refusal(toolHandlers.transcribe_video(world(), { url }))) ?? "";
+      expect(said).toContain("链接不是单个视频的页面");
+      expect(said).toContain("打开要转的那一个视频");
+      expect(said).not.toContain("create_upload_link");
+    }
+  });
+
+  test("a Douyin video the server was refused: the extension on a computer before saving it on a phone", async () => {
+    const ctx = world();
+    const { video } = await server.library.submit("alice", {
+      kind: "url",
+      url: "https://www.douyin.com/video/7400000000000000001",
+    });
+    fail("download_failed", "抖音拒绝了这次请求");
+    const status = await toolHandlers.get_video_status(ctx, { video_id: video.id });
+    const step = lastLine(status.text);
+    expect(step).toContain("抖音拒绝了这次请求");
+    expect(step).toContain("在电脑上（推荐），请他用 Chrome 打开这个抖音视频页");
+    expect(step).toContain(extension);
+    expect(step).toContain(sameLinkAgain);
+    expect(step.indexOf("在电脑上")).toBeLessThan(step.indexOf("在手机上"));
+    expect(step).toContain("「分享」→「保存本地」");
+  });
+
+  test("audio that is gone: the extension only for its sites, an upload for an uploaded file", async () => {
+    const gone = (platform: "upload" | "xiaoe") =>
+      fakeVideo("alice", platform, {
+        platform,
+        sourceUrl:
+          platform === "upload" ? null : "https://app9.h5.xet.pomoho.com/p/course/video/v_1",
+        transcript: { state: "ready" },
+        transcribeAgain: false,
+      });
+    const ctx: ToolContext = {
+      library: fakeLibrary([gone("upload"), gone("xiaoe")]),
+      uploadLinks: noUploadLinks,
+      pipeline: fakePipeline(),
+      userId: "alice",
+      publicOrigin: "https://v.example.test",
+      defaultWaitSeconds: 0,
+    };
+    const upload =
+      (await refusal(toolHandlers.retry_transcription(ctx, { video_id: "upload" }))) ?? "";
+    expect(upload).toContain("用 create_upload_link 再上传一次原文件");
+    expect(upload).not.toContain("「转文字」");
+    const xiaoe =
+      (await refusal(toolHandlers.retry_transcription(ctx, { video_id: "xiaoe" }))) ?? "";
+    expect(xiaoe).toContain("在电脑上（推荐），请他用 Chrome 打开这个视频的原页面");
+    expect(xiaoe).toContain("在手机上，请他连声音录屏");
   });
 });
 
@@ -166,7 +278,7 @@ describe("a transcription that failed", () => {
     ["asr_auth_failed", needsFix, "再试一次可能成功"],
     [
       "asr_quota_exceeded",
-      "把语音识别服务配好（Key 有效、额度够），自己处理不了就联系站长",
+      "把语音识别服务配好（Key 有效、额度够）：https://v.example.test/settings，自己处理不了就联系站长",
       "原样重试",
     ],
     ["asr_failed", mayHelp, "不会成功"],

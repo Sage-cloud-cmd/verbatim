@@ -78,6 +78,9 @@ async function runTool<N extends McpToolName>(
   input: ToolInput<N>,
   call: ToolCall,
 ): Promise<CallToolResult> {
+  if (ctx.refusal !== undefined) {
+    return { content: [{ type: "text", text: ctx.refusal }], isError: true };
+  }
   try {
     const handler = toolHandlers[name] as (
       c: ToolContext,

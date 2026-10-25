@@ -18,7 +18,7 @@ import type { z } from "zod";
 import { ToolFailure } from "./errors";
 import { revisionChanged, videoContext } from "./materials";
 import { factsReader, type Pipeline } from "./pipeline";
-import { firstPage, pageInfo, readTranscript } from "./reading";
+import { firstPage, pageInfo, readTranscript, soFarPage } from "./reading";
 import { searchVideos } from "./search";
 import {
   activeLimitText,
@@ -27,18 +27,23 @@ import {
   etaText,
   extensionOnlyPlatform,
   failedAdvice,
+  handOverAgain,
   isShortLink,
   linkTimestamps,
   nextStepText,
   notesAdvice,
   notesLabel,
   oneLine,
+  ownVideoLink,
   platformLabel,
   receivedText,
   SHORT_LINK_HINT,
+  settingsLink,
+  stamp,
   toMcpVideo,
   transcriptLabel,
   transcriptStage,
+  unsupportedHint,
   uploadLinkUrl,
 } from "./text";
 import {
@@ -50,6 +55,7 @@ import {
   progressReporter,
   type SendProgress,
   systemClock,
+  WAITS_AHEAD,
   type WaitClock,
 } from "./wait";
 
@@ -61,6 +67,11 @@ export type ToolOutput<N extends McpToolName> = z.output<Tools[N]["output"]>;
 export type ToolResult<N extends McpToolName> = { text: string; structured: ToolOutput<N> };
 
 export type ToolContext = {
+  /**
+   * Set when the call is not to run at all (the person is over the request limit): every tool then
+   * answers with this as its error.
+   */
+  refusal?: string | undefined;
   library: Library;
   uploadLinks: UploadLinks;
   /** What the waiting tools know about the work behind a video: worker, job clock, past pace. */
@@ -115,18 +126,33 @@ function videoFacts(video: VideoDetail): string {
 }
 
 /** Why there is nothing to read yet, and the one thing to do about it with the tools at hand. */
-function notReady(video: VideoDetail): ToolFailure {
+function notReady(ctx: ToolContext, video: VideoDetail): ToolFailure {
   const lines =
     video.transcript.state === "failed"
       ? [
           `「${oneLine(video.title)}」没有可读的原文：${transcriptLabel(video.transcript)}。`,
-          failedAdvice(video),
+          failedAdvice(ctx.publicOrigin, video),
         ]
       : [
           `「${oneLine(video.title)}」的转录还没好：${transcriptLabel(video.transcript)}。`,
           `下一步：先调用 get_video_status（video_id: \`${video.id}\`），它会等待转录并报告进度，然后按返回的 next 做。`,
         ];
   return new ToolFailure(lines.join("\n"));
+}
+
+/**
+ * What transcribing a video again costs and changes, said when it is asked for (there is no step
+ * to confirm it first): the whole video is recognised again on the person's own service, and a
+ * transcript that is there is replaced, its AI notes written again from the new one.
+ */
+function retryCost(video: VideoDetail): string {
+  const charge = "这会用用户自己的语音识别服务把整个视频重新识别一遍，按时长再计一次费";
+  if (video.transcriptInfo === null) return `${charge}。`;
+  const notes =
+    video.notes.state === "unconfigured"
+      ? ""
+      : "，AI 笔记也会按新原文重写一遍（写笔记的模型同样计费；人工改过的笔记不会被覆盖，只标为过时）";
+  return `${charge}；转好后原文换成新的一版${notes}。转好之前，之前的原文和笔记照常可读。`;
 }
 
 /** A transcript being made: nothing to submit again, something to wait for. */
@@ -174,6 +200,7 @@ function holdOn(
     read: () => ctx.library.getVideo(ctx.userId, videoId),
     facts: factsReader(ctx.pipeline, ctx.userId),
     waitSeconds,
+    horizonSeconds: WAITS_AHEAD * ctx.defaultWaitSeconds,
     signal: call?.signal,
     stop: ctx.stopping,
     clock: ctx.clock,
@@ -191,11 +218,14 @@ function holdOn(
 async function heldAnswer(ctx: ToolContext, held: Held, head: string[]) {
   const reading = held.next === "read" ? await firstPage(ctx, held.video) : null;
   const page = reading ? pageInfo(reading) : null;
+  // Too far off to wait for in this turn: what is recognised already, to answer from meanwhile.
+  const soFar = held.next === "later" ? soFarPage(ctx, held.video) : null;
   const lines = [
     ...head,
     "",
     ...(reading ? [reading.text, ""] : []),
-    nextStepText(held.video, held, page),
+    ...(soFar ? [soFar.text, ""] : []),
+    nextStepText(ctx.publicOrigin, held.video, held, page, soFar),
   ];
   return {
     text: lines.join("\n"),
@@ -205,6 +235,14 @@ async function heldAnswer(ctx: ToolContext, held: Held, head: string[]) {
       eta_seconds: held.etaSeconds,
       eta_basis: held.etaBasis,
       transcript: page,
+      ...(soFar
+        ? {
+            text_so_far: {
+              to_seconds: soFar.shownToMs / 1000,
+              recognized_to_seconds: soFar.recognizedToMs / 1000,
+            },
+          }
+        : {}),
     },
   };
 }
@@ -293,12 +331,16 @@ export const toolHandlers: Handlers = {
       );
     }
     const extensionOnly = extensionOnlyPlatform(url);
+    // A link to a video's page here (from an answer, or copied from the website) names the video.
+    const own = ownVideoLink(ctx.publicOrigin, url);
     let response: CreateVideoResponse;
-    if (extensionOnly) {
+    if (own) {
+      response = { video: await ctx.library.getVideo(ctx.userId, own.id), reused: true };
+    } else if (extensionOnly) {
       // 小鹅通 and YouTube arrive through the extension; the server cannot fetch them, but it may
       // already have one.
       const existing = await ctx.library.lookup(ctx.userId, url);
-      if (!existing) throw new ToolFailure(cannotFetchHint(extensionOnly));
+      if (!existing) throw new ToolFailure(cannotFetchHint(ctx.publicOrigin, extensionOnly));
       response = { video: existing, reused: true };
     } else {
       try {
@@ -306,8 +348,10 @@ export const toolHandlers: Handlers = {
       } catch (error) {
         if (!(error instanceof DomainError)) throw error;
         // A short link is no kind of source yet: what failed is following it.
-        if (error.code === "unsupported_source" && isShortLink(url)) {
-          throw new ToolFailure(SHORT_LINK_HINT);
+        if (error.code === "unsupported_source") {
+          throw new ToolFailure(
+            isShortLink(url) ? SHORT_LINK_HINT : unsupportedHint(ctx.publicOrigin, url),
+          );
         }
         if (error.code === "limit_reached") {
           throw new ToolFailure(activeLimitText(await activeTranscriptions(ctx)));
@@ -335,20 +379,30 @@ export const toolHandlers: Handlers = {
     );
     const { video, next } = held;
     const done = next === "read";
-    const outcome = resubmitted
-      ? `这个视频在库里，上次转录没有成功，这次已经重新${done ? "转录完成" : "提交转录"}`
-      : reused
-        ? done
-          ? "这个视频已经在库里，直接复用"
-          : "这个视频已经在库里，没有重复提交"
-        : done
-          ? "已转录完成"
-          : "已提交转录";
+    const outcome = own
+      ? "用户发来的是这个视频在 Verbatim 里的页面"
+      : resubmitted
+        ? `这个视频在库里，上次转录没有成功，这次已经重新${done ? "转录完成" : "提交转录"}`
+        : reused
+          ? done
+            ? "这个视频已经在库里，直接复用"
+            : "这个视频已经在库里，没有重复提交"
+          : done
+            ? "已转录完成"
+            : "已提交转录";
+    // The moment the link points at is likely what the question is about.
+    const pointed =
+      own?.ms == null
+        ? []
+        : [
+            `链接指向 ${stamp(ctx.publicOrigin, video, own.ms)}：问题多半和那一段有关，可用 get_transcript（video_id: \`${video.id}\`，from_seconds=${Math.floor(own.ms / 1000)}）从那里读。`,
+          ];
     const answer = await heldAnswer(ctx, held, [
       `${outcome}：**${oneLine(video.title)}**`,
       `video_id: \`${video.id}\` · 状态：${transcriptLabel(video.transcript)}`,
       `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
-      ...(done ? [`笔记：${notesAdvice(video.notes)}`] : []),
+      ...pointed,
+      ...(done ? [`笔记：${notesAdvice(ctx.publicOrigin, video.notes)}`] : []),
     ]);
     return { text: answer.text, structured: { ...answer.structured, reused, resubmitted } };
   },
@@ -359,7 +413,7 @@ export const toolHandlers: Handlers = {
     return heldAnswer(ctx, held, [
       `**${oneLine(video.title)}**`,
       `- 转录：${transcriptLabel(video.transcript)}`,
-      `- 笔记：${next === "read" ? notesAdvice(video.notes) : notesLabel(video.notes)}`,
+      `- 笔记：${next === "read" ? notesAdvice(ctx.publicOrigin, video.notes) : notesLabel(video.notes)}`,
       `- 来源：${videoFacts(video)}`,
       `- 详情页：${detailLink(ctx.publicOrigin, video.id)}`,
     ]);
@@ -367,7 +421,11 @@ export const toolHandlers: Handlers = {
 
   async get_video_notes(ctx, input) {
     const video = await ctx.library.getVideo(ctx.userId, input.video_id);
-    if (video.transcript.state !== "ready") throw notReady(video);
+    // The transcript there is, also while it is being made again: the old one stays until the
+    // new one replaces it, and a page names its revision.
+    if (video.transcript.state !== "ready" && video.transcriptInfo === null) {
+      throw notReady(ctx, video);
+    }
     let notes: Notes;
     try {
       notes = await ctx.library.notes(ctx.userId, video.id);
@@ -377,10 +435,10 @@ export const toolHandlers: Handlers = {
         throw error;
       }
       throw new ToolFailure(
-        `「${oneLine(video.title)}」现在没有可读的 AI 笔记：${notesAdvice(video.notes)}。原文用 get_transcript 读（video_id: \`${video.id}\`）。`,
+        `「${oneLine(video.title)}」现在没有可读的 AI 笔记：${notesAdvice(ctx.publicOrigin, video.notes)}。原文用 get_transcript 读（video_id: \`${video.id}\`）。`,
       );
     }
-    const markdown = linkTimestamps(notes.markdown, video);
+    const markdown = linkTimestamps(ctx.publicOrigin, notes.markdown, video);
     const facts = [
       `- 来源：${videoFacts(video)}`,
       `- 详情页：${detailLink(ctx.publicOrigin, video.id)}`,
@@ -418,7 +476,11 @@ export const toolHandlers: Handlers = {
       throw new ToolFailure("to_seconds 必须大于 from_seconds。");
     }
     const video = await ctx.library.getVideo(ctx.userId, input.video_id);
-    if (video.transcript.state !== "ready") throw notReady(video);
+    // The transcript there is, also while it is being made again: the old one stays until the
+    // new one replaces it, and a page names its revision.
+    if (video.transcript.state !== "ready" && video.transcriptInfo === null) {
+      throw notReady(ctx, video);
+    }
 
     if (
       input.expected_revision !== undefined &&
@@ -433,7 +495,7 @@ export const toolHandlers: Handlers = {
     const active = inProgress(detail);
     if (!active && !detail.transcribeAgain)
       throw new ToolFailure(
-        "无法重新转录：服务器上已经没有这个视频的音频，也不能直接抓取它的来源。请用户重新发链接、在原视频页用 Verbatim 扩展重新导入，或用 create_upload_link 重新上传。",
+        `无法重新转录：服务器上已经没有这个视频的音频，也不能直接抓取它的来源。下一步：${handOverAgain(ctx.publicOrigin, detail.platform)}`,
       );
     let reused = active;
     const video = active
@@ -452,16 +514,20 @@ export const toolHandlers: Handlers = {
           throw error;
         });
     return {
-      text: `${reused ? "复用正在处理的转录任务" : "已请求重新转录"}：${oneLine(video.title)}。下一步：现在就调用 get_video_status（video_id: \`${video.id}\`），它会等待转录并报告进度；若失败先解释原因，不要无限重试。`,
+      text: [
+        `${reused ? "复用正在处理的转录任务，没有再提交，不会多计费" : "已请求重新转录"}：${oneLine(video.title)}。`,
+        ...(reused ? [] : [retryCost(detail)]),
+        `下一步：${reused ? "" : "把上面这些告诉用户，然后"}调用 get_video_status（video_id: \`${video.id}\`），它会等待转录并报告进度；若失败先解释原因，不要无限重试。`,
+      ].join("\n"),
       structured: { video: toMcpVideo(video), reused },
     };
   },
   async generate_video_notes(ctx, input) {
     const detail = await ctx.library.getVideo(ctx.userId, input.video_id);
-    if (detail.transcript.state !== "ready") throw notReady(detail);
+    if (detail.transcript.state !== "ready") throw notReady(ctx, detail);
     if (detail.notes.state === "unconfigured")
       throw new ToolFailure(
-        "尚未配置写笔记的模型，无法生成笔记。请先在 Verbatim 设置中配置写笔记的模型；已有转录可用 get_transcript 阅读。",
+        `尚未配置写笔记的模型，无法生成笔记。请用户先在 Verbatim 设置里配好写笔记的模型：${settingsLink(ctx.publicOrigin)}；已有转录可用 get_transcript 阅读。`,
       );
     const active = detail.notes.state === "queued" || detail.notes.state === "generating";
     const video = active ? detail : await ctx.library.regenerateNotes(ctx.userId, detail.id);
@@ -534,8 +600,10 @@ export const toolHandlers: Handlers = {
     if (link.state === "open") {
       const sinceMs = uploadingMs();
       if (sinceMs === null) {
+        // Nothing has reached the server, which is not to say the person has not started: the
+        // page first takes the sound out of the file on their device, and a big file takes time.
         return {
-          text: `用户还没有开始通过这个链接上传（链接到 ${link.expiresAt} 前有效）。下一步：告诉用户还没有收到文件，请他打开链接选文件上传，传好了说一声；这一轮不要再等。`,
+          text: `还没收到文件（链接到 ${link.expiresAt} 前有效）。上传页会先在用户的设备上把声音提取出来（页面上显示「正在提取声音」），然后才开始上传，文件大的话这一步要一会儿。下一步：告诉用户还没收到；如果页面显示正在处理，等它显示「已交给 Verbatim」再说一声；还没选文件的话，请他打开链接选一个视频或音频文件。这一轮不要再等。`,
           structured: { ...where, uploading: false, ...nothing, next: "upload" as const },
         };
       }
@@ -578,7 +646,7 @@ export const toolHandlers: Handlers = {
       `用户已经通过链接上传：**${oneLine(video.title)}**`,
       `video_id: \`${video.id}\` · 状态：${transcriptLabel(video.transcript)}`,
       `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
-      ...(next === "read" ? [`笔记：${notesAdvice(video.notes)}`] : []),
+      ...(next === "read" ? [`笔记：${notesAdvice(ctx.publicOrigin, video.notes)}`] : []),
     ]);
     return { text: answer.text, structured: { ...where, uploading: false, ...answer.structured } };
   },

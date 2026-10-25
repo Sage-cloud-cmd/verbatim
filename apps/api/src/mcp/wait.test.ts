@@ -186,26 +186,32 @@ describe("holding on for the transcript", () => {
     expect(result.lastLine).toContain("`v1`");
   });
 
-  test("a 2-hour video at that pace is more than three minutes away: later at once, with the time to tell", async () => {
-    // 7200 seconds at 28 a second are 257; 13 are spent.
+  test("a 2-hour video at that pace is more than two waits away: the call holds on to its end, then later with the time to tell", async () => {
+    // 7200 seconds at 28 a second are 257; 13 are spent when the call starts, 38 when it ends.
     const result = await scene([long(120)], { age: 13, runs }).status();
     expect(result).toMatchObject({
       next: "later",
-      eta_seconds: 245,
+      eta_seconds: 220,
       eta_basis: "history",
-      waited: 0,
+      waited: 25,
     });
-    expect(result.lastLine).toContain("视频时长 2:00:00，大约还要 5 分钟");
-    expect(result.lastLine).toContain("告诉用户大约还要 5 分钟");
+    expect(result.lastLine).toContain("视频时长 2:00:00，大约还要 4 分钟");
+    expect(result.lastLine).toContain("告诉用户大约还要 4 分钟");
     expect(result.lastLine).toContain("按视频时长和最近的转录速度估算");
     expect(result.lastLine).not.toContain("现在就");
   });
 
   test("the same video joined later is judged by how long it has been running", async () => {
-    // 100 seconds in, 157 are left: no longer worth sending anyone away.
+    // 100 seconds in, 157 are left: more than two more waits of 25.
     expect(await scene([long(120)], { age: 100, runs }).status(0)).toMatchObject({
-      next: "wait",
+      next: "later",
       eta_seconds: 160,
+      eta_basis: "history",
+    });
+    // 210 seconds in, 47 are left: within them, so worth calling again for.
+    expect(await scene([long(120)], { age: 210, runs }).status(0)).toMatchObject({
+      next: "wait",
+      eta_seconds: 50,
       eta_basis: "history",
     });
     // Past the 75 seconds expected of it, but not by much: there is no estimate, only waiting.
@@ -216,7 +222,7 @@ describe("holding on for the transcript", () => {
     });
   });
 
-  test("a length learned while the call holds on is judged the moment it is known", async () => {
+  test("a length learned while the call holds on is what the end of the call is judged by", async () => {
     // Two readings while the audio is fetched, then the worker has found it to be two hours.
     const video = scripted([{ state: "fetching" }, { state: "fetching" }, transcribing(0)], {
       durationMs: null,
@@ -229,12 +235,12 @@ describe("holding on for the transcript", () => {
         ? { ...detail, durationMs: 120 * MINUTE }
         : detail;
     };
-    // 257 seconds expected, 7 spent.
+    // 257 seconds expected, 30 spent when the call ends.
     expect(await status()).toMatchObject({
       next: "later",
-      eta_seconds: 255,
+      eta_seconds: 230,
       eta_basis: "history",
-      waited: 2,
+      waited: 25,
     });
   });
 
@@ -242,13 +248,13 @@ describe("holding on for the transcript", () => {
     const at = (stage: Stage) => scene([long(60)], stage).status(0);
     // One run held up (6 a second) and one clean (30 a second): an hour takes 2 minutes.
     expect(await at({ runs: { own: [ran(30, 300), ran(30, 60)] } })).toMatchObject({
-      next: "wait",
+      next: "later",
       eta_seconds: 120,
       eta_basis: "history",
     });
     // A one-minute clip says nothing about an hour: everyone's comparable runs are asked.
     expect(await at({ runs: { own: [ran(1, 12)], site: [ran(40, 80)] } })).toMatchObject({
-      next: "wait",
+      next: "later",
       eta_seconds: 120,
       eta_basis: "history",
     });
@@ -265,7 +271,7 @@ describe("holding on for the transcript", () => {
       eta_seconds: 600,
     });
     // Nobody has transcribed anything comparable: the cautious default, and it says so.
-    expect(await at({})).toMatchObject({ next: "wait", eta_seconds: 180, eta_basis: "default" });
+    expect(await at({})).toMatchObject({ next: "later", eta_seconds: 180, eta_basis: "default" });
     const first = await scene([long(120)]).status(0);
     expect(first).toMatchObject({ next: "later", eta_seconds: 360, eta_basis: "default" });
     expect(first.lastLine).toContain(
@@ -290,7 +296,7 @@ describe("holding on for the transcript", () => {
     // A quarter is where it starts: 25% in 40 seconds leaves 120; at 24% history still speaks.
     const quarter = scene([long(35, transcribing(25))], { age: 40, runs: stale });
     expect(await quarter.status(0)).toMatchObject({
-      next: "wait",
+      next: "later",
       eta_seconds: 120,
       eta_basis: "progress",
     });
@@ -301,10 +307,10 @@ describe("holding on for the transcript", () => {
       eta_basis: "history",
     });
     // Progress counts the start-up in with the pace: a quarter of two hours after 61 seconds
-    // would mean 183 more, but the last two-hour run took 150 in all. Nobody is sent away.
+    // would mean 183 more, but the last two-hour run took 150 in all: 89 are what is said.
     const early = scene([long(120, transcribing(25))], { age: 61, runs: { own: [ran(120, 150)] } });
     expect(await early.status(0)).toMatchObject({
-      next: "wait",
+      next: "later",
       eta_seconds: 90,
       eta_basis: "history",
     });
@@ -329,14 +335,26 @@ describe("holding on for the transcript", () => {
     expect(late.lastLine).toContain("请他大约 3 分钟后再来问");
     expect(late.lastLine).not.toContain("现在就");
 
-    // One second earlier it is merely overdue.
-    expect(
-      await scene([long(10, transcribing(10))], { age: 209, runs: quick }).status(0),
-    ).toMatchObject({ next: "wait", eta_seconds: null, eta_basis: null });
-    // Progress that would promise ten seconds is not believed from a job this late.
+    // Progress that would promise ten seconds is not believed from a job this late...
     expect(
       await scene([long(10, transcribing(97))], { age: 211, runs: quick }).status(0),
     ).toMatchObject({ next: "later", eta_seconds: 180, eta_basis: "recheck" });
+    // ...but is, one second earlier: 3% more at the pace of the 97% takes some 7 seconds.
+    expect(
+      await scene([long(10, transcribing(97))], { age: 209, runs: quick }).status(0),
+    ).toMatchObject({ next: "wait", eta_seconds: 10, eta_basis: "progress" });
+  });
+
+  test("with nothing to say when, a job is waited for only two waits past what was expected", async () => {
+    // Expected after 30 seconds; at 10% nothing says when it ends.
+    const quick = { own: [ran(10, 30)] };
+    const overdue = (age: number) =>
+      scene([long(10, transcribing(10))], { age, runs: quick }).status(0);
+    expect(await overdue(79)).toMatchObject({ next: "wait", eta_seconds: null, eta_basis: null });
+    const given = await overdue(81);
+    expect(given).toMatchObject({ next: "later", eta_seconds: 180, eta_basis: "recheck" });
+    expect(given.lastLine).toContain("比平时久，估不出还要多久");
+    expect(given.lastLine).toContain("这一轮不要再等");
   });
 
   test("three minutes in the queue, or fetching a video of unknown length, is late too", async () => {
@@ -349,14 +367,17 @@ describe("holding on for the transcript", () => {
     const fetching = scene([scripted([{ state: "fetching" }], unknown)], { age: 181 });
     expect(await fetching.status(0)).toMatchObject({ next: "later", eta_basis: "recheck" });
 
-    // Until then there is nothing to estimate from, and nothing to give up over.
+    // Nothing to estimate from: held on for while the job is younger than two waits, and given
+    // up the moment it is not, rather than spending the turn.
     for (const state of [queued, { state: "fetching" } as const]) {
-      const result = await scene([scripted([state], unknown)], { age: 100 }).status();
-      expect(result).toMatchObject({
-        next: "wait",
-        eta_seconds: null,
-        eta_basis: null,
-        waited: 25,
+      const young = await scene([scripted([state], unknown)], { age: 20 }).status();
+      expect(young).toMatchObject({ next: "wait", eta_seconds: null, eta_basis: null, waited: 25 });
+      const older = await scene([scripted([state], unknown)], { age: 40 }).status();
+      expect(older).toMatchObject({
+        next: "later",
+        eta_seconds: 180,
+        eta_basis: "recheck",
+        waited: 11,
       });
     }
     // A queued video's length says nothing about when its turn comes.
@@ -439,6 +460,7 @@ describe("holding on for the transcript", () => {
       },
       facts: () => ({ workerAlive: true, ageSeconds: 0, pace: null }),
       waitSeconds: 240,
+      horizonSeconds: 50,
       signal: controller.signal,
       clock: {
         now: () => sleeps * 1000,
@@ -481,8 +503,12 @@ describe("a server that is told to stop does not keep its callers", () => {
     expect(result).toMatchObject({ next: "wait", state: "transcribing", waited: 3 });
     expect(made.reads).toHaveLength(4);
     expect(result.lastLine).toContain("服务器正在重启");
-    expect(result.lastLine).toContain("过几秒再调用 get_video_status（video_id: `v1`）");
+    // Calling again now would find nobody there and cost DeepTutor its connection: not this turn.
+    expect(result.lastLine).toContain(
+      "下一步：这一轮不要再调用 Verbatim 的工具，告诉用户服务器正在更新，请他一分钟后再问；他回来后调用 get_video_status（video_id: `v1`）。",
+    );
     expect(result.lastLine).not.toContain("现在就再调用");
+    expect(result.lastLine).not.toContain("过几秒");
 
     // Without a stop the same call holds on to the end and says nothing of the kind.
     const calm = await scene([scripted([transcribing(10)])]).status();
@@ -534,6 +560,7 @@ describe("a server that is told to stop does not keep its callers", () => {
         read: async () => scripted([transcribing(40)]).detail,
         facts: () => ({ workerAlive: true, ageSeconds: 0, pace: null }),
         waitSeconds: 240,
+        horizonSeconds: 50,
         signal: client,
         stop,
         clock,
@@ -723,13 +750,14 @@ describe("what the wait is decided from, read from the real database", () => {
         pipeline: dbPipeline(server.db, () => now),
         userId: "alice",
         publicOrigin: "https://v.example.test",
-        defaultWaitSeconds: 0,
+        // As configured on the server; each call here answers at once.
+        defaultWaitSeconds: 25,
       };
-      const waiting = await toolHandlers.get_video_status(ctx, { video_id: id });
+      const waiting = await toolHandlers.get_video_status(ctx, { video_id: id, wait_seconds: 0 });
       expect(waiting.structured).toMatchObject({ next: "later", eta_basis: "recheck" });
 
       claimNextJob(server.db, "w", 90_000, now - 10_000);
-      const taken = await toolHandlers.get_video_status(ctx, { video_id: id });
+      const taken = await toolHandlers.get_video_status(ctx, { video_id: id, wait_seconds: 0 });
       expect(taken.structured).toMatchObject({ next: "wait", eta_seconds: null });
     } finally {
       server.cleanup();
@@ -762,15 +790,16 @@ describe("what the wait is decided from, read from the real database", () => {
         pipeline: dbPipeline(server.db),
         userId: "alice",
         publicOrigin: "https://v.example.test",
-        defaultWaitSeconds: 0,
+        // As configured on the server; each call here answers at once.
+        defaultWaitSeconds: 25,
       };
       const url = "https://www.bilibili.com/video/BV1ab411c7d9";
-      const down = await toolHandlers.transcribe_video(ctx, { url });
+      const down = await toolHandlers.transcribe_video(ctx, { url, wait_seconds: 0 });
       expect(down.structured).toMatchObject({ next: "stalled", reused: false });
       const jobsThen = server.db.select().from(jobs).all().length;
 
       recordHeartbeat(server.db, "w");
-      const up = await toolHandlers.transcribe_video(ctx, { url });
+      const up = await toolHandlers.transcribe_video(ctx, { url, wait_seconds: 0 });
       expect(up.structured).toMatchObject({ next: "wait", eta_seconds: null, reused: true });
       // Asking again did not queue it again.
       expect(server.db.select().from(jobs).all()).toHaveLength(jobsThen);
@@ -783,6 +812,7 @@ describe("what the wait is decided from, read from the real database", () => {
       ]);
       const running = await toolHandlers.get_video_status(ctx, {
         video_id: up.structured.video.video_id,
+        wait_seconds: 0,
       });
       expect(running.structured).toMatchObject({
         next: "later",
@@ -834,11 +864,12 @@ describe("transcribe_video takes the link out of share text", () => {
         uploadLinks: server.uploadLinks.owner,
         pipeline: dbPipeline(server.db),
         publicOrigin: "https://v.example.test",
-        defaultWaitSeconds: 0,
+        defaultWaitSeconds: 25,
       });
       const page = "https://www.douyin.com/video/7400000000000000001";
       const { json } = await rpc(handle, "transcribe_video", {
         url: `7.94 复制打开抖音，看看【作品】${page}，好看`,
+        wait_seconds: 0,
       });
       expect(json?.result.isError).toBeFalsy();
       expect(json?.result.structuredContent).toMatchObject({
@@ -868,6 +899,59 @@ describe("transcribe_video takes the link out of share text", () => {
     expect(result.json?.result.structuredContent).toBeUndefined();
     expect(result.json?.result.content[0]?.text).toContain("没有在这段文字里找到视频链接");
     expect({ submitted, lookups }).toEqual({ submitted: [], lookups: [] });
+  });
+});
+
+describe("a link to a video's page on Verbatim itself", () => {
+  test("is read by its id, with or without the moment it points at, and nothing is submitted", async () => {
+    const { ctx, submitted } = scene([scripted([{ state: "ready" }])]);
+    const plain = await toolHandlers.transcribe_video(ctx, {
+      url: "https://v.example.test/videos/v1",
+    });
+    expect(plain.structured).toMatchObject({
+      next: "read",
+      reused: true,
+      resubmitted: false,
+      video: { video_id: "v1" },
+    });
+    expect(plain.text.split("\n")[0]).toBe("用户发来的是这个视频在 Verbatim 里的页面：**视频 v1**");
+    expect(plain.text).not.toContain("链接指向");
+
+    const at = await toolHandlers.transcribe_video(ctx, {
+      url: "看看这一段 https://V.EXAMPLE.TEST/videos/v1/?t=754000 讲得好",
+    });
+    expect(at.structured).toMatchObject({ next: "read", video: { video_id: "v1" } });
+    expect(at.text).toContain(
+      "链接指向 [12:34](https://www.bilibili.com/video/BV1v1xxxxxxx?t=754)：问题多半和那一段有关，可用 get_transcript（video_id: `v1`，from_seconds=754）从那里读。",
+    );
+    expect(submitted).toEqual([]);
+  });
+
+  test("someone else's video, or one that is not there, fails like any missing id", async () => {
+    const handle = endpointOver(
+      fakeLibrary([scripted([{ state: "ready" }], { owner: "bob", id: "b1" })]),
+    );
+    const others = await rpc(handle, "transcribe_video", {
+      url: "https://v.example.test/videos/b1",
+    });
+    const missing = await rpc(handle, "transcribe_video", {
+      url: "https://v.example.test/videos/zz",
+    });
+    expect(others.json?.result.isError).toBe(true);
+    expect(others.json?.result.content).toEqual(missing.json?.result.content ?? []);
+    expect(others.json?.result.content[0]?.text).toContain("找不到这个视频");
+  });
+
+  test("the same path on another site is just another link", async () => {
+    const { ctx, submitted } = scene([scripted([{ state: "ready" }])]);
+    const said = await toolHandlers
+      .transcribe_video(ctx, { url: "https://other.example.org/videos/v1" })
+      .then(
+        () => "answered",
+        (error: Error) => error.message,
+      );
+    expect(submitted).toEqual(["https://other.example.org/videos/v1"]);
+    expect(said).toContain("服务器抓不到这个链接");
   });
 });
 
@@ -1115,12 +1199,12 @@ describe("progress for a 2025-era client (DeepTutor)", () => {
         uploadLinks: server.uploadLinks.owner,
         pipeline: dbPipeline(server.db),
         publicOrigin: "https://v.example.test",
-        defaultWaitSeconds: 0,
+        defaultWaitSeconds: 25,
       });
       const { events } = await rpc(
         handle,
         "transcribe_video",
-        { url: "看看这个 https://www.bilibili.com/video/BV1ab411c7d9 讲得不错" },
+        { url: "看看这个 https://www.bilibili.com/video/BV1ab411c7d9 讲得不错", wait_seconds: 0 },
         { progressToken: 1 },
       );
       expect(events.slice(0, -1).map((event) => event.params?.message)).toEqual([
@@ -1136,6 +1220,36 @@ describe("progress for a 2025-era client (DeepTutor)", () => {
     } finally {
       server.cleanup();
     }
+  });
+
+  test("while the audio arrives, how much of it has is said in the words, the figure staying the transcription's", async () => {
+    const script = [
+      { state: "fetching" } as const,
+      { state: "fetching", progress: 30 } as const,
+      { state: "fetching", progress: 80 } as const,
+      transcribing(5),
+      { state: "ready" } as const,
+    ];
+    const handle = endpointOver(fakeLibrary([scripted(script)]));
+    const { events } = await rpc(
+      handle,
+      "get_video_status",
+      { video_id: "v1" },
+      { progressToken: 9 },
+    );
+    expect(
+      events.slice(0, -1).map((event) => [event.params?.message, event.params?.progress]),
+    ).toEqual([
+      ["正在获取音频", 1],
+      ["正在获取音频（已下载 30%）", 1],
+      ["正在获取音频（已下载 80%）", 1],
+      ["转录中", 5],
+      ["转录已完成", 100],
+    ]);
+
+    // And in the answer of a call that stops while it does.
+    const still = scene([scripted([{ state: "fetching", progress: 45 }])]);
+    expect((await still.status(0)).lastLine).toStartWith("还在处理：正在获取音频（已下载 45%）");
   });
 
   test("the figure never goes down and stays within 2 of the real percentage", async () => {

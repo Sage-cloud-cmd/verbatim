@@ -62,6 +62,25 @@ function bearerToken(request: Request): string | null {
   return match?.[1] ?? null;
 }
 
+/** The JSON-RPC method of a request that is one message (not a batch), read from a copy. */
+async function rpcMethod(request: Request): Promise<unknown> {
+  try {
+    const message = JSON.parse(await request.clone().text()) as { method?: unknown } | null;
+    return message?.method;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What a tool call over the per-person limit is answered with, as that tool's error: the request
+ * itself is fine, and a client such as DeepTutor drops its whole connection over an HTTP error
+ * and waits to make it again. Nothing more should be called in this turn.
+ */
+function overLimitText(retryAfterSeconds: number): string {
+  return `MCP 请求太频繁：每人每分钟最多 ${REQUESTS_PER_MINUTE} 次，这次调用没有执行。下一步：这一轮不要再调用 Verbatim 的工具，告诉用户请求太多了，请他 ${retryAfterSeconds} 秒后再问。`;
+}
+
 /**
  * Whether the request is one call of a tool that reports progress, from a client that asked for
  * it (`_meta.progressToken`) and can read an event stream. The body is read from a copy, so the
@@ -174,11 +193,13 @@ async function serveLegacy(request: Request, ctx: ToolContext): Promise<Response
  * Serves every request to `/mcp`. The server lane mounts it (`app.all("/mcp", …)`).
  *
  * Only `Authorization: Bearer <mcp token>` is accepted — no cookies and no CORS headers, so a web
- * page cannot ride on anyone's session. Each person may make 120 requests a minute.
+ * page cannot ride on anyone's session. Each person may make 120 requests a minute; a tool call
+ * past that is answered as that tool's error (HTTP 200), anything else with 429.
  */
 export function mcpEndpoint(deps: McpDeps): (request: Request) => Promise<Response> {
   const limiter = createRateLimiter({ limit: REQUESTS_PER_MINUTE, windowMs: 60_000 });
-  const context = (userId: string): ToolContext => ({
+  const context = (userId: string, refusal?: string): ToolContext => ({
+    refusal,
     library: deps.library,
     uploadLinks: deps.uploadLinks,
     pipeline: deps.pipeline,
@@ -199,7 +220,8 @@ export function mcpEndpoint(deps: McpDeps): (request: Request) => Promise<Respon
       const userId = authInfo?.extra?.userId;
       if (typeof userId !== "string")
         throw new Error("MCP request reached the server unauthenticated");
-      return buildMcpServer(context(userId));
+      const refusal = authInfo?.extra?.refusal;
+      return buildMcpServer(context(userId, typeof refusal === "string" ? refusal : undefined));
     },
     { legacy: "reject" },
   );
@@ -211,22 +233,33 @@ export function mcpEndpoint(deps: McpDeps): (request: Request) => Promise<Respon
     if (!userId) return unauthorized(true);
 
     const verdict = limiter(userId);
+    // A tool call over the limit is served, as an error of that tool that runs nothing; anything
+    // else (connecting, listing the tools) is refused at the door.
+    let refusal: string | undefined;
     if (!verdict.ok) {
-      return json(
-        429,
-        {
-          error: {
-            code: "limit_reached",
-            message: "MCP 请求太频繁：每人每分钟最多 120 次，请稍后再试。",
+      if ((await rpcMethod(request)) !== "tools/call") {
+        return json(
+          429,
+          {
+            error: {
+              code: "limit_reached",
+              message: `MCP 请求太频繁：每人每分钟最多 ${REQUESTS_PER_MINUTE} 次，请稍后再试。`,
+            },
           },
-        },
-        { "Retry-After": String(verdict.retryAfterSeconds) },
-      );
+          { "Retry-After": String(verdict.retryAfterSeconds) },
+        );
+      }
+      refusal = overLimitText(verdict.retryAfterSeconds);
     }
 
-    if (await isLegacyRequest(request)) return serveLegacy(request, context(userId));
+    if (await isLegacyRequest(request)) return serveLegacy(request, context(userId, refusal));
     // `token` is required by the type but never read: identity travels in `extra.userId`.
-    const authInfo: AuthInfo = { token: "", clientId: "verbatim", scopes: [], extra: { userId } };
+    const authInfo: AuthInfo = {
+      token: "",
+      clientId: "verbatim",
+      scopes: [],
+      extra: { userId, ...(refusal ? { refusal } : {}) },
+    };
     return modern.fetch(request, { authInfo });
   };
 }

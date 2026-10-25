@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  CLIENT_INFO_META_KEY,
+  PROTOCOL_VERSION_META_KEY,
+} from "@modelcontextprotocol/server";
 import { type McpToolName, mcpTools } from "@verbatim/contract";
 import { groupParagraphs } from "@verbatim/core";
 import { user } from "@verbatim/db";
@@ -223,7 +228,7 @@ test("get_transcript pages cover the whole transcript exactly once and always en
   expect(seen.sort()).toEqual(expected.sort());
 });
 
-test("notes times, ranges too, link to where they start only where the platform can jump", async () => {
+test("notes times, ranges too, link to where they start: on the original where it can jump, else on the video's page here", async () => {
   const markdown = "# 笔记标题\n\n## 小节 [00:09 ~ 00:34]\n- 要点 [01:05]";
   const lib = fakeLibrary([
     fakeVideo("alice", "bv", {}, fakeSegments(5), { ...notes, markdown }),
@@ -249,7 +254,98 @@ test("notes times, ranges too, link to where they start only where the platform 
     `# 笔记标题\n\n## 小节 [00:09 ~ 00:34](${bv}?t=9)\n- 要点 [01:05](${bv}?t=65)`,
   );
   const douyin = await toolHandlers.get_video_notes(ctx, { video_id: "dy" });
-  expect(douyin.structured.markdown).toBe(markdown);
+  const page = "https://v.example.com/videos/dy";
+  expect(douyin.structured.markdown).toBe(
+    `# 笔记标题\n\n## 小节 [00:09 ~ 00:34](${page}?t=9000)\n- 要点 [01:05](${page}?t=65000)`,
+  );
+});
+
+describe("every moment an answer shows can be followed to that moment", () => {
+  /** Every `[mm:ss]` in a text, with the link right after it (null when there is none). */
+  const moments = (text: string) =>
+    [...text.matchAll(/\[((?:\d+:)?\d{2}:\d{2})\](?:\(([^)\s]+)\))?/g)].map((m) => ({
+      at: m[1] ?? "",
+      link: m[2] ?? null,
+    }));
+  /** `03:05` or `1:02:03` as milliseconds. */
+  const ms = (at: string) => at.split(":").reduce((sum, part) => sum * 60 + Number(part), 0) * 1000;
+
+  const elsewhere: [string, Partial<Parameters<typeof fakeVideo>[2]>][] = [
+    [
+      "douyin",
+      { platform: "douyin", sourceUrl: "https://www.douyin.com/video/7400000000000000001" },
+    ],
+    [
+      "xiaoe",
+      { platform: "xiaoe", sourceUrl: "https://app1.h5.xet.pomoho.com/p/course/video/v_1" },
+    ],
+    [
+      "xuecheng",
+      { platform: "xuecheng", sourceUrl: "https://img.ixuecheng.cn/upload/videos/a.mp4" },
+    ],
+    ["web", { platform: "web", sourceUrl: "https://media.example.org/talk.mp3" }],
+    ["upload", { platform: "upload", sourceUrl: null }],
+  ];
+  test.each(elsewhere)(
+    "%s, which cannot be opened at a time: the video's page here, at that moment",
+    async (_, where) => {
+      const ctx = {
+        library: fakeLibrary([fakeVideo("alice", "v 1", where, fakeSegments(40))]),
+        userId: "alice",
+        publicOrigin: "https://v.example.test/",
+        uploadLinks: noUploadLinks,
+        pipeline: fakePipeline(),
+        defaultWaitSeconds: 0,
+      };
+      const page = await toolHandlers.get_transcript(ctx, {
+        video_id: "v 1",
+        from_seconds: 0,
+        max_chars: 8000,
+      });
+      const shown = moments(page.text);
+      expect(shown.length).toBe(page.structured.paragraphs.length);
+      for (const { at, link } of shown) {
+        expect(link).toBe(`https://v.example.test/videos/v%201?t=${ms(at)}`);
+      }
+      expect(page.structured.paragraphs.map((p) => p.link)).toEqual(shown.map((m) => m.link));
+
+      const found = await toolHandlers.search_videos(
+        ctx,
+        mcpTools.search_videos.input.parse({ query: "第 12 句", video_id: "v 1" }),
+      );
+      const context = found.structured.hits[0]?.context ?? [];
+      expect(context.length).toBeGreaterThan(0);
+      for (const p of context) {
+        expect(p.link).toBe(
+          `https://v.example.test/videos/v%201?t=${Math.floor(p.start_seconds) * 1000}`,
+        );
+      }
+      expect(found.structured.hits[0]?.link).toBe("https://v.example.test/videos/v%201?t=67000");
+    },
+  );
+
+  test("Bilibili and YouTube open the original at that moment", async () => {
+    const youtube = "https://www.youtube.com/watch?v=abcdefghijk";
+    const ctx = {
+      library: fakeLibrary([
+        fakeVideo("alice", "bv", {}, fakeSegments(40)),
+        fakeVideo("alice", "yt", { platform: "youtube", sourceUrl: youtube }, fakeSegments(40)),
+      ]),
+      userId: "alice",
+      publicOrigin: "https://v.example.test",
+      uploadLinks: noUploadLinks,
+      pipeline: fakePipeline(),
+      defaultWaitSeconds: 0,
+    };
+    const read = (video_id: string) =>
+      toolHandlers.get_transcript(ctx, { video_id, from_seconds: 0, max_chars: 8000 });
+    for (const { at, link } of moments((await read("bv")).text)) {
+      expect(link).toBe(`https://www.bilibili.com/video/BV1bvxxxxxxx?t=${ms(at) / 1000}`);
+    }
+    for (const { at, link } of moments((await read("yt")).text)) {
+      expect(link).toBe(`${youtube}&t=${ms(at) / 1000}s`);
+    }
+  });
 });
 
 test("notes come with the pointer back to the transcript, outside the notes themselves", async () => {
@@ -439,6 +535,90 @@ test("a notes draft or thinking being written never reaches MCP clients", async 
       leaked: false,
     });
   }
+});
+
+describe("a person over the request limit", () => {
+  /** 120 requests of alice's, so that the next one is over the limit. */
+  async function spent(handle: (request: Request) => Promise<Response>) {
+    for (let i = 0; i < 120; i++) {
+      const response = await handle(
+        post(
+          {
+            jsonrpc: "2.0",
+            id: i,
+            method: "tools/call",
+            params: { name: "list_videos", arguments: {} },
+          },
+          { authorization: "Bearer alice-token" },
+        ),
+      );
+      expect(response.status).toBe(200);
+    }
+  }
+
+  test("a tool call is answered as that tool's error, so the client keeps its connection", async () => {
+    const handle = endpoint();
+    await spent(handle);
+    const over = await callTool(handle, "get_video_status", { video_id: "a1" });
+    expect(over.isError).toBe(true);
+    expect(over.structuredContent).toBeUndefined();
+    const text = over.content[0]?.text ?? "";
+    expect(text).toStartWith("MCP 请求太频繁：每人每分钟最多 120 次，这次调用没有执行。");
+    expect(text).toMatch(
+      /这一轮不要再调用 Verbatim 的工具，告诉用户请求太多了，请他 \d+ 秒后再问。$/,
+    );
+    // Someone else is not held up by it.
+    expect((await callTool(handle, "list_videos", {}, "bob-token")).isError).toBeFalsy();
+  });
+
+  test("the same over the 2026-07-28 protocol", async () => {
+    const handle = endpoint();
+    await spent(handle);
+    const response = await handle(
+      new Request("http://localhost/mcp", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer alice-token",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2026-07-28",
+          "mcp-method": "tools/call",
+          "mcp-name": "list_videos",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 7,
+          method: "tools/call",
+          params: {
+            name: "list_videos",
+            arguments: {},
+            _meta: {
+              [PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+              [CLIENT_INFO_META_KEY]: { name: "test", version: "1" },
+              [CLIENT_CAPABILITIES_META_KEY]: {},
+            },
+          },
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { result: RpcResult };
+    expect(body.result.isError).toBe(true);
+    expect(body.result.content[0]?.text).toStartWith("MCP 请求太频繁");
+  });
+
+  test("anything else is still refused at the door", async () => {
+    const handle = endpoint();
+    await spent(handle);
+    const listing = await handle(
+      post(
+        { jsonrpc: "2.0", id: 1, method: "tools/list" },
+        { authorization: "Bearer alice-token" },
+      ),
+    );
+    expect(listing.status).toBe(429);
+    expect(Number(listing.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
 });
 
 test("each person gets 120 requests a minute, independently", () => {
