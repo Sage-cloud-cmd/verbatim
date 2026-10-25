@@ -67,10 +67,10 @@ describe("planChunks", () => {
     expectSound(chunks, 60_000, none, 20_000);
     expect(chunks.reduce((sum, c) => sum + c.endMs - c.startMs, 0)).toBe(60_000);
     expect(chunks.reduce((sum, c) => sum + c.speechMs, 0)).toBe(60_000);
-    // A whole recording below the level of a pause is sent whole.
+    // A whole recording below the level of a pause is sent whole, as one with no sound above it.
     const all = [{ startMs: 0, endMs: 30_000 }];
     expect(planChunks(30_000, { ...none, silent: all }, 280_000)).toEqual([
-      { startMs: 0, endMs: 30_000, speechMs: 30_000 },
+      { startMs: 0, endMs: 30_000, speechMs: 30_000, soundMs: 0 },
     ]);
   });
 
@@ -117,10 +117,11 @@ describe("planChunks", () => {
     expect(planChunks(30_000, { ...none, dead: all, silent: all }, 20_000)).toEqual([]);
   });
 
-  test("speech time excludes the dead silence inside a chunk", () => {
+  test("speech time excludes the dead silence inside a chunk; sound time every pause too", () => {
     const gap = [{ startMs: 4_000, endMs: 5_000 }];
-    const [chunk] = planChunks(10_000, { ...none, dead: gap, silent: gap }, 280_000);
-    expect(chunk).toEqual({ startMs: 0, endMs: 10_000, speechMs: 9_000 });
+    const pauses = [...gap, { startMs: 7_000, endMs: 7_500 }];
+    const [chunk] = planChunks(10_000, { ...none, dead: gap, silent: pauses }, 280_000);
+    expect(chunk).toEqual({ startMs: 0, endMs: 10_000, speechMs: 9_000, soundMs: 8_500 });
   });
 });
 

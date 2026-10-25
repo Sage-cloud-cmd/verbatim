@@ -8,6 +8,7 @@ import { Logo } from "../../components/Logo";
 import { UploadCard } from "../../components/UploadCard";
 import { UPLOAD_ACCEPT } from "../../lib/audio/prepare";
 import { formatBytes, transcriptIcon, transcriptLabel, transcriptTone } from "../../lib/format";
+import { useTitle } from "../../lib/useTitle";
 import { hideLinkCode, openedWithoutLink, readLinkCode } from "./code";
 import { useLinkUpload } from "./useLinkUpload";
 
@@ -32,6 +33,7 @@ async function fetchLink(client: UploadLinkClient): Promise<UploadLinkInfo | nul
 }
 
 export function UploadLinkPage() {
+  useTitle("上传文件");
   const [code, setCode] = useState(() => readLinkCode());
   // Asked before the code leaves the address bar below: afterwards every tab looks bare.
   const [bare, setBare] = useState(() => openedWithoutLink());

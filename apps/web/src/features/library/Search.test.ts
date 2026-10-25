@@ -82,7 +82,8 @@ test("the heading tells how many hits there are, and 加载更多 brings the res
   page.api.answer("GET /api/search", () => ({ json: pages.shift() }));
   const results = await search();
 
-  // Two shown of three: not 「2 条」, which would say there is nothing more.
+  // Two shown of three: not 「2 条」, which would say there is nothing more. How many videos they
+  // come from is not known yet (this server does not count them).
   expect(results.heading()).toBe("搜索结果 · 前 2 条，共 3 条");
   expect(results.hits()).toHaveLength(2);
   expect(results.more()?.textContent).toBe("已显示 2 / 3 · 加载更多");
@@ -91,7 +92,7 @@ test("the heading tells how many hits there are, and 加载更多 brings the res
   if (!more) throw new Error("no 加载更多");
   await page.fire(more, "click");
   expect(requested.at(-1)).toContain("cursor=next-page");
-  expect(results.heading()).toBe("搜索结果 · 3 条");
+  expect(results.heading()).toBe("搜索结果 · 3 条，来自 3 个视频");
   expect(results.hits()).toHaveLength(3);
   expect(results.more()).toBeUndefined();
 });
@@ -118,8 +119,78 @@ test("a search whose hits all fit has no 加载更多", async () => {
     json: { hits: [hit(1), hit(2)], total: 2, nextCursor: null },
   });
   const results = await search();
-  expect(results.heading()).toBe("搜索结果 · 2 条");
+  expect(results.heading()).toBe("搜索结果 · 2 条，来自 2 个视频");
   expect(results.more()).toBeUndefined();
+});
+
+/** A line of video `n` matching at `seconds`. */
+const line = (n: number, seconds: number): SearchHit => ({
+  ...hit(n),
+  startMs: seconds * 1_000,
+  snippet: `${seconds} 秒处的梯度下降`,
+});
+
+/** Each row's video, and the times its lines open the video at, as the page has them. */
+function rows(container: Element) {
+  return [...container.querySelectorAll(".hit")].map((row) => ({
+    video: row.querySelector(".hit-head")?.getAttribute("href"),
+    meta: row.querySelector(".hit-meta")?.textContent,
+    lines: [...row.querySelectorAll(".hit-line")].map((a) => a.getAttribute("href")),
+  }));
+}
+
+test("one row per video, its matching lines under it in spoken order, each opening that moment", async () => {
+  page.api.answer("GET /api/search", {
+    json: {
+      // Taking turns across videos, as the server hands them out.
+      hits: [hit(1, "title"), line(1, 30), line(2, 10), line(1, 5)],
+      total: 4,
+      nextCursor: null,
+    },
+  });
+  await search();
+  const shown = rows(page.document.body);
+  expect(shown).toEqual([
+    {
+      video: "/videos/v1",
+      meta: "本地上传3 处标题",
+      lines: ["/videos/v1?t=5000", "/videos/v1?t=30000"],
+    },
+    { video: "/videos/v2", meta: "本地上传1 处", lines: ["/videos/v2?t=10000"] },
+  ]);
+});
+
+test("the server's count per video is shown, and how many videos the hits come from", async () => {
+  page.api.answer("GET /api/search", {
+    json: {
+      hits: [line(1, 5), line(2, 10)],
+      total: 19,
+      nextCursor: "more",
+      videos: [
+        { videoId: "v1", title: "视频 1", hits: 17 },
+        { videoId: "v2", title: "视频 2", hits: 2 },
+      ],
+    },
+  });
+  const results = await search();
+  expect(results.heading()).toBe("搜索结果 · 前 2 条，共 19 条，来自 2 个视频");
+  expect(rows(page.document.body).map((row) => row.meta)).toEqual([
+    "本地上传17 处",
+    "本地上传2 处",
+  ]);
+});
+
+test("a later page adds its lines to the rows already there", async () => {
+  const pages = [
+    { hits: [line(1, 10), line(2, 20)], total: 3, nextCursor: "next-page" },
+    { hits: [line(1, 40)], total: 3, nextCursor: null },
+  ];
+  page.api.answer("GET /api/search", () => ({ json: pages.shift() }));
+  const results = await search();
+  const more = results.more();
+  if (!more) throw new Error("no 加载更多");
+  await page.fire(more, "click");
+  expect(rows(page.document.body).map((row) => row.lines.length)).toEqual([2, 1]);
 });
 
 /** The search box with a term in it, and the fingers that use it: Enter, and the ✕. */

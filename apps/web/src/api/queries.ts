@@ -7,18 +7,20 @@ import {
   type QueryClient,
   queryOptions,
 } from "@tanstack/react-query";
-import type {
-  LibraryCategory,
-  LibrarySort,
-  Me,
-  Segment,
-  TextSoFar,
-  VideoDetail,
-  VideoPage,
-  VideoSummary,
+import {
+  type LibraryCategory,
+  type LibrarySort,
+  type Me,
+  routes,
+  type Segment,
+  type TextSoFar,
+  type VideoDetail,
+  type VideoPage,
+  type VideoSummary,
 } from "@verbatim/contract";
 import { isInProgress } from "../lib/format";
-import { ApiError, api } from "./client";
+import { ApiError, api, routeUrl } from "./client";
+import { hasEarly } from "./early";
 import { isApiError } from "./errors";
 import { keepProgress, LIST_POLL_MS, openPollMs, settledIds, summaryOf } from "./progress";
 import { PAGE_SIZE, TRANSCRIPT_LIMIT } from "./sizes";
@@ -78,6 +80,24 @@ export async function whoIsSignedIn(client: QueryClient): Promise<Me | null> {
     if (isApiError(error, "unauthorized")) return null;
     throw error;
   }
+}
+
+/**
+ * Who has just signed in, from the user in the answer to signing in (Better Auth's, which carries
+ * the admin plugin's `role`), as `me` would answer: by the server's own rule (apps/api `roleOf`),
+ * an admin's role says so and anything else is a member. Null when the answer does not say enough
+ * to tell; then the page asks `me` instead.
+ */
+export function meFromSignIn(user: { id: string; email: string; name: string }): Me | null {
+  const { role } = user as { role?: unknown };
+  if (typeof role !== "string") return null;
+  const me = routes.me.response.safeParse({
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: role === "admin" ? "admin" : "member",
+  });
+  return me.success ? me.data : null;
 }
 
 /**
@@ -331,12 +351,25 @@ async function readTranscript(
  * there is (from the video, or from the list it was opened from), so the browser keeps the answer
  * and opening the video again reads it without the network; when the server has moved on from
  * that revision, or none is known, it is asked for whatever there is.
+ *
+ * A video page opened from its address (a link from DeepTutor, a reload) asked for the whole
+ * transcript before anything knew which revision it is (./earlyScript.ts). That answer is the
+ * server's latest: when it is the revision the page knows of, or a newer one, it is the one read,
+ * instead of downloading the same text a second time.
  */
 export const transcriptQuery = (id: string) =>
   queryOptions({
     queryKey: keys.transcript(id),
     queryFn: async ({ client, signal }): Promise<TranscriptData> => {
       const revision = heldRevision(client, id) ?? undefined;
+      const early = routeUrl("getTranscript", {
+        params: { id },
+        query: { limit: TRANSCRIPT_LIMIT },
+      });
+      if (revision !== undefined && hasEarly(early)) {
+        const latest = await readTranscript(id, undefined, signal).catch(() => null);
+        if (latest && (latest.revision ?? 0) >= revision) return latest;
+      }
       try {
         return await readTranscript(id, revision, signal);
       } catch (error) {
@@ -430,6 +463,34 @@ export function loadVideoPage(client: QueryClient, id: string, opening: boolean)
   const byRevision = typeof knownTranscriptRevision(detail, summary) === "number";
   if (transcriptReadable(detail, summary) && (opening || byRevision))
     void client.prefetchQuery(transcriptQuery(id));
+}
+
+/**
+ * How many videos fetched ahead may be on their way at once. Every request is a round trip on a
+ * slow line; a pointer drawn across the grid must not fill it with cards that were only passed.
+ */
+const AHEAD_SLOTS = 2;
+/** For each page's client: the videos fetched ahead, the one pointed at last at the end. */
+const aheadOf = new WeakMap<QueryClient, string[]>();
+
+/**
+ * A video's page is about to be opened (the pointer has rested on its card, the card has the
+ * keyboard focus, a finger is down on it): what it reads is fetched now (see `loadVideoPage`), so
+ * the click finds it there. The two pointed at last go on; what is still on its way for an
+ * earlier one gives way, unless that video's page is open and reading it.
+ */
+export function fetchVideoAhead(client: QueryClient, id: string): void {
+  const ahead = [...(aheadOf.get(client) ?? []).filter((other) => other !== id), id];
+  while (ahead.length > AHEAD_SLOTS) {
+    const passed = ahead.shift() ?? "";
+    for (const queryKey of [keys.video(passed), keys.notes(passed), keys.transcript(passed)]) {
+      const query = client.getQueryCache().find({ queryKey, exact: true });
+      if (query?.state.fetchStatus === "fetching" && query.getObserversCount() === 0)
+        void client.cancelQueries({ queryKey, exact: true });
+    }
+  }
+  aheadOf.set(client, ahead);
+  loadVideoPage(client, id, false);
 }
 
 export const providersQuery = queryOptions({

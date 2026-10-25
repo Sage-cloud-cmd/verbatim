@@ -437,3 +437,50 @@ test("Douyin, whose player cannot jump, opens on the kept audio until the person
   expect(frameOf(player)).not.toBeNull();
   expect(frameOf(await openPlayer(kept(DOUYIN)))).not.toBeNull();
 });
+
+// ---------------------------------------------------------------- the offer at the first B 站 jump
+
+const OFFER = "改用音频，跳转不用重新加载";
+const offered = (player: { text: () => string }) => player.text().includes(OFFER);
+
+test("the first jump in the B 站 player offers the audio, which then plays on from that moment", async () => {
+  const player = await openPlayer(kept(BILI));
+  // Not before a jump: the player has not been in the way yet.
+  expect(offered(player)).toBe(false);
+  await player.seek(248_000);
+  expect(offered(player)).toBe(true);
+
+  await player.press(OFFER);
+  expect(frameOf(player)).toBeNull();
+  expect(audioOf(player)?.currentTime).toBe(248);
+  expect(audioOf(player)?.plays).toBe(1);
+  expect(offered(player)).toBe(false);
+  // The default player is not changed for anyone else; this person chose, and it is remembered.
+  expect(audioOf(await openPlayer(kept(BILI)))).not.toBeNull();
+});
+
+test("an offer turned down is not made again, on this video or the next", async () => {
+  const player = await openPlayer(kept(BILI));
+  await player.seek(248_000);
+  await player.press("不用了");
+  expect(offered(player)).toBe(false);
+  expect(frameOf(player)).not.toBeNull();
+  await player.seek(300_000);
+  expect(offered(player)).toBe(false);
+
+  const next = await openPlayer(kept(BILI));
+  await next.seek(95_000);
+  expect(offered(next)).toBe(false);
+});
+
+test("the audio is offered only where there is some, and only for the player that reloads", async () => {
+  // No audio kept: nothing to offer.
+  const bare = await openPlayer(BILI);
+  await bare.seek(248_000);
+  expect(offered(bare)).toBe(false);
+  // YouTube's player jumps in place.
+  const youtube = await openPlayer(kept(YOUTUBE));
+  expect(youtube.text()).toContain(TO_AUDIO);
+  await youtube.seek(248_000);
+  expect(offered(youtube)).toBe(false);
+});

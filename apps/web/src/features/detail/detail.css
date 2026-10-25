@@ -258,6 +258,23 @@
 .player-delete:hover {
   color: var(--danger);
 }
+/* Offered at the first jump in the B 站 player: the audio jumps without loading a page. A note
+   like the others, in the accent's quiet tint (a suggestion, not a warning). */
+.player-hint {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 8px 8px 13px;
+  background: var(--accent-soft);
+  color: var(--ink-2);
+}
+.player-hint > .icon {
+  margin-top: 0;
+  color: var(--accent);
+}
+.player-hint > .note-text {
+  flex-basis: 12em;
+}
 
 /* ------------------------------------------------------------------ transcript */
 
@@ -298,9 +315,18 @@
   font-size: 12px;
   color: var(--mute);
 }
-/* The backup made this transcript: the reason is worth seeing, the primary needs attention. */
+/* The backup made this transcript: the reason is worth seeing, the primary needs attention. The
+   same tone says what the transcript lacks: voices not told apart, stretches without text. */
 .transcript-note.transcript-backup {
   color: var(--warn);
+}
+/* The stretches without text, each a time chip as in the notes: a press plays it. */
+.transcript-gaps {
+  line-height: 2;
+}
+.transcript-gaps .ts-chip {
+  margin-left: 6px;
+  white-space: nowrap;
 }
 .transcript-body {
   flex: 1;
@@ -797,6 +823,15 @@
   .detail-player {
     grid-area: player;
   }
+  /* On a short window (a laptop 768 high) the player gives up height before the transcript does:
+     it keeps the transcript about 300px (eight lines) below it, keeps its 16:9 shape, and never
+     gets shorter than 35% of the window. With room to spare it is the column's width as before.
+     470px: the top bar and margins (108), the player's footer and the gaps (42), 300 of text,
+     some 20 for a footer on two lines. */
+  .detail-player .frame-box {
+    width: min(100%, calc(max(35dvh, 100dvh - 470px) * 16 / 9));
+    margin-inline: auto;
+  }
   .detail-transcript {
     grid-area: transcript;
     min-height: 0;
@@ -908,6 +943,9 @@
   }
   .player {
     gap: 0;
+  }
+  .player-hint {
+    margin-top: 8px;
   }
   .player-foot {
     gap: 3px 10px;

@@ -110,6 +110,7 @@ export function useLinkUpload({
           canRetry: retry,
           message: `没传上去：${describeError(e, {
             network: "网络断了。连上网后点「重试」，不用重新选文件",
+            restarting: "服务器正在重启。过几秒点「重试」，不用重新选文件",
             payload_too_large: "文件超过上传上限",
             unsupported_source: "只支持常见的音频和视频文件",
             validation_failed: "文件信息不符合要求（大小或格式）",

@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, Link, Outlet } from "@tanstack/react-router";
 import { Icon } from "../components/Icon";
 import { Toaster } from "../components/toast";
+import { useTitle } from "../lib/useTitle";
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: () => (
@@ -10,7 +11,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       <Toaster />
     </>
   ),
-  notFoundComponent: () => (
+  notFoundComponent: NotFound,
+});
+
+function NotFound() {
+  useTitle("页面不存在");
+  return (
     <main className="message-page">
       <span className="message-page-icon">
         <Icon name="link_off" />
@@ -21,5 +27,5 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         回到视频库
       </Link>
     </main>
-  ),
-});
+  );
+}

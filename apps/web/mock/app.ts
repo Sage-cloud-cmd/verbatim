@@ -166,6 +166,22 @@ const THINK_TICKS = 4;
 const WRITE_TICKS = 8;
 const MAX_TOKENS_PER_KIND = 5;
 const DAY = 86_400_000;
+/** How many of one video's lines a search hands out before the next video's turn. */
+const SEARCH_TURN = 3;
+
+/**
+ * Items of several groups, taking turns: up to `turn` of the first group's, then of the next
+ * group's, round after round, each group's in its own order. Groups in the order first seen.
+ */
+function takingTurns<T extends { videoId: string }>(items: readonly T[], turn: number): T[] {
+  const queues = new Map<string, T[]>();
+  for (const item of items) queues.set(item.videoId, [...(queues.get(item.videoId) ?? []), item]);
+  const out: T[] = [];
+  while (out.length < items.length) {
+    for (const queue of queues.values()) out.push(...queue.splice(0, turn));
+  }
+  return out;
+}
 
 /** A list cursor: the order and the last item's place in it (the server's are opaque too). */
 function writeCursor(key: OrderKey, sort: LibrarySort): string {
@@ -255,11 +271,21 @@ export function createMockApp(options: MockOptions = {}) {
         return { state: "queued", position: position > 0 ? position : null };
       }
       case "fetching":
-        return { state: "fetching" };
+        // Like the server: how much of the audio has arrived where the source says its size (the
+        // server downloads these itself); unknown otherwise.
+        return {
+          state: "fetching",
+          progress: SERVER_FETCHED.has(v.platform) ? (t.ticks === 0 ? 35 : 80) : null,
+        };
       case "transcribing":
         return { state: "transcribing", progress: t.progress };
       case "ready":
-        return { state: "ready" };
+        return v.retryFailed
+          ? {
+              state: "ready",
+              retryFailed: { code: v.retryFailed.error, detail: v.retryFailed.detail },
+            }
+          : { state: "ready" };
       case "failed":
         return { state: "failed", error: { code: t.error, detail: t.detail } };
     }
@@ -395,6 +421,8 @@ export function createMockApp(options: MockOptions = {}) {
               segmentCount: v.segments.length,
               revision,
               ...(v.speakersPending ? { speakersPending: true } : {}),
+              ...(v.gaps?.length ? { gaps: v.gaps } : {}),
+              ...(v.speakersMissing ? { speakersMissing: v.speakersMissing } : {}),
             },
       media: {
         available: media,
@@ -449,7 +477,14 @@ export function createMockApp(options: MockOptions = {}) {
       const t = v.transcript;
       if (t.phase === "fetching") {
         if (v.failWith) {
-          v.transcript = { phase: "failed", error: v.failWith, detail: null };
+          // Like the server: a transcription again that fails leaves the earlier transcript as
+          // it was, readable, and says why; only a first one fails the video.
+          if (v.segments.length > 0) {
+            v.transcript = { phase: "ready" };
+            v.retryFailed = { error: v.failWith, detail: null };
+          } else {
+            v.transcript = { phase: "failed", error: v.failWith, detail: null };
+          }
           continue;
         }
         v.durationMs ??= isLong(v)
@@ -578,6 +613,10 @@ export function createMockApp(options: MockOptions = {}) {
     v.segments = makeSegments(duration, speakersLater ? withoutSpeakers(lines) : lines);
     v.transcript = { phase: "ready" };
     v.transcriptRevision += 1;
+    // A transcript made whole by this attempt: nothing missing, nothing failed.
+    delete v.retryFailed;
+    delete v.gaps;
+    delete v.speakersMissing;
     // Transcribed: the original goes, the audio is kept (counted from now).
     v.original = false;
     if (v.platform !== "youtube") {
@@ -1045,6 +1084,8 @@ export function createMockApp(options: MockOptions = {}) {
       if (!transcribeAgain(v)) fail("conflict", noAudioReason(v.platform));
       requireCapacity(me.id);
       v.failWith = null;
+      // The attempt that failed is over: the new one says how it goes.
+      delete v.retryFailed;
       enqueueTranscript(v);
       return summary(v);
     },
@@ -1157,8 +1198,10 @@ export function createMockApp(options: MockOptions = {}) {
     },
     search: ({ me, query }) => {
       // Like the server (searchPage in packages/db/src/search.ts): newest video first, spoken
-      // order within a video; across the library the titles come before the lines, within one
-      // video the lines before its title. Pages are cut by position, `total` counts every hit.
+      // order within a video; across the library the titles come before the lines, and the
+      // lines take turns across videos (a few of one video's, then the next video's), with each
+      // video's count in `videos`; within one video the lines before its title. Pages are cut by
+      // position, `total` counts every hit.
       const q = query.q.toLowerCase();
       const own = videos
         .filter(
@@ -1197,7 +1240,10 @@ export function createMockApp(options: MockOptions = {}) {
           ];
         }),
       );
-      const all = query.videoId === undefined ? [...titles, ...lines] : [...lines, ...titles];
+      const all =
+        query.videoId === undefined
+          ? [...titles, ...takingTurns(lines, SEARCH_TURN)]
+          : [...lines, ...titles];
       let offset = 0;
       if (query.cursor !== undefined) {
         try {
@@ -1209,10 +1255,23 @@ export function createMockApp(options: MockOptions = {}) {
       }
       const hits = all.slice(offset, offset + query.limit);
       const next = offset + hits.length;
+      const counts = new Map<string, { videoId: string; title: string; hits: number }>();
+      for (const hit of all) {
+        const counted = counts.get(hit.videoId) ?? {
+          videoId: hit.videoId,
+          title: hit.title,
+          hits: 0,
+        };
+        counted.hits += 1;
+        counts.set(hit.videoId, counted);
+      }
       return {
         hits,
         total: all.length,
         nextCursor: next < all.length ? btoa(`offset:${next}`) : null,
+        ...(query.videoId === undefined
+          ? { videos: [...counts.values()].sort((a, b) => b.hits - a.hits).slice(0, 50) }
+          : {}),
       };
     },
 

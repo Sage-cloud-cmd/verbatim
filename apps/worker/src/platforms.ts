@@ -27,5 +27,7 @@ export function loadPlatforms(env: Env = process.env): Platforms {
     maxDownloadBytes: intFromEnv(env, "VERBATIM_MAX_UPLOAD_MB", 4096) * 1024 * 1024,
     ...mediaTools(env),
     asrConcurrency: intFromEnv(env, "VERBATIM_ASR_CONCURRENCY", 8, 1, 16),
+    // A whole User-Agent for Douyin, for when the dated Chrome one stops being accepted.
+    douyinUserAgent: env.VERBATIM_DOUYIN_USER_AGENT,
   });
 }
