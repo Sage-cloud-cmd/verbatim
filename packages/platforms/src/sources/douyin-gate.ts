@@ -11,7 +11,7 @@ export const DOUYIN_PAUSE_MS = 30 * 60_000;
 export const DOUYIN_MAX_PAUSE_MS = 6 * 60 * 60_000;
 
 const DAY_MS = 86_400_000;
-const OR_UPLOAD = "或把视频保存到手机后上传";
+const OR_UPLOAD = "或在电脑上用浏览器扩展交给 Verbatim，或把视频保存下来后上传";
 
 export type GateClock = {
   /** Epoch milliseconds: the daily limit follows the UTC day. */
