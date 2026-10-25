@@ -325,9 +325,17 @@ function asSpeech(
 ): Speech {
   const { tookOver, ...rest } = speech;
   let backupBecause: string | undefined;
-  if (reasons.length > 0 && (whole || tookOver?.all)) backupBecause = reasons.join("；");
+  if (reasons.length > 0 && whole) backupBecause = reasons.join("；");
   else if (reasons.length > 0 && tookOver) {
-    backupBecause = `${reasons[0]}（只有 ${stretches(tookOver.spans)} 由备用服务识别，其余是主服务识别的）`;
+    const parts: string[] = [];
+    if (tookOver.spans.length > 0 && !tookOver.all) {
+      parts.push(`只有 ${stretches(tookOver.spans)} 由备用服务识别，其余是主服务识别的`);
+    }
+    // Where the backup was asked and came back without text too: it was used there all the same.
+    if (tookOver.emptied?.length) {
+      parts.push(`${stretches(tookOver.emptied)} 备用服务也没识别出文字`);
+    }
+    backupBecause = parts.length > 0 ? `${reasons[0]}（${parts.join("；")}）` : reasons.join("；");
   }
   const voiceless =
     voicesAsked &&
