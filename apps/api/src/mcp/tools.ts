@@ -55,9 +55,12 @@ import {
   progressPercent,
   progressReporter,
   type SendProgress,
+  seriesCall,
+  seriesEnd,
   systemClock,
   WAITS_AHEAD,
   type WaitClock,
+  type WaitSeries,
 } from "./wait";
 
 type Tools = typeof mcpTools;
@@ -88,6 +91,11 @@ export type ToolContext = {
    * job stuck at a percentage is not promised to be done in seconds call after call.
    */
   progressLog?: ProgressLog | undefined;
+  /**
+   * The calls each turn has made about a video (one per server), so that no turn is told to call
+   * again past what it can afford, whatever the video's state.
+   */
+  waitSeries?: WaitSeries | undefined;
   /** Aborts when the server is told to stop: calls that are holding on answer at once. */
   stopping?: AbortSignal | undefined;
   /**
@@ -195,18 +203,33 @@ function waitBudget(ctx: ToolContext, asked: number | undefined): number {
  * change to a client that asked for progress. `report` carries on from whatever the caller
  * already reported.
  */
-function holdOn(
+/**
+ * How a call holds on as part of its turn (`WaitSeries`): `fresh` for a call that starts one
+ * (submitting a link); `series`, the key the turn's calls about this wait are counted under when
+ * it is not the video's own (an upload link's, before the video existed).
+ */
+type Turn = { fresh?: boolean; series?: string };
+
+async function holdOn(
   ctx: ToolContext,
   videoId: string,
   waitSeconds: number,
   call: ToolCall | undefined,
   report = call?.progress ? progressReporter(call.progress) : undefined,
+  turn: Turn = {},
 ): Promise<Held> {
-  return awaitTranscript({
+  const clock = ctx.clock ?? systemClock;
+  const key = turn.series ?? seriesKey(ctx, videoId);
+  const calls = ctx.waitSeries
+    ? seriesCall(ctx.waitSeries, key, clock.now(), turn.fresh === true)
+    : 1;
+  const callsLeft = 1 + WAITS_AHEAD - calls;
+  const held = await awaitTranscript({
     read: () => ctx.library.getVideo(ctx.userId, videoId),
     facts: factsReader(ctx.pipeline, ctx.userId),
     waitSeconds,
-    horizonSeconds: WAITS_AHEAD * ctx.defaultWaitSeconds,
+    horizonSeconds: Math.max(0, callsLeft) * ctx.defaultWaitSeconds,
+    callsLeft,
     progressLog: ctx.progressLog
       ? { log: ctx.progressLog, key: `${ctx.userId}:${videoId}` }
       : undefined,
@@ -217,6 +240,22 @@ function holdOn(
       ? (video) => report(transcriptStage(video.transcript), progressPercent(video.transcript))
       : undefined,
   });
+  if (ctx.waitSeries) {
+    const settled = held.next === "read" || held.next === "failed";
+    seriesEnd(ctx.waitSeries, key, clock.now(), settled);
+    // The rest of this turn waits for the video by its own id: it carries on from here.
+    const counted = ctx.waitSeries.get(key);
+    if (turn.series && counted) {
+      ctx.waitSeries.delete(key);
+      ctx.waitSeries.set(seriesKey(ctx, videoId), counted);
+    }
+  }
+  return held;
+}
+
+/** Where the calls of a person's turn about one video are counted. */
+function seriesKey(ctx: ToolContext, videoId: string): string {
+  return `${ctx.userId}:${videoId}`;
 }
 
 /**
@@ -395,6 +434,7 @@ export const toolHandlers: Handlers = {
       Math.max(0, waitBudget(ctx, input.wait_seconds) - spentMs / 1000),
       call,
       report,
+      { fresh: true },
     );
     const { video, next } = held;
     const done = next === "read";
@@ -517,6 +557,8 @@ export const toolHandlers: Handlers = {
   get_video_context: videoContext,
   async retry_transcription(ctx, input) {
     const detail = await ctx.library.getVideo(ctx.userId, input.video_id);
+    // What is asked for now is waited for with a turn's whole budget.
+    ctx.waitSeries?.delete(seriesKey(ctx, detail.id));
     const active = inProgress(detail);
     if (!active && !detail.transcribeAgain)
       throw new ToolFailure(
@@ -596,6 +638,7 @@ export const toolHandlers: Handlers = {
     const budget = waitBudget(ctx, input.wait_seconds);
     const report = call?.progress ? progressReporter(call.progress) : undefined;
     const uploadingMs = () => ctx.pipeline.uploadingMs(ctx.userId, input.link_id);
+    const linkSeries = `${ctx.userId}:link:${input.link_id}`;
     const link = await pollUntil({
       read: () =>
         ctx.uploadLinks.status(ctx.userId, input.link_id).catch((error: unknown) => {
@@ -640,7 +683,15 @@ export const toolHandlers: Handlers = {
           structured: { ...where, uploading: true, ...nothing, next: "upload" as const },
         };
       }
-      // The same patience as for a transcript: past it, how long is the person's to say.
+      // The same patience as for a transcript: past it, how long is the person's to say. And no
+      // more calls than the turn can make for it, however the upload is going.
+      const calls = ctx.waitSeries ? seriesCall(ctx.waitSeries, linkSeries, clock.now(), false) : 1;
+      if (1 + WAITS_AHEAD - calls <= 0) {
+        return {
+          text: "文件还在上传，这一轮等不到它传完了。下一步：告诉用户文件还在传，请他等上传页显示「已交给 Verbatim」后再说一声；这一轮不要再等。",
+          structured: { ...where, uploading: true, ...nothing, next: "upload" as const },
+        };
+      }
       const waiting = sinceMs <= LONG_ETA_SECONDS * 1000;
       const since = etaText(sinceMs / 1000);
       return {
@@ -669,7 +720,9 @@ export const toolHandlers: Handlers = {
     let held: Held;
     try {
       const spentSeconds = (clock.now() - started) / 1000;
-      held = await holdOn(ctx, link.videoId, Math.max(0, budget - spentSeconds), call, report);
+      held = await holdOn(ctx, link.videoId, Math.max(0, budget - spentSeconds), call, report, {
+        series: linkSeries,
+      });
     } catch (error) {
       if (error instanceof DomainError && error.code === "not_found") return gone;
       throw error;

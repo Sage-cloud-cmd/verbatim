@@ -61,6 +61,37 @@ export type ProgressLog = Map<string, { progress: number; endAge: number; lastAg
 const PROGRESS_LOG_SIZE = 10_000;
 
 /**
+ * The calls one turn has made about one video, kept by the server across calls (it cannot see the
+ * turns themselves): how many, and when the last one ended. Calls that follow each other within
+ * `SERIES_GAP_MS` are one turn's; a call after a longer pause (the person asking again later) or
+ * one that submits or retries starts a fresh series, with the turn's whole budget. Whatever the
+ * state, the turn has `1 + WAITS_AHEAD` calls for a video: past that nothing is waited for.
+ */
+export type WaitSeries = Map<string, { calls: number; lastEndMs: number }>;
+
+/** Longer than a model takes between two calls in one turn, shorter than a person asking again. */
+export const SERIES_GAP_MS = 90_000;
+
+/** This call's place in its series (1 for the first), counting it in. */
+export function seriesCall(series: WaitSeries, key: string, nowMs: number, fresh: boolean): number {
+  const seen = series.get(key);
+  const calls = !fresh && seen && nowMs - seen.lastEndMs <= SERIES_GAP_MS ? seen.calls + 1 : 1;
+  if (!seen && series.size >= PROGRESS_LOG_SIZE) {
+    const oldest = series.keys().next().value;
+    if (oldest !== undefined) series.delete(oldest);
+  }
+  series.set(key, { calls, lastEndMs: nowMs });
+  return calls;
+}
+
+/** The call has ended: when, for the next one to be told apart; a settled video needs none. */
+export function seriesEnd(series: WaitSeries, key: string, nowMs: number, settled: boolean): void {
+  const seen = series.get(key);
+  if (settled) series.delete(key);
+  else if (seen) seen.lastEndMs = nowMs;
+}
+
+/**
  * Whether the job's progress has been outrun: the same percentage as when it last promised an end,
  * more than `OVERRUN_SECONDS` past that end. A new percentage, or a new attempt, makes a new
  * promise from this reading.
@@ -175,6 +206,8 @@ export type Held = {
   ageSeconds: number | null;
   /** The server was told to stop while the transcript was still being waited for. */
   serverStopping?: boolean;
+  /** `later` because the turn has no call left for this video, not because the job is late. */
+  outOfTurn?: boolean;
 };
 
 /** One signal that aborts when either does: what a sleep should wake for. */
@@ -190,7 +223,7 @@ type Estimate = { seconds: number; basis: Exclude<McpEtaBasis, "recheck"> };
  * when nothing says, and how far it is past what was expected of it (its whole age while nothing
  * was expected: queued, or fetching a video of unknown length).
  */
-type Outlook = { estimate: Estimate | null; overdueSeconds: number };
+type Outlook = { estimate: Estimate | null; overdueSeconds: number | null };
 
 /** Rounded up to the step. Zero is reserved for a transcript that is ready. */
 function roundEta(seconds: number): number {
@@ -240,7 +273,9 @@ function outlook(video: VideoDetail, facts: Facts): Outlook | null {
     byDownload !== null && (recognising === null || byDownload.seconds > recognising.seconds)
       ? byDownload
       : recognising;
-  return { estimate, overdueSeconds: age - expected };
+  // Overdue only against an expectation: a job still queued, or fetching a video of unknown
+  // length, is not late for having waited (one put back in the queue counts from its first time).
+  return { estimate, overdueSeconds: expected > 0 ? age - expected : null };
 }
 
 /**
@@ -267,6 +302,11 @@ export async function awaitTranscript(options: {
   horizonSeconds: number;
   /** What this server remembers of the video's progress across calls, under `key`. */
   progressLog?: { log: ProgressLog; key: string } | undefined;
+  /**
+   * How many more calls this turn can still make for the video after this one (`WaitSeries`);
+   * at 0 nothing is waited for any more, whatever the state. `WAITS_AHEAD` when unknown.
+   */
+  callsLeft?: number | undefined;
   signal?: AbortSignal | undefined;
   /**
    * Aborts when the server is told to stop. The call then answers at once with one last reading,
@@ -304,9 +344,8 @@ export async function awaitTranscript(options: {
     const view = outlook(video, facts);
     // Late: nothing says any more when this job ends. A download that shows its progress says;
     // otherwise a job this far past what was expected of it is late whatever its progress
-    // promises. A transcription with nothing to go by is not waited for past what the turn can
-    // wait; a job still queued or fetching a video of unknown length, which cannot say anything
-    // yet, is not called late that early.
+    // promises. A job that nothing was expected of yet (queued, or fetching a video of unknown
+    // length) is never late for its age: how long the turn can wait decides for it.
     // A promise from progress that has not held: the job is stuck where progress does not show.
     const fromProgress =
       view?.estimate && (view.estimate.basis === "progress" || view.estimate.basis === "download")
@@ -325,10 +364,8 @@ export async function awaitTranscript(options: {
       stuck ||
       (view !== null &&
         view.estimate?.basis !== "download" &&
-        (view.overdueSeconds > LONG_ETA_SECONDS ||
-          (view.estimate === null &&
-            state === "transcribing" &&
-            view.overdueSeconds > options.horizonSeconds)));
+        view.overdueSeconds !== null &&
+        view.overdueSeconds > LONG_ETA_SECONDS);
     if (late) {
       // Not an estimate: when to ask again. Nothing says when this job will end, and holding on
       // would only spend the turn.
@@ -344,6 +381,16 @@ export async function awaitTranscript(options: {
     if (now >= deadline || stopping) {
       if (ahead !== null && ahead.seconds > options.horizonSeconds) {
         return { ...held, next: "later", ...estimate };
+      }
+      // The turn has no call left for it, and nothing says it would be ready by then anyway.
+      if (ahead === null && (options.callsLeft ?? WAITS_AHEAD) <= 0 && !stopping) {
+        return {
+          ...held,
+          next: "later",
+          etaSeconds: LONG_ETA_SECONDS,
+          etaBasis: "recheck",
+          outOfTurn: true,
+        };
       }
       return { ...held, next: "wait", ...estimate, serverStopping: stopping };
     }
