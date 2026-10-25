@@ -1,11 +1,22 @@
 import type { SegmentInput } from "@verbatim/contract";
-import type { Credentials, PartialText, Progress, Recognized, SpeakersLater } from "@verbatim/core";
-import { providerFailure, throwIfAborted } from "../failures";
-import { type PlannedChunk, planChunks } from "../media/chunks";
+import {
+  type AudioSpan,
+  type Credentials,
+  formatTimestamp,
+  JobFailure,
+  type PartialText,
+  type Progress,
+  type Recognized,
+  type SpeakersLater,
+  type Unfinished,
+  UnfinishedRecognition,
+} from "@verbatim/core";
+import { type HttpFailure, providerFailure, throwIfAborted } from "../failures";
+import { type PlannedChunk, planChunks, planWithin, type Silences } from "../media/chunks";
 import { detectSilences, extractMp3, extractPcm, type MediaTools } from "../media/tools";
 import { wavFromPcm } from "../media/wav";
 import { type CallPolicy, type Fetch, TRANSCRIBE_POLICY } from "../net/http";
-import { Gate, runPool } from "../pool";
+import { Gate, runEach } from "../pool";
 import { openAiBase, providerLabel } from "../providers/endpoints";
 import { type ChunkWords, DASHSCOPE_MAX_CHUNK_MS, transcribeDashscopeChunk } from "./dashscope";
 import { DIARIZE_MAX_MS, diarizeDashscope, diarizeFailureReason } from "./diarize";
@@ -28,6 +39,23 @@ export type TranscribeContext = {
    */
   retryTimeScale?: number;
 };
+
+/**
+ * How much of the audio's sound may be missing from a transcript that is still handed over, when
+ * no recognizer could do those stretches. Up to a fifth, the person has the rest and is told
+ * which minutes are missing; past that the transcript no longer serves for reading, notes or
+ * questions, and that much failing points at a provider in trouble rather than at a few pieces of
+ * audio, so transcribing again later is the better outcome.
+ */
+export const MAX_MISSING_SHARE = 0.2;
+
+/**
+ * Pieces in a row a recognizer may fail before it is given no more of this audio. One failure
+ * after all its retries can be bad luck with that piece; two in a row, with nothing coming back in
+ * between, are the provider, and every further piece would wait out the same retries (and might
+ * be paid for and thrown away).
+ */
+const FAILURES_IN_A_ROW = 2;
 
 /** The chunk policy with its pauses between attempts scaled by `ctx.retryTimeScale`. */
 function chunkPolicy(ctx: TranscribeContext): CallPolicy {
@@ -136,47 +164,129 @@ function startBeside(
   };
 }
 
+/** What one recognizer made of one piece of the audio: timed words, or sentences it timed itself. */
+type Heard = { words: Word[] } | { sentences: SegmentInput[] };
+
 /**
- * The speaker turns, or none: diarization never fails a transcript. A failure leaves one log line
- * with kinds and codes, never a key or a link.
+ * Why a piece is still without text. `account`: a recognizer's account was refused, before or
+ * while the piece was tried. `failed`: no answer to go by (trouble that outlasted the retries, a
+ * timeout, a broken answer, a request turned down).
  */
-function turnsOf(outcome: Diarized): Turn[] {
-  if ("turns" in outcome) return outcome.turns;
-  console.warn(`说话人分离没有完成，本次转写不区分说话人：${diarizeFailureReason(outcome.error)}`);
-  return [];
+type Short = "account" | "failed";
+
+/**
+ * A stretch of the audio and what has become of it: planned for the first recognizer, and cut
+ * finer for a later one that takes shorter chunks.
+ */
+type Piece = PlannedChunk & {
+  heard: Heard | null;
+  /** Which recognizer of the work heard it: 0 for the first, 1 for the next… */
+  round: number | null;
+  /** 百炼's `400 CLIENT_ERROR`, when that is why it came back without words. */
+  refusal: HttpFailure | null;
+  /** Why it has no text yet, once a recognizer had it. */
+  short: Short | null;
+  /** What left it short: a `JobFailure` fit to show, or a bug as it was thrown. */
+  failure: unknown;
+};
+
+/** Who speaks when: the pass beside recognition, or why there is none (null: nothing to say). */
+type Voices = { beside: Beside } | { none: string | null };
+
+/** Everything about one audio file's recognition, handed from one recognizer to the next. */
+type Work = {
+  silences: Silences;
+  pieces: Piece[];
+  /** How much of the audio may be speech: every piece's `speechMs`, as first planned. */
+  totalMs: number;
+  /** The engine (`<provider>/<model>`) of each recognizer that had a turn, in order. */
+  rounds: string[];
+  voices: Voices;
+  /** The job's signal: what a pass still running, or the wait for it, ends with. */
+  signal: AbortSignal;
+  log: (line: string) => void;
+};
+
+function freshPiece(chunk: PlannedChunk): Piece {
+  return { ...chunk, heard: null, round: null, refusal: null, short: null, failure: null };
+}
+
+const hasText = (heard: Heard | null): boolean =>
+  heard !== null && ("words" in heard ? heard.words.length > 0 : heard.sentences.length > 0);
+
+const heardMs = (pieces: readonly Piece[]) =>
+  pieces.reduce((sum, piece) => sum + (piece.heard === null ? 0 : piece.speechMs), 0);
+
+/**
+ * The pieces `pick` takes, as stretches of the audio: neighbours in the list (with at most dead
+ * silence between them) make one stretch.
+ */
+function stretchesOf(pieces: readonly Piece[], pick: (piece: Piece) => boolean): AudioSpan[] {
+  const spans: AudioSpan[] = [];
+  let open = false;
+  for (const piece of pieces) {
+    const last = spans.at(-1);
+    if (!pick(piece)) open = false;
+    else if (open && last) last.endMs = piece.endMs;
+    else {
+      spans.push({ startMs: piece.startMs, endMs: piece.endMs });
+      open = true;
+    }
+  }
+  return spans;
+}
+
+/** Stretches for a log line (where in the video, never what was said): the first few, then how many. */
+function describeSpans(spans: readonly AudioSpan[]): string {
+  const shown = spans
+    .slice(0, 5)
+    .map((span) => `${formatTimestamp(span.startMs)}–${formatTimestamp(span.endMs)}`);
+  return spans.length > 5 ? `${shown.join("、")} 等 ${spans.length} 段` : shown.join("、");
 }
 
 /**
- * The speakers for a text that did not wait for them: the same words, cut into sentences again
- * once the turns are in. Nothing to add when fewer than two voices come out of it, or when the
- * wait was called off (by `cancel`, or by the job's own signal).
+ * The transcript of the pieces, in order. Words are cut into sentences across pieces, but never
+ * across one without text: a sentence spanning a gap would hide it. Sentences from a recognizer
+ * without word times stay as it gave them. With `turns`, everything said gets the voice of its
+ * time, numbered the same throughout.
  */
-function speakersLater(beside: Beside, words: readonly Word[], signal: AbortSignal): SpeakersLater {
-  let cancelled = false;
-  const ready = beside.settled.then((outcome) => {
-    if (cancelled || signal.aborted) return null;
-    const assigned = assignSpeakers(words, turnsOf(outcome));
-    return assigned.some((word) => word.speaker !== undefined)
-      ? sentencesFromWords(assigned)
-      : null;
-  });
-  return {
-    ready,
-    cancel: () => {
-      cancelled = true;
-      void beside.stop();
-    },
+function transcriptOf(pieces: readonly Piece[], turns: readonly Turn[]): SegmentInput[] {
+  // Every word, and every sentence as one word, in order: voices are assigned to all at once.
+  const said: Word[] = [];
+  for (const { heard } of pieces) {
+    if (heard === null) continue;
+    if ("words" in heard) said.push(...heard.words);
+    else {
+      for (const { startMs, endMs, text } of heard.sentences) {
+        said.push({ startMs, endMs, text, punctuation: "" });
+      }
+    }
+  }
+  const voiced = turns.length > 0 ? assignSpeakers(said, turns) : said;
+  const segments: SegmentInput[] = [];
+  let run: Word[] = [];
+  const flush = () => {
+    if (run.length > 0) segments.push(...sentencesFromWords(run));
+    run = [];
   };
-}
-
-/**
- * One log line when chunks came back without words (intro music, applause, a long pause): how
- * many, of how many. Nothing about the audio or its text.
- */
-function noteEmptyChunks(label: string, found: readonly (readonly unknown[])[]): void {
-  const empty = found.filter((chunk) => chunk.length === 0).length;
-  if (empty === 0) return;
-  console.warn(`${label}有 ${empty} 段没有识别出文字（共 ${found.length} 段），按没有人说话处理`);
+  let at = 0;
+  for (const { heard } of pieces) {
+    if (heard === null) flush();
+    else if ("words" in heard) {
+      run.push(...voiced.slice(at, at + heard.words.length));
+      at += heard.words.length;
+    } else {
+      flush();
+      for (const { startMs, endMs, text } of heard.sentences) {
+        const speaker = voiced[at++]?.speaker;
+        segments.push(
+          speaker === undefined ? { startMs, endMs, text } : { startMs, endMs, text, speaker },
+        );
+      }
+    }
+  }
+  flush();
+  return segments;
 }
 
 /**
@@ -191,35 +301,307 @@ export function settledSentences(words: readonly Word[]): SegmentInput[] {
 }
 
 /**
- * Follows the chunks as they come back, in whatever order, and hands `onPartial` the text of the
- * unbroken run of finished chunks from the start of the audio each time that text grows. Chunks
- * that are in but have an unfinished one before them wait for it. `sentencesOf` gives the
- * sentences of such a run that later chunks will not change. Nothing is handed over once every
- * chunk is in: that text is the transcript, about to be returned.
+ * What can be read of the pieces from the start that have come back, while more are to come:
+ * their transcript, less its last sentence when that is made of words the next piece may go on
+ * with (see `settledSentences`). Sentences a recognizer timed itself are final as they come.
  */
-function textSoFar<R>(
-  total: number,
-  sentencesOf: (run: readonly R[]) => SegmentInput[],
-  onPartial: PartialText | undefined,
-): (index: number, found: R) => void {
+function settledOf(run: readonly Piece[]): SegmentInput[] {
+  const segments = transcriptOf(run, []);
+  const last = run.findLast((piece) => hasText(piece.heard))?.heard;
+  return last && "words" in last ? segments.slice(0, -1) : segments;
+}
+
+/**
+ * Follows the pieces as they come back, in whatever order, and hands `onPartial` the text of the
+ * unbroken run of pieces with an answer from the start of the audio each time that text grows.
+ * Pieces that are in but have an unfinished one before them wait for it. On a recognizer that
+ * takes over, it goes on from what the one before had handed over. Nothing is handed over once
+ * every piece is in: that text is the transcript, about to be returned.
+ */
+function textSoFar(work: Work, onPartial: PartialText | undefined): () => void {
   if (onPartial === undefined) return () => {};
-  const waiting = new Map<number, R>();
-  const run: R[] = [];
-  let given = 0;
-  return (index, found) => {
-    waiting.set(index, found);
-    const before = run.length;
-    while (waiting.has(run.length)) {
-      const next = waiting.get(run.length) as R;
-      waiting.delete(run.length);
-      run.push(next);
-    }
-    if (run.length === before || run.length === total) return;
-    const sentences = sentencesOf(run);
+  const run = () => {
+    const end = work.pieces.findIndex((piece) => piece.heard === null);
+    return end === -1 ? work.pieces : work.pieces.slice(0, end);
+  };
+  let reach = run().length;
+  let given = settledOf(run()).length;
+  return () => {
+    const now = run();
+    if (now.length === reach) return;
+    reach = now.length;
+    if (now.length === work.pieces.length) return;
+    const sentences = settledOf(now);
     if (sentences.length <= given) return;
     given = sentences.length;
     onPartial(sentences);
   };
+}
+
+/**
+ * The speaker turns, or none: diarization never fails a transcript. A failure leaves one log line
+ * with kinds and codes, never a key or a link.
+ */
+function turnsOf(outcome: Diarized, log: (line: string) => void): Turn[] {
+  if ("turns" in outcome) return outcome.turns;
+  log(`说话人分离没有完成，本次转写不区分说话人：${diarizeFailureReason(outcome.error)}`);
+  return [];
+}
+
+/**
+ * The speakers for a text that did not wait for them: the same pieces, cut into sentences again
+ * once the turns are in. Nothing to add when fewer than two voices come out of it, or when the
+ * wait was called off (by `cancel`, or by the job's own signal).
+ */
+function speakersLater(beside: Beside, pieces: readonly Piece[], work: Work): SpeakersLater {
+  let cancelled = false;
+  const ready = beside.settled.then((outcome) => {
+    if (cancelled || work.signal.aborted) return null;
+    const segments = transcriptOf(pieces, turnsOf(outcome, work.log));
+    return segments.some((segment) => segment.speaker !== undefined) ? segments : null;
+  });
+  return {
+    ready,
+    cancel: () => {
+      cancelled = true;
+      void beside.stop();
+    },
+  };
+}
+
+function stopVoices(work: Work): Promise<unknown> {
+  return "beside" in work.voices ? work.voices.beside.stop() : Promise.resolve();
+}
+
+/**
+ * The transcript the work comes to as it stands: pieces still without text become its gaps, its
+ * engine names every recognizer that heard part of it, and voices are added as with any text.
+ */
+function finish(work: Work): Recognized {
+  // What the speakers are added to, should they come later.
+  const pieces = [...work.pieces];
+  const contributed = [...new Set(pieces.flatMap((p) => (p.round === null ? [] : [p.round])))];
+  const names = [...new Set(contributed.sort((a, b) => a - b).map((round) => work.rounds[round]))];
+  const result: Recognized = {
+    segments: [],
+    language: null,
+    engine: names.length > 0 ? names.join(" + ") : (work.rounds.at(-1) ?? ""),
+  };
+  const gaps = stretchesOf(pieces, (piece) => piece.heard === null);
+  if (gaps.length > 0) result.gaps = gaps;
+  const later = stretchesOf(pieces, (piece) => piece.round !== null && piece.round > 0);
+  if (later.length > 0) {
+    result.tookOver = { spans: later, all: !pieces.some((piece) => piece.round === 0) };
+  }
+  if (!pieces.some((piece) => hasText(piece.heard))) {
+    // Nothing for speakers to be added to.
+    void stopVoices(work);
+    return result;
+  }
+  const voices = work.voices;
+  if (!("beside" in voices)) {
+    result.segments = transcriptOf(pieces, []);
+    return result;
+  }
+  const outcome = voices.beside.outcome();
+  if (outcome === null) {
+    result.segments = transcriptOf(pieces, []);
+    result.speakers = speakersLater(voices.beside, pieces, work);
+  } else {
+    result.segments = transcriptOf(pieces, turnsOf(outcome, work.log));
+  }
+  return result;
+}
+
+const forAccount = (failure: unknown) =>
+  failure instanceof JobFailure &&
+  (failure.code === "asr_quota_exceeded" || failure.code === "asr_auth_failed");
+
+/** Why the pieces still without text have none: an account refused first, then the earliest. */
+function reasonOf(pieces: readonly Piece[]): unknown {
+  const left = pieces.filter((piece) => piece.heard === null);
+  return (left.find((piece) => piece.short === "account") ?? left[0])?.failure ?? null;
+}
+
+/** The failure that says recognition stopped short, holding the work for whoever comes next. */
+function stoppedShort(work: Work, why: unknown): UnfinishedRecognition {
+  const code = why instanceof JobFailure ? why.code : "internal";
+  const detail = why instanceof JobFailure ? why.detail : null;
+  return new UnfinishedRecognition(code, detail, new Carry(work));
+}
+
+/** A whole number of percent, for log lines. */
+const percent = (share: number) => `${Math.round(share * 100)}%`;
+
+/** See `Unfinished.settle`. */
+function settleWork(work: Work): Recognized {
+  const left = work.pieces.filter((piece) => piece.heard === null);
+  const refused = left.find((piece) => piece.short === "account");
+  if (refused) throw refused.failure;
+  const missingMs = left.reduce((sum, piece) => sum + piece.speechMs, 0);
+  const missing = work.totalMs > 0 ? missingMs / work.totalMs : 1;
+  const gaps = stretchesOf(work.pieces, (piece) => piece.heard === null);
+  if (missing > MAX_MISSING_SHARE || !work.pieces.some((piece) => hasText(piece.heard))) {
+    work.log(
+      `${gaps.length} 段没有识别出来，占可能有人说话部分的 ${percent(missing)}，超过 ${percent(MAX_MISSING_SHARE)}，转录失败`,
+    );
+    throw reasonOf(work.pieces);
+  }
+  if (gaps.length > 0) {
+    work.log(
+      `${gaps.length} 段没有识别出来，记为缺失（占可能有人说话部分的 ${percent(missing)}）：${describeSpans(gaps)}`,
+    );
+  }
+  return finish(work);
+}
+
+/** `Unfinished` as this module makes it: the work itself, for the next `transcribe` to go on with. */
+class Carry implements Unfinished {
+  readonly left: readonly AudioSpan[];
+  #work: Work | null;
+
+  constructor(work: Work) {
+    this.#work = work;
+    this.left = stretchesOf(work.pieces, (piece) => piece.heard === null);
+  }
+
+  /** The work, once: whoever takes it owns it from then on. */
+  take(): Work | null {
+    const work = this.#work;
+    this.#work = null;
+    return work;
+  }
+
+  settle(): Recognized {
+    const work = this.take();
+    if (work === null) throw new JobFailure("internal");
+    try {
+      return settleWork(work);
+    } catch (error) {
+      void stopVoices(work);
+      throw error;
+    }
+  }
+
+  cancel(): void {
+    const work = this.take();
+    if (work !== null) void stopVoices(work);
+  }
+}
+
+type Outcome = { heard: Heard; refusal: HttpFailure | null } | { short: Short; failure: unknown };
+
+/**
+ * One piece through `engine`, with patience for a provider having a bad moment (`withPatience`).
+ * Whatever goes wrong is the piece's own outcome; only the job's abort is thrown.
+ */
+async function hear(
+  ctx: TranscribeContext,
+  engine: Engine,
+  piece: Piece,
+  gate: Gate,
+  signal: AbortSignal,
+  label: string,
+): Promise<Outcome> {
+  const scale = ctx.retryTimeScale ?? 1;
+  try {
+    if (engine.kind === "words") {
+      const found = await withPatience(gate, signal, scale, () => engine.run(piece, signal));
+      return { heard: { words: found.words }, refusal: found.refused };
+    }
+    const sentences = await withPatience(gate, signal, scale, () => engine.run(piece, signal));
+    return { heard: { sentences }, refusal: null };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    const failure = providerFailure("asr", label, error);
+    return { short: forAccount(failure) ? "account" : "failed", failure };
+  }
+}
+
+/**
+ * This recognizer's turn: every piece of the work still without text (cut to its measure first),
+ * side by side. A piece that fails is left for whoever comes next and the others go on, until the
+ * recognizer is refused for its account, or fails `FAILURES_IN_A_ROW` pieces in a row: then no
+ * more are started, and the pieces it never started are left for the same reason.
+ */
+async function takeTurn(
+  ctx: TranscribeContext,
+  engine: Engine,
+  work: Work,
+  label: string,
+  onProgress: Progress,
+  onPartial: PartialText | undefined,
+): Promise<void> {
+  const round = work.rounds.length - 1;
+  work.pieces = work.pieces.flatMap((piece) =>
+    piece.heard === null && piece.endMs - piece.startMs > engine.maxChunkMs
+      ? planWithin(piece, work.silences, engine.maxChunkMs).map((chunk) => ({
+          ...freshPiece(chunk),
+          short: piece.short,
+          failure: piece.failure,
+        }))
+      : [piece],
+  );
+  const report = () =>
+    onProgress(Math.min(99, Math.floor((heardMs(work.pieces) * 100) / work.totalMs)));
+  report();
+  const arrived = textSoFar(work, onPartial);
+  const todo = work.pieces.filter((piece) => piece.heard === null);
+  const width = Math.max(1, engine.lanes);
+  // Every request goes through the gate, the retries too: once the provider has said "too many"
+  // (or answered 5xx), half as many are in flight, whichever pieces they belong to.
+  const gate = new Gate(width);
+  const started = new Set<Piece>();
+  // Set by whichever piece ends this recognizer's turn.
+  const halt: { why: { short: Short; failure: unknown } | null } = { why: null };
+  let inARow = 0;
+  await runEach(
+    todo,
+    () => width,
+    work.signal,
+    () => halt.why === null,
+    async (piece) => {
+      started.add(piece);
+      const outcome = await hear(ctx, engine, piece, gate, work.signal, label);
+      if ("heard" in outcome) {
+        Object.assign(piece, { ...outcome, round, short: null, failure: null });
+        inARow = 0;
+        report();
+        arrived();
+        return;
+      }
+      piece.short = outcome.short;
+      piece.failure = outcome.failure;
+      if (outcome.short === "account" || ++inARow >= FAILURES_IN_A_ROW) halt.why ??= outcome;
+    },
+  );
+  const stop = halt.why;
+  const unstarted = todo.filter((piece) => !started.has(piece));
+  for (const piece of unstarted) {
+    piece.short = stop?.short ?? piece.short;
+    piece.failure = stop?.failure ?? piece.failure;
+  }
+  // What the log needs: counts, times and codes.
+  const empty = todo.filter((piece) => piece.heard !== null && !hasText(piece.heard));
+  if (empty.length > 0) {
+    work.log(
+      `${label}有 ${empty.length} 段没有识别出文字（共 ${todo.length} 段），按没有人说话处理`,
+    );
+  }
+  if (stop !== null) {
+    const code = stop.failure instanceof JobFailure ? stop.failure.code : "internal";
+    work.log(`${label}不再接新的段（${code}），${unstarted.length} 段没有开始`);
+  }
+  const failed = new Set(todo.filter((piece) => piece.heard === null));
+  if (failed.size > 0) {
+    const codes = new Set(
+      [...failed].map((piece) =>
+        piece.failure instanceof JobFailure ? piece.failure.code : "internal",
+      ),
+    );
+    const where = describeSpans(stretchesOf(work.pieces, (piece) => failed.has(piece)));
+    work.log(`${label}有 ${failed.size} 段没有识别出来（${[...codes].join("、")}）：${where}`);
+  }
 }
 
 /**
@@ -233,10 +615,17 @@ function textSoFar<R>(
  * says so), unless 百炼 refused a chunk outright, which then is the failure, since that answer
  * is also how it turns down a request that is wrong in itself.
  *
+ * A chunk that fails does not take the others with it: they go on, and what came back is kept.
+ * When chunks are left without text, this throws an `UnfinishedRecognition` that holds the rest;
+ * handed to the next recognizer (`options.unfinished`), only the chunks left are sent there, cut
+ * again to its measure, and the transcript is everything put together in time order. A
+ * recognizer refused for its account, or failing chunks in a row, is given no more chunks.
+ *
  * For 百炼, speakers are told apart by a whole-audio job that runs alongside and usually takes
  * longer than the text (measured: a 12-minute video's text in under a minute, its speakers in
  * almost three). The text does not wait for it: if the job is done when the chunks are, the
  * sentences carry speakers; if not, they come back without and `speakers` delivers them later.
+ * The job goes on through a recognizer that takes over, and its turns apply to all the text.
  *
  * While chunks are still out, `onPartial` is handed what can already be read: the text of the
  * chunks that are in, as far as they reach from the start without a gap (see `PartialText`).
@@ -248,79 +637,62 @@ export async function transcribe(
   signal: AbortSignal,
   onProgress: Progress,
   onPartial?: PartialText,
+  options: { unfinished?: Unfinished; log?: (line: string) => void } = {},
 ): Promise<Recognized> {
   throwIfAborted(signal);
-  const engine = engineFor(ctx, audio, credentials);
+  const log = options.log ?? ((line: string) => console.warn(line));
+  const carried = options.unfinished instanceof Carry ? options.unfinished.take() : null;
   const label = providerLabel(credentials);
-  const result: Recognized = {
-    segments: [],
-    language: null,
-    engine: `${credentials.provider}/${credentials.model}`,
-  };
-  const silences = await detectSilences(ctx.tools, audio.path, audio.durationMs, signal);
-  const chunks = planChunks(audio.durationMs, silences, engine.maxChunkMs);
-  if (chunks.length === 0) return result;
-  throwIfAborted(signal);
-  onProgress(0);
-  let done = 0;
-  const width = Math.max(1, engine.lanes);
-  // Every request goes through the gate, the retries too: once the provider has said "too many"
-  // (or answered 5xx), half as many are in flight, whichever chunks they belong to.
-  const gate = new Gate(width);
-  const runAll = <R>(
-    run: (chunk: PlannedChunk, signal: AbortSignal) => Promise<R>,
-    sentencesOf: (run: readonly R[]) => SegmentInput[],
-  ) => {
-    const arrived = textSoFar(chunks.length, sentencesOf, onPartial);
-    return runPool(
-      chunks,
-      () => width,
-      signal,
-      async (chunk, index, chunkSignal) => {
-        const found = await withPatience(gate, chunkSignal, ctx.retryTimeScale ?? 1, () =>
-          run(chunk, chunkSignal),
-        );
-        done++;
-        onProgress(Math.min(99, Math.floor((done * 100) / chunks.length)));
-        arrived(index, found);
-        return found;
-      },
-    );
-  };
-  const beside =
-    engine.kind === "words" && engine.diarize !== null ? startBeside(engine.diarize, signal) : null;
+  const name = `${credentials.provider}/${credentials.model}`;
+  let engine: Engine;
   try {
-    if (engine.kind === "words") {
-      const found = await runAll(engine.run, (run) =>
-        settledSentences(run.flatMap((chunk) => chunk.words)),
-      );
-      throwIfAborted(signal);
-      const perChunk = found.map((chunk) => chunk.words);
-      const words = perChunk.flat();
-      noteEmptyChunks(label, perChunk);
-      const outcome = beside?.outcome() ?? null;
-      if (words.length === 0) {
-        const refused = found.find((chunk) => chunk.refused !== null)?.refused;
-        if (refused) throw refused;
-        // Nothing for speakers to be added to.
-        await beside?.stop();
-      } else if (beside !== null && outcome === null) {
-        result.segments = sentencesFromWords(words);
-        result.speakers = speakersLater(beside, words, signal);
-      } else {
-        const turns = outcome === null ? [] : turnsOf(outcome);
-        result.segments = sentencesFromWords(assignSpeakers(words, turns));
-      }
-    } else {
-      // Each chunk's sentences are its own: none reaches into the next.
-      const found = await runAll(engine.run, (run) => run.flat());
-      noteEmptyChunks(label, found);
-      result.segments = found.flat();
-    }
+    engine = engineFor(ctx, audio, credentials);
   } catch (error) {
-    await beside?.stop();
+    // A recognizer that cannot even be asked leaves what it was handed as it was.
+    if (carried === null) throw providerFailure("asr", label, error);
+    carried.log = log;
+    throw stoppedShort(carried, providerFailure("asr", label, error));
+  }
+  let work: Work;
+  if (carried !== null) {
+    work = carried;
+    work.signal = signal;
+    work.log = log;
+  } else {
+    const silences = await detectSilences(ctx.tools, audio.path, audio.durationMs, signal);
+    const chunks = planChunks(audio.durationMs, silences, engine.maxChunkMs);
+    if (chunks.length === 0) return { segments: [], language: null, engine: name };
+    throwIfAborted(signal);
+    work = {
+      silences,
+      pieces: chunks.map(freshPiece),
+      totalMs: chunks.reduce((sum, chunk) => sum + chunk.speechMs, 0),
+      rounds: [],
+      voices: { none: null },
+      signal,
+      log,
+    };
+  }
+  work.rounds.push(name);
+  if ("none" in work.voices && engine.kind === "words" && engine.diarize !== null) {
+    work.voices = { beside: startBeside(engine.diarize, signal) };
+  }
+  try {
+    await takeTurn(ctx, engine, work, label, onProgress, onPartial);
+  } catch (error) {
+    // The job's abort (or a bug): what runs beside goes with it.
+    await stopVoices(work);
     throw providerFailure("asr", label, error);
   }
+  if (work.pieces.some((piece) => piece.heard === null)) {
+    throw stoppedShort(work, reasonOf(work.pieces));
+  }
+  if (!work.pieces.some((piece) => hasText(piece.heard))) {
+    await stopVoices(work);
+    const refused = work.pieces.find((piece) => piece.refusal !== null)?.refusal;
+    if (refused) throw providerFailure("asr", label, refused);
+  }
+  const result = finish(work);
   onProgress(100);
   return result;
 }

@@ -139,3 +139,30 @@ export function planChunks(durationMs: number, silences: Silences, maxMs: number
   }
   return chunks;
 }
+
+/**
+ * `planChunks` for one stretch of the audio (a chunk planned for a recognizer that takes longer
+ * ones, now to go to one that takes shorter): the same cuts and trims, as if the stretch were the
+ * whole audio, at its own place in time. Covers the same sound the stretch does.
+ */
+export function planWithin(span: Span, silences: Silences, maxMs: number): PlannedChunk[] {
+  const length = span.endMs - span.startMs;
+  const local = (spans: readonly Span[]) =>
+    spans
+      .map((s) => ({
+        startMs: Math.max(0, s.startMs - span.startMs),
+        endMs: Math.min(length, s.endMs - span.startMs),
+      }))
+      .filter((s) => s.endMs > s.startMs);
+  const within: Silences = {
+    dead: local(silences.dead),
+    silent: local(silences.silent),
+    quiet: local(silences.quiet),
+    soft: local(silences.soft),
+  };
+  return planChunks(length, within, maxMs).map((chunk) => ({
+    ...chunk,
+    startMs: chunk.startMs + span.startMs,
+    endMs: chunk.endMs + span.startMs,
+  }));
+}
