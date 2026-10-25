@@ -6,7 +6,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiError } from "./api/client";
 import { discardEarly } from "./api/early";
-import { retryRead } from "./api/errors";
+import { isRestartAnswer, retryRead } from "./api/errors";
 import { keepQueries, loadKept } from "./api/persist";
 import { shelf } from "./api/persistStore";
 import { forgetWhoIsSignedIn, keys } from "./api/queries";
@@ -48,7 +48,8 @@ const queryClient = new QueryClient({
     onError: (error) => {
       // No answer at all: the whole page is stale, so it gets the banner rather than a toast.
       // Any other error is still an answer, so the server is reachable again.
-      if (error instanceof ApiError && error.code === "network") markServerDown();
+      if (error instanceof ApiError && error.code === "network")
+        markServerDown(isRestartAnswer(error) ? "restarting" : "unreachable");
       else markServerUp();
       onError(error);
     },
@@ -69,7 +70,7 @@ const queryClient = new QueryClient({
 
 // The browser noticing the connection is gone is the same news, sooner; when it is back, ask
 // for everything on screen again right away.
-window.addEventListener("offline", markServerDown);
+window.addEventListener("offline", () => markServerDown("unreachable"));
 window.addEventListener("online", () => {
   markServerUp();
   void queryClient.refetchQueries({ type: "active" });

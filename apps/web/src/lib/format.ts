@@ -139,6 +139,36 @@ export function transcriptLabel(t: TranscriptState, workerDown = false): string 
   }
 }
 
+/**
+ * The toast once a link or a file has been taken: where its transcript stands, as the answer
+ * says, and nothing it does not say. A place in the queue only when the answer gives one; none
+ * (not ready to be picked up yet) promises no time.
+ */
+export function submittedText({
+  video,
+  reused,
+}: {
+  video: Pick<VideoSummary, "transcript">;
+  reused: boolean;
+}): string {
+  const t = video.transcript;
+  if (reused) {
+    return t.state === "queued"
+      ? "这个视频已在库里，上次转录失败，已重新排队"
+      : "这个视频已经在库里了";
+  }
+  switch (t.state) {
+    case "queued":
+      return t.position ? `已提交，排第 ${t.position} 位` : "已提交，等待转录";
+    case "fetching":
+      return "已提交，正在获取音频";
+    case "transcribing":
+      return "已提交，正在转录";
+    default:
+      return "已提交";
+  }
+}
+
 /** How much of a card's ring is drawn while audio is being fetched: a quarter, spinning. */
 const FETCHING_SHARE = 25;
 

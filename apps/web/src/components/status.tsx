@@ -23,13 +23,21 @@ function store<T>(initial: T) {
   };
 }
 
-const serverDown = store(false);
+/**
+ * Why the API cannot be reached: `restarting`, the server is restarting (a release) and the proxy
+ * in front of it answers for it; `unreachable`, no answer at all (the network, the server down).
+ */
+export type ServerDown = "unreachable" | "restarting";
+
+const serverDown = store<ServerDown | null>(null);
 const sessionExpired = store(false);
 
 /** A query could not reach the API at all / one succeeded again. */
-export const markServerDown = () => serverDown.set(true);
-export const markServerUp = () => serverDown.set(false);
-export const useServerDown = () => useSyncExternalStore(serverDown.subscribe, serverDown.get);
+export const markServerDown = (why: ServerDown = "unreachable") => serverDown.set(why);
+export const markServerUp = () => serverDown.set(null);
+const useServerDownWhy = () => useSyncExternalStore(serverDown.subscribe, serverDown.get);
+/** Whether the API cannot be reached now. */
+export const useServerDown = () => useServerDownWhy() !== null;
 
 export const markSessionExpired = () => sessionExpired.set(true);
 export const clearSessionExpired = () => sessionExpired.set(false);
@@ -39,11 +47,11 @@ export const useSessionExpired = () =>
 const RETRY_SECONDS = 5;
 
 export function OfflineBanner() {
-  const down = useServerDown();
-  return down ? <Retrying /> : null;
+  const why = useServerDownWhy();
+  return why ? <Retrying why={why} /> : null;
 }
 
-function Retrying() {
+function Retrying({ why }: { why: ServerDown }) {
   const queryClient = useQueryClient();
   const [seconds, setSeconds] = useState(RETRY_SECONDS);
 
@@ -61,9 +69,11 @@ function Retrying() {
 
   return (
     <div className="banner" role="status">
-      <Icon name="wifi_off" />
+      <Icon name={why === "restarting" ? "autorenew" : "wifi_off"} />
       <span>
-        连不上服务器，<span className="tabular">{seconds}</span> 秒后自动重试
+        {/* A release restarts the server for a few seconds: not the person's network. */}
+        {why === "restarting" ? "服务器正在重启，" : "连不上服务器，"}
+        <span className="tabular">{seconds}</span> 秒后自动重试
       </span>
       <button
         type="button"

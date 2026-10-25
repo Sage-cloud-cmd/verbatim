@@ -11,7 +11,7 @@ import { Icon } from "../../components/Icon";
 import { showToast, toast } from "../../components/toast";
 import { UploadCard } from "../../components/UploadCard";
 import { UPLOAD_ACCEPT } from "../../lib/audio/prepare";
-import { formatBytes, truncate } from "../../lib/format";
+import { formatBytes, submittedText, truncate } from "../../lib/format";
 import { useMediaQuery, useReducedMotion } from "../../lib/useMediaQuery";
 import { ImportHint } from "../mobile/ImportHint";
 import { receiveFiles, takeHandedOver, useFileDragging } from "./FileDrop";
@@ -84,17 +84,12 @@ export function Composer({
   /** When 粘贴 last filled the box. */
   const pastedAt = useRef(Number.NEGATIVE_INFINITY);
 
-  function announce({ video, reused }: CreateVideoResponse) {
+  function announce(result: CreateVideoResponse) {
     const open = {
       label: "打开",
-      onClick: () => void navigate({ to: "/videos/$id", params: { id: video.id } }),
+      onClick: () => void navigate({ to: "/videos/$id", params: { id: result.video.id } }),
     };
-    const text = !reused
-      ? "已提交，马上开始转录"
-      : video.transcript.state === "queued"
-        ? "这个视频已在库里，上次转录失败，已重新排队"
-        : "这个视频已经在库里了";
-    showToast(text, { tone: reused ? "info" : "success", action: open });
+    showToast(submittedText(result), { tone: result.reused ? "info" : "success", action: open });
   }
 
   const upload = useUpload({ limits, activeJobs, onCreated: announce });

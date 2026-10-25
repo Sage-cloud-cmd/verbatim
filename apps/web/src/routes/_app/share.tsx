@@ -18,6 +18,7 @@ import {
 } from "../../features/mobile/mobileGuide";
 import { phoneOnlySource, readShare } from "../../features/mobile/share";
 import { currentBrowser } from "../../lib/browser";
+import { submittedText } from "../../lib/format";
 import { useTitle } from "../../lib/useTitle";
 import "../../features/mobile/mobile.css";
 
@@ -29,13 +30,8 @@ export const Route = createFileRoute("/_app/share")({
 });
 
 /** Same words as the library's composer, which announces with a toast too. */
-function announce({ video, reused }: CreateVideoResponse) {
-  const text = !reused
-    ? "已提交，马上开始转录"
-    : video.transcript.state === "queued"
-      ? "这个视频已在库里，上次转录失败，已重新排队"
-      : "这个视频已经在库里了";
-  showToast(text, { tone: reused ? "info" : "success" });
+function announce(result: CreateVideoResponse) {
+  showToast(submittedText(result), { tone: result.reused ? "info" : "success" });
 }
 
 function SharePage() {
