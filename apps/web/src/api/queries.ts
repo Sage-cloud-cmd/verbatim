@@ -446,6 +446,34 @@ export function loadVideoPage(client: QueryClient, id: string, opening: boolean)
     void client.prefetchQuery(transcriptQuery(id));
 }
 
+/**
+ * How many videos fetched ahead may be on their way at once. Every request is a round trip on a
+ * slow line; a pointer drawn across the grid must not fill it with cards that were only passed.
+ */
+const AHEAD_SLOTS = 2;
+/** For each page's client: the videos fetched ahead, the one pointed at last at the end. */
+const aheadOf = new WeakMap<QueryClient, string[]>();
+
+/**
+ * A video's page is about to be opened (the pointer has rested on its card, the card has the
+ * keyboard focus, a finger is down on it): what it reads is fetched now (see `loadVideoPage`), so
+ * the click finds it there. The two pointed at last go on; what is still on its way for an
+ * earlier one gives way, unless that video's page is open and reading it.
+ */
+export function fetchVideoAhead(client: QueryClient, id: string): void {
+  const ahead = [...(aheadOf.get(client) ?? []).filter((other) => other !== id), id];
+  while (ahead.length > AHEAD_SLOTS) {
+    const passed = ahead.shift() ?? "";
+    for (const queryKey of [keys.video(passed), keys.notes(passed), keys.transcript(passed)]) {
+      const query = client.getQueryCache().find({ queryKey, exact: true });
+      if (query?.state.fetchStatus === "fetching" && query.getObserversCount() === 0)
+        void client.cancelQueries({ queryKey, exact: true });
+    }
+  }
+  aheadOf.set(client, ahead);
+  loadVideoPage(client, id, false);
+}
+
 export const providersQuery = queryOptions({
   queryKey: keys.providers,
   queryFn: ({ signal }) => api("getProviders", {}, { signal }),
