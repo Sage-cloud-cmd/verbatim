@@ -2,6 +2,7 @@ import { ImportRequest, LibraryCategory } from "@verbatim/contract";
 import { type Browser, browser } from "wxt/browser";
 import { defineBackground } from "wxt/utils/define-background";
 import { syncActionPopup, syncAllActionPopups, toggleFromToolbar } from "../background/action";
+import { api } from "../background/api";
 import { bridgePair, bridgeStatus, syncBridgeScript } from "../background/bridge";
 import { captureTab } from "../background/capture";
 import { runImport } from "../background/import";
@@ -12,7 +13,7 @@ import { checkForUpdate, ensureUpdateAlarm, readUpdate, UPDATE_ALARM } from "../
 import { recognizePage, unsupportedPage } from "../capture/pages";
 import { coursePage, isLessonVideo } from "../capture/xuecheng";
 import { CONNECT_PATH } from "../config";
-import { createApi, type Result } from "../lib/api";
+import type { Result } from "../lib/api";
 import type {
   BackgroundRequest,
   BackgroundResponse,
@@ -23,8 +24,6 @@ import type {
   VideoAction,
 } from "../lib/messages";
 import { readSettings } from "../lib/settings";
-
-const api = createApi({ fetch: (url, init) => fetch(url, init), readSettings });
 
 /** Imports in flight, by page: a second click joins the first instead of submitting twice. */
 const inflight = new Map<string, { job: Promise<Imported>; progress: ImportProgress }>();
@@ -261,6 +260,13 @@ async function handle(
       const revision = Number.isSafeInteger(message.revision) ? message.revision : null;
       return droppableRead(tabId, message.requestId, (signal) =>
         api.readTranscript(message.videoId, revision, signal),
+      );
+    }
+    case "panel_so_far": {
+      if (tabId === undefined) return undefined;
+      const after = Number.isSafeInteger(message.after) && message.after >= 0 ? message.after : 0;
+      return droppableRead(tabId, message.requestId, (signal) =>
+        api.getTextSoFar(message.videoId, after, signal),
       );
     }
     case "panel_notes": {

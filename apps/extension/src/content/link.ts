@@ -1,4 +1,5 @@
 import type { BackgroundRequest, BackgroundResponse } from "../lib/messages";
+import { DEFAULT_PREFS, type Prefs } from "../lib/prefs";
 import { ask, contextLost, extensionAlive } from "../lib/runtime";
 
 // The content script's line to the background worker. Every request on it ends: with the answer,
@@ -43,6 +44,7 @@ function patience(type: BackgroundRequest["type"]): number {
     case "course_lookup":
     case "panel_video":
     case "panel_notes":
+    case "panel_so_far":
       return 12_000;
     case "video_action":
       return 20_000;
@@ -96,3 +98,17 @@ export const call: Call = (message, options = {}) => {
     );
   });
 };
+
+/**
+ * The stored preferences, or the defaults when the worker gives no answer: what waits for them
+ * (the launcher, which shows only once they are known) is not held back for good by one request
+ * that got lost. Only an extension gone from under the page fails (`StaleExtension`).
+ */
+export async function readPrefs(send: Call = call): Promise<Prefs> {
+  try {
+    return await send({ type: "prefs_get" });
+  } catch (error) {
+    if (error instanceof StaleExtension) throw error;
+    return DEFAULT_PREFS;
+  }
+}

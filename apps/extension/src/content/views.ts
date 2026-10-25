@@ -2,13 +2,19 @@ import type { JobError, Notes, NotesState, TranscriptState } from "@verbatim/con
 import { formatTimestamp, isSettingsProblem, type Paragraph, speakerLabel } from "@verbatim/core";
 import type { VideoPage } from "../capture/pages";
 import {
+  backupText,
   failureText,
+  gapsText,
   HAND_OVER_AGAIN_HINT,
   importHint,
   type Problem,
   problemText,
+  retryFailedText,
   SLOW_RETRYING,
+  SO_FAR_HINT,
   SPEAKERS_PENDING,
+  soFarLine,
+  speakersMissingText,
   transcriptStatus,
 } from "../lib/labels";
 import { button, h } from "./dom";
@@ -102,7 +108,13 @@ export function problemView(message: string, unauthorized: boolean, actions: Vie
       null,
       h("p", { class: "error-text", text: message }),
       row(
-        unauthorized ? button("重新连接", actions.connect, { class: "btn primary" }) : null,
+        // The message says where this goes: the website's page that connects the extension.
+        unauthorized
+          ? button("重新连接", actions.connect, {
+              class: "btn primary",
+              title: "打开 Verbatim 网站的扩展连接页",
+            })
+          : null,
         button("重试", actions.retryLookup, { class: unauthorized ? "btn" : "btn primary" }),
       ),
     ),
@@ -149,14 +161,24 @@ function readProblem(problem: Problem, actions: ViewActions): HTMLElement {
   );
 }
 
-/** Stage and bar while the transcript is queued, fetched or transcribed; nothing otherwise. */
+/**
+ * Stage and bar while the transcript is queued, fetched or transcribed; nothing otherwise. The bar
+ * fills as far as the server says (the audio fetched so far, then the transcribing), and sweeps
+ * while that is not known.
+ */
 export function progressBlock(state: TranscriptState): Node[] {
   if (state.state !== "queued" && state.state !== "fetching" && state.state !== "transcribing") {
     return [];
   }
   const fill = h("i");
   const bar = h("div", { class: "bar", attrs: { "aria-hidden": "true" } }, fill);
-  if (state.state === "transcribing") fill.style.width = `${state.progress}%`;
+  const percent =
+    state.state === "transcribing"
+      ? state.progress
+      : state.state === "fetching"
+        ? (state.progress ?? null)
+        : null;
+  if (percent !== null) fill.style.width = `${percent}%`;
   else bar.dataset.indeterminate = "";
   return [
     h("div", { class: "stage", attrs: { role: "status" }, text: transcriptStatus(state) }),
@@ -324,6 +346,8 @@ export type TranscriptInput = {
   transcribeAgain: boolean | null;
   /** Paragraphs read so far; null until the transcript has been read. */
   paragraphs: readonly Paragraph[] | null;
+  /** The text recognised so far is shown below, in the transcript's place. */
+  partial: boolean;
   problem: Problem | null;
   /** The text is complete, but who says what is still being worked out. */
   speakersPending: boolean;
@@ -331,6 +355,15 @@ export type TranscriptInput = {
   /** What is going on while the page is handed over again (`importStageText`). */
   stage: string | null;
   error: string | null;
+  /**
+   * How the transcript on hand was made (`VideoDetail.transcriptInfo`, missing fields as none);
+   * null until the video's record has been read.
+   */
+  info: {
+    backupBecause: string | null;
+    gaps: readonly { startMs: number; endMs: number }[];
+    speakersMissing: string | null;
+  } | null;
 };
 
 /** What sits above the paragraphs: progress, failure, or why there are none. */
@@ -343,8 +376,18 @@ export function transcriptTop(input: TranscriptInput, actions: ViewActions): Nod
     nodes.push(
       input.readable
         ? note("info", "正在重新转录，好了会替换下面的原文。", null)
-        : empty(null, "原文正在生成，好了会自动显示在这里。"),
+        : input.partial
+          ? h("p", { class: "sub", text: SO_FAR_HINT })
+          : empty(null, "原文正在生成，好了会自动显示在这里。"),
     );
+  }
+  if (state.state === "ready" && state.retryFailed) {
+    // The text below is the earlier transcript: say so, why the new one did not come, and try again.
+    const failed = state.retryFailed;
+    const again = input.transcribeAgain
+      ? failureActions(failed, "再试一次", actions.retry, input.busy === "retry", actions)
+      : [];
+    nodes.push(note("warn", retryFailedText(failed), failed.detail, ...again));
   }
   if (state.state === "failed") {
     // No audio on the server to transcribe from again: the page itself can hand it over again.
@@ -365,9 +408,23 @@ export function transcriptTop(input: TranscriptInput, actions: ViewActions): Nod
       nodes.push(h("p", { class: "sub", text: HAND_OVER_AGAIN_HINT }));
     }
   }
+  if (state.state === "ready" && input.info) {
+    // How this transcript came about, where that matters to whoever reads it, as on the website.
+    const { backupBecause, gaps, speakersMissing } = input.info;
+    if (backupBecause) {
+      nodes.push(note("warn", backupText(backupBecause), null, button("去设置", actions.settings)));
+    }
+    const missing = gapsText(gaps);
+    if (missing) nodes.push(note("warn", missing, null));
+    if (speakersMissing) {
+      nodes.push(h("p", { class: "sub", text: speakersMissingText(speakersMissing) }));
+    }
+  }
   if (input.error) nodes.push(h("p", { class: "error-text", text: input.error }));
   if (input.readable && input.paragraphs === null) {
-    nodes.push(input.problem ? readProblem(input.problem, actions) : empty(null, "正在读取原文…"));
+    // The text so far stays readable while the transcript that replaces it is on its way.
+    if (input.problem) nodes.push(readProblem(input.problem, actions));
+    else if (!input.partial) nodes.push(empty(null, "正在读取原文…"));
   } else if (input.paragraphs?.length === 0 && state.state === "ready") {
     nodes.push(empty(null, "这个视频没有识别出文字。"));
   } else if (input.speakersPending && input.paragraphs !== null) {
@@ -375,6 +432,20 @@ export function transcriptTop(input: TranscriptInput, actions: ViewActions): Nod
     nodes.push(h("p", { class: "sub", attrs: { role: "status" }, text: SPEAKERS_PENDING }));
   }
   return nodes;
+}
+
+/** Under the text recognised so far: how far it reaches, or that the transcript is coming. */
+export function soFarFoot(
+  soFar: { coveredMs: number; durationMs: number | null; transcriptRevision: number | null },
+  finished: boolean,
+): Node[] {
+  return [
+    h("p", {
+      class: "sub so-far-line",
+      attrs: { role: "status" },
+      text: soFarLine(soFar, finished),
+    }),
+  ];
 }
 
 export function paragraphRows(paragraphs: readonly Paragraph[], seek: Seek): Node[] {

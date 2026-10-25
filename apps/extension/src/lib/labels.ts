@@ -5,7 +5,7 @@ import type {
   TranscriptState,
   VideoSummary,
 } from "@verbatim/contract";
-import { describeJobError } from "@verbatim/core";
+import { describeJobError, formatTimestamp } from "@verbatim/core";
 import type { VideoPage } from "../capture/pages";
 import type { LessonState, RunEnd, RunProgress } from "../capture/xuecheng";
 import type { Failure } from "./api";
@@ -21,7 +21,9 @@ export function transcriptStatus(state: TranscriptState): string {
     case "queued":
       return state.position === null ? "排队中" : `排队中（第 ${state.position} 位）`;
     case "fetching":
-      return "正在获取音频";
+      return typeof state.progress === "number"
+        ? `正在获取音频 ${state.progress}%`
+        : "正在获取音频";
     case "transcribing":
       return `转录中 ${state.progress}%`;
     case "ready":
@@ -75,6 +77,14 @@ export function failureText(what: "转录" | "笔记生成", error: JobError): s
 }
 
 /**
+ * `ready.retryFailed`: the video was sent to be transcribed again and that did not work out. The
+ * transcript on screen is the earlier one, untouched; this says so, and why.
+ */
+export function retryFailedText(error: JobError): string {
+  return `重新转录没有成功：${describeJobError(error.code)}。下面还是之前的原文。`;
+}
+
+/**
  * Why a failed video has 「重新交给 Verbatim」 in place of 「重新转录」: the server has no audio
  * for it (`VideoDetail.transcribeAgain` is false) — the download itself failed, or the audio was
  * cleared — but the page it came from is right here and can hand it over again.
@@ -95,6 +105,50 @@ export const SLOW_RETRYING = "连接慢，正在重试";
 /** An action (hand over, transcribe again, write notes) whose answer never arrived. */
 export const NO_ANSWER =
   "没等到回音：网络慢，或者浏览器暂停了扩展。状态会自己刷新，没有变化的话再点一次。";
+
+/**
+ * `transcriptInfo.backupBecause`: the backup recognizer made this transcript, and why the primary
+ * was left (欠费, 超时…). The website's words, so both say the same.
+ */
+export function backupText(reason: string): string {
+  return `这次是备用服务识别的，主服务没用上：${reason}`;
+}
+
+/** `transcriptInfo.speakersMissing`: voices were to be told apart, and the transcript has none. */
+export function speakersMissingText(reason: string): string {
+  return `没有分出说话人：${reason}`;
+}
+
+/**
+ * `transcriptInfo.gaps`: stretches that held sound but came back without text. How many, the
+ * first three of them, and that the transcript has nothing there; null when nothing is missing.
+ */
+export function gapsText(gaps: readonly { startMs: number; endMs: number }[]): string | null {
+  if (gaps.length === 0) return null;
+  const named = gaps
+    .slice(0, 3)
+    .map((gap) => `${formatTimestamp(gap.startMs)}–${formatTimestamp(gap.endMs)}`)
+    .join("、");
+  const more = gaps.length > 3 ? " 等" : "";
+  return `有 ${gaps.length} 段没识别出文字（${named}${more}），原文里这几段是空的。`;
+}
+
+/** Above the text recognised so far, while the rest is still being recognised. */
+export const SO_FAR_HINT = "已经识别出来的部分可以先读，后面的会接着出来。";
+
+/**
+ * The line under the text recognised so far: how far it reaches, and of how much; once the
+ * transcript is stored (`finished`, or the answer said so), that it is about to take its place.
+ * The website's words.
+ */
+export function soFarLine(
+  held: { coveredMs: number; durationMs: number | null; transcriptRevision: number | null },
+  finished = false,
+): string {
+  if (finished || held.transcriptRevision !== null) return "识别完了，正在换成完整的转录…";
+  const total = held.durationMs === null ? "" : `，共 ${formatTimestamp(held.durationMs)}`;
+  return `后面的还在识别…（已出到 ${formatTimestamp(held.coveredMs)}${total}）`;
+}
 
 /** `VideoDetail.transcriptInfo.speakersPending`: the text is complete, its speakers are not. */
 export const SPEAKERS_PENDING = "正在区分说话人，完成后会自动标上";
@@ -193,7 +247,10 @@ export function launcherLabel(view: {
     case "queued":
       return { text: "排队", tone: "busy" };
     case "fetching":
-      return { text: "获取音频", tone: "busy" };
+      return {
+        text: typeof t.progress === "number" ? `获取音频 ${t.progress}%` : "获取音频",
+        tone: "busy",
+      };
     case "transcribing":
       return { text: `转录 ${t.progress}%`, tone: "busy" };
     case "failed":
@@ -243,8 +300,25 @@ export function runProgressText(progress: RunProgress): string {
   return `已发送 ${progress.sent} / ${progress.total}，跳过 ${progress.skipped}，不支持 ${progress.unsupported}`;
 }
 
-/** Asked of the person while lessons are being sent: a closed page stops the sending. */
-export const KEEP_PAGE_OPEN = "发送期间请别关掉这个页面，可以先去看别的。45 节大约要两分钟。";
+/**
+ * About how long one lesson takes to send: the pause the site is given before each video address
+ * (1.5 s, `capture/xuecheng.ts`), then Verbatim's lookup and the import itself.
+ */
+export const SECONDS_PER_LESSON = 2.5;
+
+/**
+ * Asked of the person while lessons are being sent, since a closed page stops the sending, with
+ * about how long the `lessons` still to go will take: seconds in tens below a minute, then whole
+ * minutes. Lessons already in Verbatim go faster; it is an estimate and says so.
+ */
+export function keepPageOpen(lessons: number): string {
+  const ask = "发送期间请别关掉这个页面，可以先去看别的。";
+  if (!(lessons > 0)) return ask;
+  const seconds = lessons * SECONDS_PER_LESSON;
+  if (seconds < 50) return `${ask}还要大约 ${Math.max(10, Math.ceil(seconds / 10) * 10)} 秒。`;
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return `${ask}还要大约${minutes === 2 ? "两" : ` ${minutes} `}分钟。`;
+}
 
 /**
  * How a job on a course page ended, as one message: its tone and text, and the server's or the

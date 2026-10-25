@@ -11,7 +11,7 @@ import {
 import type { Result } from "../lib/api";
 import {
   courseLauncherLabel,
-  KEEP_PAGE_OPEN,
+  keepPageOpen,
   lessonStateLabel,
   runEndText,
   runProgressText,
@@ -22,7 +22,7 @@ import { DEFAULT_PREFS, type Prefs } from "../lib/prefs";
 import { type CourseSession, type CourseSlot, createCourseSession } from "./course-session";
 import { button, h, trusted } from "./dom";
 import { createLauncher } from "./launcher";
-import { call, Dropped, NoAnswer, StaleExtension } from "./link";
+import { call, Dropped, NoAnswer, readPrefs, StaleExtension } from "./link";
 import { clampPosition, DEFAULT_POSITION } from "./model";
 import { css } from "./styles";
 
@@ -357,7 +357,13 @@ export function createCourseUi() {
             "span",
             { class: "text" },
             what,
-            run.mode === "send" ? h("span", { class: "detail", text: KEEP_PAGE_OPEN }) : null,
+            run.mode === "send"
+              ? h("span", {
+                  class: "detail",
+                  // The lessons still to go: the estimate shrinks as they are sent.
+                  text: keepPageOpen(progress ? progress.total - progress.done : 0),
+                })
+              : null,
             bar,
           ),
           h(
@@ -550,16 +556,12 @@ export function createCourseUi() {
   window.addEventListener("focus", onFocus);
   const watcher = setInterval(navigated, 1_000);
 
-  call({ type: "prefs_get" }).then(
-    (stored) => {
-      prefs = stored;
-      prefsKnown = true;
-      render();
-    },
-    (error: unknown) => {
-      if (error instanceof StaleExtension) lost();
-    },
-  );
+  // No answer: the defaults will do. Waiting for them for good would never show the launcher.
+  readPrefs().then((stored) => {
+    prefs = stored;
+    prefsKnown = true;
+    render();
+  }, lost);
   render();
 
   return {
@@ -575,13 +577,23 @@ export function createCourseUi() {
     },
     navigated,
     importStage: () => undefined,
-    /** The account or server changed: what was found out belonged to the previous one. */
+    /**
+     * The account or server changed: what was found out belonged to the previous one. The panel
+     * closes, except when it was saying "connect first" (not connected, or a send the server
+     * refused the token for) — that is what the person went to do in another tab — and then it
+     * stays open and reads the course again. A send is not started again unasked: one click does it.
+     */
     reset(): void {
+      const end = session?.state.run?.end;
+      const refused = end?.kind === "verbatim" && end.unauthorized;
+      const carryOn = open && !stale && (paired === false || refused);
       session?.dispose();
       session = bookId ? newSession(bookId) : null;
       paired = null;
-      open = false;
+      connectionProblem = null;
+      open = carryOn && session !== null;
       render();
+      if (open) void refreshConnection();
     },
     applyPrefs(next: Prefs): void {
       prefs = next;
