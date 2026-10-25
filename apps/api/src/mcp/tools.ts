@@ -18,7 +18,7 @@ import type { z } from "zod";
 import { ToolFailure } from "./errors";
 import { revisionChanged, videoContext } from "./materials";
 import { factsReader, type Pipeline } from "./pipeline";
-import { firstPage, pageInfo, readTranscript } from "./reading";
+import { firstPage, pageInfo, readTranscript, soFarPage } from "./reading";
 import { searchVideos } from "./search";
 import {
   activeLimitText,
@@ -51,6 +51,7 @@ import {
   type SendProgress,
   systemClock,
   type WaitClock,
+  WAITS_AHEAD,
 } from "./wait";
 
 type Tools = typeof mcpTools;
@@ -174,6 +175,7 @@ function holdOn(
     read: () => ctx.library.getVideo(ctx.userId, videoId),
     facts: factsReader(ctx.pipeline, ctx.userId),
     waitSeconds,
+    horizonSeconds: WAITS_AHEAD * ctx.defaultWaitSeconds,
     signal: call?.signal,
     stop: ctx.stopping,
     clock: ctx.clock,
@@ -191,11 +193,14 @@ function holdOn(
 async function heldAnswer(ctx: ToolContext, held: Held, head: string[]) {
   const reading = held.next === "read" ? await firstPage(ctx, held.video) : null;
   const page = reading ? pageInfo(reading) : null;
+  // Too far off to wait for in this turn: what is recognised already, to answer from meanwhile.
+  const soFar = held.next === "later" ? soFarPage(ctx, held.video) : null;
   const lines = [
     ...head,
     "",
     ...(reading ? [reading.text, ""] : []),
-    nextStepText(held.video, held, page),
+    ...(soFar ? [soFar.text, ""] : []),
+    nextStepText(held.video, held, page, soFar),
   ];
   return {
     text: lines.join("\n"),
@@ -205,6 +210,14 @@ async function heldAnswer(ctx: ToolContext, held: Held, head: string[]) {
       eta_seconds: held.etaSeconds,
       eta_basis: held.etaBasis,
       transcript: page,
+      ...(soFar
+        ? {
+            text_so_far: {
+              to_seconds: soFar.shownToMs / 1000,
+              recognized_to_seconds: soFar.recognizedToMs / 1000,
+            },
+          }
+        : {}),
     },
   };
 }

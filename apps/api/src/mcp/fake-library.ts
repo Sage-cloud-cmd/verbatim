@@ -178,6 +178,7 @@ export function fakePipeline(overrides: Partial<Pipeline> = {}): Pipeline {
     requeuedMs: () => null,
     recentRuns: () => [],
     uploadingMs: () => null,
+    textSoFar: () => [],
     ...overrides,
   };
 }

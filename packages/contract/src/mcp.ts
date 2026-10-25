@@ -32,8 +32,11 @@ export const MCP_MAX_WAIT_SECONDS = 240;
  * What to do after an answer about a transcript. The server decides, from the state, the job's
  * age, the video's length and how fast comparable transcriptions ran, so the model neither
  * guesses whether holding on is worth it nor counts its calls.
- * `read`: the transcript is ready. `wait`: call get_video_status again now (it holds on too).
- * `later`: it takes longer than a person should sit through; tell them `eta_seconds` and stop.
+ * `read`: the transcript is ready. `wait`: call get_video_status again now (it holds on too);
+ * said only while the transcript is expected within two more such calls, since the conversation
+ * has the rest of its turn to read and answer in (DeepTutor gives a turn 8 model rounds).
+ * `later`: it takes longer than that; tell them `eta_seconds` and stop. While a video's first
+ * transcript is being made, the answer then carries what is recognised so far, to answer from.
  * `failed`: explain `transcript.error`.
  * `stalled`: no worker is running, so the job will not move; send the user to the site owner.
  */
@@ -106,6 +109,13 @@ const Awaited = {
   eta_seconds: Seconds.nullable(),
   eta_basis: McpEtaBasis.nullable(),
   transcript: z.object(PageInfo).nullable(),
+  /**
+   * With `later`, while the video's first transcript is still being made: the text recognised so
+   * far that the answer's text carries, from the start of the video to `to_seconds` (recognition
+   * has reached `recognized_to_seconds`). Not the transcript: no revision, no speakers, replaced
+   * once the transcript is stored. Absent when the answer carries none.
+   */
+  text_so_far: z.object({ to_seconds: Seconds, recognized_to_seconds: Seconds }).optional(),
 };
 
 const McpParagraph = z.object({
@@ -140,7 +150,7 @@ export const mcpTools = {
   transcribe_video: tool({
     title: "Transcribe video",
     description:
-      "Add a video to the library, transcribe it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it (the first http(s) link in it is used). The server fetches Bilibili and Douyin links and public audio/video URLs itself; a video already in the library is returned instead of being transcribed again. The answer ends with the one thing to do next (next). read: the transcript is ready and its first page is in the answer (the whole text for videos up to about 20 minutes), so answer what the user asked from it. wait: call get_video_status now, it holds on too; the server decides how long waiting is worth it, do not count calls. later: tell the user the time the answer gives and stop waiting. stalled: the transcription service is down; send the user to the site owner, do not wait or retry. failed: explain the reason the answer gives. For links the server cannot fetch (Xiaoe, YouTube) and Douyin videos it could not get, the answer says how the user can hand the video over (create_upload_link, or the browser extension on a computer).",
+      "Add a video to the library, transcribe it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it (the first http(s) link in it is used). The server fetches Bilibili and Douyin links and public audio/video URLs itself; a video already in the library is returned instead of being transcribed again. The answer ends with the one thing to do next (next). read: the transcript is ready and its first page is in the answer (the whole text for videos up to about 20 minutes), so answer what the user asked from it. wait: call get_video_status now, it holds on too; the server decides how long waiting is worth it, do not count calls. later: stop waiting this turn and tell the user the time the answer gives; when the answer carries the text recognised so far, first answer from it and say how far it reaches. stalled: the transcription service is down; send the user to the site owner, do not wait or retry. failed: explain the reason the answer gives. For links the server cannot fetch (Xiaoe, YouTube) and Douyin videos it could not get, the answer says how the user can hand the video over (create_upload_link, or the browser extension on a computer).",
     input: z.object({ url: z.string().min(1).max(2000), wait_seconds: WaitSeconds.optional() }),
     output: z.object({
       ...Awaited,
@@ -220,7 +230,7 @@ export const mcpTools = {
   get_video_status: tool({
     title: "Get video status",
     description:
-      "Wait for one video's transcript: the call holds on while it is being made and reports progress, then answers like transcribe_video (follow next; with read the first page of the transcript is in the answer). Call it when an answer says so (next: wait) or when the user comes back to a video that was still being transcribed. A video already transcribed is read with get_transcript or get_video_context.",
+      "Wait for one video's transcript: the call holds on while it is being made and reports progress, then answers like transcribe_video (follow next; with read the first page of the transcript is in the answer; with later, the text recognised so far may be, to answer from now, saying how far it reaches). Call it when an answer says so (next: wait) or when the user comes back to a video that was still being transcribed. A video already transcribed is read with get_transcript or get_video_context.",
     input: z.object({ video_id: Id, wait_seconds: WaitSeconds.optional() }),
     output: z.object(Awaited),
   }),
@@ -354,6 +364,7 @@ export const mcpTools = {
       eta_seconds: Seconds.nullable(),
       eta_basis: McpEtaBasis.nullable(),
       transcript: z.object(PageInfo).nullable(),
+      text_so_far: Awaited.text_so_far,
     }),
   }),
 } as const;

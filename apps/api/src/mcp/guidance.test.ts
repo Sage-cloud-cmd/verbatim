@@ -20,19 +20,29 @@ afterEach(() => {
   opened = false;
 });
 
-/** The tools as alice on a real library, with a worker that is there but takes nothing itself. */
+/**
+ * The tools as alice on a real library, with a worker that is there but takes nothing itself.
+ * Calls hold on for the server's usual 25 seconds on a clock that does not really wait.
+ */
 function world(platforms?: Partial<Platforms>, shiftMs = 0): ToolContext {
   server = testServer({ platforms: fakePlatforms(platforms) });
   opened = true;
   server.db.insert(user).values({ id: "alice", name: "alice", email: "a@example.test" }).run();
   recordHeartbeat(server.db, "w");
+  let now = 0;
   return {
     library: server.library,
     uploadLinks: server.uploadLinks.owner,
     pipeline: dbPipeline(server.db, () => Date.now() + shiftMs),
     userId: "alice",
     publicOrigin: "https://v.example.test",
-    defaultWaitSeconds: 0,
+    defaultWaitSeconds: 25,
+    clock: {
+      now: () => now,
+      async sleep(ms) {
+        now += ms;
+      },
+    },
   };
 }
 
