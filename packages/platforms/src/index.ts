@@ -74,7 +74,14 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
         return fetchBilibili(media, cookies, source, workDir, signal, onProgress);
       }
       if (source.platform === "douyin") {
-        return fetchDouyin(media, douyinGate, source, workDir, signal, onProgress);
+        return fetchDouyin(
+          { ...media, chromeAgent: config.douyinUserAgent },
+          douyinGate,
+          source,
+          workDir,
+          signal,
+          onProgress,
+        );
       }
       if (source.platform === "web") {
         return fetchPublicMedia(media, source, workDir, signal, onProgress);
