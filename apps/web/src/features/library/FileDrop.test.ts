@@ -104,8 +104,8 @@ test("the file goes up when the person takes it to the library, and only then", 
   await page.wait(50);
   expect(uploadsAsked()).toHaveLength(0);
   // Taken there with 「去上传」.
-  drop.handOver(VIDEO());
   await otherPage();
+  drop.handOver(VIDEO());
   await library();
   await page.wait(50);
   expect(uploadsAsked()).toHaveLength(1);
@@ -114,6 +114,28 @@ test("the file goes up when the person takes it to the library, and only then", 
   await library();
   await page.wait(50);
   expect(uploadsAsked()).toHaveLength(1);
+});
+
+test("on the library already (come back to another way), a file handed over goes up at once", async () => {
+  await library();
+  drop.handOver(VIDEO());
+  await page.wait(50);
+  expect(uploadsAsked()).toHaveLength(1);
+  // And is not held for the next time the library opens.
+  await otherPage();
+  await library();
+  await page.wait(50);
+  expect(uploadsAsked()).toHaveLength(1);
+});
+
+test("a file handed over that the library does not take right away never goes up later", async () => {
+  await otherPage();
+  drop.handOver(VIDEO());
+  // The library did not open (the person stayed); a while later they go there.
+  await page.wait(15_000);
+  await library();
+  await page.wait(50);
+  expect(uploadsAsked()).toHaveLength(0);
 });
 
 test("what is not a file (a link, some text) is left to the browser", async () => {
