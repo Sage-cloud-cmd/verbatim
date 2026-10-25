@@ -15,7 +15,7 @@ import {
   transcriptDue,
   transcriptRevision,
 } from "../lib/refresh";
-import { type Call, StaleExtension } from "./link";
+import { type Call, readPrefs, StaleExtension } from "./link";
 import { type Busy, defaultTab, type PanelTab } from "./model";
 
 // What the launcher and the panel know about the page's video, and when they ask the server
@@ -595,14 +595,8 @@ export function createSession(deps: SessionDeps) {
 
     /** Reads the stored preferences and looks the page up. */
     start(): void {
-      deps.call({ type: "prefs_get" }).then(applyPrefs, (error: unknown) => {
-        if (error instanceof StaleExtension) goStale();
-        else {
-          // No answer: the defaults will do, and the launcher is not held back for them.
-          s.prefsKnown = true;
-          deps.changed();
-        }
-      });
+      // No answer: the defaults will do, and the launcher is not held back for them.
+      readPrefs(deps.call).then(applyPrefs, goStale);
       void refresher.now();
     },
 
