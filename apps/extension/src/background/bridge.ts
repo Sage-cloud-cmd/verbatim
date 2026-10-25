@@ -2,6 +2,7 @@ import { browser } from "wxt/browser";
 import { BRIDGE_SCRIPT, DEFAULT_SERVER, originMatchPattern } from "../config";
 import { isBuiltInServer, normalizeServerOrigin } from "../lib/origin";
 import { plausibleToken, readSettings, writeSettings } from "../lib/settings";
+import { refusals } from "./refusals";
 
 const CUSTOM_BRIDGE_ID = "verbatim-bridge-custom";
 
@@ -35,11 +36,16 @@ function bridgeOrigin(senderUrl: string | undefined): string | null {
   }
 }
 
-/** `verbatim.ping`: paired means a token is stored for exactly this page's server. */
+/**
+ * `verbatim.ping`: paired means a token is stored for exactly this page's server, and the server
+ * has not refused it since it last accepted it. A refused token reads as not connected, so the
+ * website's connect page pairs again by itself instead of saying 「扩展已连接」.
+ */
 export async function bridgeStatus(senderUrl: string | undefined): Promise<{ paired: boolean }> {
   const origin = bridgeOrigin(senderUrl);
   const settings = await readSettings();
-  return { paired: origin !== null && settings.token !== "" && settings.serverOrigin === origin };
+  const stored = origin !== null && settings.token !== "" && settings.serverOrigin === origin;
+  return { paired: stored && !(await refusals.isRefused(settings)) };
 }
 
 /**

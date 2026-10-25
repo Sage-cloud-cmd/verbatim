@@ -102,7 +102,13 @@ export function problemView(message: string, unauthorized: boolean, actions: Vie
       null,
       h("p", { class: "error-text", text: message }),
       row(
-        unauthorized ? button("重新连接", actions.connect, { class: "btn primary" }) : null,
+        // The message says where this goes: the website's page that connects the extension.
+        unauthorized
+          ? button("重新连接", actions.connect, {
+              class: "btn primary",
+              title: "打开 Verbatim 网站的扩展连接页",
+            })
+          : null,
         button("重试", actions.retryLookup, { class: unauthorized ? "btn" : "btn primary" }),
       ),
     ),

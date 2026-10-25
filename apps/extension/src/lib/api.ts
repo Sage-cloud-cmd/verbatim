@@ -31,6 +31,12 @@ type Schema<T> = { safeParse(value: unknown): { success: true; data: T } | { suc
 export type ApiDeps = {
   fetch: (url: string, init: RequestInit) => Promise<Response>;
   readSettings: () => Promise<Settings>;
+  /**
+   * The server refused the token these settings hold (401), or answered a request made with them:
+   * what pairing with the website goes by (`background/refusals.ts`).
+   */
+  tokenRefused?: (settings: Settings) => void;
+  tokenAccepted?: (settings: Settings) => void;
   /** Timers for the request deadlines; the global ones unless a test brings its own. */
   setTimeout?: (run: () => void, ms: number) => unknown;
   clearTimeout?: (handle: unknown) => void;
@@ -64,7 +70,7 @@ const SLOW = "连接慢，Verbatim 服务器还没有回应。";
 
 const errorText: Record<ApiErrorCode, string> = {
   validation_failed: "Verbatim 不接受这次提交的内容。",
-  unauthorized: "令牌无效或已被吊销：请在 Verbatim 设置页重新连接扩展。",
+  unauthorized: "扩展的令牌无效或已被吊销：打开 Verbatim 网站的扩展连接页，就会自动重新连上。",
   forbidden: "这个令牌没有权限做这件事。",
   not_found: "Verbatim 里找不到这个视频。",
   conflict: "视频当前的状态不允许这个操作，稍后再试。",
@@ -143,7 +149,10 @@ export function createApi(deps: ApiDeps) {
   ): Promise<Result<T>> {
     const settings = await deps.readSettings();
     if (!settings.token) {
-      return { ok: false, message: "扩展还没连接 Verbatim：请在 Verbatim 设置页点「连接扩展」。" };
+      return {
+        ok: false,
+        message: "扩展还没连接 Verbatim：打开 Verbatim 网站的扩展连接页，就会自动连上。",
+      };
     }
     const controller = new AbortController();
     let timedOut = false;
@@ -190,7 +199,12 @@ export function createApi(deps: ApiDeps) {
     if (now.serverOrigin !== settings.serverOrigin || now.token !== settings.token) {
       return { ok: false, message: SETTINGS_CHANGED };
     }
-    if (!response.ok) return failure(response.status, payload);
+    if (!response.ok) {
+      const refused = failure(response.status, payload);
+      if (refused.code === "unauthorized") deps.tokenRefused?.(settings);
+      return refused;
+    }
+    deps.tokenAccepted?.(settings);
     const parsed = schema.safeParse(payload);
     if (!parsed.success)
       return { ok: false, message: "Verbatim 返回的内容和扩展对不上，可能需要更新扩展。" };
