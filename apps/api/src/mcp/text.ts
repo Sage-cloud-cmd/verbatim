@@ -180,8 +180,9 @@ export function nextStepText(
     case "wait": {
       const eta = etaSeconds === null ? "" : `，预计还要约 ${etaText(etaSeconds)}`;
       if (serverStopping) {
-        // The server is restarting: the next call may find nobody there for a few seconds.
-        return `还在处理：${label}${eta}。服务器正在重启，这次没有接着等，视频不受影响。下一步：过几秒再调用 ${again}；要是连不上就再试一次，还不行就告诉用户服务器正在更新，请他一两分钟后再问。`;
+        // The server is restarting: a call now finds nobody there, and a client such as DeepTutor
+        // then loses its connection for half a minute. Nothing more is called in this turn.
+        return `还在处理：${label}${eta}。服务器正在重启（更新版本），这次没有接着等；视频不受影响，服务器回来后会接着转。下一步：这一轮不要再调用 Verbatim 的工具，告诉用户服务器正在更新，请他一分钟后再问；他回来后调用 ${again}。`;
       }
       return `还在处理：${label}${eta}。下一步：现在就再调用 ${again}，它会接着等并报告进度。`;
     }
