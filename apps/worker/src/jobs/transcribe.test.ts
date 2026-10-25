@@ -404,7 +404,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("through the real recognizers, scripted", (
       ffprobePath: ffprobe ?? "ffprobe",
       asrConcurrency: 4,
     });
-    const { worker } = startWorker(platforms);
+    const { worker, lines } = startWorker(platforms);
     // From the first sentence that can be read until the job is over, it never goes away.
     const seen: number[] = [];
     const watching = (async () => {
@@ -435,6 +435,17 @@ describe.skipIf(!ffmpeg || !ffprobe)("through the real recognizers, scripted", (
       /^百炼返回 HTTP 400（InvalidParameter）（只有 02:3\d–04:0\d 由备用服务识别，其余是主服务识别的）$/,
     );
     expect(stored?.gaps).toBeNull();
+    // The job's log says which job, which stretch and why; never what was said, a key or a link.
+    expect(
+      lines.some(
+        (line) =>
+          line.startsWith(`job ${jobId}: 百炼有 1 段没有识别出来（asr_failed）：`) &&
+          /02:3\d–04:0\d/.test(line),
+      ),
+    ).toBe(true);
+    for (const secret of ["甲", "备用。", "primary-key", "backup-key", "aliyuncs", "http"]) {
+      expect(lines.join("\n")).not.toContain(secret);
+    }
   }, 60_000);
 
   test("百炼 fails a chunk and there is no backup: more than a fifth missing fails the job with the true reason", async () => {

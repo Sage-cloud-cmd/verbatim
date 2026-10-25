@@ -57,6 +57,15 @@ export const MAX_MISSING_SHARE = 0.2;
  */
 const FAILURES_IN_A_ROW = 2;
 
+/**
+ * How much sound above an ordinary pause (`PlannedChunk.soundMs`) makes a recognizer's "nobody
+ * speaks here" worth doubting. Under a second it is a cough, a click or room tone, and the answer
+ * is believed. From a second on, someone may have said something: 百炼's `400 CLIENT_ERROR` is
+ * asked once more and then left for the next recognizer, and an empty answer from a recognizer
+ * that took the stretch over leaves it marked missing instead of passed off as silence.
+ */
+const SOUND_MS = 1_000;
+
 /** The chunk policy with its pauses between attempts scaled by `ctx.retryTimeScale`. */
 function chunkPolicy(ctx: TranscribeContext): CallPolicy {
   const scale = ctx.retryTimeScale ?? 1;
@@ -170,9 +179,11 @@ type Heard = { words: Word[] } | { sentences: SegmentInput[] };
 /**
  * Why a piece is still without text. `account`: a recognizer's account was refused, before or
  * while the piece was tried. `failed`: no answer to go by (trouble that outlasted the retries, a
- * timeout, a broken answer, a request turned down).
+ * timeout, a broken answer, a request turned down). `unheard`: an answer, but no words where there
+ * is sound (see `SOUND_MS`). Only `failed` pieces count against `MAX_MISSING_SHARE`: the others
+ * were answered, and transcribing again would not change that.
  */
-type Short = "account" | "failed";
+type Short = "account" | "failed" | "unheard";
 
 /**
  * A stretch of the audio and what has become of it: planned for the first recognizer, and cut
@@ -417,10 +428,14 @@ const forAccount = (failure: unknown) =>
   failure instanceof JobFailure &&
   (failure.code === "asr_quota_exceeded" || failure.code === "asr_auth_failed");
 
-/** Why the pieces still without text have none: an account refused first, then the earliest. */
+/**
+ * Why the pieces still without text have none: an account refused first, then the earliest
+ * failure, then the earliest piece nobody heard words in.
+ */
 function reasonOf(pieces: readonly Piece[]): unknown {
   const left = pieces.filter((piece) => piece.heard === null);
-  return (left.find((piece) => piece.short === "account") ?? left[0])?.failure ?? null;
+  const first = (short: Short) => left.find((piece) => piece.short === short);
+  return (first("account") ?? first("failed") ?? left[0])?.failure ?? null;
 }
 
 /** The failure that says recognition stopped short, holding the work for whoever comes next. */
@@ -438,7 +453,9 @@ function settleWork(work: Work): Recognized {
   const left = work.pieces.filter((piece) => piece.heard === null);
   const refused = left.find((piece) => piece.short === "account");
   if (refused) throw refused.failure;
-  const missingMs = left.reduce((sum, piece) => sum + piece.speechMs, 0);
+  const missingMs = left
+    .filter((piece) => piece.short !== "unheard")
+    .reduce((sum, piece) => sum + piece.speechMs, 0);
   const missing = work.totalMs > 0 ? missingMs / work.totalMs : 1;
   const gaps = stretchesOf(work.pieces, (piece) => piece.heard === null);
   if (missing > MAX_MISSING_SHARE || !work.pieces.some((piece) => hasText(piece.heard))) {
@@ -493,23 +510,46 @@ type Outcome = { heard: Heard; refusal: HttpFailure | null } | { short: Short; f
 
 /**
  * One piece through `engine`, with patience for a provider having a bad moment (`withPatience`).
- * Whatever goes wrong is the piece's own outcome; only the job's abort is thrown.
+ * 百炼 saying it hears no voice is believed where there is no sound to speak of; where there is,
+ * it is asked once more, and then the piece is left as `unheard` (that answer is also how it turns
+ * down a request). A piece an earlier recognizer `left` that comes back without words while it
+ * holds sound is `unheard` too. Whatever goes wrong is the piece's own outcome; only the job's
+ * abort is thrown.
  */
 async function hear(
   ctx: TranscribeContext,
   engine: Engine,
   piece: Piece,
+  left: boolean,
   gate: Gate,
   signal: AbortSignal,
   label: string,
 ): Promise<Outcome> {
   const scale = ctx.retryTimeScale ?? 1;
+  const sound = piece.soundMs >= SOUND_MS;
+  const unheard = (detail: string): Outcome => ({
+    short: "unheard",
+    failure: new JobFailure("asr_failed", detail),
+  });
   try {
     if (engine.kind === "words") {
-      const found = await withPatience(gate, signal, scale, () => engine.run(piece, signal));
-      return { heard: { words: found.words }, refusal: found.refused };
+      const once = () => withPatience(gate, signal, scale, () => engine.run(piece, signal));
+      let found = await once();
+      if (found.refused !== null && sound) found = await once();
+      if (found.refused !== null) {
+        return sound
+          ? unheard(`${label}说有声音的一段里没有人声（HTTP 400 CLIENT_ERROR）`)
+          : { heard: { words: [] }, refusal: found.refused };
+      }
+      if (found.words.length === 0 && left && sound) {
+        return unheard(`${label}在有声音的一段里没有识别出文字`);
+      }
+      return { heard: { words: found.words }, refusal: null };
     }
     const sentences = await withPatience(gate, signal, scale, () => engine.run(piece, signal));
+    if (sentences.length === 0 && left && sound) {
+      return unheard(`${label}在有声音的一段里没有识别出文字`);
+    }
     return { heard: { sentences }, refusal: null };
   } catch (error) {
     if (signal.aborted) throw error;
@@ -547,6 +587,8 @@ async function takeTurn(
   report();
   const arrived = textSoFar(work, onPartial);
   const todo = work.pieces.filter((piece) => piece.heard === null);
+  // What an earlier recognizer had and left: an empty answer for it is not taken as silence.
+  const handedOver = new Set(todo.filter((piece) => piece.short !== null));
   const width = Math.max(1, engine.lanes);
   // Every request goes through the gate, the retries too: once the provider has said "too many"
   // (or answered 5xx), half as many are in flight, whichever pieces they belong to.
@@ -562,7 +604,15 @@ async function takeTurn(
     () => halt.why === null,
     async (piece) => {
       started.add(piece);
-      const outcome = await hear(ctx, engine, piece, gate, work.signal, label);
+      const outcome = await hear(
+        ctx,
+        engine,
+        piece,
+        handedOver.has(piece),
+        gate,
+        work.signal,
+        label,
+      );
       if ("heard" in outcome) {
         Object.assign(piece, { ...outcome, round, short: null, failure: null });
         inARow = 0;
@@ -572,6 +622,8 @@ async function takeTurn(
       }
       piece.short = outcome.short;
       piece.failure = outcome.failure;
+      // An answer with no words in it says nothing about the provider's state.
+      if (outcome.short === "unheard") return;
       if (outcome.short === "account" || ++inARow >= FAILURES_IN_A_ROW) halt.why ??= outcome;
     },
   );
@@ -581,26 +633,35 @@ async function takeTurn(
     piece.short = stop?.short ?? piece.short;
     piece.failure = stop?.failure ?? piece.failure;
   }
-  // What the log needs: counts, times and codes.
+  // What the log needs: counts, times and codes, never what was said.
+  const where = (pieces: readonly Piece[]) => {
+    const picked = new Set(pieces);
+    return describeSpans(stretchesOf(work.pieces, (piece) => picked.has(piece)));
+  };
   const empty = todo.filter((piece) => piece.heard !== null && !hasText(piece.heard));
   if (empty.length > 0) {
     work.log(
-      `${label}有 ${empty.length} 段没有识别出文字（共 ${todo.length} 段），按没有人说话处理`,
+      `${label}有 ${empty.length} 段没有识别出文字（共 ${todo.length} 段），按没有人说话处理：${where(empty)}`,
     );
+  }
+  const unheard = todo.filter((piece) => piece.heard === null && piece.short === "unheard");
+  if (unheard.length > 0) {
+    work.log(`${label}有 ${unheard.length} 段有声音却没有听出文字：${where(unheard)}`);
   }
   if (stop !== null) {
     const code = stop.failure instanceof JobFailure ? stop.failure.code : "internal";
     work.log(`${label}不再接新的段（${code}），${unstarted.length} 段没有开始`);
   }
-  const failed = new Set(todo.filter((piece) => piece.heard === null));
+  const failed = new Set(todo.filter((piece) => piece.heard === null && piece.short !== "unheard"));
   if (failed.size > 0) {
     const codes = new Set(
       [...failed].map((piece) =>
         piece.failure instanceof JobFailure ? piece.failure.code : "internal",
       ),
     );
-    const where = describeSpans(stretchesOf(work.pieces, (piece) => failed.has(piece)));
-    work.log(`${label}有 ${failed.size} 段没有识别出来（${[...codes].join("、")}）：${where}`);
+    work.log(
+      `${label}有 ${failed.size} 段没有识别出来（${[...codes].join("、")}）：${where([...failed])}`,
+    );
   }
 }
 
@@ -613,7 +674,9 @@ async function takeTurn(
  * A chunk the recognizer finds no words in is an empty chunk, not a failure: sound is not always
  * speech. Only when no chunk has words is there no transcript: no segments come back (the worker
  * says so), unless 百炼 refused a chunk outright, which then is the failure, since that answer
- * is also how it turns down a request that is wrong in itself.
+ * is also how it turns down a request that is wrong in itself. For that reason its refusal of a
+ * chunk that holds sound (`SOUND_MS`) is not taken for silence either: asked once more, the chunk
+ * is then left for the next recognizer, and with none left to hear words in it, it is a gap.
  *
  * A chunk that fails does not take the others with it: they go on, and what came back is kept.
  * When chunks are left without text, this throws an `UnfinishedRecognition` that holds the rest;
