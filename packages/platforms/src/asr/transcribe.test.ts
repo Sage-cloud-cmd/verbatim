@@ -775,9 +775,15 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
        */
       function siliconflowFor(
         down: Set<number> | "all",
-        { slowMs = 0, failing = () => new Response("busy", { status: 503 }) } = {},
+        {
+          slowMs = 0,
+          failing = () => new Response("busy", { status: 503 }),
+          // Every request fails once this many chunks have come back: an outage starting late.
+          outageAfter = Number.POSITIVE_INFINITY,
+        } = {},
       ) {
         const asked = new Set<number>();
+        const answered = new Set<number>();
         const { fetch } = fakeFetch(async (request) => {
           const file = (request.body as FormData).get("file") as File;
           const ms = (file.size - 44) / 32;
@@ -790,8 +796,9 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
             0,
           );
           asked.add(index);
-          if (down === "all" || down.has(index)) return failing();
+          if (down === "all" || down.has(index) || answered.size >= outageAfter) return failing();
           await Bun.sleep(slowMs);
+          answered.add(index);
           return Response.json({ text: `第${index}段。` });
         });
         return { fetch, asked };
@@ -825,6 +832,15 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
         const { fetch, asked } = siliconflowFor(half, { failing: turnedDown });
         await stoppedShort(recognise(fetch, twenty, siliconflow).done);
         expect(asked.size).toBe(20);
+      });
+
+      test("an outage that begins after twelve chunks came back is noticed from the latest ones", async () => {
+        const { fetch, asked } = siliconflowFor(new Set(), { outageAfter: 12 });
+        const stop = await stoppedShort(recognise(fetch, twenty, siliconflow).done);
+        expect(stop.code).toBe("asr_failed");
+        // Not every chunk after it waits out its retries: the last ones are never sent.
+        expect(asked.size).toBeLessThan(20);
+        expect(lines.some((line) => line.includes("不再接新的段"))).toBe(true);
       });
 
       test("trouble here and there among chunks that come back stops nothing", async () => {

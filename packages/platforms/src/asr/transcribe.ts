@@ -56,13 +56,16 @@ export const MAX_MISSING_SHARE = 0.2;
 
 /**
  * When a recognizer that is not refused for its account is given no more of this audio: at least
- * this many of its pieces failed with trouble that outlasted their retries (too many requests, a
- * 5xx, a connection that dropped or went quiet), and they are at least half of the pieces it has
- * finished. That is a provider that is down, where every further piece would wait out the same
- * retries. Failures here and there among pieces that come back are bad luck, and so are answers
- * the provider gave (a request turned down, a broken answer): they stop nothing.
+ * `DOWN_AFTER` of the last `DOWN_WITHIN` pieces it finished failed with trouble that outlasted
+ * their retries (too many requests, a 5xx, a connection that dropped or went quiet). That is a
+ * provider that is down, from the start or since a while, where every further piece would wait
+ * out the same retries; judged by the latest pieces, an outage that begins late in a long video
+ * is noticed as soon as one that begins at once. Failures here and there among pieces that come
+ * back are bad luck, and so are answers the provider gave (a request turned down, a broken
+ * answer, no voice heard): they stop nothing.
  */
 const DOWN_AFTER = 3;
+const DOWN_WITHIN = 4;
 
 /**
  * How much sound above an ordinary pause (`PlannedChunk.soundMs`) makes a recognizer's "nobody
@@ -686,9 +689,14 @@ async function takeTurn(
   const started = new Set<Piece>();
   // Set by whichever piece ends this recognizer's turn.
   const halt: { why: { short: Short; failure: unknown } | null } = { why: null };
-  // Pieces this turn has finished, whatever came of them, and those that failed with trouble.
-  let finished = 0;
-  let troubled = 0;
+  // For each of the latest pieces this turn finished, in the order they did: whether it failed
+  // with trouble.
+  const latest: boolean[] = [];
+  const finish = (troubled: boolean) => {
+    latest.push(troubled);
+    if (latest.length > DOWN_WITHIN) latest.shift();
+    return latest.filter(Boolean).length >= DOWN_AFTER;
+  };
   // What went wrong here, piece by piece, whether or not it became the piece's reason.
   const own = new Map<Piece, { short: Short; failure: unknown }>();
   await runEach(
@@ -707,7 +715,7 @@ async function takeTurn(
         work.signal,
         label,
       );
-      finished++;
+      const down = finish("short" in outcome && outcome.troubled === true);
       if ("heard" in outcome) {
         Object.assign(piece, { ...outcome, round, short: null, emptiedBy: null, failure: null });
         report();
@@ -728,8 +736,6 @@ async function takeTurn(
         piece.short = outcome.short;
         piece.failure = outcome.failure;
       }
-      if (outcome.troubled) troubled++;
-      const down = troubled >= DOWN_AFTER && troubled * 2 >= finished;
       if (outcome.short === "account" || down) halt.why ??= outcome;
     },
   );
