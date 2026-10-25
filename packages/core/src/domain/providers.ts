@@ -76,7 +76,10 @@ export type Vendor = {
   /** Where its OpenAI-style API lives; null for the kinds whose endpoints the server knows. */
   baseUrl: string | null;
   uses: readonly VendorUse[];
-  /** The model to start from, where one answer is right: 百炼's speech API takes exactly one. */
+  /**
+   * The model a new setting starts from, where this site has one it has used with the vendor and
+   * found right; the person may change it, and 「测试」 still checks what is there.
+   */
   model?: Partial<Record<VendorUse, string>>;
 };
 
@@ -95,7 +98,9 @@ export const VENDORS: readonly Vendor[] = [
     provider: "dashscope",
     baseUrl: null,
     uses: ["asr", "llm"],
-    model: { asr: "qwen-audio-3.1-asr-flash" },
+    // Speech: the one model 百炼's speech API takes. Notes: what the site's owner writes them with
+    // (2026-10: as good as 3.8-flash thinking, in 20 to 35 seconds instead of minutes).
+    model: { asr: "qwen-audio-3.1-asr-flash", llm: "qwen3.8-max" },
   },
   {
     id: "siliconflow",
@@ -103,6 +108,8 @@ export const VENDORS: readonly Vendor[] = [
     provider: "siliconflow",
     baseUrl: null,
     uses: ["asr", "llm"],
+    // The fastest speech model measured there, and accurate enough to stand in for 百炼.
+    model: { asr: "Qwen/Qwen3-ASR-1.7B" },
   },
   openAiStyle("deepseek", "DeepSeek", "https://api.deepseek.com/v1", ["llm"]),
   openAiStyle("volcengine", "火山方舟（豆包）", "https://ark.cn-beijing.volces.com/api/v3", [
