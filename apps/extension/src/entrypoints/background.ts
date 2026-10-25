@@ -262,6 +262,13 @@ async function handle(
         api.readTranscript(message.videoId, revision, signal),
       );
     }
+    case "panel_so_far": {
+      if (tabId === undefined) return undefined;
+      const after = Number.isSafeInteger(message.after) && message.after >= 0 ? message.after : 0;
+      return droppableRead(tabId, message.requestId, (signal) =>
+        api.getTextSoFar(message.videoId, after, signal),
+      );
+    }
     case "panel_notes": {
       if (tabId === undefined) return undefined;
       const notes = await droppableRead(tabId, message.requestId, (signal) =>

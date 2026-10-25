@@ -133,6 +133,23 @@ export function gapsText(gaps: readonly { startMs: number; endMs: number }[]): s
   return `有 ${gaps.length} 段没识别出文字（${named}${more}），原文里这几段是空的。`;
 }
 
+/** Above the text recognised so far, while the rest is still being recognised. */
+export const SO_FAR_HINT = "已经识别出来的部分可以先读，后面的会接着出来。";
+
+/**
+ * The line under the text recognised so far: how far it reaches, and of how much; once the
+ * transcript is stored (`finished`, or the answer said so), that it is about to take its place.
+ * The website's words.
+ */
+export function soFarLine(
+  held: { coveredMs: number; durationMs: number | null; transcriptRevision: number | null },
+  finished = false,
+): string {
+  if (finished || held.transcriptRevision !== null) return "识别完了，正在换成完整的转录…";
+  const total = held.durationMs === null ? "" : `，共 ${formatTimestamp(held.durationMs)}`;
+  return `后面的还在识别…（已出到 ${formatTimestamp(held.coveredMs)}${total}）`;
+}
+
 /** `VideoDetail.transcriptInfo.speakersPending`: the text is complete, its speakers are not. */
 export const SPEAKERS_PENDING = "正在区分说话人，完成后会自动标上";
 

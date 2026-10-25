@@ -44,6 +44,7 @@ function patience(type: BackgroundRequest["type"]): number {
     case "course_lookup":
     case "panel_video":
     case "panel_notes":
+    case "panel_so_far":
       return 12_000;
     case "video_action":
       return 20_000;

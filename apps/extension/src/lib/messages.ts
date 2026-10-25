@@ -3,6 +3,7 @@ import type {
   ImportRequest,
   Notes,
   Segment,
+  TextSoFar,
   VideoDetail,
   VideoSummary,
 } from "@verbatim/contract";
@@ -56,6 +57,8 @@ export type BackgroundRequest =
   /** `revision`: the one the panel knows of, so the answer can be kept by the browser; or null. */
   | { type: "panel_transcript"; videoId: string; revision: number | null; requestId?: string }
   | { type: "panel_notes"; videoId: string; requestId?: string }
+  /** What the running transcription has recognised after `after` (`TextSoFarQuery`). */
+  | { type: "panel_so_far"; videoId: string; after: number; requestId?: string }
   /**
    * From the content script on a 学丞 course page, for one lesson's video address
    * (`capture/xuecheng.ts` `LESSON_VIDEO`): is it in Verbatim, and hand it over.
@@ -113,6 +116,7 @@ export type BackgroundResponse = {
   panel_video: Result<VideoDetail>;
   panel_transcript: Result<{ segments: Segment[]; revision: number | null }>;
   panel_notes: Result<Notes | null>;
+  panel_so_far: Result<TextSoFar>;
   course_lookup: Result<VideoSummary | null>;
   course_import: Result<{ video: VideoSummary; reused: boolean }>;
 };
