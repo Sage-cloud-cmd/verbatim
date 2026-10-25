@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { SearchHit } from "@verbatim/contract";
-import { groupHits, videoCount } from "./searchGroups";
+import { groupHits, nextPageBrings, videoCount } from "./searchGroups";
 
 const hit = (videoId: string, startMs: number | null): SearchHit => ({
   videoId,
@@ -50,4 +50,23 @@ test("the number of videos is the server's, and says when there may be more", ()
   const fifty = Array.from({ length: 50 }, (_, i) => ({ videoId: `v${i}`, title: "", hits: 1 }));
   expect(videoCount(groups, fifty)).toEqual({ count: 50, atLeast: true });
   expect(videoCount(groups, fifty.slice(0, 3))).toEqual({ count: 3, atLeast: false });
+});
+
+test("with fifty videos listed there may be more: the next page is judged by what the last brought", () => {
+  const listed = Array.from({ length: 50 }, (_, i) => ({ videoId: `v${i}`, title: "", hits: 2 }));
+  const first = { hits: listed.map((v) => hit(v.videoId, 1_000)) };
+  const second = { hits: listed.map((v) => hit(v.videoId, 2_000)) };
+  const groups = groupHits([...first.hits, ...second.hits]);
+  // Every listed video has its row, and still: the server lists no more than fifty.
+  expect(nextPageBrings([first], groupHits(first.hits), listed)).toEqual({
+    rows: true,
+    videos: true,
+  });
+  expect(nextPageBrings([first, second], groups, listed)).toEqual({ rows: false, videos: true });
+  // Fewer listed and all shown: nothing but more of their lines is left.
+  const few = listed.slice(0, 49);
+  expect(nextPageBrings([first], groupHits(first.hits), few)).toEqual({
+    rows: false,
+    videos: false,
+  });
 });
