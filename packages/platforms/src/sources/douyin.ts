@@ -16,23 +16,51 @@ const DETAIL_URL = "https://www.douyin.com/aweme/v1/web/aweme/detail/";
 const PLAYER_ORIGIN = "https://open.douyin.com";
 const PLAYER_AID = "6383";
 
-/** An ordinary desktop Chrome: the browser the player's own request comes from. */
-export const DOUYIN_USER_AGENT =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36";
+/**
+ * The first Chrome of the two-week cycle: Chrome 153 came out on 2026-09-08, and from then on a new
+ * major version every two weeks (before, every four). Google's announcement:
+ * https://developer.chrome.com/blog/chrome-two-week-release
+ */
+const CHROME_ANCHOR = { major: 153, at: Date.UTC(2026, 8, 8) };
+/** Two weeks, rounded up a day for the releases skipped around holidays. */
+const CHROME_EVERY_MS = 15 * 24 * 3_600_000;
+/** A new version reaches browsers over days: it counts once it has been out this long. */
+const CHROME_ROLLOUT_MS = 7 * 24 * 3_600_000;
+
+/**
+ * The Chrome major version a desktop browser most likely has at `now`: counted from a known
+ * release at one every 15 days, each a week after it came out. That stays at the newest or a
+ * little behind it, as most browsers are; a version that is not out yet would stand out. Before
+ * the anchor it keeps counting back, behind the four-weekly versions of then.
+ */
+export function chromeMajor(now: number): number {
+  const since = now - CHROME_ANCHOR.at - CHROME_ROLLOUT_MS;
+  return CHROME_ANCHOR.major + Math.floor(since / CHROME_EVERY_MS);
+}
+
+/**
+ * An ordinary desktop Chrome of the version of the day: the browser the player's own request
+ * comes from. Worked out per fetch, so a server left running does not drift into an old version.
+ */
+export function douyinUserAgent(now = Date.now()): string {
+  return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeMajor(now)}.0.0.0 Safari/537.36`;
+}
 
 /**
  * The detail request exactly as the embeddable player makes it: these headers and the two query
  * parameters. No cookie, no signature parameters.
  */
-const DETAIL_HEADERS = {
-  "User-Agent": DOUYIN_USER_AGENT,
-  Accept: "application/json, text/plain, */*",
-  Origin: PLAYER_ORIGIN,
-  Referer: `${PLAYER_ORIGIN}/`,
-  "Sec-Fetch-Site": "same-site",
-  "Sec-Fetch-Mode": "cors",
-  "Sec-Fetch-Dest": "empty",
-};
+function detailHeaders(userAgent: string): Record<string, string> {
+  return {
+    "User-Agent": userAgent,
+    Accept: "application/json, text/plain, */*",
+    Origin: PLAYER_ORIGIN,
+    Referer: `${PLAYER_ORIGIN}/`,
+    "Sec-Fetch-Site": "same-site",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Dest": "empty",
+  };
+}
 
 /**
  * One attempt, whatever comes of it: a refusal is never tried again, and a retry after a failed
@@ -47,11 +75,13 @@ const DETAIL_POLICY: CallPolicy = {
   maxBytes: 2 * 1024 * 1024,
 };
 
-const DOWNLOAD_HEADERS = {
-  "User-Agent": DOUYIN_USER_AGENT,
-  Referer: "https://www.douyin.com/",
-  "Accept-Encoding": "identity",
-};
+function downloadHeaders(userAgent: string): Record<string, string> {
+  return {
+    "User-Agent": userAgent,
+    Referer: "https://www.douyin.com/",
+    "Accept-Encoding": "identity",
+  };
+}
 
 /** Addresses tried for one video before giving up: about two renditions' worth. */
 export const DOUYIN_MAX_DOWNLOADS = 6;
@@ -73,6 +103,8 @@ export type DouyinContext = {
   tools: MediaTools;
   maxDurationMs: number;
   maxDownloadBytes: number;
+  /** Sent in place of `douyinUserAgent()` (see `PlatformsConfig.douyinUserAgent`). */
+  chromeAgent?: string | null;
 };
 
 type Detail = Record<string, unknown>;
@@ -150,6 +182,7 @@ export function douyinRefusal(problem: HttpProblem): string | null {
  */
 async function requestDetail(
   ctx: DouyinContext,
+  agent: string,
   id: string,
   signal: AbortSignal,
 ): Promise<Detail | null> {
@@ -158,7 +191,7 @@ async function requestDetail(
     body = await callProvider({
       fetch: ctx.fetch,
       url: `${DETAIL_URL}?aweme_id=${id}&aid=${PLAYER_AID}`,
-      init: { headers: DETAIL_HEADERS },
+      init: { headers: detailHeaders(agent) },
       policy: DETAIL_POLICY,
       signal,
       secret: "",
@@ -236,6 +269,7 @@ function coverUrls(video: Detail): URL[] {
  */
 async function coverFromDouyin(
   ctx: DouyinContext,
+  agent: string,
   urls: URL[],
   workDir: string,
   signal: AbortSignal,
@@ -247,7 +281,10 @@ async function coverFromDouyin(
       await download({
         fetch: ctx.fetch,
         url,
-        headers: { ...DOWNLOAD_HEADERS, Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8" },
+        headers: {
+          ...downloadHeaders(agent),
+          Accept: "image/jpeg,image/png,image/webp,image/*;q=0.8",
+        },
         followRedirect: (target) => {
           const hop = checkDouyinCoverUrl(target);
           if (hop === null) throw new JobFailure("download_failed", "抖音封面跳转到了不允许的地址");
@@ -320,7 +357,8 @@ export async function fetchDouyin(
   onProgress: Progress,
 ): Promise<FetchedMedia> {
   const id = videoId(source.canonicalUrl);
-  const detail = await gate.run(signal, () => requestDetail(ctx, id, signal));
+  const agent = ctx.chromeAgent || douyinUserAgent();
+  const detail = await gate.run(signal, () => requestDetail(ctx, agent, id, signal));
   const { title, durationMs, urls, covers } = describeVideo(detail, id);
   if (durationMs > ctx.maxDurationMs) throw tooLong(ctx.maxDurationMs);
   if (urls.length === 0) throw new JobFailure("download_failed", "抖音没有返回可用的视频地址");
@@ -332,7 +370,7 @@ export async function fetchDouyin(
       await download({
         fetch: ctx.fetch,
         url,
-        headers: DOWNLOAD_HEADERS,
+        headers: downloadHeaders(agent),
         followRedirect: (target) => {
           const hop = checkDouyinMediaUrl(target);
           if (hop === null) throw new JobFailure("download_failed", "抖音视频跳转到了不允许的地址");
@@ -363,7 +401,7 @@ export async function fetchDouyin(
       const audio = await prepareAudio(ctx.tools, dest, workDir, ctx.maxDurationMs, signal);
       const coverPath =
         (await coverFromMedia(ctx.tools, dest, workDir, audio.durationMs, signal)) ??
-        (await coverFromDouyin(ctx, covers, workDir, signal));
+        (await coverFromDouyin(ctx, agent, covers, workDir, signal));
       onProgress(100);
       return { title, ...audio, subtitles: null, coverUrl: null, coverPath };
     } finally {
