@@ -153,15 +153,19 @@ function roundEta(seconds: number): number {
 }
 
 /**
- * How long the transcript still needs, and how late the job is; null without the job's age. Two
+ * How long the transcript still needs, and how late the job is; null without the job's age. Three
  * things can say how long:
  * - the video's length at the pace of comparable finished runs, less the time already spent,
  *   for as long as that leaves anything;
  * - once a quarter is transcribed, the job's own progress over its own running time: the same
- *   job measured over all of it, so it does not depend on which seconds a call watched.
- * Where both speak, the sooner one is taken: progress counts the start-up in with the pace and
- * so runs long early on, history may be from slower days, and nobody is sent away unless both
- * agree. Never a figure from the length alone: without the job's age there is no estimate.
+ *   job measured over all of it, so it does not depend on which seconds a call watched;
+ * - while the audio is fetched, once a quarter of it is in, the rest of the download at its pace:
+ *   a least, since recognising the audio comes after it (the video's length is often unknown
+ *   until then, so nothing else can be said).
+ * Where history and progress both speak, the sooner one is taken: progress counts the start-up in
+ * with the pace and so runs long early on, history may be from slower days, and nobody is sent
+ * away unless both agree. A download slower than history expected of the whole job is believed
+ * over it. Never a figure from the length alone: without the job's age there is no estimate.
  */
 function outlook(video: VideoDetail, facts: Facts): Outlook | null {
   const state = video.transcript;
@@ -176,12 +180,21 @@ function outlook(video: VideoDetail, facts: Facts): Outlook | null {
     state.state === "transcribing" && state.progress * MAX_STRETCH >= 100
       ? { seconds: (age * (100 - state.progress)) / state.progress, basis: "progress" }
       : null;
-  const estimate =
+  const fetched = state.state === "fetching" ? (state.progress ?? 0) : 0;
+  const byDownload: Estimate | null =
+    fetched * MAX_STRETCH >= 100 && fetched < 100
+      ? { seconds: (age * (100 - fetched)) / fetched, basis: "download" }
+      : null;
+  const recognising =
     byHistory === null || byProgress === null
       ? (byHistory ?? byProgress)
       : byHistory.seconds <= byProgress.seconds
         ? byHistory
         : byProgress;
+  const estimate =
+    byDownload !== null && (recognising === null || byDownload.seconds > recognising.seconds)
+      ? byDownload
+      : recognising;
   return { estimate, overdueSeconds: age - expected };
 }
 
@@ -237,10 +250,18 @@ export async function awaitTranscript(options: {
       return { ...held, next: "stalled", etaSeconds: null, etaBasis: null };
     }
     const view = outlook(video, facts);
+    // Late: nothing says any more when this job ends. A download that shows its progress says;
+    // otherwise a job this far past what was expected of it is late whatever its progress
+    // promises. A transcription with nothing to go by is not waited for past what the turn can
+    // wait; a job still queued or fetching a video of unknown length, which cannot say anything
+    // yet, is not called late that early.
     const late =
       view !== null &&
+      view.estimate?.basis !== "download" &&
       (view.overdueSeconds > LONG_ETA_SECONDS ||
-        (view.estimate === null && view.overdueSeconds > options.horizonSeconds));
+        (view.estimate === null &&
+          state === "transcribing" &&
+          view.overdueSeconds > options.horizonSeconds));
     if (late) {
       // Not an estimate: when to ask again. Nothing says when this job will end, and holding on
       // would only spend the turn.

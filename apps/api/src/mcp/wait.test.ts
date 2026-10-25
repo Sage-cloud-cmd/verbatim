@@ -361,24 +361,33 @@ describe("holding on for the transcript", () => {
     const unknown = { durationMs: null };
     const waiting = await scene([scripted([queued], unknown)], { age: 181 }).status();
     expect(waiting).toMatchObject({ next: "later", eta_seconds: 180, eta_basis: "recheck" });
-    expect(waiting.lastLine).toContain("已经等了约 4 分钟，前面的任务还没有转完");
-    expect(waiting.lastLine).toContain("告诉用户前面还有视频在转，请他大约 3 分钟后再来问");
+    // What the queue says now, and nothing it cannot know: a job put back in the queue (its
+    // worker went away) is timed from when it was first queued.
+    expect(waiting.lastLine).toStartWith(
+      "还在排队：排在最前面，等正在转的视频空出位置就开始，估不出什么时候轮到它。下一步：告诉用户还在排队，请他大约 3 分钟后再来问",
+    );
+    expect(waiting.lastLine).not.toContain("已经等了");
+    expect(waiting.lastLine).not.toContain("前面的任务");
+    const third = await scene([scripted([{ state: "queued", position: 3 }], unknown)], {
+      age: 181,
+    }).status(0);
+    expect(third.lastLine).toStartWith(
+      "还在排队：排在第 3 位，前面还有 2 个视频，估不出什么时候轮到它。",
+    );
 
     const fetching = scene([scripted([{ state: "fetching" }], unknown)], { age: 181 });
     expect(await fetching.status(0)).toMatchObject({ next: "later", eta_basis: "recheck" });
 
-    // Nothing to estimate from: held on for while the job is younger than two waits, and given
-    // up the moment it is not, rather than spending the turn.
+    // Until then nothing can be said either way, and nothing is given up over: the call holds on.
     for (const state of [queued, { state: "fetching" } as const]) {
-      const young = await scene([scripted([state], unknown)], { age: 20 }).status();
-      expect(young).toMatchObject({ next: "wait", eta_seconds: null, eta_basis: null, waited: 25 });
-      const older = await scene([scripted([state], unknown)], { age: 110 }).status();
-      expect(older).toMatchObject({
-        next: "later",
-        eta_seconds: 180,
-        eta_basis: "recheck",
-        waited: 16,
-      });
+      for (const age of [20, 110]) {
+        expect(await scene([scripted([state], unknown)], { age }).status()).toMatchObject({
+          next: "wait",
+          eta_seconds: null,
+          eta_basis: null,
+          waited: 25,
+        });
+      }
     }
     // A queued video's length says nothing about when its turn comes.
     expect(await scene([long(120, queued)], { runs }).status(0)).toMatchObject({
@@ -391,6 +400,40 @@ describe("holding on for the transcript", () => {
       eta_seconds: null,
       eta_basis: null,
     });
+  });
+
+  test("while the audio arrives and the length is unknown, the download's own progress says how long at least", async () => {
+    const unknown = { durationMs: null };
+    const fetching = (progress: number, age: number) =>
+      scene([scripted([{ state: "fetching", progress }], unknown)], { age }).status(0);
+    // 40% in 40 seconds: a minute more of download, which the turn can wait for.
+    const soon = await fetching(40, 40);
+    expect(soon).toMatchObject({ next: "wait", eta_seconds: 60, eta_basis: "download" });
+    expect(soon.lastLine).toStartWith(
+      "还在处理：正在获取音频（已下载 40%），光下载预计还要约 60 秒。",
+    );
+    // A quarter in 100 seconds: five minutes more of download alone.
+    const slow = await fetching(25, 100);
+    expect(slow).toMatchObject({ next: "later", eta_seconds: 300, eta_basis: "download" });
+    expect(slow.lastLine).toContain(
+      "光下载就还要约 5 分钟（按目前的下载进度估算，还没算下载完以后识别要的时间）。下一步：告诉用户至少还要 5 分钟",
+    );
+    expect(slow.lastLine).not.toContain("比平时久");
+    // Long past three minutes, a download that shows its progress is still not called late...
+    expect(await fetching(80, 300)).toMatchObject({ next: "wait", eta_basis: "download" });
+    // ...and under a quarter in, nothing is said from it yet.
+    expect(await fetching(10, 100)).toMatchObject({ next: "wait", eta_seconds: null });
+
+    // A length known beforehand: history expects the whole hour in 120 seconds, 80 after these
+    // 40, but the download alone needs 120 more. The slower is believed.
+    const known = scene(
+      [scripted([{ state: "fetching", progress: 25 }], { durationMs: 60 * MINUTE })],
+      {
+        age: 40,
+        runs: { own: [ran(30, 60)] },
+      },
+    );
+    expect(await known.status(0)).toMatchObject({ eta_seconds: 120, eta_basis: "download" });
   });
 
   test("without a worker nothing is waited for: stalled, and the user is sent to the site owner", async () => {
