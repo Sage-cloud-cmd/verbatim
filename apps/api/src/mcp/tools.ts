@@ -34,9 +34,11 @@ import {
   notesAdvice,
   notesLabel,
   oneLine,
+  ownVideoLink,
   platformLabel,
   receivedText,
   SHORT_LINK_HINT,
+  stamp,
   toMcpVideo,
   transcriptLabel,
   transcriptStage,
@@ -308,8 +310,12 @@ export const toolHandlers: Handlers = {
       );
     }
     const extensionOnly = extensionOnlyPlatform(url);
+    // A link to a video's page here (from an answer, or copied from the website) names the video.
+    const own = ownVideoLink(ctx.publicOrigin, url);
     let response: CreateVideoResponse;
-    if (extensionOnly) {
+    if (own) {
+      response = { video: await ctx.library.getVideo(ctx.userId, own.id), reused: true };
+    } else if (extensionOnly) {
       // 小鹅通 and YouTube arrive through the extension; the server cannot fetch them, but it may
       // already have one.
       const existing = await ctx.library.lookup(ctx.userId, url);
@@ -352,19 +358,29 @@ export const toolHandlers: Handlers = {
     );
     const { video, next } = held;
     const done = next === "read";
-    const outcome = resubmitted
-      ? `这个视频在库里，上次转录没有成功，这次已经重新${done ? "转录完成" : "提交转录"}`
-      : reused
-        ? done
-          ? "这个视频已经在库里，直接复用"
-          : "这个视频已经在库里，没有重复提交"
-        : done
-          ? "已转录完成"
-          : "已提交转录";
+    const outcome = own
+      ? "用户发来的是这个视频在 Verbatim 里的页面"
+      : resubmitted
+        ? `这个视频在库里，上次转录没有成功，这次已经重新${done ? "转录完成" : "提交转录"}`
+        : reused
+          ? done
+            ? "这个视频已经在库里，直接复用"
+            : "这个视频已经在库里，没有重复提交"
+          : done
+            ? "已转录完成"
+            : "已提交转录";
+    // The moment the link points at is likely what the question is about.
+    const pointed =
+      own?.ms == null
+        ? []
+        : [
+            `链接指向 ${stamp(ctx.publicOrigin, video, own.ms)}：问题多半和那一段有关，可用 get_transcript（video_id: \`${video.id}\`，from_seconds=${Math.floor(own.ms / 1000)}）从那里读。`,
+          ];
     const answer = await heldAnswer(ctx, held, [
       `${outcome}：**${oneLine(video.title)}**`,
       `video_id: \`${video.id}\` · 状态：${transcriptLabel(video.transcript)}`,
       `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
+      ...pointed,
       ...(done ? [`笔记：${notesAdvice(video.notes)}`] : []),
     ]);
     return { text: answer.text, structured: { ...answer.structured, reused, resubmitted } };

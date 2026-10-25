@@ -898,6 +898,59 @@ describe("transcribe_video takes the link out of share text", () => {
   });
 });
 
+describe("a link to a video's page on Verbatim itself", () => {
+  test("is read by its id, with or without the moment it points at, and nothing is submitted", async () => {
+    const { ctx, submitted } = scene([scripted([{ state: "ready" }])]);
+    const plain = await toolHandlers.transcribe_video(ctx, {
+      url: "https://v.example.test/videos/v1",
+    });
+    expect(plain.structured).toMatchObject({
+      next: "read",
+      reused: true,
+      resubmitted: false,
+      video: { video_id: "v1" },
+    });
+    expect(plain.text.split("\n")[0]).toBe("用户发来的是这个视频在 Verbatim 里的页面：**视频 v1**");
+    expect(plain.text).not.toContain("链接指向");
+
+    const at = await toolHandlers.transcribe_video(ctx, {
+      url: "看看这一段 https://V.EXAMPLE.TEST/videos/v1/?t=754000 讲得好",
+    });
+    expect(at.structured).toMatchObject({ next: "read", video: { video_id: "v1" } });
+    expect(at.text).toContain(
+      "链接指向 [12:34](https://www.bilibili.com/video/BV1v1xxxxxxx?t=754)：问题多半和那一段有关，可用 get_transcript（video_id: `v1`，from_seconds=754）从那里读。",
+    );
+    expect(submitted).toEqual([]);
+  });
+
+  test("someone else's video, or one that is not there, fails like any missing id", async () => {
+    const handle = endpointOver(
+      fakeLibrary([scripted([{ state: "ready" }], { owner: "bob", id: "b1" })]),
+    );
+    const others = await rpc(handle, "transcribe_video", {
+      url: "https://v.example.test/videos/b1",
+    });
+    const missing = await rpc(handle, "transcribe_video", {
+      url: "https://v.example.test/videos/zz",
+    });
+    expect(others.json?.result.isError).toBe(true);
+    expect(others.json?.result.content).toEqual(missing.json?.result.content ?? []);
+    expect(others.json?.result.content[0]?.text).toContain("找不到这个视频");
+  });
+
+  test("the same path on another site is just another link", async () => {
+    const { ctx, submitted } = scene([scripted([{ state: "ready" }])]);
+    const said = await toolHandlers
+      .transcribe_video(ctx, { url: "https://other.example.org/videos/v1" })
+      .then(
+        () => "answered",
+        (error: Error) => error.message,
+      );
+    expect(submitted).toEqual(["https://other.example.org/videos/v1"]);
+    expect(said).toContain("服务器抓不到这个链接");
+  });
+});
+
 describe("a Douyin video the server could not fetch", () => {
   const PAGE = "https://www.douyin.com/video/7400000000000000001";
   /** A video of `platform` whose transcript fails with `code` while the call holds on. */
