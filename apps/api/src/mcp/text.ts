@@ -51,14 +51,15 @@ export function jobErrorText(error: JobError): string {
 
 /**
  * The stage alone, without its percentage or failure reason: what a progress notification says,
- * because the client shows the percentage itself.
+ * because the client shows the percentage itself. That figure is the transcription's, so how much
+ * of the audio has arrived, when the source says how big it is, is said in the words instead.
  */
 export function transcriptStage(state: TranscriptState): string {
   switch (state.state) {
     case "queued":
       return state.position === null ? "排队中" : `排队中（第 ${state.position} 位）`;
     case "fetching":
-      return "正在获取音频";
+      return state.progress ? `正在获取音频（已下载 ${state.progress}%）` : "正在获取音频";
     case "transcribing":
       return "转录中";
     case "ready":
