@@ -97,7 +97,14 @@ type Speech = {
   speakers?: SpeakersLater;
   /** Stretches with sound but no text (see `Recognized.gaps`). */
   gaps?: AudioSpan[];
+  /** Why voices were not told apart although they were asked for (see `Recognized.speakersMissing`). */
+  speakersMissing?: string;
 };
+
+/** Why a transcript has no speakers when the backup started over from nothing without them. */
+const BACKUP_WITHOUT_VOICES = "主服务没用上，这次由备用服务从头识别，没有区分说话人";
+/** Why a transcript has no speakers when the wait for them was called off by the worker stopping. */
+const VOICES_INTERRUPTED = "说话人分离被服务重启打断了，「重新转录」可以补上";
 
 /** A person's speech-recognition slots, in the order they are tried. */
 const ASR_SLOTS = ["asr_primary", "asr_backup"] as const;
@@ -293,15 +300,32 @@ function stretches(spans: readonly AudioSpan[]): string {
  * The speech as the transcript keeps it, with why the backup was used when it was. `reasons` are
  * why each slot before the one that made it was left. When a recognizer took over only part of
  * the audio (`tookOver`), that says which part; `whole` is a backup that started from nothing.
+ * `voicesAsked`: a slot before it was to tell voices apart, which a backup that started over
+ * without them did not do.
  */
-function asSpeech(speech: Recognized, reasons: readonly string[], whole: boolean): Speech {
+function asSpeech(
+  speech: Recognized,
+  reasons: readonly string[],
+  whole: boolean,
+  voicesAsked = false,
+): Speech {
   const { tookOver, ...rest } = speech;
   let backupBecause: string | undefined;
   if (reasons.length > 0 && (whole || tookOver?.all)) backupBecause = reasons.join("；");
   else if (reasons.length > 0 && tookOver) {
     backupBecause = `${reasons[0]}（只有 ${stretches(tookOver.spans)} 由备用服务识别，其余是主服务识别的）`;
   }
-  return backupBecause === undefined ? rest : { ...rest, backupBecause };
+  const voiceless =
+    voicesAsked &&
+    whole &&
+    rest.speakers === undefined &&
+    rest.speakersMissing === undefined &&
+    !rest.segments.some((segment) => segment.speaker !== undefined);
+  return {
+    ...rest,
+    ...(backupBecause === undefined ? {} : { backupBecause }),
+    ...(voiceless ? { speakersMissing: BACKUP_WITHOUT_VOICES } : {}),
+  };
 }
 
 /**
@@ -326,6 +350,8 @@ async function recognizeSpeech(
   const soFar = textSoFarWriter(ctx);
   // What the recognizer before left for the next one to finish.
   let unfinished: Unfinished | null = null;
+  // Whether a slot already tried was to tell voices apart.
+  let voicesAsked = false;
   try {
     for (const [index, slot] of ASR_SLOTS.entries()) {
       // Read before the key: a slot saved again in between is then never taken for this one.
@@ -341,6 +367,8 @@ async function recognizeSpeech(
         // Who speaks when is a second paid pass: only where the person turned it on for this
         // slot, and never for audio known to hold one voice.
         const speakers = audio.speakers !== false && row?.speakers === true;
+        const asked = voicesAsked;
+        voicesAsked ||= speakers;
         const speech = await ctx.platforms.transcribe(
           { ...audio, speakers },
           credentials,
@@ -350,7 +378,7 @@ async function recognizeSpeech(
           handedOn === null ? { log } : { unfinished: handedOn, log },
         );
         noteSlotOutcome(ctx, slot, savedAt, null);
-        return asSpeech(speech, reasons, handedOn === null);
+        return asSpeech(speech, reasons, handedOn === null, asked);
       } catch (error) {
         if (ctx.signal.aborted) throw error;
         unfinished = error instanceof UnfinishedRecognition ? error.unfinished : null;
@@ -462,6 +490,7 @@ type TranscriptHead = {
   engine: string | null;
   backupBecause: string | null;
   gaps: AudioSpan[] | null;
+  speakersMissing: string | null;
   language: string | null;
 };
 
@@ -469,8 +498,9 @@ type TranscriptHead = {
  * Speakers that arrive after the text was stored as `revision`: the same transcript is stored
  * again with every segment's speaker, which bumps the revision and has the notes rewritten by the
  * usual rules (edited ones are only marked stale). One voice, a failed pass or a worker that is
- * stopping change nothing but the "still being told apart" mark. A transcript that has moved on
- * in the meantime (transcribed again, deleted) is left alone.
+ * stopping change nothing but the "still being told apart" mark, and leave why in its place
+ * (`speakersMissing`). A transcript that has moved on in the meantime (transcribed again,
+ * deleted) is left alone.
  */
 async function addSpeakers(
   ctx: Pick<JobContext, "db" | "now" | "log">,
@@ -491,16 +521,23 @@ async function addSpeakers(
     signal.removeEventListener("abort", stop);
   }
   const segments = found === null ? [] : normalizeSegments(found);
+  // Why there are none, for the person who asked for them: called off only when the worker stops.
+  const missing =
+    segments.length > 0
+      ? null
+      : signal.aborted
+        ? VOICES_INTERRUPTED
+        : (speakers.missing?.() ?? null);
   const at = ctx.now();
   const outcome = ctx.db.transaction(
     (tx) => {
       const current = findTranscript(tx, video.id);
       if (!current || current.revision !== revision) return "the transcript has moved on";
       if (segments.length === 0) {
-        settleSpeakers(tx, video.id, revision);
+        settleSpeakers(tx, video.id, revision, missing);
         return signal.aborted ? "called off" : "nothing to add";
       }
-      recordTranscript(tx, video, { ...head, segments }, at);
+      recordTranscript(tx, video, { ...head, segments, speakersMissing: null }, at);
       return `added to ${segments.length} segments`;
     },
     { behavior: "immediate" },
@@ -616,6 +653,7 @@ async function transcribeFetched(
       engine: result.engine,
       backupBecause: result.backupBecause ?? null,
       gaps: result.gaps ?? null,
+      speakersMissing: result.speakersMissing ?? null,
       language: result.language,
     };
     const at = ctx.now();

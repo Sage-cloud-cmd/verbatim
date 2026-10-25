@@ -338,6 +338,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     const result = await run(fetch).done;
     expect(result.segments).toStrictEqual(spoken);
     expect(result.speakers).toBeUndefined();
+    expect(result.speakersMissing).toBeUndefined();
   });
 
   test("百炼 told to expect one voice: no diarization job, no speakers", async () => {
@@ -345,7 +346,72 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     const result = await run(fetch, undefined, { ...audio, speakers: false }).done;
     expect(result.segments).toStrictEqual(plain);
     expect(result.speakers).toBeUndefined();
+    // Nobody asked: nothing is missing.
+    expect(result.speakersMissing).toBeUndefined();
     expect(seen.some((s) => s.url === `${DS}/api/v1/services/audio/asr/transcription`)).toBe(false);
+  });
+
+  test("百炼 asked to tell voices apart in audio longer than its pass takes: no pass, and the transcript says why", async () => {
+    // Two seconds of tone and silence, taken for audio of just over two hours: what the pass
+    // goes by is the length it is told.
+    const graph = "sine=f=440:d=2[a];anullsrc=r=44100:cl=mono:d=2[b];[a][b]concat=n=2:v=0:a=1[out]";
+    const made = Bun.spawnSync([
+      tools.ffmpeg,
+      ...["-v", "error", "-filter_complex", graph, "-map", "[out]", join(dir, "long-ish.wav")],
+    ]);
+    expect(made.exitCode).toBe(0);
+    const work = join(dir, "long-ish");
+    await Bun.write(join(work, ".keep"), "");
+    const prepared = await prepareAudio(
+      tools,
+      join(dir, "long-ish.wav"),
+      work,
+      60_000,
+      new AbortController().signal,
+    );
+    const generation = () =>
+      Response.json({
+        output: {
+          text: "你好。",
+          sentence: {
+            words: [{ begin_time: 100, end_time: 900, text: "你好", punctuation: "。" }],
+          },
+        },
+      });
+    const { fetch, seen } = fakeFetch(bailian({ generation }));
+    const longer = { path: prepared.audioPath, durationMs: 2 * 3_600_000 + 1_000 };
+    const result = await run(fetch, undefined, longer).done;
+    expect(result.segments[0]).toStrictEqual(hello);
+    expect(result.speakersMissing).toBe("音频超过 2 小时，说话人分离只做 2 小时以内的音频");
+    expect(result.speakers).toBeUndefined();
+    expect(seen.some((s) => s.url === `${DS}/api/v1/services/audio/asr/transcription`)).toBe(false);
+  });
+
+  test("a recognizer without a pass asked to tell voices apart says it cannot", async () => {
+    const { fetch } = fakeFetch(() => Response.json({ text: "你好呀。" }));
+    const siliconflow: Credentials = {
+      provider: "siliconflow",
+      baseUrl: null,
+      model: "FunAudioLLM/SenseVoiceSmall",
+      apiKey: KEY,
+    };
+    const asked = await transcribe(
+      { fetch, userAgent: "test", tools, concurrency: 4 },
+      { ...audio, speakers: true },
+      siliconflow,
+      new AbortController().signal,
+      () => {},
+    );
+    expect(asked.speakersMissing).toBe("这个语音识别服务不能区分说话人");
+    // Left to its default, it is not asked: nothing to say.
+    const quiet = await transcribe(
+      { fetch, userAgent: "test", tools, concurrency: 4 },
+      audio,
+      siliconflow,
+      new AbortController().signal,
+      () => {},
+    );
+    expect(quiet.speakersMissing).toBeUndefined();
   });
 
   test("one voice adds nothing: the speakers resolve to null", async () => {
@@ -361,6 +427,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     expect(text.segments).toStrictEqual(plain);
     release = true;
     expect(await text.speakers?.ready).toBeNull();
+    expect(text.speakers?.missing?.()).toBe("只听出一个人的声音");
   });
 
   test.each([
@@ -377,12 +444,16 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
         const { fetch, seen } = fakeFetch(bailian(script));
         const result = await run(fetch).done;
         expect(result.segments).toStrictEqual(plain);
-        // Whether it failed before the text was done or after: nothing to add, one log line.
+        // Whether it failed before the text was done or after: nothing to add, one log line,
+        // and why in plain words.
         expect((await result.speakers?.ready) ?? null).toBeNull();
+        const missing = result.speakers ? result.speakers.missing?.() : result.speakersMissing;
+        expect(missing).toStartWith("说话人分离没有完成：百炼");
         expect(warn).toHaveBeenCalledTimes(1);
         const line = warn.mock.calls[0]?.map(String).join(" ") ?? "";
         for (const secret of [KEY, "aliyuncs.com", "example.com", "http"]) {
           expect(line).not.toContain(secret);
+          expect(missing).not.toContain(secret);
         }
         expect(seen.some((s) => s.url === script.resultUrl)).toBe(false);
       } finally {
@@ -399,6 +470,8 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       expect(result.speakers).toBeDefined();
       result.speakers?.cancel();
       expect(await result.speakers?.ready).toBeNull();
+      // Called off is not a reason.
+      expect(result.speakers?.missing?.()).toBeNull();
       const count = seen.length;
       await Bun.sleep(50);
       expect(seen.length).toBe(count);

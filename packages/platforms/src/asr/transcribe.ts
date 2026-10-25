@@ -19,11 +19,16 @@ import { type CallPolicy, type Fetch, TRANSCRIBE_POLICY } from "../net/http";
 import { Gate, runEach } from "../pool";
 import { openAiBase, providerLabel } from "../providers/endpoints";
 import { type ChunkWords, DASHSCOPE_MAX_CHUNK_MS, transcribeDashscopeChunk } from "./dashscope";
-import { DIARIZE_MAX_MS, diarizeDashscope, diarizeFailureReason } from "./diarize";
+import {
+  DIARIZE_MAX_MS,
+  diarizeDashscope,
+  diarizeFailureReason,
+  speakersFailedBecause,
+} from "./diarize";
 import { OPENAI_MAX_CHUNK_MS, OPENAI_MAX_LANES, transcribeWav } from "./openai";
 import { withPatience } from "./patience";
 import { sentencesFromWords, splitTimedText, type Word } from "./sentences";
-import { assignSpeakers, type Turn } from "./speakers";
+import { assignSpeakers, MAX_SPEAKERS, type Turn } from "./speakers";
 
 export type TranscribeContext = {
   fetch: Fetch;
@@ -201,8 +206,33 @@ type Piece = PlannedChunk & {
   failure: unknown;
 };
 
-/** Who speaks when: the pass beside recognition, or why there is none (null: nothing to say). */
-type Voices = { beside: Beside } | { none: string | null };
+/**
+ * Who speaks when: the pass beside recognition (and how its provider is named), or why there is
+ * none, in plain words (null: nobody asked, or there is nothing to say).
+ */
+type Voices = { beside: Beside; label: string } | { none: string | null };
+
+/** Why voices were not told apart, in a few plain words (`Recognized.speakersMissing`). */
+const ONE_VOICE = "只听出一个人的声音";
+const TOO_MANY_VOICES = "说话人分离的结果不可用：分出的人数超出了能标注的范围";
+const TOO_LONG_FOR_VOICES = "音频超过 2 小时，说话人分离只做 2 小时以内的音频";
+const NO_VOICES_HERE = "这个语音识别服务不能区分说话人";
+
+/**
+ * Why no pass is run beside this recognizer when it might have been: audio too long for 百炼's
+ * pass, or speakers asked of a recognizer without one. Null when they were not asked for.
+ */
+function noVoicesBecause(
+  engine: Engine,
+  audio: { durationMs: number; speakers?: boolean },
+): string | null {
+  if (engine.kind === "words") {
+    return audio.speakers !== false && audio.durationMs > DIARIZE_MAX_MS
+      ? TOO_LONG_FOR_VOICES
+      : null;
+  }
+  return audio.speakers === true ? NO_VOICES_HERE : null;
+}
 
 /** Everything about one audio file's recognition, handed from one recognizer to the next. */
 type Work = {
@@ -350,26 +380,48 @@ function textSoFar(work: Work, onPartial: PartialText | undefined): () => void {
 }
 
 /**
- * The speaker turns, or none: diarization never fails a transcript. A failure leaves one log line
- * with kinds and codes, never a key or a link.
+ * The pieces' transcript with what the pass found, and when no voices come out of it, why: the
+ * pass failed (one log line with kinds and codes, never a key or a link; diarization never fails
+ * a transcript), only one voice was heard, or more than can be numbered.
  */
-function turnsOf(outcome: Diarized, log: (line: string) => void): Turn[] {
-  if ("turns" in outcome) return outcome.turns;
-  log(`说话人分离没有完成，本次转写不区分说话人：${diarizeFailureReason(outcome.error)}`);
-  return [];
+function withVoices(
+  outcome: Diarized,
+  pieces: readonly Piece[],
+  work: Work,
+  label: string,
+): { segments: SegmentInput[]; missing: string | null } {
+  if ("error" in outcome) {
+    work.log(`说话人分离没有完成，本次转写不区分说话人：${diarizeFailureReason(outcome.error)}`);
+    return {
+      segments: transcriptOf(pieces, []),
+      missing: speakersFailedBecause(outcome.error, label),
+    };
+  }
+  const segments = transcriptOf(pieces, outcome.turns);
+  if (segments.some((segment) => segment.speaker !== undefined)) return { segments, missing: null };
+  const voices = new Set(outcome.turns.map((turn) => turn.speaker)).size;
+  return { segments, missing: voices > MAX_SPEAKERS ? TOO_MANY_VOICES : ONE_VOICE };
 }
 
 /**
  * The speakers for a text that did not wait for them: the same pieces, cut into sentences again
  * once the turns are in. Nothing to add when fewer than two voices come out of it, or when the
- * wait was called off (by `cancel`, or by the job's own signal).
+ * wait was called off (by `cancel`, or by the job's own signal); `missing` then says why, unless
+ * it was called off.
  */
-function speakersLater(beside: Beside, pieces: readonly Piece[], work: Work): SpeakersLater {
+function speakersLater(
+  beside: Beside,
+  pieces: readonly Piece[],
+  work: Work,
+  label: string,
+): SpeakersLater {
   let cancelled = false;
+  let missing: string | null = null;
   const ready = beside.settled.then((outcome) => {
     if (cancelled || work.signal.aborted) return null;
-    const segments = transcriptOf(pieces, turnsOf(outcome, work.log));
-    return segments.some((segment) => segment.speaker !== undefined) ? segments : null;
+    const told = withVoices(outcome, pieces, work, label);
+    missing = told.missing;
+    return told.missing === null ? told.segments : null;
   });
   return {
     ready,
@@ -377,6 +429,7 @@ function speakersLater(beside: Beside, pieces: readonly Piece[], work: Work): Sp
       cancelled = true;
       void beside.stop();
     },
+    missing: () => missing,
   };
 }
 
@@ -412,15 +465,18 @@ function finish(work: Work): Recognized {
   const voices = work.voices;
   if (!("beside" in voices)) {
     result.segments = transcriptOf(pieces, []);
+    if (voices.none !== null) result.speakersMissing = voices.none;
     return result;
   }
   const outcome = voices.beside.outcome();
   if (outcome === null) {
     result.segments = transcriptOf(pieces, []);
-    result.speakers = speakersLater(voices.beside, pieces, work);
-  } else {
-    result.segments = transcriptOf(pieces, turnsOf(outcome, work.log));
+    result.speakers = speakersLater(voices.beside, pieces, work, voices.label);
+    return result;
   }
+  const told = withVoices(outcome, pieces, work, voices.label);
+  result.segments = told.segments;
+  if (told.missing !== null) result.speakersMissing = told.missing;
   return result;
 }
 
@@ -737,8 +793,12 @@ export async function transcribe(
     };
   }
   work.rounds.push(name);
-  if ("none" in work.voices && engine.kind === "words" && engine.diarize !== null) {
-    work.voices = { beside: startBeside(engine.diarize, signal) };
+  if ("none" in work.voices) {
+    if (engine.kind === "words" && engine.diarize !== null) {
+      work.voices = { beside: startBeside(engine.diarize, signal), label };
+    } else if (work.voices.none === null) {
+      work.voices = { none: noVoicesBecause(engine, audio) };
+    }
   }
   try {
     await takeTurn(ctx, engine, work, label, onProgress, onPartial);

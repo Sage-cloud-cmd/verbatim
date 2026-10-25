@@ -10,7 +10,7 @@ const NEAREST_MS = 1_000;
  * More distinct voices than the contract's `Speaker` numbers (0–99) is a broken result, not a
  * crowd: such a transcript is kept without speakers rather than failing validation on save.
  */
-const MAX_SPEAKERS = 100;
+export const MAX_SPEAKERS = 100;
 
 function bare({ startMs, endMs, text, punctuation }: Word): Word {
   return { startMs, endMs, text, punctuation };
