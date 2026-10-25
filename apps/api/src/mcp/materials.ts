@@ -125,7 +125,7 @@ export async function videoContext(
   // they stand, so that notes on their way are neither waited for nor asked for again.
   const writing = video.notes.state === "queued" || video.notes.state === "generating";
   if (video.transcript.state === "ready") {
-    if (!notes) nextActions.push(`笔记：${notesAdvice(video.notes)}。`);
+    if (!notes) nextActions.push(`笔记：${notesAdvice(ctx.publicOrigin, video.notes)}。`);
     else if (writing) {
       nextActions.push("新版笔记正在生成，下面是上一版；不要调用 generate_video_notes。");
     }

@@ -323,7 +323,7 @@ export function failedAdvice(
     case "no_use":
       return "下一步：向用户说明原因。原样重试不会成功，不要调用 retry_transcription。";
     case "needs_fix":
-      return "下一步：向用户说明原因。解决之前重试还会失败，不要调用 retry_transcription：要先在 Verbatim 的设置里把语音识别服务配好（Key 有效、额度够），自己处理不了就联系站长。";
+      return `下一步：向用户说明原因。解决之前重试还会失败，不要调用 retry_transcription：要先在 Verbatim 的设置里把语音识别服务配好（Key 有效、额度够）：${settingsLink(publicOrigin)}，自己处理不了就联系站长。`;
     case "may_help":
       return video.transcribeAgain === false
         ? `下一步：向用户说明原因。服务器上已经没有这个视频的音频，也抓不到它的来源，不能直接重试：${handOverAgain(publicOrigin, video.platform)}`
@@ -378,7 +378,18 @@ export function notesLabel(state: NotesState): string {
  * stand and what to do about them. Notes that are on their way are never a reason to wait, and
  * never a reason to ask for them again.
  */
-export function notesAdvice(state: NotesState): string {
+/**
+ * Notes that failed for a reason only the person can put right (their notes model is missing, its
+ * Key refused or out of credit): asking again changes nothing until then. The rest may simply
+ * work the next time.
+ */
+const NOTES_NEED_FIX = new Set<JobErrorCode>([
+  "llm_not_configured",
+  "llm_auth_failed",
+  "llm_quota_exceeded",
+]);
+
+export function notesAdvice(publicOrigin: string, state: NotesState): string {
   switch (state.state) {
     case "waiting":
       return "等转录完成后生成";
@@ -392,7 +403,9 @@ export function notesAdvice(state: NotesState): string {
     case "ready":
       return `已生成${state.edited ? "（人工改过）" : ""}${state.stale ? "（转录更新过，可能过时）" : ""}，可用 get_video_notes 读（概览和时间目录）`;
     case "failed":
-      return `生成失败：${jobErrorText(state.error)}；不影响读原文，用户要求时才调用 generate_video_notes 重试`;
+      return NOTES_NEED_FIX.has(state.error.code)
+        ? `生成失败：${jobErrorText(state.error)}；不影响读原文。现在重试还会失败：要先在 Verbatim 设置里把写笔记的模型配好（Key 有效、额度够）：${settingsLink(publicOrigin)}，配好之后用户要求时再调用 generate_video_notes`
+        : `生成失败：${jobErrorText(state.error)}；不影响读原文。这类失败再试一次可能成功，用户要求时才调用 generate_video_notes 重试`;
   }
 }
 

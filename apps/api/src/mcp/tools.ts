@@ -38,6 +38,7 @@ import {
   platformLabel,
   receivedText,
   SHORT_LINK_HINT,
+  settingsLink,
   stamp,
   toMcpVideo,
   transcriptLabel,
@@ -381,7 +382,7 @@ export const toolHandlers: Handlers = {
       `video_id: \`${video.id}\` · 状态：${transcriptLabel(video.transcript)}`,
       `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
       ...pointed,
-      ...(done ? [`笔记：${notesAdvice(video.notes)}`] : []),
+      ...(done ? [`笔记：${notesAdvice(ctx.publicOrigin, video.notes)}`] : []),
     ]);
     return { text: answer.text, structured: { ...answer.structured, reused, resubmitted } };
   },
@@ -392,7 +393,7 @@ export const toolHandlers: Handlers = {
     return heldAnswer(ctx, held, [
       `**${oneLine(video.title)}**`,
       `- 转录：${transcriptLabel(video.transcript)}`,
-      `- 笔记：${next === "read" ? notesAdvice(video.notes) : notesLabel(video.notes)}`,
+      `- 笔记：${next === "read" ? notesAdvice(ctx.publicOrigin, video.notes) : notesLabel(video.notes)}`,
       `- 来源：${videoFacts(video)}`,
       `- 详情页：${detailLink(ctx.publicOrigin, video.id)}`,
     ]);
@@ -410,7 +411,7 @@ export const toolHandlers: Handlers = {
         throw error;
       }
       throw new ToolFailure(
-        `「${oneLine(video.title)}」现在没有可读的 AI 笔记：${notesAdvice(video.notes)}。原文用 get_transcript 读（video_id: \`${video.id}\`）。`,
+        `「${oneLine(video.title)}」现在没有可读的 AI 笔记：${notesAdvice(ctx.publicOrigin, video.notes)}。原文用 get_transcript 读（video_id: \`${video.id}\`）。`,
       );
     }
     const markdown = linkTimestamps(ctx.publicOrigin, notes.markdown, video);
@@ -494,7 +495,7 @@ export const toolHandlers: Handlers = {
     if (detail.transcript.state !== "ready") throw notReady(ctx, detail);
     if (detail.notes.state === "unconfigured")
       throw new ToolFailure(
-        "尚未配置写笔记的模型，无法生成笔记。请先在 Verbatim 设置中配置写笔记的模型；已有转录可用 get_transcript 阅读。",
+        `尚未配置写笔记的模型，无法生成笔记。请用户先在 Verbatim 设置里配好写笔记的模型：${settingsLink(ctx.publicOrigin)}；已有转录可用 get_transcript 阅读。`,
       );
     const active = detail.notes.state === "queued" || detail.notes.state === "generating";
     const video = active ? detail : await ctx.library.regenerateNotes(ctx.userId, detail.id);
@@ -611,7 +612,7 @@ export const toolHandlers: Handlers = {
       `用户已经通过链接上传：**${oneLine(video.title)}**`,
       `video_id: \`${video.id}\` · 状态：${transcriptLabel(video.transcript)}`,
       `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
-      ...(next === "read" ? [`笔记：${notesAdvice(video.notes)}`] : []),
+      ...(next === "read" ? [`笔记：${notesAdvice(ctx.publicOrigin, video.notes)}`] : []),
     ]);
     return { text: answer.text, structured: { ...where, uploading: false, ...answer.structured } };
   },
