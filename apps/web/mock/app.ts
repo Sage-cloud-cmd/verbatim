@@ -166,6 +166,22 @@ const THINK_TICKS = 4;
 const WRITE_TICKS = 8;
 const MAX_TOKENS_PER_KIND = 5;
 const DAY = 86_400_000;
+/** How many of one video's lines a search hands out before the next video's turn. */
+const SEARCH_TURN = 3;
+
+/**
+ * Items of several groups, taking turns: up to `turn` of the first group's, then of the next
+ * group's, round after round, each group's in its own order. Groups in the order first seen.
+ */
+function takingTurns<T extends { videoId: string }>(items: readonly T[], turn: number): T[] {
+  const queues = new Map<string, T[]>();
+  for (const item of items) queues.set(item.videoId, [...(queues.get(item.videoId) ?? []), item]);
+  const out: T[] = [];
+  while (out.length < items.length) {
+    for (const queue of queues.values()) out.push(...queue.splice(0, turn));
+  }
+  return out;
+}
 
 /** A list cursor: the order and the last item's place in it (the server's are opaque too). */
 function writeCursor(key: OrderKey, sort: LibrarySort): string {
@@ -1157,8 +1173,10 @@ export function createMockApp(options: MockOptions = {}) {
     },
     search: ({ me, query }) => {
       // Like the server (searchPage in packages/db/src/search.ts): newest video first, spoken
-      // order within a video; across the library the titles come before the lines, within one
-      // video the lines before its title. Pages are cut by position, `total` counts every hit.
+      // order within a video; across the library the titles come before the lines, and the
+      // lines take turns across videos (a few of one video's, then the next video's), with each
+      // video's count in `videos`; within one video the lines before its title. Pages are cut by
+      // position, `total` counts every hit.
       const q = query.q.toLowerCase();
       const own = videos
         .filter(
@@ -1197,7 +1215,10 @@ export function createMockApp(options: MockOptions = {}) {
           ];
         }),
       );
-      const all = query.videoId === undefined ? [...titles, ...lines] : [...lines, ...titles];
+      const all =
+        query.videoId === undefined
+          ? [...titles, ...takingTurns(lines, SEARCH_TURN)]
+          : [...lines, ...titles];
       let offset = 0;
       if (query.cursor !== undefined) {
         try {
@@ -1209,10 +1230,23 @@ export function createMockApp(options: MockOptions = {}) {
       }
       const hits = all.slice(offset, offset + query.limit);
       const next = offset + hits.length;
+      const counts = new Map<string, { videoId: string; title: string; hits: number }>();
+      for (const hit of all) {
+        const counted = counts.get(hit.videoId) ?? {
+          videoId: hit.videoId,
+          title: hit.title,
+          hits: 0,
+        };
+        counted.hits += 1;
+        counts.set(hit.videoId, counted);
+      }
       return {
         hits,
         total: all.length,
         nextCursor: next < all.length ? btoa(`offset:${next}`) : null,
+        ...(query.videoId === undefined
+          ? { videos: [...counts.values()].sort((a, b) => b.hits - a.hits).slice(0, 50) }
+          : {}),
       };
     },
 

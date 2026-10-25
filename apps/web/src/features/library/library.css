@@ -690,22 +690,21 @@
 
 /* ------------------------------------------------------------------ search hits */
 
+/* One row per video: its cover and title open it, each matching line under them opens it at
+   that moment. */
 .hit {
   display: flex;
   gap: 14px;
   padding: 14px 18px;
   border-top: 0.5px solid var(--sep);
   color: var(--ink);
-  transition: background-color 0.2s;
 }
 .hit:first-child {
   border-top: 0;
 }
-.hit:hover {
-  background: rgba(127, 127, 127, 0.06);
-}
 .hit-cover {
   position: relative;
+  display: block;
   flex: none;
   width: 128px;
   aspect-ratio: 16 / 9;
@@ -713,6 +712,40 @@
   border-radius: 10px;
   overflow: hidden;
   background: var(--cover-empty);
+}
+.hit-head {
+  color: var(--ink);
+  transition: color 0.2s;
+}
+.hit-head:hover {
+  color: var(--accent);
+}
+.hit-lines {
+  margin: 1px -8px 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+/* A matching line: its time, then the words around the match; the whole line is the link. */
+.hit-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  color: var(--ink-2);
+  transition: background-color 0.2s;
+}
+.hit-line:hover {
+  background: rgba(127, 127, 127, 0.06);
+}
+.hit-line > .hit-at {
+  flex: none;
+  margin-top: 2px;
+}
+.hit-line > .hit-snippet {
+  -webkit-line-clamp: 2;
 }
 .hit-cover .cover-empty {
   font-size: 24px;
@@ -764,9 +797,7 @@
 }
 /* Hits for the term before this one stay up, dimmed after a beat, until the new ones are in. */
 .hits > .hit {
-  transition:
-    opacity 0.2s,
-    background-color 0.2s;
+  transition: opacity 0.2s;
 }
 .hits[aria-busy="true"] > .hit {
   opacity: 0.55;

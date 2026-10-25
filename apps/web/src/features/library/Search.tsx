@@ -10,6 +10,7 @@ import { ErrorNote, TitleTags } from "../../components/common";
 import { Icon } from "../../components/Icon";
 import { platformLabel, splitHashtags } from "../../lib/format";
 import { CoverImage } from "./Cover";
+import { groupHits, videoCount } from "./searchGroups";
 import { useLoadMoreInView } from "./useLoadMoreInView";
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -26,16 +27,20 @@ const PAGE_SIZE = 30;
 const hitKey = (hit: SearchHit) => `${hit.videoId}-${hit.match}-${hit.startMs ?? "title"}`;
 
 /**
- * Every page loaded so far as one list, and how many hits the server has in all (the last
- * page's word: the library may have changed since the first).
+ * Every page loaded so far as one list, grouped by video, and how many hits the server has in
+ * all (the last page's word: the library may have changed since the first), with its count per
+ * video when it gave one.
  */
-function collect(pages: SearchResult[]): { hits: SearchHit[]; total: number } {
+function collect(pages: SearchResult[]) {
   const seen = new Set<string>();
   const hits = pages
     .flatMap((page) => page.hits)
     // Pages are cut by position: a video added in between can show the same hit twice.
     .filter((hit) => !seen.has(hitKey(hit)) && seen.add(hitKey(hit)));
-  return { hits, total: Math.max(hits.length, pages.at(-1)?.total ?? 0) };
+  const videos = pages.findLast((page) => page.videos !== undefined)?.videos;
+  const groups = groupHits(hits, videos);
+  const total = Math.max(hits.length, pages.at(-1)?.total ?? 0);
+  return { hits, groups, total, videos: videoCount(groups, videos), counted: videos !== undefined };
 }
 
 /**
@@ -177,11 +182,20 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (v: st
   );
 }
 
-/** 「前 30 条，共 120 条」 while the hits shown are not all of them, else just how many there are. */
-const countOf = (shown: number, total: number) =>
-  total > shown ? `前 ${shown} 条，共 ${total} 条` : `${total} 条`;
+/**
+ * 「前 30 条，共 120 条，来自 12 个视频」 while the hits shown are not all of them, else how many
+ * there are and from how many videos. Without the server's count per video, the videos are told
+ * only once every hit is loaded.
+ */
+function countOf(found: ReturnType<typeof collect>, complete: boolean): string {
+  const shown = found.hits.length;
+  const hits = found.total > shown ? `前 ${shown} 条，共 ${found.total} 条` : `${found.total} 条`;
+  if (!found.counted && !complete) return hits;
+  const { count, atLeast } = found.videos;
+  return `${hits}，来自${atLeast ? "至少 " : " "}${count} 个视频`;
+}
 
-/** The heading, the hits in a card, and 加载更多 while the server has more. */
+/** The heading, one row per video with its matching lines, and 加载更多 while the server has more. */
 export function SearchResults({
   search: { q, typing, behind, search },
 }: {
@@ -202,7 +216,7 @@ export function SearchResults({
   return (
     <>
       <h2 className="eyebrow shelf-label">
-        搜索结果{counted ? ` · ${countOf(counted.hits.length, counted.total)}` : ""}
+        搜索结果{counted ? ` · ${countOf(counted, !search.hasNextPage)}` : ""}
       </h2>
       <section className="list hits" aria-label="搜索结果" aria-busy={behind}>
         {search.isError && !typing && !hits ? (
@@ -217,33 +231,41 @@ export function SearchResults({
         ) : hits.length === 0 ? (
           <p className="list-line list-quiet">没有找到「{q}」。</p>
         ) : (
-          hits.map((hit) => (
-            <Link
-              key={hitKey(hit)}
-              to="/videos/$id"
-              params={{ id: hit.videoId }}
-              search={hit.startMs === null ? {} : { t: hit.startMs }}
-              className="hit"
-            >
-              <span className="hit-cover">
-                <CoverImage url={hit.coverUrl} />
-              </span>
-              <span className="hit-body">
-                <HitTitle title={hit.title} term={q} />
-                <span className="hit-meta">
-                  <span>{platformLabel[hit.platform]}</span>
-                  <span className="hit-at">
-                    {hit.startMs !== null ? formatTimestamp(hit.startMs) : "标题"}
+          found?.groups.map((group) => {
+            const video = { to: "/videos/$id", params: { id: group.videoId } } as const;
+            return (
+              <article key={group.videoId} className="hit">
+                {/* The title is the same link, for keyboards and screen readers. */}
+                <Link {...video} className="hit-cover" tabIndex={-1} aria-hidden="true">
+                  <CoverImage url={group.coverUrl} />
+                </Link>
+                <div className="hit-body">
+                  <Link {...video} className="hit-head">
+                    <HitTitle title={group.title} term={q} />
+                  </Link>
+                  <span className="hit-meta">
+                    <span>{platformLabel[group.platform]}</span>
+                    <span>{group.count} 处</span>
+                    {group.titleMatch ? <span className="hit-at">标题</span> : null}
                   </span>
-                </span>
-                {hit.match === "transcript" ? (
-                  <span className="hit-snippet">
-                    <Highlight text={hit.snippet} term={q} />
-                  </span>
-                ) : null}
-              </span>
-            </Link>
-          ))
+                  {group.lines.length > 0 ? (
+                    <ul className="hit-lines">
+                      {group.lines.map((line) => (
+                        <li key={line.startMs}>
+                          <Link {...video} search={{ t: line.startMs }} className="hit-line">
+                            <span className="hit-at">{formatTimestamp(line.startMs)}</span>
+                            <span className="hit-snippet">
+                              <Highlight text={line.snippet} term={q} />
+                            </span>
+                          </Link>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              </article>
+            );
+          })
         )}
       </section>
       {counted && search.hasNextPage ? (
