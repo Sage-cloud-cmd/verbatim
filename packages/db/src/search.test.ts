@@ -152,3 +152,98 @@ test("names first, a video's own title does not take the place of one of its lin
     "plain:梯度下降八",
   ]);
 });
+
+/** A small library made up at random from `seed`: who has which video, its title and lines. */
+function randomLibrary(seed: number) {
+  let state = seed;
+  const rand = () => {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return state / 2_147_483_648;
+  };
+  const text = (length: number) =>
+    Array.from({ length }, () => "的我们学习ab，"[Math.floor(rand() * 8)]).join("");
+  const made: { userId: string; id: string; title: string; age: number; lines: string[] }[] = [];
+  for (let i = 0; i < 16; i++) {
+    const userId = i % 5 === 4 ? "bob" : "alice";
+    // Several videos share a day: the id has to settle their order.
+    const age = Math.floor(rand() * 4);
+    const count = rand() < 0.2 ? 0 : Math.floor(rand() * 30);
+    // Many lines say one phrase too, for searches through the index with many matches a video.
+    const lines = Array.from(
+      { length: count },
+      () => text(2 + Math.floor(rand() * 6)) + (rand() < 0.4 ? "学习的方法" : ""),
+    );
+    const entry = { userId, id: `v${Math.floor(rand() * 1e6)}-${i}`, title: text(5), age, lines };
+    made.push(entry);
+    video(userId, entry.id, entry.title, age, lines);
+  }
+  return made;
+}
+
+/**
+ * The order searches across the library promise, written out plainly: per video its lines with
+ * the term in spoken order, three at a time, videos in turn by matches, then newest, then id;
+ * titles as one kind before or after the lines.
+ */
+function promised(
+  library: ReturnType<typeof randomLibrary>,
+  q: string,
+  order: "lines_first" | "titles_first",
+) {
+  const matched = library
+    .filter((v) => v.userId === "alice")
+    .map((v) => ({
+      v,
+      lines: v.lines.flatMap((line, i) => (line.includes(q) ? [i] : [])),
+      titled: v.title.includes(q),
+    }))
+    .filter((m) => m.lines.length > 0 || m.titled)
+    .map((m) => ({ ...m, hits: m.lines.length + (m.titled ? 1 : 0) }))
+    .sort(
+      (a, b) =>
+        b.hits - a.hits || b.v.age - a.v.age || (a.v.id < b.v.id ? 1 : a.v.id > b.v.id ? -1 : 0),
+    );
+  const titles = matched.filter((m) => m.titled).map((m) => `${m.v.id}:title`);
+  const lines: string[] = [];
+  for (let first = 0; matched.some((m) => m.lines.length > first); first += 3) {
+    for (const m of matched)
+      for (const i of m.lines.slice(first, first + 3)) lines.push(`${m.v.id}@${i}`);
+  }
+  return {
+    hits: order === "titles_first" ? [...titles, ...lines] : [...lines, ...titles],
+    videos: matched.slice(0, 50).map((m) => ({ videoId: m.v.id, title: m.v.title, hits: m.hits })),
+  };
+}
+
+test("whatever the library, page after page across it is exactly the promised order", () => {
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    db.$client.exec("DELETE FROM videos");
+    const library = randomLibrary(seed);
+    // One and two characters are looked for line by line, three and more through the index.
+    for (const q of ["的", "我们", "a", "方法", "学习的", "的方法", "我们的", "的的的的"]) {
+      for (const order of ["lines_first", "titles_first"] as const) {
+        const want = promised(library, q, order);
+        for (const size of [1, 4, 50]) {
+          const seen: string[] = [];
+          for (let offset = 0; offset <= want.hits.length; offset += size) {
+            const page = searchPage(db, "alice", q, undefined, offset, size, order);
+            expect([seed, q, order, page.total]).toEqual([seed, q, order, want.hits.length]);
+            expect(page.videos).toEqual(want.videos);
+            for (const hit of page.hits) {
+              seen.push(
+                hit.match === "title"
+                  ? `${hit.videoId}:title`
+                  : `${hit.videoId}@${(hit.startMs ?? 0) / 1_000}`,
+              );
+              const line = library.find((v) => v.id === hit.videoId)?.lines[
+                (hit.startMs ?? 0) / 1_000
+              ];
+              expect(hit.snippet).toBe(hit.match === "title" ? hit.title : (line ?? "?"));
+            }
+          }
+          expect([seed, q, order, size, seen]).toEqual([seed, q, order, size, want.hits]);
+        }
+      }
+    }
+  }
+});
