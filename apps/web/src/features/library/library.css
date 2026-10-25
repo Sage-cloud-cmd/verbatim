@@ -419,6 +419,13 @@
   transition:
     transform 0.5s var(--spring-pop),
     box-shadow 0.4s;
+  /* Covers away from the screen are not drawn until they come near: a long library scrolls
+     without painting every picture and glass chip under it. Only the cover, not the card: its
+     16:9 box fixes its size whether it is drawn or not (it clips its content, so its content sets
+     no minimum), so nothing on the page moves, and a reload lands at the same scroll position.
+     The intrinsic size is what a cover is taken to be before its first layout. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 288px auto 162px;
 }
 @media (hover: hover) {
   .card-cover:hover {
