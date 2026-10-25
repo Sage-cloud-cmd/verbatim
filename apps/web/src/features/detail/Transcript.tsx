@@ -228,10 +228,11 @@ export function Transcript({
       ) : null}
       {t.state === "ready" && info?.backupBecause ? (
         <p className="transcript-note transcript-backup" title={info.backupBecause}>
-          {/* Both recognizers named (" + "): the backup only finished the stretches the primary
-              left, and the reason says which. */}
+          {/* Both recognizers named (" + "): the backup was tried on the stretches the primary
+              left, and may have heard nothing there; the reason says which. Said the same way
+              by the extension and DeepTutor. */}
           {info.engine?.includes(" + ")
-            ? "部分片段由备用服务识别："
+            ? "部分片段用了备用服务："
             : "这次是备用服务识别的，主服务没用上："}
           {info.backupBecause}
         </p>
