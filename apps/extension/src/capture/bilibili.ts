@@ -1,4 +1,5 @@
-import { finishSegments, type RawCue } from "./segments";
+import type { ImportRequest } from "@verbatim/contract";
+import { cleanTitle, collapse, finishSegments, positiveMs, type RawCue } from "./segments";
 
 // Bilibili API results come from the page and are untrusted: keep only bounded, typed fields.
 
@@ -90,4 +91,48 @@ export function bilibiliBodyToSegments(body: unknown) {
     cues.push({ startMs: from * 1000, endMs: to * 1000, text });
   }
   return finishSegments(cues);
+}
+
+/** The fields of `x/web-interface/view` the page step hands back (`background/page-scripts.ts`). */
+export type BilibiliView = { title?: unknown; duration?: unknown; pages?: unknown };
+
+function partOf(view: BilibiliView, p: number): { duration?: unknown; part?: unknown } | undefined {
+  if (!Array.isArray(view.pages) || !Number.isSafeInteger(p) || p < 1) return undefined;
+  const part = view.pages[p - 1];
+  return part && typeof part === "object" ? part : undefined;
+}
+
+/** The title of the part on this page: the video's, with the part's name when there are several. */
+export function bilibiliTitle(view: BilibiliView, p: number): string {
+  const several = Array.isArray(view.pages) && view.pages.length > 1;
+  const part = several ? partOf(view, p)?.part : undefined;
+  const base = cleanTitle(view.title, "B 站视频");
+  return cleanTitle(typeof part === "string" && part ? `${base} · ${part}` : base, base);
+}
+
+/** How long the part on this page is, when the view says so sanely. */
+export function bilibiliDurationMs(view: BilibiliView, p: number): number | undefined {
+  return positiveMs(partOf(view, p)?.duration ?? view.duration, 1000);
+}
+
+/**
+ * The link to hand over when the page has no captions to offer: the server fetches the audio by
+ * itself. With the video's `view` read, the video starts out with the title and length the page
+ * shows instead of an address (the server's own title replaces it once the audio is in); a view
+ * that names no title leaves the naming to the server.
+ */
+export function bilibiliLink(
+  pageUrl: string,
+  view: BilibiliView | null,
+  p: number,
+): Extract<ImportRequest, { kind: "link" }> {
+  if (!view) return { kind: "link", pageUrl };
+  const named = typeof view.title === "string" && collapse(view.title) !== "";
+  const durationMs = bilibiliDurationMs(view, p);
+  return {
+    kind: "link",
+    pageUrl,
+    ...(named ? { title: bilibiliTitle(view, p) } : {}),
+    ...(durationMs === undefined ? {} : { durationMs }),
+  };
 }
