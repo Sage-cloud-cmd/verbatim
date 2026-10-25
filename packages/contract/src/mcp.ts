@@ -350,7 +350,7 @@ export const mcpTools = {
   get_upload_link: tool({
     title: "Get upload link",
     description:
-      "Wait for the file a user uploads through a link from create_upload_link, then for its transcript. Call it when the user says the file is uploaded: the call holds on while the file arrives and while it is transcribed, and then answers like get_video_status (follow next; with read the first page of the transcript is in the answer). Before a video exists next is wait (the file is arriving: call this again now) or upload (nothing is arriving: the user still has to upload, or the link is spent; the answer says what to tell them).",
+      "Wait for the file a user uploads through a link from create_upload_link, then for its transcript. Call it when the user says the file is uploaded: the call holds on while the file arrives and while it is transcribed, and then answers like get_video_status (follow next; with read the first page of the transcript is in the answer). Before a video exists next is wait (the file is arriving: call this again now) or upload (nothing has reached the server: the user still has to choose a file, the page is still taking the sound out of it, or the link is spent; the answer says what to tell them).",
     input: z.object({ link_id: Id, wait_seconds: WaitSeconds.optional() }),
     output: z.object({
       state: z.enum(["open", "used", "expired"]),

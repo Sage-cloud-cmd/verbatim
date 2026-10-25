@@ -600,8 +600,10 @@ export const toolHandlers: Handlers = {
     if (link.state === "open") {
       const sinceMs = uploadingMs();
       if (sinceMs === null) {
+        // Nothing has reached the server, which is not to say the person has not started: the
+        // page first takes the sound out of the file on their device, and a big file takes time.
         return {
-          text: `用户还没有开始通过这个链接上传（链接到 ${link.expiresAt} 前有效）。下一步：告诉用户还没有收到文件，请他打开链接选文件上传，传好了说一声；这一轮不要再等。`,
+          text: `还没收到文件（链接到 ${link.expiresAt} 前有效）。上传页会先在用户的设备上把声音提取出来（页面上显示「正在提取声音」），然后才开始上传，文件大的话这一步要一会儿。下一步：告诉用户还没收到；如果页面显示正在处理，等它显示「已交给 Verbatim」再说一声；还没选文件的话，请他打开链接选一个视频或音频文件。这一轮不要再等。`,
           structured: { ...where, uploading: false, ...nothing, next: "upload" as const },
         };
       }
