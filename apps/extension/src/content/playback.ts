@@ -50,6 +50,16 @@ export function pageVideo(doc: Document = document): HTMLVideoElement | null {
   return videos[index] ?? null;
 }
 
+/**
+ * Whether any of the page's videos has played some of itself. A 小鹅通 lesson's audio address is
+ * loaded once its player starts: a page whose video never played may simply not have it yet.
+ */
+export function videoHasPlayed(doc: Pick<Document, "querySelectorAll"> = document): boolean {
+  return [...doc.querySelectorAll("video")].some(
+    (video) => video.played.length > 0 || video.currentTime > 0,
+  );
+}
+
 /** Jumps the page's video to `ms` and plays it. False when the page shows no video. */
 export function seekPage(ms: number): boolean {
   const video = pageVideo();

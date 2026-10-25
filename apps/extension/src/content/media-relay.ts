@@ -219,16 +219,26 @@ export const XIAOE_STILL_NO_AUDIO =
   "还是没读到这节课的音频地址。常见的原因：没登录小鹅通、没买这节课，或者小鹅通改了页面、扩展认不出来了。如果视频在页面上能正常播放，可以把这节课录屏或下载下来，到 Verbatim 网站上传文件。";
 
 /**
+ * Said instead when the page's video has not played at all (`videoHasPlayed`): 小鹅通 loads a
+ * lesson's audio once its player starts, so a refresh followed straight by another click finds no
+ * address for that reason alone. Playing it comes first, then the other reasons and the way out.
+ */
+export const XIAOE_PLAY_FIRST =
+  "还是没读到这节课的音频地址：先让视频在页面上播放几秒，再点一次。播放过还是不行的话，常见的原因是没登录小鹅通、没买这节课，或者小鹅通改了页面、扩展认不出来了；可以把这节课录屏或下载下来，到 Verbatim 网站上传文件。";
+
+/**
  * The import a Douyin or 小鹅通 page can offer, from what its relay found. Douyin always has
  * something: without a usable address, the link — its public videos the server fetches by itself.
  * A 小鹅通 lesson needs its own audio address, so each way of not having one says what to do; from
- * the second miss in a row on the page (`misses`), why that may be and what to do instead.
+ * the second miss in a row on the page (`misses`), why that may be and what to do instead — first
+ * of all to play the video, while it has not `played` yet.
  */
 export function mediaImport(
   page: Extract<VideoPage, { platform: "douyin" | "xiaoe" }>,
   outcome: RelayOutcome,
   cover: string | undefined,
   misses = 0,
+  played = true,
 ): Result<ImportRequest> {
   if (outcome.kind === "found") {
     const { capture } = outcome;
@@ -247,7 +257,7 @@ export function mediaImport(
   if (page.platform === "douyin")
     return { ok: true, value: { kind: "link", pageUrl: page.pageUrl } };
   if (outcome.kind !== "unusable" && misses >= 2) {
-    return { ok: false, message: XIAOE_STILL_NO_AUDIO };
+    return { ok: false, message: played ? XIAOE_STILL_NO_AUDIO : XIAOE_PLAY_FIRST };
   }
   switch (outcome.kind) {
     case "unusable":
