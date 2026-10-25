@@ -10,7 +10,7 @@ import type { Pipeline } from "./pipeline";
 import { createRateLimiter } from "./rate-limit";
 import { buildMcpServer } from "./server";
 import { reportsProgress, type ToolContext } from "./tools";
-import type { WaitClock } from "./wait";
+import type { ProgressLog, WaitClock } from "./wait";
 
 export { dbPipeline } from "./pipeline";
 
@@ -198,6 +198,7 @@ async function serveLegacy(request: Request, ctx: ToolContext): Promise<Response
  */
 export function mcpEndpoint(deps: McpDeps): (request: Request) => Promise<Response> {
   const limiter = createRateLimiter({ limit: REQUESTS_PER_MINUTE, windowMs: 60_000 });
+  const progressLog: ProgressLog = new Map();
   const context = (userId: string, refusal?: string): ToolContext => ({
     refusal,
     library: deps.library,
@@ -207,6 +208,7 @@ export function mcpEndpoint(deps: McpDeps): (request: Request) => Promise<Respon
     publicOrigin: deps.publicOrigin,
     defaultWaitSeconds: deps.defaultWaitSeconds,
     clock: deps.clock,
+    progressLog,
     stopping: deps.stopping,
     checkOutputs: deps.checkOutputs,
   });

@@ -17,13 +17,23 @@ export const POLL_INTERVAL_MS = 1_000;
  */
 export const LONG_ETA_SECONDS = 180;
 /**
- * How many more calls a transcript is still worth waiting for in the conversation it was asked
- * in. DeepTutor gives one turn 8 model rounds, each call that holds on takes one, and the
- * transcript still has to be read and the question answered in the same turn: a transcript
- * further away than this many of the server's waits is not waited for, and the answer gives what
- * is ready now and when the rest will be.
+ * Model rounds DeepTutor gives one turn (its agent loop's DEFAULT_MAX_ROUNDS); every call that
+ * holds on for a transcript takes one.
  */
-export const WAITS_AHEAD = 2;
+export const TURN_ROUNDS = 8;
+/**
+ * Of those, the rounds a turn needs besides waiting: loading the tools, the call that started the
+ * wait (transcribe_video), and the answer. Further pages of a long transcript can still be read in
+ * the rounds DeepTutor adds for a turn to settle in.
+ */
+export const RESERVED_ROUNDS = 3;
+/**
+ * How many more calls a transcript is still worth waiting for in the turn it was asked in: the
+ * rounds the turn has left for it. A transcript further away than this many of the server's waits
+ * cannot be there before the turn runs out, and only then is it not waited for: the answer gives
+ * what is recognised so far and when the rest will be.
+ */
+export const WAITS_AHEAD = TURN_ROUNDS - RESERVED_ROUNDS;
 /**
  * How far an estimate may be stretched from what it was measured on. A job always spends some
  * seconds that do not grow with the video (being picked up, fetching, the first chunk), and an
@@ -32,6 +42,51 @@ export const WAITS_AHEAD = 2;
  * of it once a quarter is done.
  */
 export const MAX_STRETCH = 4;
+/**
+ * How far past what its progress promised a job may run before that progress is no longer believed:
+ * still at the same percentage this long after the time it said it would be done, it is stuck
+ * where progress does not show (a chunk in its retries, the backup taking over a stretch).
+ */
+export const OVERRUN_SECONDS = 50;
+
+/**
+ * What earlier readings of a running job's progress promised, kept by the server across calls (one
+ * call holds on for a fraction of the time a job can be stuck): per video and stage, the progress
+ * last seen, the age of the job by which that progress said it would be done, and the age it was
+ * last seen at (a lower one is a new attempt).
+ */
+export type ProgressLog = Map<string, { progress: number; endAge: number; lastAge: number }>;
+
+/** Entries a log keeps at most; the oldest go first. */
+const PROGRESS_LOG_SIZE = 10_000;
+
+/**
+ * Whether the job's progress has been outrun: the same percentage as when it last promised an end,
+ * more than `OVERRUN_SECONDS` past that end. A new percentage, or a new attempt, makes a new
+ * promise from this reading.
+ */
+function outrun(
+  log: ProgressLog,
+  key: string,
+  reading: { progress: number; age: number; promisedSeconds: number },
+): boolean {
+  const seen = log.get(key);
+  if (!seen || seen.progress !== reading.progress || reading.age < seen.lastAge) {
+    if (log.size >= PROGRESS_LOG_SIZE) {
+      const oldest = log.keys().next().value;
+      if (oldest !== undefined) log.delete(oldest);
+    }
+    log.set(key, {
+      progress: reading.progress,
+      endAge: reading.age + reading.promisedSeconds,
+      lastAge: reading.age,
+    });
+    return false;
+  }
+  seen.lastAge = reading.age;
+  return reading.age > seen.endAge + OVERRUN_SECONDS;
+}
+
 /** How many of the latest comparable runs the pace is taken from. */
 export const RECENT_RUNS = 5;
 /**
@@ -143,15 +198,19 @@ function roundEta(seconds: number): number {
 }
 
 /**
- * How long the transcript still needs, and how late the job is; null without the job's age. Two
+ * How long the transcript still needs, and how late the job is; null without the job's age. Three
  * things can say how long:
  * - the video's length at the pace of comparable finished runs, less the time already spent,
  *   for as long as that leaves anything;
  * - once a quarter is transcribed, the job's own progress over its own running time: the same
- *   job measured over all of it, so it does not depend on which seconds a call watched.
- * Where both speak, the sooner one is taken: progress counts the start-up in with the pace and
- * so runs long early on, history may be from slower days, and nobody is sent away unless both
- * agree. Never a figure from the length alone: without the job's age there is no estimate.
+ *   job measured over all of it, so it does not depend on which seconds a call watched;
+ * - while the audio is fetched, once a quarter of it is in, the rest of the download at its pace:
+ *   a least, since recognising the audio comes after it (the video's length is often unknown
+ *   until then, so nothing else can be said).
+ * Where history and progress both speak, the sooner one is taken: progress counts the start-up in
+ * with the pace and so runs long early on, history may be from slower days, and nobody is sent
+ * away unless both agree. A download slower than history expected of the whole job is believed
+ * over it. Never a figure from the length alone: without the job's age there is no estimate.
  */
 function outlook(video: VideoDetail, facts: Facts): Outlook | null {
   const state = video.transcript;
@@ -166,12 +225,21 @@ function outlook(video: VideoDetail, facts: Facts): Outlook | null {
     state.state === "transcribing" && state.progress * MAX_STRETCH >= 100
       ? { seconds: (age * (100 - state.progress)) / state.progress, basis: "progress" }
       : null;
-  const estimate =
+  const fetched = state.state === "fetching" ? (state.progress ?? 0) : 0;
+  const byDownload: Estimate | null =
+    fetched * MAX_STRETCH >= 100 && fetched < 100
+      ? { seconds: (age * (100 - fetched)) / fetched, basis: "download" }
+      : null;
+  const recognising =
     byHistory === null || byProgress === null
       ? (byHistory ?? byProgress)
       : byHistory.seconds <= byProgress.seconds
         ? byHistory
         : byProgress;
+  const estimate =
+    byDownload !== null && (recognising === null || byDownload.seconds > recognising.seconds)
+      ? byDownload
+      : recognising;
   return { estimate, overdueSeconds: age - expected };
 }
 
@@ -197,6 +265,8 @@ export async function awaitTranscript(options: {
    * server's waits): what the rest of the conversation's turn can still wait.
    */
   horizonSeconds: number;
+  /** What this server remembers of the video's progress across calls, under `key`. */
+  progressLog?: { log: ProgressLog; key: string } | undefined;
   signal?: AbortSignal | undefined;
   /**
    * Aborts when the server is told to stop. The call then answers at once with one last reading,
@@ -214,6 +284,11 @@ export async function awaitTranscript(options: {
     const video = await options.read();
     await options.onRead?.(video);
     const state = video.transcript.state;
+    const memory = options.progressLog;
+    if (state === "ready" || state === "failed") {
+      memory?.log.delete(`${memory.key}:fetching`);
+      memory?.log.delete(`${memory.key}:transcribing`);
+    }
     if (state === "ready") {
       return { video, next: "read", etaSeconds: 0, etaBasis: null, ageSeconds: null };
     }
@@ -227,10 +302,33 @@ export async function awaitTranscript(options: {
       return { ...held, next: "stalled", etaSeconds: null, etaBasis: null };
     }
     const view = outlook(video, facts);
+    // Late: nothing says any more when this job ends. A download that shows its progress says;
+    // otherwise a job this far past what was expected of it is late whatever its progress
+    // promises. A transcription with nothing to go by is not waited for past what the turn can
+    // wait; a job still queued or fetching a video of unknown length, which cannot say anything
+    // yet, is not called late that early.
+    // A promise from progress that has not held: the job is stuck where progress does not show.
+    const fromProgress =
+      view?.estimate && (view.estimate.basis === "progress" || view.estimate.basis === "download")
+        ? view.estimate
+        : null;
+    const stuck =
+      fromProgress !== null &&
+      memory !== undefined &&
+      facts.ageSeconds !== null &&
+      outrun(memory.log, `${memory.key}:${state}`, {
+        progress: video.transcript.state === "queued" ? 0 : (video.transcript.progress ?? 0),
+        age: facts.ageSeconds,
+        promisedSeconds: fromProgress.seconds,
+      });
     const late =
-      view !== null &&
-      (view.overdueSeconds > LONG_ETA_SECONDS ||
-        (view.estimate === null && view.overdueSeconds > options.horizonSeconds));
+      stuck ||
+      (view !== null &&
+        view.estimate?.basis !== "download" &&
+        (view.overdueSeconds > LONG_ETA_SECONDS ||
+          (view.estimate === null &&
+            state === "transcribing" &&
+            view.overdueSeconds > options.horizonSeconds)));
     if (late) {
       // Not an estimate: when to ask again. Nothing says when this job will end, and holding on
       // would only spend the turn.

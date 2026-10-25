@@ -46,14 +46,19 @@ describe("the listing a release is compared by", () => {
   });
 });
 
-describe("deploy/remote.sh decides on a restart from the listings", () => {
+describe("deploy/remote.sh restarts DeepTutor exactly when its tools are not this release's", () => {
   let root: string;
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "verbatim-listing-"));
-    // macOS has no `timeout`; the server's runs the command it is given, as this does.
     mkdirSync(join(root, "bin"));
+    // macOS has no `timeout`; the server's runs the command it is given, as this does.
     writeFileSync(join(root, "bin/timeout"), '#!/usr/bin/env bash\nshift\nexec "$@"\n');
-    chmodSync(join(root, "bin/timeout"), 0o755);
+    // DeepTutor's container: `ps` names it, `restart` is written down (and fails on request).
+    writeFileSync(
+      join(root, "bin/docker"),
+      `#!/usr/bin/env bash\nif [[ "$1" == ps ]]; then echo deeptutor; exit 0; fi\necho "$*" >> "${join(root, "docker.log")}"\n[[ ! -f "${join(root, "docker.fails")}" ]]\n`,
+    );
+    for (const tool of ["timeout", "docker"]) chmodSync(join(root, "bin", tool), 0o755);
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -72,52 +77,117 @@ describe("deploy/remote.sh decides on a restart from the listings", () => {
     return dir;
   }
 
-  /** The block of remote.sh that decides, run on its own, with this machine's bun. */
-  function decides(previous: string, next: string): boolean {
+  const seen = () => join(root, "deeptutor-tools.sha256");
+
+  /**
+   * The block of remote.sh that decides and restarts, run on its own with this machine's bun and
+   * the stubs: whether DeepTutor was restarted, and what is then on record as given to it.
+   */
+  function install(previous: string, next: string, env: Record<string, string> = {}) {
     const script = readFileSync(join(import.meta.dir, "../../../../deploy/remote.sh"), "utf8");
-    const block = /# >>> tools-changed[^\n]*\n([\s\S]*?)# <<< tools-changed/.exec(script)?.[1];
-    if (!block) throw new Error("remote.sh has no tools-changed block");
+    const block = /# >>> deeptutor-tools[^\n]*\n([\s\S]*?)# <<< deeptutor-tools/.exec(script)?.[1];
+    if (!block) throw new Error("remote.sh has no deeptutor-tools block");
+    const body = block
+      .replaceAll("/usr/local/bin/bun", process.execPath)
+      .replaceAll("/var/lib/verbatim/deeptutor-tools.sha256", seen());
+    rmSync(join(root, "docker.log"), { force: true });
     const run = Bun.spawnSync(
       [
         "bash",
         "-c",
-        `set -euo pipefail\nprevious="$1"\nRELEASE="$2"\n${block.replaceAll("/usr/local/bin/bun", process.execPath)}\necho "changed=\${tools_changed}"`,
+        `set -euo pipefail\nprevious="$1"\nRELEASE="$2"\n${body}`,
         "remote.sh",
         previous,
         next,
       ],
-      { env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}` } },
+      { env: { ...process.env, ...env, PATH: `${join(root, "bin")}:${process.env.PATH}` } },
     );
-    const said = run.stdout.toString().trim();
     if (run.exitCode !== 0) throw new Error(`the block failed: ${run.stderr.toString()}`);
-    return said === "changed=1";
+    let log = "";
+    try {
+      log = readFileSync(join(root, "docker.log"), "utf8");
+    } catch {}
+    let given: string | null = null;
+    try {
+      given = readFileSync(seen(), "utf8").trim();
+    } catch {}
+    return { restarted: log.includes("restart deeptutor"), given };
   }
 
   const A = "a".repeat(64);
   const B = "b".repeat(64);
+  const remember = (hash: string) => writeFileSync(seen(), `${hash}\n`);
 
-  test("the same listing: no restart, whatever else changed in the tools file", () => {
-    expect(decides(release("old", "v1", A), release("new", "v2", A))).toBe(false);
+  test("what DeepTutor was given decides, whatever the release before published", () => {
+    remember(A);
+    expect(install(release("old", "v1", B), release("new", "v2", A))).toEqual({
+      restarted: false,
+      given: A,
+    });
+    remember(A);
+    expect(install(release("old1", "same", A), release("new1", "same", B))).toEqual({
+      restarted: true,
+      given: B,
+    });
   });
 
-  test("another listing: a restart, even with the tools file as it was", () => {
-    expect(decides(release("old", "same", A), release("new", "same", B))).toBe(true);
+  test("the same release shipped again after an install that stopped short still restarts it", () => {
+    const again = release("again", "v2", B);
+    remember(A);
+    expect(install(again, again)).toEqual({ restarted: true, given: B });
+    // Once it has them, shipping it once more restarts nothing.
+    expect(install(again, again)).toEqual({ restarted: false, given: B });
+    // With nothing on record, an install of the same release cannot know, and restarts.
+    rmSync(seen());
+    expect(install(again, again)).toEqual({ restarted: true, given: B });
   });
 
-  test("an old release without the listing script is compared by the tools file, as before", () => {
-    expect(decides(release("old", "v1"), release("new", "v2", A))).toBe(true);
-    expect(decides(release("old1", "same"), release("new1", "same", A))).toBe(false);
+  test("with nothing on record: the previous release's listing, else its tools file, as before", () => {
+    expect(install(release("old", "same", A), release("new", "same", A))).toEqual({
+      restarted: false,
+      given: A,
+    });
+    rmSync(seen());
+    expect(install(release("old1", "same", A), release("new1", "same", B))).toEqual({
+      restarted: true,
+      given: B,
+    });
+    rmSync(seen());
+    expect(install(release("old2", "v1"), release("new2", "v2", A)).restarted).toBe(true);
+    rmSync(seen());
+    expect(install(release("old3", "same"), release("new3", "same", A)).restarted).toBe(false);
   });
 
-  test("a listing that cannot be had falls back to the tools file too", () => {
-    expect(decides(release("old", "v1", null), release("new", "v2", A))).toBe(true);
-    expect(decides(release("old1", "same", A), release("new1", "same", null))).toBe(false);
-    expect(decides(release("old2", "same", "not a hash"), release("new2", "same", A))).toBe(false);
+  test("a listing that cannot be had falls back to the tools file, and records nothing", () => {
+    remember(A);
+    expect(install(release("old", "v1", A), release("new", "v2", null))).toEqual({
+      restarted: true,
+      given: A,
+    });
+    expect(install(release("old1", "same", A), release("new1", "same", "not a hash"))).toEqual({
+      restarted: false,
+      given: A,
+    });
   });
 
-  test("the first release, or the same one installed again, restarts nothing", () => {
-    const only = release("only", "v1", A);
-    expect(decides("", only)).toBe(false);
-    expect(decides(only, only)).toBe(false);
+  test("a restart that fails, or is skipped, leaves the old record so the next install tries again", () => {
+    remember(A);
+    writeFileSync(join(root, "docker.fails"), "");
+    expect(install(release("old", "v1", A), release("new", "v2", B))).toEqual({
+      restarted: true,
+      given: A,
+    });
+    rmSync(join(root, "docker.fails"));
+    expect(
+      install(release("old1", "v1", A), release("new1", "v2", B), { VERBATIM_KEEP_DEEPTUTOR: "1" }),
+    ).toEqual({ restarted: false, given: A });
+    expect(install(release("old2", "v1", A), release("new2", "v2", B))).toEqual({
+      restarted: true,
+      given: B,
+    });
+  });
+
+  test("the very first install restarts nothing and records what DeepTutor will connect to", () => {
+    expect(install("", release("only", "v1", A))).toEqual({ restarted: false, given: A });
   });
 });

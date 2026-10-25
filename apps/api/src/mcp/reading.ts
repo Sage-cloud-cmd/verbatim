@@ -119,42 +119,101 @@ export async function firstPage(ctx: ToolContext, video: VideoDetail): Promise<R
   }
 }
 
-/** The text so far a `later` answer carries: its words, where they stop, how far recognition is. */
-export type SoFar = { text: string; shownToMs: number; recognizedToMs: number };
+/**
+ * A page of the text a video's first transcription has recognised so far, as `get_transcript`
+ * gives it while there is no transcript yet: the same paging, said for what it is (not the
+ * transcript, no revision, no speakers, how far recognition has got), with how far that is.
+ */
+export type SoFarReading = Reading & { recognizedToMs: number };
 
 /**
- * The start of what a transcription that is still running has recognised, as one page to answer
- * from in the meantime: for a video's first transcript only (one being made again has its earlier
- * transcript, which `get_transcript` reads), and only what is there (null while nothing is). It
- * says what it is: not the transcript, no speakers, ending where recognition has got to.
+ * The text recognised so far, from `fromMs`, for a video whose first transcript is still being
+ * made; null when there is none to read (nothing recognised yet, or the video has a transcript:
+ * one being made again keeps its earlier one to read).
  */
-export function soFarPage(ctx: ToolContext, video: VideoDetail): SoFar | null {
+export function soFarReading(
+  ctx: ToolContext,
+  video: VideoDetail,
+  range: { fromMs: number; toMs?: number | undefined; maxChars: number },
+): SoFarReading | null {
   if (video.transcript.state !== "transcribing" || video.transcriptInfo !== null) return null;
   const segments = ctx.pipeline.textSoFar(ctx.userId, video.id);
   if (segments.length === 0) return null;
   const recognizedToMs = Math.max(...segments.map((s) => s.endMs));
+  const reached = formatTimestamp(recognizedToMs);
   const render = (p: Paragraph) => `${stamp(ctx.publicOrigin, video, p.startMs)} ${p.text}`;
   const length = video.durationMs === null ? "" : `，全长 ${formatTimestamp(video.durationMs)}`;
-  const header =
-    `# ${oneLine(video.title)} — 已经识别出来的部分（00:00–${formatTimestamp(recognizedToMs)}${length}）\n\n` +
+  const header = (startMs: number) =>
+    `# ${oneLine(video.title)} — 已经识别出来的部分（从 ${formatTimestamp(startMs)} 起；已识别到 ${reached}${length}）\n\n` +
     "转录还没完成，这不是完整原文：后面的还在识别；没有标注说话人，专名和术语可能有同音错字；全部转完后会换成正式原文。\n\n";
   const page = transcriptPage({
     paragraphs: groupParagraphs(segments),
-    fromMs: 0,
-    maxChars: MCP_PAGE_CHARS,
-    usedChars: header.length,
+    fromMs: range.fromMs,
+    toMs: range.toMs,
+    maxChars: range.maxChars,
+    usedChars: header(range.fromMs).length,
     render,
   });
-  if (page.paragraphs.length === 0) return null;
-  const shownToMs = Math.max(...page.paragraphs.map((p) => p.endMs));
+  const nextFromSeconds = page.nextFromMs === null ? null : page.nextFromMs / 1000;
+  const shownToMs = page.paragraphs.length ? Math.max(...page.paragraphs.map((p) => p.endMs)) : 0;
+  const structured = {
+    video_id: video.id,
+    title: video.title,
+    paragraphs: page.paragraphs.map((p) => ({
+      start_seconds: p.startMs / 1000,
+      end_seconds: p.endMs / 1000,
+      text: p.text,
+      link: momentLink(ctx.publicOrigin, video, p.startMs),
+    })),
+    next_from_seconds: nextFromSeconds,
+    transcript_revision: null,
+    origin: null,
+    has_more: nextFromSeconds !== null,
+    // The range is read in full only where recognition has got past its end.
+    complete: nextFromSeconds === null && range.toMs !== undefined && range.toMs <= recognizedToMs,
+    returned_range: page.paragraphs.length
+      ? { from_seconds: (page.paragraphs[0]?.startMs ?? 0) / 1000, to_seconds: shownToMs / 1000 }
+      : null,
+    speakers_pending: false,
+    text_so_far: { recognized_to_seconds: recognizedToMs / 1000 },
+  };
+  const first = page.paragraphs[0];
+  if (!first) {
+    return {
+      text: `「${oneLine(video.title)}」这一段还没识别出来：转录还没完成，已识别到 ${reached}${length}。`,
+      structured,
+      recognizedToMs,
+    };
+  }
   const footer =
-    page.nextFromMs === null
-      ? ""
-      : `\n\n（已经识别到 ${formatTimestamp(recognizedToMs)}，这里只放了到 ${formatTimestamp(shownToMs)} 的部分）`;
+    nextFromSeconds === null
+      ? `（已识别的部分到此为止：已识别到 ${reached}${length}，后面的还在识别；要全文就用 get_video_status（video_id: \`${video.id}\`）等它转完）`
+      : `（已识别的部分还有）下一页：from_seconds=${nextFromSeconds}`;
   return {
-    text: `${header}${page.paragraphs.map(render).join("\n\n")}${footer}`,
-    shownToMs,
+    text: `${header(first.startMs)}${page.paragraphs.map(render).join("\n\n")}\n\n${footer}`,
+    structured,
     recognizedToMs,
+  };
+}
+
+/** The text so far a `later` answer carries: its words, where they stop, how far recognition is. */
+export type SoFar = {
+  text: string;
+  shownToMs: number;
+  recognizedToMs: number;
+  /** Where the next page of the text so far starts; null when the answer carries all of it. */
+  nextFromSeconds: number | null;
+};
+
+/** The start of the text so far, one page of it, for an answer that says `later`. */
+export function soFarPage(ctx: ToolContext, video: VideoDetail): SoFar | null {
+  const reading = soFarReading(ctx, video, { fromMs: 0, maxChars: MCP_PAGE_CHARS });
+  if (!reading?.structured.returned_range) return null;
+  return {
+    text: reading.text,
+    shownToMs: reading.structured.returned_range.to_seconds * 1000,
+    recognizedToMs: reading.recognizedToMs,
+    nextFromSeconds: reading.structured.next_from_seconds,
   };
 }
 

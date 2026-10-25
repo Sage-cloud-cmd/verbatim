@@ -18,7 +18,7 @@ import type { z } from "zod";
 import { ToolFailure } from "./errors";
 import { revisionChanged, videoContext } from "./materials";
 import { factsReader, type Pipeline } from "./pipeline";
-import { firstPage, pageInfo, readTranscript, soFarPage } from "./reading";
+import { firstPage, pageInfo, readTranscript, soFarPage, soFarReading } from "./reading";
 import { searchVideos } from "./search";
 import {
   activeLimitText,
@@ -50,6 +50,7 @@ import {
   awaitTranscript,
   type Held,
   LONG_ETA_SECONDS,
+  type ProgressLog,
   pollUntil,
   progressPercent,
   progressReporter,
@@ -82,6 +83,11 @@ export type ToolContext = {
   defaultWaitSeconds: number;
   /** Time and sleep while holding on; tests replace it so that nothing really waits. */
   clock?: WaitClock | undefined;
+  /**
+   * What the server remembers of running jobs' progress across calls (one per server), so that a
+   * job stuck at a percentage is not promised to be done in seconds call after call.
+   */
+  progressLog?: ProgressLog | undefined;
   /** Aborts when the server is told to stop: calls that are holding on answer at once. */
   stopping?: AbortSignal | undefined;
   /**
@@ -201,6 +207,9 @@ function holdOn(
     facts: factsReader(ctx.pipeline, ctx.userId),
     waitSeconds,
     horizonSeconds: WAITS_AHEAD * ctx.defaultWaitSeconds,
+    progressLog: ctx.progressLog
+      ? { log: ctx.progressLog, key: `${ctx.userId}:${videoId}` }
+      : undefined,
     signal: call?.signal,
     stop: ctx.stopping,
     clock: ctx.clock,
@@ -335,7 +344,17 @@ export const toolHandlers: Handlers = {
     const own = ownVideoLink(ctx.publicOrigin, url);
     let response: CreateVideoResponse;
     if (own) {
-      response = { video: await ctx.library.getVideo(ctx.userId, own.id), reused: true };
+      const video = await ctx.library.getVideo(ctx.userId, own.id).catch((error: unknown) => {
+        // Someone else's video and one that is gone are told apart by nothing, as everywhere;
+        // looking for it with list_videos or search_videos would not find it either.
+        if (error instanceof DomainError && error.code === "not_found") {
+          throw new ToolFailure(
+            "这个视频不在当前的视频库里（可能不是这个账号的，或已删除），请发原视频的链接。",
+          );
+        }
+        throw error;
+      });
+      response = { video, reused: true };
     } else if (extensionOnly) {
       // 小鹅通 and YouTube arrive through the extension; the server cannot fetch them, but it may
       // already have one.
@@ -479,6 +498,12 @@ export const toolHandlers: Handlers = {
     // The transcript there is, also while it is being made again: the old one stays until the
     // new one replaces it, and a page names its revision.
     if (video.transcript.state !== "ready" && video.transcriptInfo === null) {
+      // A first transcript still being made: what is recognised of it so far, said for what it
+      // is, so that an answer that could not wait for it can still read on.
+      const range = { fromMs, toMs, maxChars: input.max_chars };
+      const partial =
+        input.expected_revision === undefined ? soFarReading(ctx, video, range) : null;
+      if (partial) return { text: partial.text, structured: partial.structured };
       throw notReady(ctx, video);
     }
 
@@ -605,6 +630,14 @@ export const toolHandlers: Handlers = {
         return {
           text: `还没收到文件（链接到 ${link.expiresAt} 前有效）。上传页会先在用户的设备上把声音提取出来（页面上显示「正在提取声音」），然后才开始上传，文件大的话这一步要一会儿。下一步：告诉用户还没收到；如果页面显示正在处理，等它显示「已交给 Verbatim」再说一声；还没选文件的话，请他打开链接选一个视频或音频文件。这一轮不要再等。`,
           structured: { ...where, uploading: false, ...nothing, next: "upload" as const },
+        };
+      }
+      // A server that is restarting is not called again in this turn: the call would find nobody
+      // there, and DeepTutor loses its connection for half a minute over it.
+      if (ctx.stopping?.aborted) {
+        return {
+          text: `文件正在上传，还没有传完。服务器正在重启（更新版本），这次没有接着等。下一步：这一轮不要再调用 Verbatim 的工具；告诉用户服务器正在更新，请他一分钟后看一下上传页面：传断了就点「重试」，显示「已交给 Verbatim」后再说一声；他回来后调用 ${again}。`,
+          structured: { ...where, uploading: true, ...nothing, next: "upload" as const },
         };
       }
       // The same patience as for a transcript: past it, how long is the person's to say.
