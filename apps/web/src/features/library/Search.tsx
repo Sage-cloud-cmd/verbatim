@@ -44,12 +44,22 @@ function collect(pages: SearchResult[]) {
 }
 
 /**
- * Titles and transcripts at once, a page of hits at a time. `typing` while the debounce has not
- * caught up; `behind` while the hits on hand are not for the term asked for (they stay up,
- * dimmed, until its own arrive).
+ * A term this short is not searched while it is typed: across the whole library one character
+ * matches nearly everything and costs the server the most, and the second character usually
+ * follows at once (a Chinese input method gives whole words anyway). Enter searches it all the
+ * same.
  */
-export function useLibrarySearch(term: string) {
+const TYPED_MIN_CHARS = 2;
+
+/**
+ * Titles and transcripts at once, a page of hits at a time. `asked`: the term the person pressed
+ * Enter on, searched however short. `typing` while the debounce has not caught up; `behind`
+ * while the hits on hand are not for the term asked for (they stay up, dimmed, until its own
+ * arrive); `tooShort` while the term waits for a second character or Enter.
+ */
+export function useLibrarySearch(term: string, asked: string | null = null) {
   const q = useDebounced(term.trim(), 300);
+  const enabled = q.length > 0 && (Array.from(q).length >= TYPED_MIN_CHARS || asked === q);
   const search = useInfiniteQuery({
     queryKey: keys.search(q),
     queryFn: ({ signal, pageParam }) =>
@@ -57,14 +67,23 @@ export function useLibrarySearch(term: string) {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     select: (data) => collect(data.pages),
-    enabled: q.length > 0,
+    enabled,
     staleTime: 30_000,
     // Coming back from a result finds the hits still there.
     gcTime: 30 * 60_000,
     placeholderData: keepPreviousData,
   });
   const typing = term.trim() !== q;
-  return { q, typing, behind: typing || search.isPlaceholderData || search.isPending, search };
+  // Hits for this very term, searched before (Enter, then back from a result), still count.
+  const tooShort =
+    q.length > 0 && !enabled && !typing && (search.isPlaceholderData || !search.data);
+  return {
+    q,
+    typing,
+    tooShort,
+    behind: typing || search.isPlaceholderData || search.isPending,
+    search,
+  };
 }
 export type LibrarySearch = ReturnType<typeof useLibrarySearch>;
 
@@ -109,9 +128,17 @@ function HitTitle({ title, term }: { title: string; term: string }) {
 /**
  * `value` is the term in the URL; `onChange` puts a new one there. What is being typed is the
  * box's own: letters of an unfinished composition (pinyin on its way to characters) stay here and
- * are not searched for.
+ * are not searched for. `onSubmit`: Enter was pressed on this text (a search however short).
  */
-export function SearchBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function SearchBox({
+  value,
+  onChange,
+  onSubmit,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onSubmit?: (v: string) => void;
+}) {
   const [text, setText] = useState(value);
   const composing = useRef(false);
   // The URL's term changed by other means (back, forward, a link): the box follows.
@@ -149,6 +176,7 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (v: st
           // The Enter that picks a pinyin candidate (Safari sends it with keyCode 229, after
           // the composition has ended) is not a search.
           if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+          onSubmit?.(e.currentTarget.value);
           // On a phone this closes the keyboard, so the results are not left behind it.
           e.currentTarget.blur();
         }}
@@ -197,7 +225,7 @@ function countOf(found: ReturnType<typeof collect>, complete: boolean): string {
 
 /** The heading, one row per video with its matching lines, and 加载更多 while the server has more. */
 export function SearchResults({
-  search: { q, typing, behind, search },
+  search: { q, typing, tooShort, behind, search },
 }: {
   search: LibrarySearch;
 }) {
@@ -206,6 +234,18 @@ export function SearchResults({
   const hits = found?.hits;
   // A count for the term before this one would be a wrong one.
   const counted = behind || !found ? null : found;
+  // The rows opened to all their lines, for this term only: a new search starts closed.
+  const [opened, setOpened] = useState<{ q: string; ids: ReadonlySet<string> }>({
+    q: "",
+    ids: new Set(),
+  });
+  const isOpen = (id: string) => opened.q === q && opened.ids.has(id);
+  const toggle = (id: string) =>
+    setOpened((prev) => {
+      const ids = new Set(prev.q === q ? prev.ids : []);
+      if (!ids.delete(id)) ids.add(id);
+      return { q, ids };
+    });
   const more = useLoadMoreInView<HTMLButtonElement>(
     counted !== null &&
       search.hasNextPage &&
@@ -219,7 +259,9 @@ export function SearchResults({
         搜索结果{counted ? ` · ${countOf(counted, !search.hasNextPage)}` : ""}
       </h2>
       <section className="list hits" aria-label="搜索结果" aria-busy={behind}>
-        {search.isError && !typing && !hits ? (
+        {tooShort ? (
+          <p className="list-line list-quiet">再输入一个字，或按回车搜索「{q}」。</p>
+        ) : search.isError && !typing && !hits ? (
           <div className="list-line">
             <ErrorNote
               message={describeError(search.error)}
@@ -233,6 +275,9 @@ export function SearchResults({
         ) : (
           found?.groups.map((group) => {
             const video = { to: "/videos/$id", params: { id: group.videoId } } as const;
+            const open = isOpen(group.videoId);
+            const hidden = group.lines.length - group.firstLines.length;
+            const lines = open ? group.lines : group.firstLines;
             return (
               <article key={group.videoId} className="hit">
                 {/* The title is the same link, for keyboards and screen readers. */}
@@ -248,9 +293,9 @@ export function SearchResults({
                     <span>{group.count} 处</span>
                     {group.titleMatch ? <span className="hit-at">标题</span> : null}
                   </span>
-                  {group.lines.length > 0 ? (
+                  {lines.length > 0 ? (
                     <ul className="hit-lines">
-                      {group.lines.map((line) => (
+                      {lines.map((line) => (
                         <li key={line.startMs}>
                           <Link {...video} search={{ t: line.startMs }} className="hit-line">
                             <span className="hit-at">{formatTimestamp(line.startMs)}</span>
@@ -261,6 +306,16 @@ export function SearchResults({
                         </li>
                       ))}
                     </ul>
+                  ) : null}
+                  {hidden > 0 ? (
+                    <button
+                      type="button"
+                      className="hit-more"
+                      aria-expanded={open}
+                      onClick={() => toggle(group.videoId)}
+                    >
+                      {open ? "收起" : `还有 ${hidden} 处 · 展开`}
+                    </button>
                   ) : null}
                 </div>
               </article>

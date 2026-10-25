@@ -3,6 +3,14 @@
 // that matched under it, each opening the video at its moment. Pure, so the rules can be tested.
 import type { SearchHit, SearchResult } from "@verbatim/contract";
 
+/**
+ * How many of a video's lines its row shows before 「展开」: one video with many matches must not
+ * push the other videos far down the page.
+ */
+export const FIRST_LINES = 3;
+
+type Line = SearchHit & { startMs: number };
+
 export type HitGroup = {
   videoId: string;
   title: string;
@@ -11,7 +19,12 @@ export type HitGroup = {
   /** The title itself matched. */
   titleMatch: boolean;
   /** The lines that matched, as loaded so far, in the order they are spoken. */
-  lines: (SearchHit & { startMs: number })[];
+  lines: Line[];
+  /**
+   * The lines the row shows until it is opened: the `FIRST_LINES` the server named first (it
+   * names a video's best matches first), in the order they are spoken.
+   */
+  firstLines: Line[];
   /** How many matches the video has in all: the server's count when it gave one, else as loaded. */
   count: number;
 };
@@ -37,6 +50,7 @@ export function groupHits(
         coverUrl: hit.coverUrl,
         titleMatch: false,
         lines: [],
+        firstLines: [],
         count: 0,
       };
       groups.set(hit.videoId, group);
@@ -44,8 +58,11 @@ export function groupHits(
     if (hit.match === "title" || hit.startMs === null) group.titleMatch = true;
     else group.lines.push({ ...hit, startMs: hit.startMs });
   }
+  const bySpokenOrder = (a: Line, b: Line) => a.startMs - b.startMs;
   for (const group of groups.values()) {
-    group.lines.sort((a, b) => a.startMs - b.startMs);
+    // Still in the server's order here: its first are its best.
+    group.firstLines = group.lines.slice(0, FIRST_LINES).sort(bySpokenOrder);
+    group.lines.sort(bySpokenOrder);
     const loaded = group.lines.length + (group.titleMatch ? 1 : 0);
     group.count = Math.max(loaded, counts.get(group.videoId) ?? 0);
   }
