@@ -361,6 +361,8 @@ export type TranscriptInput = {
    */
   info: {
     backupBecause: string | null;
+    /** The backup made only some stretches; the primary the rest (`enginesShared`). */
+    partialBackup: boolean;
     gaps: readonly { startMs: number; endMs: number }[];
     speakersMissing: string | null;
   } | null;
@@ -410,9 +412,10 @@ export function transcriptTop(input: TranscriptInput, actions: ViewActions): Nod
   }
   if (state.state === "ready" && input.info) {
     // How this transcript came about, where that matters to whoever reads it, as on the website.
-    const { backupBecause, gaps, speakersMissing } = input.info;
+    const { backupBecause, partialBackup, gaps, speakersMissing } = input.info;
     if (backupBecause) {
-      nodes.push(note("warn", backupText(backupBecause), null, button("去设置", actions.settings)));
+      const text = backupText(backupBecause, partialBackup);
+      nodes.push(note("warn", text, null, button("去设置", actions.settings)));
     }
     const missing = gapsText(gaps);
     if (missing) nodes.push(note("warn", missing, null));

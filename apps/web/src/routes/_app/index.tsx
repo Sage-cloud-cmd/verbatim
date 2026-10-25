@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import type { LibraryCategory, LibrarySort } from "@verbatim/contract";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { limitsQuery, loadLibrary, videosQuery } from "../../api/queries";
 import { CategoryBar, useLibraryCounts } from "../../features/library/Categories";
 import { Composer } from "../../features/library/Composer";
@@ -32,7 +32,9 @@ function LibraryPage() {
   const limits = useQuery(limitsQuery).data;
   const counts = useLibraryCounts();
   const list = useInfiniteQuery(videosQuery(category, sort));
-  const search = useLibrarySearch(term);
+  // The term Enter was pressed on: searched however short (a single character is not, as typed).
+  const [asked, setAsked] = useState<string | null>(null);
+  const search = useLibrarySearch(term, asked);
   const phone = useMediaQuery("(max-width: 719px)");
   const reduced = useReducedMotion();
   const bar = useRef<HTMLDivElement>(null);
@@ -81,7 +83,17 @@ function LibraryPage() {
     bar.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
   }
 
-  const searchBox = empty && !searching ? null : <SearchBox value={term} onChange={setTerm} />;
+  const searchBox =
+    empty && !searching ? null : (
+      <SearchBox
+        value={term}
+        onChange={setTerm}
+        onSubmit={(value) => {
+          setTerm(value);
+          setAsked(value.trim());
+        }}
+      />
+    );
 
   return (
     <main className="library">

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   changedFiles,
   contentsOf,
+  liveVersion,
   type Packed,
   packVerdict,
   parsePacked,
@@ -46,6 +47,66 @@ test("a version raised without recording what it holds stops too, and says how t
     expect(verdict.ok).toBe(false);
     expect(verdict.ok ? "" : verdict.message).toContain("bun deploy/pack-extension.ts --record");
   }
+});
+
+test("a version already live with other contents must be raised: recording it again is not offered", () => {
+  const changed = { ...built, "content-scripts/platform.js": hash("c") };
+  const live = packVerdict(packed("0.6.0"), "0.6.0", changed, "0.6.0");
+  expect(live.ok).toBe(false);
+  const said = live.ok ? "" : live.message;
+  expect(said).toContain("已经在线上了");
+  expect(said).toContain("升一级");
+  expect(said).not.toContain("还没发布过");
+  // Live is an older version, or the site could not be asked: both ways out are offered.
+  for (const other of ["0.5.0", null]) {
+    const verdict = packVerdict(packed("0.6.0"), "0.6.0", changed, other);
+    expect(verdict.ok ? "" : verdict.message).toContain("还没发布过");
+  }
+  // Nothing changed: the version may go out again as it is.
+  expect(packVerdict(packed("0.6.0"), "0.6.0", { ...built }, "0.6.0")).toEqual({ ok: true });
+  // And the record of a live version is not replaced either.
+  expect(recordVerdict(packed("0.6.0"), "0.6.0", changed, "0.6.0").ok).toBe(false);
+  expect(recordVerdict(packed("0.6.0"), "0.6.0", changed, "0.5.0").ok).toBe(true);
+  expect(recordVerdict(packed("0.5.0"), "0.6.0", changed, "0.5.0").ok).toBe(true);
+});
+
+test("the live version is read from the site's extension.json, and left out when it cannot be", async () => {
+  const release = {
+    version: "0.6.0",
+    file: "/downloads/verbatim-extension-0.6.0.zip",
+    size: 195_458,
+    sha256: hash("e"),
+    releasedAt: "2026-10-25T15:33:01.654Z",
+  };
+  const asked: string[] = [];
+  const answering = (response: () => Response) => async (url: string) => {
+    asked.push(url);
+    return response();
+  };
+  expect(
+    await liveVersion(
+      "https://v.example",
+      answering(() => Response.json(release)),
+    ),
+  ).toBe("0.6.0");
+  expect(asked).toEqual(["https://v.example/downloads/extension.json"]);
+  // The site's own page where no release is, something else, a refusal: nothing is known.
+  const html = () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } });
+  expect(await liveVersion("https://v.example", answering(html))).toBeNull();
+  const other = () => Response.json({ version: "latest" });
+  expect(await liveVersion("https://v.example", answering(other))).toBeNull();
+  const refused = () => Response.json(release, { status: 502 });
+  expect(await liveVersion("https://v.example", answering(refused))).toBeNull();
+  const offline = async () => {
+    throw new TypeError("fetch failed");
+  };
+  expect(await liveVersion("https://v.example", offline)).toBeNull();
+  // A site that never answers is given up on after the deadline.
+  const silent = (_: string, init: RequestInit) =>
+    new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  expect(await liveVersion("https://v.example", silent, 20)).toBeNull();
 });
 
 test("the record only ever moves to a later version", () => {
