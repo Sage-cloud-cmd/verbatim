@@ -14,8 +14,12 @@ import {
   countCategories,
   coverPath,
   DomainError,
+  describeJobError,
+  extractUrl,
   inCategory,
+  JobFailure,
   type Library,
+  NO_LINK,
   noAudioReason,
   normalizeSegments,
   type OrderKey,
@@ -25,6 +29,7 @@ import {
   snippet,
   titleFromFilename,
   transcribePriority,
+  UNSUPPORTED_LINK,
   youtubeThumbnail,
 } from "@verbatim/core";
 import {
@@ -86,6 +91,20 @@ const EXTENSION_ONLY =
 /** What a lesson is called until the worker (or the page it came from) says otherwise. */
 const XUECHENG_PLACEHOLDER = "学丞课程视频";
 const RECOGNIZE_TIMEOUT_MS = 15_000;
+// Only a short link is followed over the network to be recognised: that is what took too long.
+const RECOGNIZE_TIMED_OUT = "解析链接用的时间太长，请稍后再试，或粘贴完整的视频链接";
+
+/**
+ * Why following a link failed, for the person who sent it. An adapter's `JobFailure` says it in
+ * words meant for them ("短链接解析失败，请稍后重试或粘贴完整链接"); anything else is not passed on.
+ */
+function recognitionFailure(error: unknown): string {
+  if (error instanceof JobFailure) {
+    if (error.code === "timed_out") return RECOGNIZE_TIMED_OUT;
+    return error.detail ?? describeJobError(error.code);
+  }
+  return "暂时无法解析这个链接，请稍后再试";
+}
 
 /** Removes everything on disk that belongs to a video (originals and kept audio). */
 export function removeVideoFiles(paths: DataPaths, videoId: string): void {
@@ -113,14 +132,21 @@ export function createLibrary(deps: LibraryDeps): Library {
     return video;
   }
 
+  /**
+   * The source a link names. When there is none, the person is told what went wrong in the
+   * adapter's own words where it has some (a short link that could not be followed), else
+   * which links are taken and the way round for the rest.
+   */
   async function recognize(input: string): Promise<RecognizedSource> {
     let source: RecognizedSource | null;
     try {
       source = await platforms.recognize(input, AbortSignal.timeout(RECOGNIZE_TIMEOUT_MS));
-    } catch {
-      throw new DomainError("unsupported_source", "无法解析这个链接");
+    } catch (error) {
+      throw new DomainError("unsupported_source", recognitionFailure(error));
     }
-    if (!source) throw new DomainError("unsupported_source", "无法识别这个链接");
+    if (!source) {
+      throw new DomainError("unsupported_source", extractUrl(input) ? UNSUPPORTED_LINK : NO_LINK);
+    }
     return source;
   }
 

@@ -9,6 +9,7 @@ export * from "./domain/providers";
 export * from "./domain/queue";
 export * from "./domain/search";
 export * from "./domain/share-text";
+export * from "./domain/sources";
 export * from "./domain/status";
 export * from "./domain/subtitles";
 export * from "./domain/timeline";
