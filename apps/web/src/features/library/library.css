@@ -759,6 +759,19 @@
 .hit-more:hover {
   color: var(--accent);
 }
+/* An opened row: what of its lines is still to load, then 收起, side by side. */
+.hit-more-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 16px;
+}
+.hit-more-note {
+  padding: 2px 0;
+  color: var(--mute);
+  font-size: 12.5px;
+  font-weight: 600;
+}
 .hit-cover .cover-empty {
   font-size: 24px;
 }
