@@ -24,7 +24,10 @@ export function isProcessing(video: Pick<VideoSummary, "transcript" | "notes">):
   );
 }
 
-/** Transcript or notes failed: the 失败 category. */
+/**
+ * Transcript or notes failed: the 失败 category. A transcript there to read is not failed, even
+ * when the latest attempt to transcribe it again did not finish (`ready` with `retryFailed`).
+ */
 export function hasFailed(video: Pick<VideoSummary, "transcript" | "notes">): boolean {
   return video.transcript.state === "failed" || video.notes.state === "failed";
 }

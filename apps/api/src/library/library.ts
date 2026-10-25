@@ -14,8 +14,12 @@ import {
   countCategories,
   coverPath,
   DomainError,
+  describeJobError,
+  extractUrl,
   inCategory,
+  JobFailure,
   type Library,
+  NO_LINK,
   noAudioReason,
   normalizeSegments,
   type OrderKey,
@@ -24,6 +28,8 @@ import {
   type RecognizedSource,
   snippet,
   titleFromFilename,
+  transcribePriority,
+  UNSUPPORTED_LINK,
   youtubeThumbnail,
 } from "@verbatim/core";
 import {
@@ -85,6 +91,20 @@ const EXTENSION_ONLY =
 /** What a lesson is called until the worker (or the page it came from) says otherwise. */
 const XUECHENG_PLACEHOLDER = "学丞课程视频";
 const RECOGNIZE_TIMEOUT_MS = 15_000;
+// Only a short link is followed over the network to be recognised: that is what took too long.
+const RECOGNIZE_TIMED_OUT = "解析链接用的时间太长，请稍后再试，或粘贴完整的视频链接";
+
+/**
+ * Why following a link failed, for the person who sent it. An adapter's `JobFailure` says it in
+ * words meant for them ("短链接解析失败，请稍后重试或粘贴完整链接"); anything else is not passed on.
+ */
+function recognitionFailure(error: unknown): string {
+  if (error instanceof JobFailure) {
+    if (error.code === "timed_out") return RECOGNIZE_TIMED_OUT;
+    return error.detail ?? describeJobError(error.code);
+  }
+  return "暂时无法解析这个链接，请稍后再试";
+}
 
 /** Removes everything on disk that belongs to a video (originals and kept audio). */
 export function removeVideoFiles(paths: DataPaths, videoId: string): void {
@@ -112,14 +132,21 @@ export function createLibrary(deps: LibraryDeps): Library {
     return video;
   }
 
+  /**
+   * The source a link names. When there is none, the person is told what went wrong in the
+   * adapter's own words where it has some (a short link that could not be followed), else
+   * which links are taken and the way round for the rest.
+   */
   async function recognize(input: string): Promise<RecognizedSource> {
     let source: RecognizedSource | null;
     try {
       source = await platforms.recognize(input, AbortSignal.timeout(RECOGNIZE_TIMEOUT_MS));
-    } catch {
-      throw new DomainError("unsupported_source", "无法解析这个链接");
+    } catch (error) {
+      throw new DomainError("unsupported_source", recognitionFailure(error));
     }
-    if (!source) throw new DomainError("unsupported_source", "无法识别这个链接");
+    if (!source) {
+      throw new DomainError("unsupported_source", extractUrl(input) ? UNSUPPORTED_LINK : NO_LINK);
+    }
     return source;
   }
 
@@ -141,21 +168,49 @@ export function createLibrary(deps: LibraryDeps): Library {
     );
   }
 
+  /** Transcribing again: a lesson of a course keeps its place behind what was asked for singly. */
   function queueTranscription(video: VideoRow): void {
     db.transaction(
       (tx) => {
         assertCanQueue(tx, video.userId);
-        enqueueJob(tx, { videoId: video.id, userId: video.userId, kind: "transcribe" }, now());
+        enqueueJob(
+          tx,
+          {
+            videoId: video.id,
+            userId: video.userId,
+            kind: "transcribe",
+            priority: transcribePriority(video.platform),
+          },
+          now(),
+        );
       },
       { behavior: "immediate" },
     );
   }
 
+  /** Nothing to read: transcribing failed and there is no earlier transcript either. */
   function failed(video: VideoRow): boolean {
     return summary(db, video).transcript.state === "failed";
   }
 
-  /** An already-known source: returned as is, re-queued first if its transcription failed. */
+  /**
+   * The latest transcription did not finish, whether or not an earlier transcript is still there
+   * to read (`retryFailed`): an import from the video's page may then try again with what it
+   * brings, as it always could after a failure.
+   */
+  function lastAttemptFailed(video: VideoRow): boolean {
+    const { transcript } = summary(db, video);
+    return (
+      transcript.state === "failed" ||
+      (transcript.state === "ready" && transcript.retryFailed !== undefined)
+    );
+  }
+
+  /**
+   * An already-known source: returned as is, re-queued first if there is nothing to read. A video
+   * with a transcript is not transcribed again just because its link came by once more (as
+   * DeepTutor does when asked about it): only 「重新转录」 does that.
+   */
   function reuse(video: VideoRow): CreateVideoResponse {
     if (failed(video) && canRefetch(video)) queueTranscription(video);
     return { video: summary(db, video), reused: true };
@@ -202,7 +257,8 @@ export function createLibrary(deps: LibraryDeps): Library {
               durationMs: known.durationMs ?? null,
             }),
           );
-          enqueueJob(tx, { videoId: row.id, userId, kind: "transcribe" }, now());
+          const priority = transcribePriority(source.platform);
+          enqueueJob(tx, { videoId: row.id, userId, kind: "transcribe", priority }, now());
           return row;
         },
         { behavior: "immediate" },
@@ -266,8 +322,10 @@ export function createLibrary(deps: LibraryDeps): Library {
     }
     return locks.run(`${userId}:${source.sourceKey}`, async () => {
       const existing = findVideoBySource(db, userId, source.sourceKey);
-      // Already there and not failed: done, being transcribed, or this very import asked twice.
-      if (existing && !failed(existing)) return { video: summary(db, existing), reused: true };
+      // Already there and its latest transcription did not fail: done, being transcribed, or this
+      // very import asked twice.
+      if (existing && !lastAttemptFailed(existing))
+        return { video: summary(db, existing), reused: true };
       const { video, jobId } = db.transaction(
         (tx) => {
           assertCanQueue(tx, userId);
@@ -317,7 +375,8 @@ export function createLibrary(deps: LibraryDeps): Library {
     const cover = request.coverUrl ?? youtubeThumbnail(source.canonicalUrl);
     return locks.run(`${userId}:${source.sourceKey}`, async () => {
       const existing = findVideoBySource(db, userId, source.sourceKey);
-      if (existing && !failed(existing)) return { video: summary(db, existing), reused: true };
+      if (existing && !lastAttemptFailed(existing))
+        return { video: summary(db, existing), reused: true };
       const video = db.transaction(
         (tx) => {
           const row =
@@ -539,9 +598,12 @@ export function createLibrary(deps: LibraryDeps): Library {
 
     async search(userId, query, first = "lines") {
       if (query.videoId !== undefined) owned(userId, query.videoId);
-      // A cursor belongs to one search in one order: handed to another it is refused.
+      // A cursor belongs to one search in one order: handed to another it is refused. Across the
+      // library the order became videos taking turns ("turns"): a cursor from before that would
+      // continue somewhere else in it, so it is refused too.
+      const order = query.videoId === undefined ? [first, "turns"] : [first];
       const scope = createHash("sha256")
-        .update(JSON.stringify([userId, query.q, query.videoId ?? null, first]))
+        .update(JSON.stringify([userId, query.q, query.videoId ?? null, ...order]))
         .digest("base64url");
       let offset = 0;
       if (query.cursor !== undefined) {
@@ -559,14 +621,17 @@ export function createLibrary(deps: LibraryDeps): Library {
           throw new DomainError("validation_failed");
         }
       }
-      const result = searchPage(
-        db,
-        userId,
-        query.q,
-        query.videoId,
-        offset,
-        query.limit,
-        first === "titles" ? "titles_first" : "lines_first",
+      // The counts and the page are read as of one moment, whatever the worker stores meanwhile.
+      const result = db.transaction((tx) =>
+        searchPage(
+          tx,
+          userId,
+          query.q,
+          query.videoId,
+          offset,
+          query.limit,
+          first === "titles" ? "titles_first" : "lines_first",
+        ),
       );
       const hits: SearchHit[] = result.hits.map((hit) => ({
         videoId: hit.videoId,
@@ -587,6 +652,7 @@ export function createLibrary(deps: LibraryDeps): Library {
           next < result.total
             ? Buffer.from(JSON.stringify({ scope, offset: next })).toString("base64url")
             : null,
+        ...(result.videos ? { videos: result.videos } : {}),
       };
     },
   };

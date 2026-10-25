@@ -46,6 +46,37 @@ export function summary(conn: Conn, video: VideoRow): VideoSummary {
   return only;
 }
 
+/** The most `VideoDetail.transcriptInfo.gaps` holds. */
+const MAX_GAPS = 200;
+
+const isMs = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/**
+ * The stretches the transcript has no text for, from `transcripts.gaps` (JSON `[[startMs, endMs],
+ * …]`, written by the worker). Read defensively: what is not a well-formed stretch is left out, and
+ * an unreadable column is no gaps rather than a video that cannot be shown.
+ */
+function gapsOf(raw: string | null): { startMs: number; endMs: number }[] {
+  if (!raw) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const gaps: { startMs: number; endMs: number }[] = [];
+  for (const item of parsed) {
+    if (!Array.isArray(item) || item.length !== 2) continue;
+    const [startMs, endMs]: unknown[] = item;
+    if (!isMs(startMs) || !isMs(endMs) || endMs <= startMs) continue;
+    gaps.push({ startMs, endMs });
+    if (gaps.length === MAX_GAPS) break;
+  }
+  return gaps;
+}
+
 /** A video's full record; what is on disk (`media`, `transcribeAgain`) the caller has looked up. */
 export function detail(
   conn: Conn,
@@ -53,6 +84,7 @@ export function detail(
   files: Pick<VideoDetail, "media" | "transcribeAgain">,
 ): VideoDetail {
   const transcript = findTranscript(conn, video.id);
+  const gaps = gapsOf(transcript?.gaps ?? null);
   const brief = summary(conn, video);
   const live =
     brief.notes.state === "generating"
@@ -66,6 +98,8 @@ export function detail(
           origin: transcript.origin,
           engine: transcript.engine,
           ...(transcript.backupBecause ? { backupBecause: transcript.backupBecause } : {}),
+          ...(gaps.length > 0 ? { gaps } : {}),
+          ...(transcript.speakersMissing ? { speakersMissing: transcript.speakersMissing } : {}),
           segmentCount: transcript.segmentCount,
           revision: transcript.revision,
           updatedAt: transcript.updatedAt.toISOString(),

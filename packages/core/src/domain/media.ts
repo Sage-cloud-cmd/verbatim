@@ -70,9 +70,11 @@ export function audioMime(path: string): string {
  * Why a video cannot be transcribed again (`VideoDetail.transcribeAgain` is false): the server
  * has neither the original nor the kept audio, and only Bilibili, Douyin, 学丞 and public links can be
  * fetched again. The API refuses with these words; the website shows them in place of the button.
+ * A 小鹅通 lesson is handed over again from its own page: the extension's panel offers that once
+ * its transcription has failed, and the server takes the import over the old one (no deleting).
  */
 export function noAudioReason(platform: Platform): string {
   if (platform === "youtube") return "YouTube 视频是用字幕导入的，没有音频可以重新转录";
   if (platform === "upload") return "音频已经不在服务器上了，请重新上传这个文件";
-  return "音频已经不在服务器上了：删除这个视频后，回到视频页面用浏览器扩展重新导入";
+  return "音频已经不在服务器上了：请在电脑上打开这个视频的页面，点 Verbatim 扩展面板里的「重新交给 Verbatim」";
 }
