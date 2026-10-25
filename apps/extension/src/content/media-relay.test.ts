@@ -7,6 +7,7 @@ import {
   type MissStore,
   mediaImport,
   type RelayOutcome,
+  XIAOE_PLAY_FIRST,
   XIAOE_STILL_NO_AUDIO,
 } from "./media-relay";
 
@@ -174,8 +175,8 @@ describe("a 小鹅通 lesson whose address cannot be read, again", () => {
   const xiaoe = recognizePage(
     `https://shop1.h5.xet.pomoho.com/p/course/video/${LESSON}`,
   ) as Extract<VideoPage, { platform: "xiaoe" }>;
-  const message = (outcome: RelayOutcome, misses: number) => {
-    const result = mediaImport(xiaoe, outcome, undefined, misses);
+  const message = (outcome: RelayOutcome, misses: number, played = true) => {
+    const result = mediaImport(xiaoe, outcome, undefined, misses, played);
     return result.ok ? "" : result.message;
   };
 
@@ -233,6 +234,18 @@ describe("a 小鹅通 lesson whose address cannot be read, again", () => {
     expect(XIAOE_STILL_NO_AUDIO).toContain("没登录");
     expect(XIAOE_STILL_NO_AUDIO).toContain("没买这节课");
     expect(XIAOE_STILL_NO_AUDIO).toContain("上传");
+    // Refreshed and clicked again straight away, the video never played: that is the likely reason
+    // and comes first, before blaming the login, the purchase or the site.
+    for (const outcome of [{ kind: "unseen" }, { kind: "nohook" }, { kind: "spent" }] as const) {
+      const unplayed = message(outcome, 2, false);
+      expect(unplayed).toBe(XIAOE_PLAY_FIRST);
+      expect(message(outcome, 1, false)).not.toBe(XIAOE_PLAY_FIRST);
+    }
+    expect(XIAOE_PLAY_FIRST.indexOf("先让视频在页面上播放几秒")).toBeGreaterThan(-1);
+    expect(XIAOE_PLAY_FIRST.indexOf("先让视频在页面上播放几秒")).toBeLessThan(
+      XIAOE_PLAY_FIRST.indexOf("没登录"),
+    );
+    expect(XIAOE_PLAY_FIRST).toContain("上传");
     // A lesson that has no separate audio already says what to do, the first time.
     expect(message({ kind: "unusable" }, 3)).toContain("上传");
     expect(message({ kind: "unusable" }, 3)).not.toBe(XIAOE_STILL_NO_AUDIO);

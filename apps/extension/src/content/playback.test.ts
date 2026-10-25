@@ -1,5 +1,23 @@
 import { expect, test } from "bun:test";
-import { pickVideo } from "./playback";
+import { pickVideo, videoHasPlayed } from "./playback";
+
+test("a page's video has played once some of it has, even when it is paused now", () => {
+  const page = (...videos: { played: number; currentTime: number }[]) =>
+    ({
+      querySelectorAll: () =>
+        videos.map((video) => ({
+          played: { length: video.played },
+          currentTime: video.currentTime,
+        })),
+    }) as unknown as Document;
+  expect(videoHasPlayed(page())).toBe(false);
+  expect(videoHasPlayed(page({ played: 0, currentTime: 0 }))).toBe(false);
+  // Played a little and paused, or moved on to a later point: it has started.
+  expect(videoHasPlayed(page({ played: 0, currentTime: 0 }, { played: 1, currentTime: 0 }))).toBe(
+    true,
+  );
+  expect(videoHasPlayed(page({ played: 0, currentTime: 4.2 }))).toBe(true);
+});
 
 test("seeking picks the page's real video, not the first in the document", () => {
   const paused = (visibleArea: number, area = visibleArea) => ({

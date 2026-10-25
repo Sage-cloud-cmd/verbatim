@@ -447,15 +447,17 @@ export function createSession(deps: SessionDeps) {
   // ------------------------------------------------------------------ the text so far
 
   /**
-   * Whether the text recognised so far is to be read now: the panel is open on a page in view, and
-   * its video is being transcribed with no transcript to read yet (the first time; while one is
-   * transcribed again, the previous transcript stays on screen instead).
+   * Whether the text recognised so far is to be read now: the panel is open on its 原文 tab on a
+   * page in view, and the video is being transcribed with no transcript to read yet (the first
+   * time; while one is transcribed again, the previous transcript stays on screen instead). The
+   * video's status goes on being asked for whichever tab is showing.
    */
   function soFarDue(): boolean {
     const video = s.video;
     return (
       s.open &&
       !s.stale &&
+      s.tabChoice === "transcript" &&
       deps.visible() &&
       video !== null &&
       video.transcript.state === "transcribing" &&
@@ -825,6 +827,8 @@ export function createSession(deps: SessionDeps) {
     pickTab(choice: PanelTab): void {
       s.tabChoice = choice;
       deps.changed();
+      // Back on 原文: what was recognised meanwhile is read at once; on 笔记 it waits.
+      pollSoFar();
     },
 
     importPage: () => void importPage(),
