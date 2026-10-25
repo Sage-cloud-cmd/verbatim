@@ -19,6 +19,24 @@ export function isMp4Video(file: { name: string; type: string }): boolean {
   return MP4_EXTENSIONS.has(file.name.split(".").pop()?.toLowerCase() ?? "");
 }
 
+/** `课程录屏.MOV` → `课程录屏.m4a`: the name the sound of a video goes up as (./extract.ts). */
+export function audioFileName(name: string): string {
+  const base = name.replace(/\.[^.]*$/, "").trim();
+  return `${base || "audio"}.m4a`;
+}
+
+/**
+ * The name and type `file` goes up as: a big MP4/MOV video as its sound, an .m4a (`prepareUpload`
+ * cuts it out first); anything else as it is. What the server is asked to take.
+ */
+export function sentAs(
+  file: { name: string; type: string; size: number },
+  extractAbove = EXTRACT_ABOVE_BYTES,
+): { name: string; type: string } {
+  if (!isMp4Video(file) || file.size <= extractAbove) return file;
+  return { name: audioFileName(file.name), type: "audio/mp4" };
+}
+
 /**
  * For `<input type="file">`: `video/*` makes phones offer the photo library next to files. Only
  * what the picker offers: what is picked is then checked like a dropped file (`isUploadable`).
