@@ -105,17 +105,22 @@ echo
 # it runs: the server's instructions, the tools' descriptions and what they take. A release that
 # changes them is invisible to it until it connects again (and before 2026-10-11, when tools still
 # listed the exact shape of their answers, a changed answer made every call fail in it). So when
-# what this release publishes differs from what the one before did, DeepTutor is restarted: about
-# 20 seconds of it being away, instead of friends talking to a model that was told about tools as
-# they used to be; and only then, not for every change to the file the tools are written in.
+# what this release publishes differs from what DeepTutor was last given, DeepTutor is restarted:
+# about 20 seconds of it being away, instead of friends talking to a model that was told about
+# tools as they used to be; and only then, not for every change to the file the tools are in.
 # VERBATIM_KEEP_DEEPTUTOR=1 skips it.
 #
 # What a release publishes is what its own code answers to `initialize` and `tools/list`:
 # apps/api/src/mcp/listing.ts prints a hash of it, from code alone (no database, configuration
-# or network). A release from before that script, or one where it cannot run, is compared by the
-# file the tools are defined in, as it used to be.
-# >>> tools-changed (deploy tests run this block on its own)
+# or network). It is compared with the hash DeepTutor was last given, kept in a file once it was
+# restarted for it (or found to need no restart): a release whose install stopped before this
+# point and is shipped again, the same release twice, is then still compared with what DeepTutor
+# really has. Without that file, the new listing is compared with the previous release's, and a
+# release from before the script, or one where it cannot run, by the file the tools are defined
+# in, as it used to be.
+# >>> deeptutor-tools (deploy tests run this block on its own)
 listing=packages/contract/src/mcp.ts
+tools_seen=/var/lib/verbatim/deeptutor-tools.sha256
 tool_listing() {
   [[ -f "$1/apps/api/src/mcp/listing.ts" ]] || return 1
   local hash
@@ -123,23 +128,40 @@ tool_listing() {
   [[ "${hash}" =~ ^[0-9a-f]{64}$ ]] || return 1
   echo "${hash}"
 }
+new_tools=$(tool_listing "${RELEASE}") || new_tools=""
+seen_tools=""
+if [[ -f "${tools_seen}" ]]; then seen_tools=$(head -c 64 "${tools_seen}"); fi
+[[ "${seen_tools}" =~ ^[0-9a-f]{64}$ ]] || seen_tools=""
 tools_changed=""
-if [[ -n "${previous}" && "${previous}" != "${RELEASE}" ]]; then
-  if old_tools=$(tool_listing "${previous}") && new_tools=$(tool_listing "${RELEASE}"); then
+if [[ -n "${new_tools}" && -n "${seen_tools}" ]]; then
+  [[ "${seen_tools}" == "${new_tools}" ]] || tools_changed=1
+elif [[ -n "${previous}" && "${previous}" != "${RELEASE}" ]]; then
+  if [[ -n "${new_tools}" ]] && old_tools=$(tool_listing "${previous}"); then
     [[ "${old_tools}" == "${new_tools}" ]] || tools_changed=1
   elif [[ -f "${previous}/${listing}" ]] && ! cmp -s "${previous}/${listing}" "${RELEASE}/${listing}"; then
     tools_changed=1
   fi
+elif [[ -n "${previous}" && -n "${new_tools}" ]]; then
+  # This release again, and nothing says what DeepTutor was given: its first install may have
+  # stopped before getting here.
+  tools_changed=1
 fi
-# <<< tools-changed
+# Whether DeepTutor has this release's tools once this is done.
+tools_given=1
 if [[ -n "${tools_changed}" ]]; then
   if [[ "${VERBATIM_KEEP_DEEPTUTOR:-}" == 1 ]]; then
+    tools_given=""
     echo "MCP 工具说明有变化；按 VERBATIM_KEEP_DEEPTUTOR=1 没有重启 DeepTutor，它重连之前用的还是旧说明。"
   elif command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx deeptutor; then
     if docker restart deeptutor >/dev/null; then
       echo "MCP 工具说明有变化：已重启 DeepTutor，让它重新读取 Verbatim 的工具。"
     else
+      tools_given=""
       echo "MCP 工具说明有变化，但 DeepTutor 没能重启；请手动执行 sudo docker restart deeptutor。" >&2
     fi
   fi
 fi
+if [[ -n "${tools_given}" && -n "${new_tools}" ]]; then
+  printf '%s\n' "${new_tools}" >"${tools_seen}.next" && mv -f "${tools_seen}.next" "${tools_seen}"
+fi
+# <<< deeptutor-tools
