@@ -110,13 +110,28 @@ describe("wordsFromResponse", () => {
     expect(words.map((x) => [x.startMs, x.endMs])).toEqual([[69_800, 70_000]]);
   });
 
+  test("a word that starts up to 0.5 s before the one ahead of it ends starts where that one ends", () => {
+    // Boundaries waver: 100 ms into the word before, and one that lies inside it altogether.
+    const words = wordsFromResponse(
+      payload([w(0, 500), w(400, 800), w(1_000, 2_000), w(1_600, 1_900), w(1_950, 2_400)]),
+      chunk,
+    );
+    expect(words.map((x) => [x.startMs, x.endMs])).toEqual([
+      [60_000, 60_500],
+      [60_500, 60_800],
+      [61_000, 62_000],
+      [62_000, 62_000],
+      [62_000, 62_400],
+    ]);
+  });
+
   // Which check failed reaches the job's detail and the log: it is how a provider that changed
   // its answers is told apart from one that refuses the audio.
   test.each([
     ["an end more than 0.5 s past the chunk", [w(9_800, 10_600)], "词结束超出本段"],
     [
-      "a word starting before the previous one ended",
-      [w(0, 500), w(400, 800)],
+      "a word starting more than 0.5 s before the previous one ended",
+      [w(0, 1_500), w(900, 1_800)],
       "词开始早于上一个词结束",
     ],
     ["an end before its start", [w(500, 400)], "词结束早于开始"],
