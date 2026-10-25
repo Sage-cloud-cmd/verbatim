@@ -538,6 +538,34 @@ test("search uses the index for 3+ characters, LIKE below, and treats the query 
   expect((await search("%")).hits).toEqual([]);
 });
 
+test("a search across the library says which videos match and how often; one video's does not", async () => {
+  const course = await library.importFromExtension("alice", subtitles(BILI, "机器学习的定义"));
+  const other = await library.importFromExtension(
+    "alice",
+    subtitles("https://www.youtube.com/watch?v=abc123", "机器学习和统计"),
+  );
+  const all = await library.search("alice", { q: "机器学习", limit: 1 });
+  expect(all.total).toBe(2);
+  expect(all.videos?.map((v) => [v.videoId, v.hits]).sort()).toEqual(
+    [
+      [course.video.id, 1],
+      [other.video.id, 1],
+    ].sort(),
+  );
+  const next = await library.search("alice", {
+    q: "机器学习",
+    limit: 1,
+    cursor: all.nextCursor ?? undefined,
+  });
+  expect([...all.hits, ...next.hits].map((h) => h.videoId).sort()).toEqual(
+    [course.video.id, other.video.id].sort(),
+  );
+  expect(next.nextCursor).toBeNull();
+  const one = await library.search("alice", { q: "机器学习", limit: 5, videoId: course.video.id });
+  expect(one.total).toBe(1);
+  expect(one).not.toHaveProperty("videos");
+});
+
 test("imports remember where their cover is: the page's, else YouTube's thumbnail", async () => {
   const cover = "https://p3-pc-sign.douyinpic.com/cover.jpeg?x-expires=1&x-signature=abc";
   const media = await library.importFromExtension("alice", {
