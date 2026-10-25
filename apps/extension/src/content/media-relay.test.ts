@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { type MediaEnvelope, publishCaptures } from "../capture/hook";
 import { xiaoeSighting } from "../capture/media";
 import { recognizePage, type VideoPage } from "../capture/pages";
-import { createMediaRelay, mediaImport, type RelayOutcome } from "./media-relay";
+import {
+  createMediaRelay,
+  type MissStore,
+  mediaImport,
+  type RelayOutcome,
+  XIAOE_STILL_NO_AUDIO,
+} from "./media-relay";
 
 const LESSON = "v_64f0a1b2c3d4e5";
 const mp3 = (sign: string) => `https://encrypt-k-vod.xet.tech/9764/audio/lesson.mp3?sign=${sign}`;
@@ -22,7 +28,7 @@ const details = (audio: string | null, id = LESSON) => ({
  * `postMessage` wires them, with timers the test fires. `hook: false` is a page opened before the
  * extension was installed: nothing answers.
  */
-function lessonPage({ hook = true } = {}) {
+function lessonPage({ hook = true, misses }: { hook?: boolean; misses?: MissStore } = {}) {
   const timers = new Map<number, { ms: number; run: () => void }>();
   let next = 1;
   let asked: (videoId: string) => void = () => undefined;
@@ -35,6 +41,7 @@ function lessonPage({ hook = true } = {}) {
       return next++;
     },
     clearTimeout: (handle) => void timers.delete(handle as number),
+    ...(misses ? { misses } : {}),
   });
   const pageLoads = publishCaptures("xiaoe", xiaoeSighting, {
     // Across the worlds only a copy travels.
@@ -152,6 +159,83 @@ describe("what a 小鹅通 page has to offer", () => {
     const answer = page.ask();
     await page.wait(8_000);
     expect(answer.outcome).toEqual({ kind: "unseen" });
+  });
+});
+
+describe("a 小鹅通 lesson whose address cannot be read, again", () => {
+  /** The tab's session storage: one per tab, kept across reloads. */
+  const tab = (): MissStore => {
+    const counts = new Map<string, number>();
+    return {
+      read: (videoId) => counts.get(videoId) ?? 0,
+      write: (videoId, count) => void counts.set(videoId, count),
+    };
+  };
+  const xiaoe = recognizePage(
+    `https://shop1.h5.xet.pomoho.com/p/course/video/${LESSON}`,
+  ) as Extract<VideoPage, { platform: "xiaoe" }>;
+  const message = (outcome: RelayOutcome, misses: number) => {
+    const result = mediaImport(xiaoe, outcome, undefined, misses);
+    return result.ok ? "" : result.message;
+  };
+
+  test("counts the misses in a row across a reload of the tab, and forgets them once one is found", async () => {
+    const misses = tab();
+    const first = lessonPage({ misses });
+    const answer = first.ask();
+    await first.wait(8_000);
+    expect(answer.outcome).toEqual({ kind: "unseen" });
+    expect(first.relay.misses(LESSON)).toBe(1);
+    // The person reloads, as told: the page is new, the tab is not.
+    const reloaded = lessonPage({ misses });
+    const again = reloaded.ask();
+    await reloaded.wait(8_000);
+    expect(reloaded.relay.misses(LESSON)).toBe(2);
+    expect(again.outcome).toEqual({ kind: "unseen" });
+    // This time the page loaded it.
+    reloaded.pageLoads(details(mp3("a")));
+    await reloaded.relay.captureFor(LESSON);
+    expect(reloaded.relay.misses(LESSON)).toBe(0);
+  });
+
+  test("by default the count lives in the tab's session storage, and what the page left there is checked", async () => {
+    const items = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => items.get(key) ?? null,
+      setItem: (key: string, value: string) => void items.set(key, value),
+    };
+    const global = globalThis as { sessionStorage?: unknown };
+    global.sessionStorage = storage;
+    try {
+      // Whatever the page itself put under the key is no count.
+      items.set("verbatim:media-misses", JSON.stringify({ [LESSON]: 7 }));
+      const first = lessonPage();
+      first.ask();
+      await first.wait(8_000);
+      expect(first.relay.misses(LESSON)).toBe(1);
+      const reloaded = lessonPage();
+      reloaded.ask();
+      await reloaded.wait(8_000);
+      expect(reloaded.relay.misses(LESSON)).toBe(2);
+      // Ids and counts only: no address is ever written there.
+      expect(items.get("verbatim:media-misses")).toBe(JSON.stringify([[LESSON, 2]]));
+    } finally {
+      delete global.sessionStorage;
+    }
+  });
+
+  test("the first miss says to wait or reload; the second says why it may be, and what to do instead", () => {
+    for (const outcome of [{ kind: "unseen" }, { kind: "spent" }, { kind: "nohook" }] as const) {
+      expect(message(outcome, 1)).toContain("刷新");
+      expect(message(outcome, 1)).not.toBe(XIAOE_STILL_NO_AUDIO);
+      expect(message(outcome, 2)).toBe(XIAOE_STILL_NO_AUDIO);
+    }
+    expect(XIAOE_STILL_NO_AUDIO).toContain("没登录");
+    expect(XIAOE_STILL_NO_AUDIO).toContain("没买这节课");
+    expect(XIAOE_STILL_NO_AUDIO).toContain("上传");
+    // A lesson that has no separate audio already says what to do, the first time.
+    expect(message({ kind: "unusable" }, 3)).toContain("上传");
+    expect(message({ kind: "unusable" }, 3)).not.toBe(XIAOE_STILL_NO_AUDIO);
   });
 });
 
