@@ -573,6 +573,70 @@ describe("the launcher's one click", () => {
   });
 });
 
+describe("connecting from the panel, in another tab", () => {
+  test("the panel stays open, and the click on 「转文字」 that met 「还没连接」 is carried on", async () => {
+    const p = page();
+    p.session.start();
+    await p.answer("prefs_get", { launcher: true, panelPosition: null });
+    // Clicked before the lookup said the extension is not connected.
+    p.session.launch();
+    await p.answer("page_state", p.lookup({ paired: false }));
+    expect(p.s.open).toBe(true);
+    expect(p.waiting("page_import")).toHaveLength(0);
+    // 「去连接」: the website pairs the extension, and every page is told the account changed.
+    p.session.reset();
+    expect(p.s.open).toBe(true);
+    while (p.waiting("page_state").length > 0) await p.answer("page_state", p.lookup());
+    expect(p.waiting("page_import")).toHaveLength(1);
+  });
+
+  test("a token the server had refused: connected again, the hand-over goes ahead too", async () => {
+    const p = page();
+    p.session.start();
+    await p.answer("prefs_get", { launcher: true, panelPosition: null });
+    p.session.launch();
+    const refused = { problem: "令牌无效", problemCode: "unauthorized" as const };
+    await p.answer("page_state", p.lookup(refused));
+    expect(p.waiting("page_import")).toHaveLength(0);
+    p.session.reset();
+    expect(p.s.open).toBe(true);
+    while (p.waiting("page_state").length > 0) await p.answer("page_state", p.lookup());
+    expect(p.waiting("page_import")).toHaveLength(1);
+  });
+
+  test("a hand-over the server refused the token for is made again once connected", async () => {
+    const p = page();
+    await p.started();
+    p.session.launch();
+    await p.answer("page_import", { ok: false, message: "令牌无效", code: "unauthorized" });
+    const refused = { problem: "令牌无效", problemCode: "unauthorized" as const };
+    while (p.waiting("page_state").length > 0) await p.answer("page_state", p.lookup(refused));
+    p.session.reset();
+    expect(p.s.open).toBe(true);
+    while (p.waiting("page_state").length > 0) await p.answer("page_state", p.lookup());
+    expect(p.waiting("page_import")).toHaveLength(1);
+  });
+
+  test("opened from the toolbar, only opened: connecting keeps it open and hands nothing over", async () => {
+    const p = page();
+    await p.started({ paired: false });
+    p.session.setOpen(true);
+    p.session.reset();
+    expect(p.s.open).toBe(true);
+    while (p.waiting("page_state").length > 0) await p.answer("page_state", p.lookup());
+    expect(p.waiting("page_import")).toHaveLength(0);
+  });
+
+  test("another account while a video is on screen closes the panel: what it showed was the old one's", async () => {
+    const p = page();
+    await p.started({ video: summary() });
+    p.session.setOpen(true);
+    p.session.reset();
+    expect(p.s.open).toBe(false);
+    expect(p.s.video).toBeNull();
+  });
+});
+
 describe("the page moves to another video", () => {
   test("the old video's reads are dropped at once and the new page is looked up without waiting for them", async () => {
     const p = page();

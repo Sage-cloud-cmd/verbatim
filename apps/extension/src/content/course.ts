@@ -577,13 +577,23 @@ export function createCourseUi() {
     },
     navigated,
     importStage: () => undefined,
-    /** The account or server changed: what was found out belonged to the previous one. */
+    /**
+     * The account or server changed: what was found out belonged to the previous one. The panel
+     * closes, except when it was saying "connect first" (not connected, or a send the server
+     * refused the token for) — that is what the person went to do in another tab — and then it
+     * stays open and reads the course again. A send is not started again unasked: one click does it.
+     */
     reset(): void {
+      const end = session?.state.run?.end;
+      const refused = end?.kind === "verbatim" && end.unauthorized;
+      const carryOn = open && !stale && (paired === false || refused);
       session?.dispose();
       session = bookId ? newSession(bookId) : null;
       paired = null;
-      open = false;
+      connectionProblem = null;
+      open = carryOn && session !== null;
       render();
+      if (open) void refreshConnection();
     },
     applyPrefs(next: Prefs): void {
       prefs = next;

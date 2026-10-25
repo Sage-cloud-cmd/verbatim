@@ -126,6 +126,12 @@ export function createSession(deps: SessionDeps) {
   let failures = 0;
   /** The launcher was clicked for 「转文字」 before the lookup said whether there is anything to do. */
   let wantImport = false;
+  /**
+   * The page was to be handed over, but the extension turned out not to be connected (no token, or
+   * one the server refused). Once it is connected — from the panel's 「去连接」, in another tab — the
+   * hand-over goes ahead without another click.
+   */
+  let importAfterConnect = false;
   let transcriptLoad = idleLoad();
   let notesLoad = idleLoad();
   let notesReadOnce = false;
@@ -287,7 +293,8 @@ export function createSession(deps: SessionDeps) {
         code: answer.problemCode,
         transient: answer.problemTransient,
       });
-      // Asked for 「转文字」 and the answer is "connect first": not something to do later unasked.
+      // Asked for 「转文字」 and the answer is "connect first": done once connected, not before.
+      if (wantImport && answer.problemCode === "unauthorized") importAfterConnect = true;
       if (answer.problemTransient === null) wantImport = false;
       return;
     }
@@ -455,7 +462,13 @@ export function createSession(deps: SessionDeps) {
     if (!wantImport || s.tab === null || !s.open) return;
     if (s.problem?.transient) return;
     wantImport = false;
-    if (importable()) void importPage();
+    if (!s.tab.paired) importAfterConnect = true;
+    else if (importable()) void importPage();
+  }
+
+  /** The panel says "connect first": no token, or the server refused the one there is. */
+  function notConnected(): boolean {
+    return s.tab?.paired === false || s.problem?.code === "unauthorized";
   }
 
   /** An import or an action ended: what it said replaces whatever was asked for before it. */
@@ -474,6 +487,7 @@ export function createSession(deps: SessionDeps) {
 
   function imported(result: Imported): void {
     if (!result.ok) {
+      if (result.code === "unauthorized") importAfterConnect = true;
       // A video already on screen (found by a lookup meanwhile) is not taken back by a late error.
       if (s.video === null || s.video.transcript.state === "failed") {
         s.actionError = { action: "import", message: result.message };
@@ -594,6 +608,7 @@ export function createSession(deps: SessionDeps) {
       if (!refresher.running()) void refresher.now();
     } else {
       wantImport = false;
+      importAfterConnect = false;
       deps.changed();
     }
   }
@@ -601,6 +616,7 @@ export function createSession(deps: SessionDeps) {
   function leavePage(): void {
     s.tab = null;
     s.problem = null;
+    importAfterConnect = false;
     forgetVideo();
   }
 
@@ -673,11 +689,19 @@ export function createSession(deps: SessionDeps) {
       if (next) refresher.restart();
     },
 
-    /** The account or server changed: whatever was shown belonged to the previous one. */
+    /**
+     * The account or server changed: whatever was shown belonged to the previous one, so the panel
+     * closes and the page is looked up again. Except when the panel was saying "connect first" —
+     * that is what the person went to do, in another tab — then it stays open, and a hand-over
+     * the person had asked for goes ahead.
+     */
     reset(): void {
       if (s.stale) return;
-      s.open = false;
+      const carryOn = s.open && notConnected();
+      const handOver = carryOn && importAfterConnect;
+      s.open = carryOn;
       leavePage();
+      wantImport = handOver;
       deps.changed();
       refresher.restart();
     },
