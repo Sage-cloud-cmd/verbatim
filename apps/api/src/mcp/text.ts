@@ -7,6 +7,7 @@ import type {
   NotesState,
   Platform,
   TranscriptState,
+  VideoDetail,
   VideoSummary,
 } from "@verbatim/contract";
 import { formatTimestamp, linkTimeMarks, timestampLink } from "@verbatim/core";
@@ -61,7 +62,8 @@ export function transcriptStage(state: TranscriptState): string {
     case "transcribing":
       return "转录中";
     case "ready":
-      return "转录已完成";
+      // The earlier transcript is there to read, but what was asked for last did not happen.
+      return state.retryFailed ? "重新转录没有成功（之前的原文还在）" : "转录已完成";
     case "failed":
       return "转录失败";
   }
@@ -71,7 +73,15 @@ export function transcriptLabel(state: TranscriptState): string {
   const stage = transcriptStage(state);
   if (state.state === "transcribing") return `${stage} ${state.progress}%`;
   if (state.state === "failed") return `${stage}：${jobErrorText(state.error)}`;
+  if (state.state === "ready" && state.retryFailed) {
+    return `有之前的原文；最近一次重新转录没有成功：${jobErrorText(state.retryFailed)}`;
+  }
   return stage;
+}
+
+/** The page where a person puts their own speech-recognition and notes services right. */
+export function settingsLink(publicOrigin: string): string {
+  return `${publicOrigin.replace(/\/+$/, "")}/settings`;
 }
 
 /**
@@ -132,6 +142,7 @@ type Page = {
  * `soFar`, where the text recognised so far that a `later` answer carries above it stops.
  */
 export function nextStepText(
+  publicOrigin: string,
   video: Pick<VideoSummary, "id" | "platform" | "transcript" | "durationMs" | "notes"> & {
     transcribeAgain?: boolean;
   },
@@ -143,6 +154,8 @@ export function nextStepText(
   const again = `get_video_status（video_id: \`${video.id}\`）`;
   switch (next) {
     case "read": {
+      const retried = video.transcript.state === "ready" ? video.transcript.retryFailed : undefined;
+      if (retried) return retryFailedStep(publicOrigin, video, retried, page);
       const ask = "用户只发了链接没有提问，就告诉他转好了，问他要讲重点、出题还是看笔记。";
       if (!page) {
         return `下一步：用 get_transcript 读原文（video_id: \`${video.id}\`），然后回答用户的问题；${ask}`;
@@ -196,6 +209,27 @@ export function nextStepText(
 }
 
 /**
+ * After a transcription asked for again did not finish (`ready.retryFailed`): the earlier
+ * transcript is there and is read as usual, but the person asked for a new one and did not get
+ * it, so that comes first, with why and what would make it work. Never "转好了".
+ */
+function retryFailedStep(
+  publicOrigin: string,
+  video: Pick<VideoSummary, "id" | "durationMs"> & { transcribeAgain?: boolean },
+  error: JobError,
+  page: Page | null,
+): string {
+  const told = `下一步：先告诉用户，最近一次重新转录没有成功（${jobErrorText(error)}）；${retryAgainAdvice(publicOrigin, error.code, video.transcribeAgain)}之前那份原文还在，没有被改动，`;
+  if (!page) {
+    return `${told}用 get_transcript 读它（video_id: \`${video.id}\`），据此回答用户的问题。`;
+  }
+  if (!page.has_more) return `${told}就是上面这份完整原文，据此回答用户的问题。`;
+  const end = formatTimestamp((page.returned_range?.to_seconds ?? 0) * 1000);
+  const length = video.durationMs === null ? "" : `，全长 ${formatTimestamp(video.durationMs)}`;
+  return `${told}上面是它的第一页（到 ${end}${length}），不是全文；问题涉及后面的内容时用 get_transcript 接着读（video_id: \`${video.id}\`，from_seconds=${page.next_from_seconds}，expected_revision=${page.transcript_revision ?? "当前版本"}）。没读完全文就回答时，要说明只依据到哪个时间点。`;
+}
+
+/**
  * Whether asking for the same transcription again can get anywhere, by why it failed. This only
  * words the advice: what the library accepts for a retry is the library's business, unchanged.
  * `needs_fix`: not until the person's speech-recognition service is put right. `no_use`: the
@@ -225,6 +259,29 @@ const retryOutlook: Record<JobErrorCode, "may_help" | "needs_fix" | "no_use"> = 
  * retry is worth asking for. `transcribeAgain` (known for a video read in full) is whether the
  * server can get the audio again at all.
  */
+/**
+ * What to say about transcribing a video again after an attempt failed with `code`, as one clause
+ * ending in "；": put the service right first (with where), or that another try may work, or that
+ * it cannot.
+ */
+export function retryAgainAdvice(
+  publicOrigin: string,
+  code: JobErrorCode,
+  transcribeAgain: boolean | undefined,
+): string {
+  if (transcribeAgain === false) {
+    return "服务器上已经没有这个视频的音频，也抓不到它的来源，不能直接再转一次；";
+  }
+  switch (retryOutlook[code]) {
+    case "no_use":
+      return "原样再试不会成功，不要调用 retry_transcription；";
+    case "needs_fix":
+      return `要先在 Verbatim 设置里把语音识别服务配好（Key 有效、额度够）：${settingsLink(publicOrigin)}，配好之后用户要求时再调用 retry_transcription；`;
+    case "may_help":
+      return "这类失败再试一次可能成功，用户要求时才调用 retry_transcription；";
+  }
+}
+
 export function failedAdvice(
   video: Pick<VideoSummary, "platform" | "transcript"> & { transcribeAgain?: boolean },
 ): string {
@@ -403,4 +460,31 @@ export function cannotFetchHint(platform: "xiaoe" | "youtube"): string {
 /** The page a person opens to upload through a link; the code stays in the fragment. */
 export function uploadLinkUrl(publicOrigin: string, code: string): string {
   return `${publicOrigin.replace(/\/+$/, "")}/u#${code}`;
+}
+
+/** Stretches named in a line, the first few of them, and how many there are in all. */
+const GAPS_NAMED = 10;
+
+/** What `provenance` says beyond the kind of text and its voices, one line each. */
+export function howMade(video: VideoDetail): string[] {
+  const info = video.transcriptInfo;
+  const lines: string[] = [];
+  if (info?.backupBecause) lines.push(`这次是备用服务识别的：${oneLine(info.backupBecause)}。`);
+  const gaps = info?.gaps ?? [];
+  if (gaps.length > 0) {
+    const named = gaps
+      .slice(0, GAPS_NAMED)
+      .map((gap) => `${formatTimestamp(gap.startMs)}–${formatTimestamp(gap.endMs)}`);
+    const more = gaps.length > GAPS_NAMED ? `等共 ${gaps.length} 段` : "";
+    lines.push(
+      `这几段没识别出来：${named.join("、")}${more}，原文里没有这些时间的内容，不要当成没讲话。`,
+    );
+  }
+  const retried = video.transcript.state === "ready" ? video.transcript.retryFailed : undefined;
+  if (retried) {
+    lines.push(
+      `最近一次重新转录没有成功：${jobErrorText(retried)}；下面是之前那份原文，没有被改动。`,
+    );
+  }
+  return lines;
 }

@@ -50,8 +50,8 @@ import {
   progressReporter,
   type SendProgress,
   systemClock,
-  type WaitClock,
   WAITS_AHEAD,
+  type WaitClock,
 } from "./wait";
 
 type Tools = typeof mcpTools;
@@ -200,7 +200,7 @@ async function heldAnswer(ctx: ToolContext, held: Held, head: string[]) {
     "",
     ...(reading ? [reading.text, ""] : []),
     ...(soFar ? [soFar.text, ""] : []),
-    nextStepText(held.video, held, page, soFar),
+    nextStepText(ctx.publicOrigin, held.video, held, page, soFar),
   ];
   return {
     text: lines.join("\n"),
