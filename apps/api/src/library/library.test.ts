@@ -1,17 +1,27 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ImportRequest, Platform } from "@verbatim/contract";
-import { DomainError, type Library } from "@verbatim/core";
+import type { ImportRequest, Platform, TranscriptState } from "@verbatim/contract";
+import {
+  DomainError,
+  JobFailure,
+  type Library,
+  NO_LINK,
+  noAudioReason,
+  type Platforms,
+  UNSUPPORTED_LINK,
+} from "@verbatim/core";
 import {
   claimNextJob,
   enqueueJob,
   finishJob,
+  jobs,
   openDatabase,
   providerSettings,
   recordTranscript,
   reportLive,
   saveMediaFile,
+  transcripts,
   user,
   videos,
   writeGeneratedNotes,
@@ -132,6 +142,80 @@ test("the same source returns the existing video; a failed one is queued again",
   expect(retried.video.transcript).toEqual({ state: "queued", position: 1 });
 });
 
+/** Fails the next queued transcription as if the person's speech account had run dry. */
+function failNextTranscription() {
+  const job = claimNextJob(server.db, "w", 60_000);
+  expect(job?.kind).toBe("transcribe");
+  finishJob(server.db, job?.id ?? "", "w", {
+    state: "failed",
+    code: "asr_quota_exceeded",
+    detail: "欠费",
+  });
+}
+
+test("transcribing again and failing keeps the transcript and notes readable, and out of 失败", async () => {
+  const { video } = await library.importFromExtension("alice", subtitles(BILI));
+  writeGeneratedNotes(server.db, {
+    videoId: video.id,
+    markdown: "## 概要",
+    model: "m",
+    transcriptRevision: 1,
+    requestedAt: 0,
+  });
+  await library.retry("alice", video.id);
+  failNextTranscription();
+
+  const after = await library.getVideo("alice", video.id);
+  expect(after.transcript).toEqual({
+    state: "ready",
+    retryFailed: { code: "asr_quota_exceeded", detail: "欠费" },
+  });
+  expect(after.notes).toEqual({ state: "ready", edited: false, stale: false });
+  expect((await library.transcript("alice", video.id, { limit: 10 })).segments).toHaveLength(2);
+  expect((await library.notes("alice", video.id)).markdown).toBe("## 概要");
+  // Not a failed video: the 失败 category and the state filter see a ready one.
+  const ids = async (query: Partial<Parameters<Library["listVideos"]>[1]>) =>
+    (await library.listVideos("alice", { limit: 30, ...query })).items.map((v) => v.id);
+  expect(await ids({ category: "failed" })).toEqual([]);
+  expect(await ids({ transcriptState: "failed" })).toEqual([]);
+  expect(await ids({ transcriptState: "ready" })).toEqual([video.id]);
+  expect((await library.libraryCategories("alice")).failed).toBe(0);
+  // Its link coming by again (DeepTutor asking about it) does not transcribe it once more.
+  const again = await library.submit("alice", { kind: "url", url: BILI });
+  expect(again).toMatchObject({ reused: true, video: { transcript: { state: "ready" } } });
+  expect(claimNextJob(server.db, "w", 60_000)).toBeNull();
+});
+
+test("a page import may try again after a failed retry, as after any failed transcription", async () => {
+  const media: ImportRequest = {
+    kind: "media",
+    pageUrl: "https://www.douyin.com/video/7300000000000000009",
+    title: "抖音视频",
+    mediaUrl: "https://v26.douyinvod.com/audio/abc",
+  };
+  const { video } = await library.importFromExtension("alice", media);
+  await server.downloads.idle();
+  const first = claimNextJob(server.db, "w", 60_000);
+  finishJob(server.db, first?.id ?? "", "w", { state: "succeeded" });
+  recordTranscript(
+    server.db,
+    { id: video.id, userId: "alice" },
+    {
+      origin: "asr",
+      engine: null,
+      language: null,
+      segments: [{ startMs: 0, endMs: 1, text: "字" }],
+    },
+  );
+  await library.retry("alice", video.id);
+  failNextTranscription();
+
+  const imported = await library.importFromExtension("alice", media);
+  expect(imported).toMatchObject({ reused: true, video: { id: video.id } });
+  expect(imported.video.transcript.state).toBe("fetching");
+  await server.downloads.idle();
+});
+
 test("a Douyin link is queued for the server to fetch; 小鹅通 and YouTube links still need the extension", async () => {
   const page = "https://www.douyin.com/video/7300000000000000005";
   const pasted = await library.submit("alice", {
@@ -156,6 +240,39 @@ test("a Douyin link is queued for the server to fetch; 小鹅通 and YouTube lin
     // The refusal no longer sends anyone with a Douyin link to the extension.
     expect(refused.message).not.toContain("抖音");
   }
+});
+
+test("a link that cannot be taken says why: the adapter's own words, else what links are taken", async () => {
+  const answering = (recognize: Platforms["recognize"]) =>
+    createLibrary({
+      db: server.db,
+      platforms: fakePlatforms({ recognize }),
+      paths: server.paths,
+      limits: server.config.limits,
+      downloads: server.downloads,
+    });
+  const said = async (lib: Library, url: string) =>
+    errorOf(() => lib.submit("alice", { kind: "url", url }));
+
+  const shortLink = answering(async () => {
+    throw new JobFailure("source_unavailable", "短链接解析失败，请稍后重试或粘贴完整链接");
+  });
+  expect(await said(shortLink, "https://b23.tv/abc")).toEqual({
+    code: "unsupported_source",
+    message: "短链接解析失败，请稍后重试或粘贴完整链接",
+  });
+  // Something that is not the adapter's word for anyone is not passed on.
+  const broken = answering(async () => {
+    throw new Error("at parse (recognize.ts:12) secret=abc");
+  });
+  expect((await said(broken, "https://b23.tv/abc")).message).not.toContain("secret");
+
+  const unknown = answering(async () => null);
+  expect(await said(unknown, "看看这个 https://www.xiaohongshu.com/explore/abc")).toEqual({
+    code: "unsupported_source",
+    message: UNSUPPORTED_LINK,
+  });
+  expect((await said(unknown, "这里没有链接")).message).toBe(NO_LINK);
 });
 
 test("a Douyin video the extension imported is the one a pasted link returns, and the other way round", async () => {
@@ -210,6 +327,93 @@ test("a lesson link from the extension starts with the page's title and length; 
   expect(bare.video).toMatchObject({ title: "学丞课程视频", durationMs: null });
   // The server fetches these itself, so 「重新转录」 is offered.
   expect((await library.getVideo("alice", imported.video.id)).transcribeAgain).toBe(true);
+});
+
+/** A library on the test server's database with its own clock and room for a whole course. */
+function clockedLibrary() {
+  const clock = { now: 1_000 };
+  const clocked = createLibrary({
+    db: server.db,
+    platforms: fakePlatforms(),
+    paths: server.paths,
+    limits: { ...server.config.limits, maxActiveJobsPerUser: 10 },
+    downloads: server.downloads,
+    now: () => clock.now,
+  });
+  return { clock, clocked };
+}
+
+/** Every queued job, in the order workers take them. */
+function claimEverything(): string[] {
+  const order: string[] = [];
+  for (
+    let job = claimNextJob(server.db, "w", 60_000);
+    job;
+    job = claimNextJob(server.db, "w", 60_000)
+  )
+    order.push(job.videoId);
+  return order;
+}
+
+test("a course's lessons, retries included, wait behind the videos their owner sends one at a time", async () => {
+  const { clock, clocked } = clockedLibrary();
+  const lesson = async (stem: string) => {
+    const url = `https://img.ixuecheng.cn/upload/videos/2026/09/${stem.repeat(16)}.mp4`;
+    return (await clocked.importFromExtension("alice", { kind: "link", pageUrl: url })).video.id;
+  };
+  const one = async (who: string, bv: string) =>
+    (await clocked.submit(who, { kind: "url", url: `https://www.bilibili.com/video/${bv}` })).video
+      .id;
+  const first = await lesson("ab");
+  clock.now = 2_000;
+  const second = await lesson("cd");
+  clock.now = 3_000;
+  const bobs = await one("bob", "BV1ab411c7d1");
+  clock.now = 4_000;
+  const single = await one("alice", "BV1ab411c7d2");
+  expect(claimEverything()).toEqual([single, bobs, first, second]);
+
+  // The course ran out of balance; sent again later, its lessons are still lessons.
+  for (const job of server.db.select().from(jobs).all()) {
+    if (job.state === "running") {
+      finishJob(server.db, job.id, "w", {
+        state: "failed",
+        code: "asr_quota_exceeded",
+        detail: null,
+      });
+    }
+  }
+  clock.now = 5_000;
+  await clocked.retry("alice", first);
+  clock.now = 6_000;
+  const later = await one("alice", "BV1ab411c7d3");
+  expect(claimEverything()).toEqual([later, first]);
+});
+
+test("the place a submission answers with is the place workers take it in, and stays so", async () => {
+  const { clock, clocked } = clockedLibrary();
+  const place = (response: { video: { transcript: TranscriptState } }) =>
+    response.video.transcript.state === "queued" ? response.video.transcript.position : null;
+  const lesson = (stem: string) =>
+    clocked.importFromExtension("alice", {
+      kind: "link",
+      pageUrl: `https://img.ixuecheng.cn/upload/videos/2026/09/${stem.repeat(16)}.mp4`,
+    });
+  const one = (who: string, bv: string) =>
+    clocked.submit(who, { kind: "url", url: `https://www.bilibili.com/video/${bv}` });
+
+  const first = await lesson("ab");
+  clock.now = 2_000;
+  const second = await lesson("cd");
+  clock.now = 3_000;
+  const bobs = await one("bob", "BV1ab411c7d1");
+  clock.now = 4_000;
+  const single = await one("alice", "BV1ab411c7d2");
+  expect([first, second, bobs, single].map(place)).toEqual([1, 2, 2, 1]);
+  // Bob was told 第 2 位 before Alice sent her single video, and it is still true after it.
+  const order = claimEverything();
+  expect(order.indexOf(bobs.video.id) + 1).toBe(2);
+  expect(order.indexOf(single.video.id) + 1).toBe(1);
 });
 
 test("a link import of another platform keeps its address as the title until the worker knows better", async () => {
@@ -340,6 +544,31 @@ test("a transcript whose speakers are still to come says so, and stops saying so
   expect(await info()).not.toHaveProperty("speakersPending");
 });
 
+test("minutes the transcript has no text for, and voices not told apart, are shown with it", async () => {
+  const { video } = await library.importFromExtension("alice", subtitles(BILI));
+  const info = async () => (await library.getVideo("alice", video.id)).transcriptInfo;
+  // The only transcript there is: as the worker would have stored it.
+  const store = (set: Partial<typeof transcripts.$inferInsert>) =>
+    server.db.update(transcripts).set(set).run();
+  expect(await info()).not.toHaveProperty("gaps");
+  expect(await info()).not.toHaveProperty("speakersMissing");
+
+  store({ gaps: "[[60000,95000],[120000,121500]]", speakersMissing: "说话人分离没有完成" });
+  expect(await info()).toMatchObject({
+    gaps: [
+      { startMs: 60_000, endMs: 95_000 },
+      { startMs: 120_000, endMs: 121_500 },
+    ],
+    speakersMissing: "说话人分离没有完成",
+  });
+  // Whatever else is in the column leaves the video readable, with what can be read of it.
+  store({ gaps: '[[5000,1000],"x",[7000,9000,1],[-5,10],[1.5,2],[3000,4000]]' });
+  expect((await info())?.gaps).toEqual([{ startMs: 3_000, endMs: 4_000 }]);
+  store({ gaps: "{not json", speakersMissing: null });
+  expect(await info()).not.toHaveProperty("gaps");
+  expect(await info()).not.toHaveProperty("speakersMissing");
+});
+
 test("regenerating needs a ready transcript and an LLM", async () => {
   const queued = await library.submit("alice", { kind: "url", url: BILI });
   expect((await errorOf(() => library.regenerateNotes("alice", queued.video.id))).code).toBe(
@@ -374,6 +603,34 @@ test("search uses the index for 3+ characters, LIKE below, and treats the query 
   expect((await search("视频")).hits.map((h) => h.match)).toEqual(["title"]);
   expect((await search('"OR 机器')).hits).toEqual([]);
   expect((await search("%")).hits).toEqual([]);
+});
+
+test("a search across the library says which videos match and how often; one video's does not", async () => {
+  const course = await library.importFromExtension("alice", subtitles(BILI, "机器学习的定义"));
+  const other = await library.importFromExtension(
+    "alice",
+    subtitles("https://www.youtube.com/watch?v=abc123", "机器学习和统计"),
+  );
+  const all = await library.search("alice", { q: "机器学习", limit: 1 });
+  expect(all.total).toBe(2);
+  expect(all.videos?.map((v) => [v.videoId, v.hits]).sort()).toEqual(
+    [
+      [course.video.id, 1],
+      [other.video.id, 1],
+    ].sort(),
+  );
+  const next = await library.search("alice", {
+    q: "机器学习",
+    limit: 1,
+    cursor: all.nextCursor ?? undefined,
+  });
+  expect([...all.hits, ...next.hits].map((h) => h.videoId).sort()).toEqual(
+    [course.video.id, other.video.id].sort(),
+  );
+  expect(next.nextCursor).toBeNull();
+  const one = await library.search("alice", { q: "机器学习", limit: 5, videoId: course.video.id });
+  expect(one.total).toBe(1);
+  expect(one).not.toHaveProperty("videos");
 });
 
 test("imports remember where their cover is: the page's, else YouTube's thumbnail", async () => {
@@ -513,9 +770,7 @@ test("transcribing again needs audio: fetched again, the original, or the kept a
   for (const id of ["up", "xe"]) expect(await again(id)).toBe(false);
   expect(await again("dy")).toBe(true);
   expect(await refusal("up")).toBe("音频已经不在服务器上了，请重新上传这个文件");
-  expect(await refusal("xe")).toBe(
-    "音频已经不在服务器上了：删除这个视频后，回到视频页面用浏览器扩展重新导入",
-  );
+  expect(await refusal("xe")).toBe(noAudioReason("xiaoe"));
 
   // The upload's original back, the audio kept after the lesson's transcription.
   mkdirSync(join(server.paths.sources, "up"), { recursive: true });
@@ -529,6 +784,28 @@ test("transcribing again needs audio: fetched again, the original, or the kept a
   // A kept-audio row without its file is no audio.
   rmSync(join(server.paths.media, "xe"), { recursive: true });
   expect(await again("xe")).toBe(false);
+});
+
+test("a 小鹅通 lesson whose audio never arrived is handed over again from its page, without deleting it", async () => {
+  const lesson: ImportRequest = {
+    kind: "media",
+    pageUrl: "https://appabc.h5.xet.pomoho.com/p/course/video/v_66a1b2c3d4e5f",
+    title: "第一课",
+    mediaUrl: "https://media.example.test/expired/audio.m4a",
+  };
+  const { video } = await library.importFromExtension("alice", lesson);
+  await server.downloads.idle();
+  const failed = await library.getVideo("alice", video.id);
+  expect(failed).toMatchObject({ transcript: { state: "failed" }, transcribeAgain: false });
+
+  // What the page is told to do (「重新交给 Verbatim」) works on the very same video.
+  const again = await library.importFromExtension("alice", {
+    ...lesson,
+    mediaUrl: "https://media.example.test/fresh/audio.m4a",
+  });
+  expect(again).toMatchObject({ reused: true, video: { id: video.id } });
+  await server.downloads.idle();
+  expect((await library.getVideo("alice", video.id)).transcript.state).toBe("queued");
 });
 
 test("categories and orders are worked out over the whole library, and pages follow them", async () => {

@@ -42,16 +42,27 @@ function failedAfter(job: JobSnapshot | null, writtenAt: number | null): job is 
   return writtenAt === null || (job.finishedAt ?? 0) >= writtenAt;
 }
 
+/**
+ * Where the video's transcript stands. A transcription asked for again that did not finish (a
+ * retry to tell voices apart that ran into 欠费, say) leaves the earlier transcript exactly as it
+ * was: the video is still `ready`, to read, search and write notes from, and `retryFailed` says
+ * why the new attempt failed. Only a video with no transcript at all is `failed`.
+ */
 export function transcriptState(input: VideoStatusInput): TranscriptState {
   const job = input.transcribeJob;
   if (job?.state === "queued") return { state: "queued", position: input.queuePosition };
   if (job?.state === "running") {
-    return job.stage === "transcribing"
-      ? { state: "transcribing", progress: clampProgress(job.progress) }
-      : { state: "fetching" };
+    const progress = clampProgress(job.progress);
+    if (job.stage === "transcribing") return { state: "transcribing", progress };
+    // How much of the audio is in, when the source said how big it is. A download that cannot
+    // tell (a stream, the audio kept from before) stays at 0: no measurement, so none is shown.
+    return progress > 0 ? { state: "fetching", progress } : { state: "fetching" };
   }
   if (failedAfter(job, input.transcript?.updatedAt ?? null)) {
-    return { state: "failed", error: jobError(job) };
+    const error = jobError(job);
+    return input.transcript !== null
+      ? { state: "ready", retryFailed: error }
+      : { state: "failed", error };
   }
   if (input.transcript !== null) return { state: "ready" };
   // A video always has a transcript or a transcribe job; this only guards against a broken row.

@@ -14,30 +14,53 @@ export const MAX_ATTEMPTS = 3;
 
 /**
  * Queued jobs in the order workers take them, skipping disabled accounts; of `kinds` only, when
- * given. Fair across people: every queued job gets a round, namely the jobs its owner already has
- * running (of its kind) plus its own place among that owner's queued jobs (of its kind), and the
- * lowest round goes first, ties by age. One person's forty-five queued lessons therefore take
- * every other turn at most: a friend with one video waits behind the first lesson of each person,
- * not behind all of them, and a person with jobs running yields to one with none. Queue positions
- * shown to people come from this same query, so "第 2 位" is always the truth.
+ * given, and the first `limit` only, when given.
+ *
+ * Fair across people: each person's queued jobs (of a kind) fill turns 1, 2, 3, … of that person,
+ * and turn k of a person comes at round k plus the jobs of that kind they already have running.
+ * The lowest round goes first; within a round, people go in the order of their k-th oldest job.
+ * One person's forty-five queued lessons therefore take every other turn at most: a friend with
+ * one video waits behind the first lesson of each person, not behind all of them, and a person
+ * with jobs running yields to one with none.
+ *
+ * Within one person's own turns, what they asked for one at a time (`priority` 0) goes before the
+ * lessons of a course sent in bulk (1), oldest first within each: a video sent after a 45-lesson
+ * course is not 45th. Which of a person's jobs fills a turn never moves the turns themselves, so
+ * nobody else waits a moment longer or shorter because of it.
+ *
+ * Queue positions shown to people come from this same query, so "第 2 位" is always the truth.
  */
-function claimOrder(conn: Conn, kinds?: readonly JobKind[]) {
-  const round = sql`(
-    select count(*) from ${jobs} as running
-    where running.user_id = ${jobs.userId} and running.kind = ${jobs.kind} and running.state = 'running'
-  ) + row_number() over (partition by ${jobs.userId}, ${jobs.kind} order by ${jobs.createdAt}, ${jobs.id})`;
-  return conn
-    .select({ id: jobs.id, kind: jobs.kind })
-    .from(jobs)
-    .innerJoin(user, eq(user.id, jobs.userId))
-    .where(
-      and(
-        eq(jobs.state, "queued"),
-        sql`coalesce(${user.banned}, 0) = 0`,
-        kinds ? inArray(jobs.kind, [...kinds]) : undefined,
-      ),
+function claimOrder(
+  conn: Conn,
+  kinds?: readonly JobKind[],
+  limit?: number,
+): { id: string; kind: JobKind }[] {
+  const ofKinds = kinds
+    ? sql`AND j.kind IN (${sql.join(
+        kinds.map((kind) => sql`${kind}`),
+        sql`, `,
+      )})`
+    : sql``;
+  // `by_age`: a person's queued jobs numbered oldest first; the person's turns stand in the
+  // rounds where these would stand. `turn`: the same jobs numbered in the order they go, priority
+  // first. The job numbered k by `turn` takes the place of the one numbered k by `by_age` (`slot`).
+  return conn.all<{ id: string; kind: JobKind }>(sql`
+    WITH waiting AS (
+      SELECT j.id, j.kind, j.user_id, j.created_at,
+        row_number() OVER (PARTITION BY j.user_id, j.kind ORDER BY j.created_at, j.id) AS by_age,
+        row_number() OVER (
+          PARTITION BY j.user_id, j.kind ORDER BY j.priority, j.created_at, j.id
+        ) AS turn
+      FROM ${jobs} AS j JOIN ${user} AS u ON u.id = j.user_id
+      WHERE j.state = 'queued' AND coalesce(u.banned, 0) = 0 ${ofKinds}
     )
-    .orderBy(round, asc(jobs.createdAt), asc(jobs.id));
+    SELECT w.id, w.kind FROM waiting AS w
+    JOIN waiting AS slot ON slot.user_id = w.user_id AND slot.kind = w.kind AND slot.by_age = w.turn
+    ORDER BY (
+      SELECT count(*) FROM ${jobs} AS running
+      WHERE running.user_id = w.user_id AND running.kind = w.kind AND running.state = 'running'
+    ) + w.turn, slot.created_at, slot.id
+    ${limit === undefined ? sql`` : sql`LIMIT ${limit}`}`);
 }
 
 /**
@@ -45,14 +68,16 @@ function claimOrder(conn: Conn, kinds?: readonly JobKind[]) {
  * slot of their own kind, which a notes job never takes.
  */
 export function queuePositions(conn: Conn): Map<string, number> {
-  return new Map(
-    claimOrder(conn, ["transcribe"])
-      .all()
-      .map((row, i) => [row.id, i + 1]),
-  );
+  return new Map(claimOrder(conn, ["transcribe"]).map((row, i) => [row.id, i + 1]));
 }
 
-type NewJob = { videoId: string; userId: string; kind: JobKind };
+type NewJob = {
+  videoId: string;
+  userId: string;
+  kind: JobKind;
+  /** 1 for a lesson of a course sent in bulk (`transcribePriority`); 0 otherwise, the default. */
+  priority?: 0 | 1;
+};
 
 /**
  * A new job's `createdAt`: kept strictly after the video's previous job of the same kind, because
@@ -118,7 +143,7 @@ export function enqueueClaimedJob(
  * Atomically leases the next job to one worker (`BEGIN IMMEDIATE`), or returns null. An empty
  * queue is seen with a plain read first, so a worker that looks twice a second does not take the
  * database's write lock twice a second for nothing. `kinds` narrows it to the kinds the worker
- * has room for: the oldest queued job of any of them.
+ * has room for: the next job of any of them, in `claimOrder`.
  */
 export function claimNextJob(
   db: Db,
@@ -127,10 +152,10 @@ export function claimNextJob(
   now = Date.now(),
   kinds?: readonly JobKind[],
 ) {
-  if (kinds?.length === 0 || !claimOrder(db, kinds).limit(1).get()) return null;
+  if (kinds?.length === 0 || claimOrder(db, kinds, 1).length === 0) return null;
   return db.transaction(
     (tx): JobRow | null => {
-      const next = claimOrder(tx, kinds).limit(1).get();
+      const [next] = claimOrder(tx, kinds, 1);
       if (!next) return null;
       const claimed = tx
         .update(jobs)

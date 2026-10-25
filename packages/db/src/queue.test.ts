@@ -30,13 +30,18 @@ function addUser(id: string, banned = false) {
     .run();
 }
 
-function addJob(userId: string, at: number, kind: "transcribe" | "notes" = "transcribe") {
+function addJob(
+  userId: string,
+  at: number,
+  kind: "transcribe" | "notes" = "transcribe",
+  priority: 0 | 1 = 0,
+) {
   const videoId = `v-${userId}-${at}`;
   const now = new Date(at);
   db.insert(videos)
     .values({ id: videoId, userId, platform: "web", title: "t", createdAt: now, updatedAt: now })
     .run();
-  return enqueueJob(db, { videoId, userId, kind }, at);
+  return enqueueJob(db, { videoId, userId, kind, priority }, at);
 }
 
 beforeEach(() => {
@@ -96,6 +101,21 @@ test("people take turns: a friend's one video goes after the first lesson of a l
   expect(claimed.indexOf(one)).toBeLessThanOrEqual(claimed.indexOf(many[1] ?? ""));
   expect(claimed).toEqual([...many.slice(0, 1), one, ...many.slice(1)]);
   // The place people are shown is the place workers go by.
+  expect(shown).toEqual(claimed);
+});
+
+test("a person's single video goes before their own course lessons, and nobody else's turn moves", () => {
+  const lesson1 = addJob("u1", 1_000, "transcribe", 1);
+  const lesson2 = addJob("u1", 1_001, "transcribe", 1);
+  const lesson3 = addJob("u1", 1_002, "transcribe", 1);
+  const first = addJob("u2", 2_000);
+  const second = addJob("u2", 2_500);
+  const single = addJob("u1", 3_000);
+  const shown = [...queuePositions(db)].sort((a, b) => a[1] - b[1]).map(([id]) => id);
+  const claimed = claimAll();
+  // u1's turns are where they were (1st, 3rd, 5th, 6th); the single video takes the first of
+  // them, the lessons follow in their own order. u2 keeps exactly the places it had.
+  expect(claimed).toEqual([single, first, lesson1, second, lesson2, lesson3]);
   expect(shown).toEqual(claimed);
 });
 

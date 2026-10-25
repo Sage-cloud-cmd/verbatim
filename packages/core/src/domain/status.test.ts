@@ -28,6 +28,11 @@ test("transcript state follows the latest job, then the stored transcript", () =
       { state: "queued", position: 3 },
     ],
     [{ transcribeJob: job("running", { stage: "fetching" }) }, { state: "fetching" }],
+    // How much of the audio is in, once the download says; nothing measured is no number.
+    [
+      { transcribeJob: job("running", { stage: "fetching", progress: 37.4 }) },
+      { state: "fetching", progress: 37 },
+    ],
     [
       { transcribeJob: job("running", { stage: "transcribing", progress: 41.6 }) },
       { state: "transcribing", progress: 42 },
@@ -51,10 +56,34 @@ test("transcript state follows the latest job, then the stored transcript", () =
       },
       { state: "ready" },
     ],
+    // Transcribing again failed: the earlier transcript is still there to read, with the reason.
+    [
+      {
+        transcribeJob: job("failed", { errorCode: "asr_quota_exceeded", errorDetail: "欠费" }),
+        ...ready,
+      },
+      { state: "ready", retryFailed: { code: "asr_quota_exceeded", detail: "欠费" } },
+    ],
   ];
   for (const [input, expected] of cases) {
     expect(transcriptState({ ...base, ...input })).toEqual(expected as never);
   }
+});
+
+test("a failed attempt to transcribe again leaves the notes as they were, or still to be written", () => {
+  const retryFailed = { transcribeJob: job("failed", { errorCode: "asr_failed" }), ...ready };
+  expect(
+    notesState({
+      ...base,
+      ...retryFailed,
+      notes: { edited: false, transcriptRevision: 2, updatedAt: 400 },
+    }),
+  ).toEqual({ state: "ready", edited: false, stale: false });
+  // No notes yet: they can be written from the transcript that is there.
+  expect(notesState({ ...base, ...retryFailed })).toEqual({ state: "none" });
+  expect(notesState({ ...base, ...retryFailed, hasLlm: false })).toEqual({
+    state: "unconfigured",
+  });
 });
 
 test("notes state covers waiting, unconfigured, none, queued, generating, ready, failed", () => {
