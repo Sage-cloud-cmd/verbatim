@@ -2,9 +2,12 @@
 // tab learns it is behind.
 //
 // The service worker (sw/sw.ts) says so: it has taken another build in, and a reload would open
-// it. The tab reloads by itself, but only at a moment when that costs the person nothing: they
-// have just left for another page, or the tab is in the background on the library, and nothing
-// on it would be lost or interrupted.
+// it. The tab reloads by itself, but only at a moment when that costs the person nothing: the tab
+// is in the background on the library (which comes back with every page it had loaded and at the
+// place it was scrolled to: api/persist.ts, the router's scroll restoration), and nothing on it
+// would be lost or interrupted. Otherwise the next opening of the app is on the new build. Never
+// on a click: a click into a video would become a whole page load, and going back from it would
+// find the library rebuilt from scratch.
 //
 // Or a file is gone: a page the tab had not loaded yet is no longer on the server (the server
 // keeps one release back). Vite reports that as `vite:preloadError`; the tab loads afresh, after
@@ -43,9 +46,6 @@ export function shouldMoveOn(tab: {
   return shouldReload(tab.lastReloadAt, tab.now);
 }
 
-/** `hidden`: nobody is looking at the tab. `navigated`: the person has just left for another page. */
-export type Moment = "hidden" | "navigated";
-
 /** What a reload would cost the person right now. */
 export type PageFacts = {
   /** The page would ask before the tab is closed: an upload under way, an edit not saved. */
@@ -56,18 +56,20 @@ export type PageFacts = {
   uploading: boolean;
   /** A field holds something typed. */
   typed: boolean;
-  /** The page is the library: the one page known to be in the middle of nothing by itself. */
+  /**
+   * The page is the library: it plays nothing, and a reload brings it back as it was (every page
+   * it had loaded, scrolled to the same place).
+   */
   library: boolean;
-  /** The page is scrolled away from its top. */
-  scrolled: boolean;
 };
 
-export function safeToReload(moment: Moment, facts: PageFacts): boolean {
+/** Whether a tab in the background may reload onto the new build now. */
+export function safeToReload(facts: PageFacts): boolean {
   if (facts.objects || facts.open || facts.uploading || facts.typed) return false;
-  // Leaving a page gives up whatever it was in the middle of. A tab in the background keeps it:
-  // a video may be playing to someone, a guide may be half-way through its steps, and they will
-  // come back to the line they were reading. Only the library, at its top, has nothing to keep.
-  return moment === "navigated" || (facts.library && !facts.scrolled);
+  // A tab in the background keeps what it was in the middle of: a video may be playing to
+  // someone, a guide may be half-way through its steps, and they will come back to the line they
+  // were reading. Only the library has nothing of the kind.
+  return facts.library;
 }
 
 /** Inputs that hold a choice, not text. */
@@ -86,7 +88,6 @@ function pageFacts(page: { uploading: boolean; library: boolean }): PageFacts {
     open: document.querySelector("dialog[open], .toast") !== null,
     ...page,
     typed: [...fields].some((field) => !NOT_TEXT.has(field.type) && field.value !== ""),
-    scrolled: window.scrollY > 0,
   };
 }
 
@@ -117,28 +118,33 @@ export function installBuildReload(page: {
   uploading: () => boolean;
   /** Whether the page showing is the library. */
   onLibrary: () => boolean;
-  /**
-   * Calls `listener` each time the person has just left for another page, once the address bar
-   * shows that page: a reload then opens where they were going.
-   */
-  onNavigated: (listener: () => void) => void;
+  /** Writes what the page keeps for the next visit (the reload opens on it); settles when done. */
+  keep: () => Promise<void>;
 }): { shellReady: (build: string) => void } {
   let ready: string | null = null;
+  let reloading = false;
 
-  function consider(moment: Moment) {
+  /** Whether the tab, put away, would move on to the new build at no cost to the person. */
+  function due(): boolean {
+    if (document.visibilityState !== "hidden") return false;
     const reloaded = memory();
-    if (!reloaded) return;
+    if (!reloaded) return false;
     const tab = { running: page.running, ready, reloadedTo: reloaded.to };
-    if (!shouldMoveOn({ ...tab, lastReloadAt: reloaded.at, now: Date.now() })) return;
-    const facts = pageFacts({ uploading: page.uploading(), library: page.onLibrary() });
-    if (!safeToReload(moment, facts)) return;
-    if (remember(ready)) window.location.reload();
+    if (!shouldMoveOn({ ...tab, lastReloadAt: reloaded.at, now: Date.now() })) return false;
+    return safeToReload(pageFacts({ uploading: page.uploading(), library: page.onLibrary() }));
   }
 
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") consider("hidden");
-  });
-  page.onNavigated(() => consider("navigated"));
+  async function consider() {
+    if (reloading || !due()) return;
+    reloading = true;
+    // The library's pages are written first: the reload opens on them, at the same place.
+    await page.keep().catch(() => undefined);
+    // Looked at again in the meantime, or something started: another time.
+    if (due() && remember(ready)) window.location.reload();
+    else reloading = false;
+  }
+
+  document.addEventListener("visibilitychange", () => void consider());
 
   window.addEventListener("vite:preloadError", (event) => {
     const reloaded = memory();
@@ -155,7 +161,7 @@ export function installBuildReload(page: {
     /** The worker holds the shell of `build` now. */
     shellReady(build) {
       ready = build;
-      if (document.visibilityState === "hidden") consider("hidden");
+      void consider();
     },
   };
 }

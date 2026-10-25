@@ -13,7 +13,6 @@ afterEach(async () => {
   await page.finish();
   jest.useRealTimers();
 });
-afterAll(page.close);
 const uploads = (await import(untyped("./uploads.ts"))) as { dismissUpload: () => void };
 const { Composer } = (await import(untyped("./Composer.tsx"))) as {
   Composer: FunctionComponent<{
@@ -21,6 +20,20 @@ const { Composer } = (await import(untyped("./Composer.tsx"))) as {
     activeJobs: number;
   }>;
 };
+// Files dropped on the page reach the composer through the app's own listeners (the layout
+// installs them); a file going up brings the composer into view, which the stand-in page cannot.
+const drops = (await import(untyped("./FileDrop.tsx"))) as {
+  installFileDrops: (elsewhere: (file: File) => void) => () => void;
+};
+afterAll(drops.installFileDrops(() => undefined));
+const elements = (page.window as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement
+  .prototype as unknown as Record<string, unknown>;
+elements.scrollIntoView = () => undefined;
+afterAll(() => {
+  delete elements.scrollIntoView;
+});
+// Last: the page's globals go once nothing needs them any more.
+afterAll(page.close);
 
 const LIMITS = { maxActiveJobsPerUser: 3, maxUploadBytes: 500 * 1024 * 1024 };
 const YOUTUBE = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
@@ -71,7 +84,7 @@ test("the server's sentence about 小鹅通 and YouTube links every place it poi
   ]);
 });
 
-test("a link that was taken says it will be transcribed at once; one already in the library says so", async () => {
+test("a link that was taken says its place in the queue; one already in the library says so", async () => {
   const summary = {
     id: "v1",
     title: "B 站视频",
@@ -79,7 +92,7 @@ test("a link that was taken says it will be transcribed at once; one already in 
     sourceUrl: "https://www.bilibili.com/video/BV1xx411c7mD",
     durationMs: null,
     createdAt: "2026-10-01T00:00:00.000Z",
-    transcript: { state: "queued", position: 1 },
+    transcript: { state: "queued", position: 3 },
     notes: { state: "waiting" },
     coverUrl: null,
   };
@@ -87,7 +100,7 @@ test("a link that was taken says it will be transcribed at once; one already in 
   page.api.answer("POST /api/videos", { json: { video: summary, reused: false } });
   await composer.submit("https://www.bilibili.com/video/BV1xx411c7mD");
   await page.wait(100);
-  expect(page.toasts()).toEqual(["已提交，马上开始转录"]);
+  expect(page.toasts()).toEqual(["已提交，排第 3 位"]);
 
   page.api.answer("POST /api/videos", {
     json: { video: { ...summary, transcript: { state: "ready" } }, reused: true },
@@ -201,6 +214,53 @@ test("on a phone the tap after 粘贴 does not send what was just pasted", async
     await composer.send();
     await page.wait(100);
     expect(page.api.calls.filter((c) => c.route === "POST /api/videos")).toHaveLength(1);
+  } finally {
+    restore();
+  }
+});
+
+// ---------------------------------------------------------------- ⌘V anywhere on the library
+
+const SHARED = "【线性代数】特征值的几何意义 https://b23.tv/AbC123x 复制这段话打开哔哩哔哩";
+
+/** ⌘V with `text` on the clipboard, wherever the focus is: whether the page took it. */
+const pasteOnPage = async (text: string) => {
+  const event = await page.fire(page.document, "paste", {
+    clipboardData: { getData: (kind: string) => (kind === "text/plain" ? text : "") },
+  });
+  return event.defaultPrevented;
+};
+
+test("on a computer a link pasted on the page fills the box and puts the cursor there, unsent", async () => {
+  const composer = await openComposer();
+  expect(await pasteOnPage(SHARED)).toBe(true);
+  expect(composer.field().value).toBe(SHARED);
+  expect(page.focused()).toBe(composer.field());
+  await page.wait(500);
+  expect(page.api.calls.filter((c) => c.route === "POST /api/videos")).toHaveLength(0);
+});
+
+test("a paste meant for a field, or without a link in it, is left where it was going", async () => {
+  const composer = await openComposer();
+  // Text that holds no link: not the composer's.
+  expect(await pasteOnPage("这一段没有链接")).toBe(false);
+  expect(composer.field().value).toBe("");
+  // The search box (or any field) has the cursor: the paste is its own.
+  const search = page.document.createElement("input");
+  search.setAttribute("type", "search");
+  page.document.body.append(search);
+  search.focus();
+  expect(await pasteOnPage(SHARED)).toBe(false);
+  expect(composer.field().value).toBe("");
+  search.remove();
+});
+
+test("on a phone a paste on the page is not taken: 粘贴 is the way there", async () => {
+  const restore = onAPhone(SHARED);
+  try {
+    const composer = await openComposer();
+    expect(await pasteOnPage(SHARED)).toBe(false);
+    expect(composer.field().value).toBe("");
   } finally {
     restore();
   }

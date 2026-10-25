@@ -9,7 +9,7 @@ import {
   speakerLabel,
 } from "@verbatim/core";
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { describeError, isSettingsProblem } from "../../api/errors";
+import { describeError, describeJobError, isSettingsProblem } from "../../api/errors";
 import {
   knownTranscriptRevision,
   textSoFarQuery,
@@ -27,6 +27,9 @@ import { foldTextSoFar, soFarLine, type VideoView, whichText } from "./view";
 
 /** Ask the transcript to bring `ms` into view; a new `seq` asks again for the same spot. */
 export type ScrollRequest = { ms: number; seq: number; smooth: boolean };
+
+/** How many stretches without text are named one by one; past that, 「等」. */
+const SHOWN_GAPS = 6;
 
 export function Transcript({
   view,
@@ -168,6 +171,18 @@ export function Transcript({
     return () => observer.disconnect();
   }, [active]);
 
+  // Stretches with sound and no text (the transcript says which): each one is a place to listen.
+  const gaps = (t.state === "ready" ? info?.gaps : undefined) ?? [];
+  /** To a moment the transcript has no words for: the player there, the text around it in view. */
+  const jumpTo = (ms: number) => {
+    onSeek(ms);
+    const index = Math.max(0, paragraphAt(paragraphs, ms));
+    list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({
+      block: "center",
+      behavior: reduced ? "auto" : "smooth",
+    });
+  };
+
   // A request waits until there is something to scroll to and it can be seen: while the notes
   // are in front (narrow screens), scrolling a hidden transcript would do nothing.
   const handled = useRef(-1);
@@ -216,8 +231,66 @@ export function Transcript({
           这次是备用服务识别的，主服务没用上：{info.backupBecause}
         </p>
       ) : null}
+      {t.state === "ready" && info?.speakersMissing ? (
+        <p className="transcript-note transcript-backup" title={info.speakersMissing}>
+          这次没有区分说话人：{info.speakersMissing}
+        </p>
+      ) : null}
+      {t.state === "ready" && gaps.length > 0 ? (
+        <p className="transcript-note transcript-backup transcript-gaps">
+          {gaps.length === 1 ? "这一段" : `这 ${gaps.length} 段`}有声音，但没识别出文字：
+          {gaps.slice(0, SHOWN_GAPS).map((gap) => (
+            <button
+              key={gap.startMs}
+              type="button"
+              className="ts-chip"
+              title={`跳到 ${formatTimestamp(gap.startMs)}`}
+              onClick={() => jumpTo(gap.startMs)}
+            >
+              {formatTimestamp(gap.startMs)}–{formatTimestamp(gap.endMs)}
+            </button>
+          ))}
+          {gaps.length > SHOWN_GAPS ? <span> 等</span> : null}
+        </p>
+      ) : null}
 
       <div className="transcript-body">
+        {status.state === "ready" && t.state === "ready" && t.retryFailed ? (
+          // Transcribed again, and that attempt failed: the text below is the one from before,
+          // whole and readable. Said once, at the top, with what can be done about it.
+          <div className="transcript-status">
+            <div className="note note-warn" role="status">
+              <Icon name="error" />
+              <span className="note-text">
+                重新转录没成功：{describeJobError(t.retryFailed.code)}
+                。下面是上一次的原文，照常可看。
+                {t.retryFailed.detail ? (
+                  <LongText className="job-detail" text={t.retryFailed.detail} lines={2} />
+                ) : null}
+              </span>
+            </div>
+            {complete && (isSettingsProblem(t.retryFailed.code) || video.transcribeAgain) ? (
+              <div className="transcript-actions">
+                {isSettingsProblem(t.retryFailed.code) ? (
+                  <Link to="/settings" hash="providers" className="btn btn-gray btn-sm">
+                    去设置
+                  </Link>
+                ) : null}
+                {video.transcribeAgain ? (
+                  <button
+                    type="button"
+                    className="btn btn-tinted btn-sm"
+                    onClick={() => onRetry()}
+                    disabled={retrying}
+                  >
+                    <Icon name="refresh" />
+                    {retrying ? "重试中…" : "再试一次"}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {status.state !== "ready" ? (
           <div className="transcript-status">
             <Tag tone={transcriptTone(status)} icon={transcriptIcon(status)}>
@@ -228,6 +301,9 @@ export function Transcript({
             ) : null}
             {status.state === "transcribing" ? (
               <ProgressBar value={status.progress} label="转录进度" />
+            ) : null}
+            {status.state === "fetching" && typeof status.progress === "number" ? (
+              <ProgressBar value={status.progress} label="获取音频进度" />
             ) : null}
             {status.state === "queued" ||
             status.state === "fetching" ||

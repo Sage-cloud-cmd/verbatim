@@ -18,6 +18,8 @@ import {
 } from "../../features/mobile/mobileGuide";
 import { phoneOnlySource, readShare } from "../../features/mobile/share";
 import { currentBrowser } from "../../lib/browser";
+import { submittedText } from "../../lib/format";
+import { useTitle } from "../../lib/useTitle";
 import "../../features/mobile/mobile.css";
 
 // Where links shared into Verbatim land (the manifest's share target: Android's share sheet once
@@ -28,13 +30,8 @@ export const Route = createFileRoute("/_app/share")({
 });
 
 /** Same words as the library's composer, which announces with a toast too. */
-function announce({ video, reused }: CreateVideoResponse) {
-  const text = !reused
-    ? "已提交，马上开始转录"
-    : video.transcript.state === "queued"
-      ? "这个视频已在库里，上次转录失败，已重新排队"
-      : "这个视频已经在库里了";
-  showToast(text, { tone: reused ? "info" : "success" });
+function announce(result: CreateVideoResponse) {
+  showToast(submittedText(result), { tone: result.reused ? "info" : "success" });
 }
 
 function SharePage() {
@@ -44,6 +41,7 @@ function SharePage() {
   const env = useMemo(currentBrowser, []);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  useTitle("转录分享的视频");
 
   const submit = useMutation({
     mutationFn: (url: string) => api("createVideo", { body: { kind: "url", url } }),

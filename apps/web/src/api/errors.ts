@@ -1,5 +1,18 @@
 import type { ProviderTestFailure } from "@verbatim/contract";
-import { ApiError, type ErrorCode } from "./client";
+import { ApiError, type ErrorCode, isRestartAnswer } from "./client";
+
+export { isRestartAnswer };
+
+/**
+ * What a page says when the server is restarting (a release) and did not take the request even
+ * after it was sent again for some seconds: nothing is wrong with the person's network.
+ */
+const RESTARTING = "服务器正在重启，过几秒再试一次";
+/** The proxy gave up waiting on the server (504): it is reached, and slow, not the network. */
+const SLOW = "服务器这次没有及时回应，请稍后再试";
+
+/** Wording per error code, and for the server restarting (`restarting`), where a page has its own. */
+export type Wording = Partial<Record<ErrorCode | "restarting", string>>;
 
 const defaults: Record<ErrorCode, string> = {
   validation_failed: "提交的内容不符合要求",
@@ -39,15 +52,15 @@ const sayingNothing = (error: ApiError): boolean => {
 
 /**
  * A Chinese sentence for any error: the server's own words for `serverWorded` codes (when it
- * had some), otherwise `overrides` (context-specific wording per code), otherwise a default.
+ * had some), otherwise `overrides` (context-specific wording per code), otherwise a default. The
+ * server restarting is told as that, never as the person's network failing.
  */
-export function describeError(
-  error: unknown,
-  overrides: Partial<Record<ErrorCode, string>> = {},
-): string {
+export function describeError(error: unknown, overrides: Wording = {}): string {
   if (error instanceof ApiError) {
     if (error.fromServer && serverWorded.has(error.code) && !sayingNothing(error))
       return error.message;
+    if (isRestartAnswer(error)) return overrides.restarting ?? RESTARTING;
+    if (error.code === "network" && error.status === 504) return SLOW;
     return overrides[error.code] ?? defaults[error.code];
   }
   if (error instanceof DOMException && error.name === "AbortError") return "已取消";

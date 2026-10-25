@@ -10,6 +10,7 @@ import { SearchBox, SearchResults, useLibrarySearch } from "../../features/libra
 import { parseLibrarySearch } from "../../features/library/shelf";
 import { VideoList } from "../../features/library/VideoList";
 import { useMediaQuery, useReducedMotion } from "../../lib/useMediaQuery";
+import { useTitle } from "../../lib/useTitle";
 import "../../features/library/library.css";
 
 export const Route = createFileRoute("/_app/")({
@@ -42,6 +43,7 @@ function LibraryPage() {
     .filter((v) => ["queued", "fetching", "transcribing"].includes(v.transcript.state)).length;
   const empty = counts?.total === 0;
   const searching = term !== "";
+  useTitle(searching ? `搜索「${term}」` : "视频库");
 
   // Like the filters, typing replaces the history entry: going back leaves the library, and
   // coming back to it from a result finds the term and its hits again.
