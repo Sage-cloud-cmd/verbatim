@@ -1191,8 +1191,9 @@ export function createMockApp(options: MockOptions = {}) {
       const v = ownVideo(me, params.id);
       if (v.transcript.phase !== "ready") fail("conflict", "转录还没完成");
       if (!hasLlm(me.id)) fail("validation_failed", "请先在设置里配置写笔记的模型");
-      if (v.notesJob?.phase === "queued" || v.notesJob?.phase === "generating")
-        fail("conflict", "笔记正在生成");
+      // Like the server: notes already being written are not started again, and that is no error
+      // (the page may send this twice while the server restarts).
+      if (v.notesJob?.phase === "queued" || v.notesJob?.phase === "generating") return summary(v);
       v.notesJob = { phase: "queued", queuedAt: Date.now() };
       return summary(v);
     },

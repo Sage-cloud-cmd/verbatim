@@ -3,11 +3,11 @@
 //
 // The service worker (sw/sw.ts) says so: it has taken another build in, and a reload would open
 // it. The tab reloads by itself, but only at a moment when that costs the person nothing: the tab
-// is in the background on the library (which comes back with every page it had loaded and at the
-// place it was scrolled to: api/persist.ts, the router's scroll restoration), and nothing on it
-// would be lost or interrupted. Otherwise the next opening of the app is on the new build. Never
-// on a click: a click into a video would become a whole page load, and going back from it would
-// find the library rebuilt from scratch.
+// is in the background on the library, not scrolled further than is kept (it then comes back with
+// every page it had loaded and at the place it was scrolled to: api/persist.ts, the router's
+// scroll restoration), and nothing on it would be lost or interrupted. Otherwise the next opening
+// of the app is on the new build. Never on a click: a click into a video would become a whole page
+// load, and going back from it would find the library rebuilt from scratch.
 //
 // Or a file is gone: a page the tab had not loaded yet is no longer on the server (the server
 // keeps one release back). Vite reports that as `vite:preloadError`; the tab loads afresh, after
@@ -57,8 +57,8 @@ export type PageFacts = {
   /** A field holds something typed. */
   typed: boolean;
   /**
-   * The page is the library: it plays nothing, and a reload brings it back as it was (every page
-   * it had loaded, scrolled to the same place).
+   * The page is the library, and a reload brings it back as it was (every page it had loaded,
+   * scrolled to the same place: no deeper than is kept). It plays nothing.
    */
   library: boolean;
 };
@@ -116,7 +116,7 @@ export function installBuildReload(page: {
   /** The build this tab runs; null in development. */
   running: string | null;
   uploading: () => boolean;
-  /** Whether the page showing is the library. */
+  /** Whether the page showing is the library, and would come back as it is (see `PageFacts`). */
   onLibrary: () => boolean;
   /** Writes what the page keeps for the next visit (the reload opens on it); settles when done. */
   keep: () => Promise<void>;

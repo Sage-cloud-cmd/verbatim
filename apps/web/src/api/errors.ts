@@ -4,8 +4,9 @@ import { ApiError, type ErrorCode, isRestartAnswer } from "./client";
 export { isRestartAnswer };
 
 /**
- * What a page says when the server is restarting (a release) and did not take the request even
- * after it was sent again for some seconds: nothing is wrong with the person's network.
+ * What a page says when the server is restarting (a release): a read or a write it does not do
+ * twice was sent again for some seconds without luck; any other write was not sent again (it may
+ * have been done). Nothing is wrong with the person's network.
  */
 const RESTARTING = "服务器正在重启，过几秒再试一次";
 /** The proxy gave up waiting on the server (504): it is reached, and slow, not the network. */

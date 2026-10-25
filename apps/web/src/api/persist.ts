@@ -1,9 +1,9 @@
 // What the page last showed, kept in the browser so the next visit opens on it at once instead
-// of on a spinner: who is signed in, the lists of the library as last viewed (the one looked at
-// last with every page that was loaded, so a reload comes back to where the person had scrolled;
-// the others their first page), the category counts, the limits, and the videos opened lately
-// with their notes. It is put back before the first page is drawn, marked as out of date, and
-// everything asks the server again straight away; the answers replace it in place.
+// of on a spinner: who is signed in, the lists of the library looked at last (the very last one
+// with the first few pages that were loaded, so a reload comes back to where the person had
+// scrolled, near the top; the others their first page), the category counts, the limits, and the
+// videos opened lately with their notes. It is put back before the first page is drawn, marked as
+// out of date, and everything asks the server again straight away; the answers replace it in place.
 //
 // It belongs to one person. What is kept carries its owner's id, is written only by a tab the
 // server has told who is signed in, and goes when that person signs out, when the server no
@@ -26,10 +26,11 @@ const MAX_VIDEOS = 12;
 /** For everything kept together, measured as JSON. */
 const MAX_CHARS = 600_000;
 /**
- * For the pages after the first of the list looked at last (a page of 24 cards takes some 11 000):
- * a library scrolled through some 25 pages comes back where it was left.
+ * How many of the pages after the first are kept, of the list looked at last: three pages in all.
+ * A list put back asks again for every page it holds, one after the other, when it is opened and
+ * each time a video finishes or is added; each is a listing of the whole library on the server.
  */
-const MAX_MORE_CHARS = 300_000;
+const MAX_MORE_PAGES = 2;
 /** Changes are written this long after the first of them, together. */
 const WRITE_AFTER_MS = 1_000;
 
@@ -37,7 +38,8 @@ const WRITE_AFTER_MS = 1_000;
 type KeptOfVideo = { kind: "video" | "notes"; at: number; id: string; data: unknown };
 /**
  * `data`: the first page of the list in this category and order. `more`: the pages loaded after
- * it, in order (an older build reads `data` alone, as it always did).
+ * it, in order (an older build reads `data` alone, as it always did). `viewed`: when the library
+ * last showed it; absent when it never did (fetched ahead only), and in what older builds wrote.
  */
 type KeptList = {
   kind: "list";
@@ -46,6 +48,7 @@ type KeptList = {
   sort: string;
   data: unknown;
   more?: unknown[];
+  viewed?: number;
 };
 type Kept =
   | { kind: "me" | "limits" | "categories"; at: number; data: unknown }
@@ -65,8 +68,14 @@ export type Shelf = {
   update(change: (lying: unknown) => Snapshot | null | undefined): Promise<void>;
 };
 
-/** A snapshot found fit to open on: whose it is, and what goes back into the page. */
-export type Restorable = { owner: string; queries: { key: QueryKey; data: unknown; at: number }[] };
+/**
+ * A snapshot found fit to open on: whose it is, and what goes back into the page (a list with
+ * when it was last looked at).
+ */
+export type Restorable = {
+  owner: string;
+  queries: { key: QueryKey; data: unknown; at: number; viewed?: number }[];
+};
 
 const [VIDEO] = keys.video("");
 const [NOTES] = keys.notes("");
@@ -78,8 +87,15 @@ const ListKey = z.object({ category: LibraryCategory.nullable(), sort: LibrarySo
 
 const isPresent = <T>(value: T | null | undefined): value is T => value != null;
 
+/** One of the library's lists, in some category and order. */
+const isList = ({ queryKey: [head, second, third] }: Query) =>
+  head === keys.videoLists[0] && second === keys.videoLists[1] && third !== undefined;
+
+/** When the library last showed each list (see `keepQueries`). */
+type Viewed = (query: Query) => number | undefined;
+
 /** The entry for one of the page's queries, or null when it is not one that is kept. */
-function entryOf(query: Query): Kept | null {
+function entryOf(query: Query, viewed: Viewed): Kept | null {
   const { data, dataUpdatedAt: at, status, error } = query.state;
   if (data === undefined) return null;
   // The server's last word was something else than this (gone, refused): not to be opened on.
@@ -98,10 +114,11 @@ function entryOf(query: Query): Kept | null {
     if (head === VIDEO) return { kind: "video", at, id: second, data };
     if (head === NOTES) return { kind: "notes", at, id: second, data };
   }
-  if (key.length === 3 && head === keys.videoLists[0] && second === keys.videoLists[1]) {
+  if (key.length === 3 && isList(query)) {
     const where = ListKey.safeParse(third);
     const [first, ...more] = (data as Partial<InfiniteData<ListPage>>).pages ?? [];
-    if (where.success && first) return { kind: "list", at, ...where.data, data: first, more };
+    if (where.success && first)
+      return { kind: "list", at, viewed: viewed(query), ...where.data, data: first, more };
   }
   return null;
 }
@@ -124,17 +141,11 @@ function sizeOf(entry: Kept): number {
   return more.reduce((sum: number, page) => sum + sizeOfData(page), sizeOfData(entry.data));
 }
 
-/** A list with as many of its later pages as fit in `room`, in order; none past the first that does not. */
-function withMore(list: KeptList, room: number): KeptList {
-  const more: unknown[] = [];
-  let left = room;
-  for (const page of list.more ?? []) {
-    left -= sizeOfData(page);
-    if (left < 0) break;
-    more.push(page);
-  }
-  return { ...list, more };
-}
+/** A list with the first `pages` of its later pages, in order. */
+const withMore = (list: KeptList, pages: number): KeptList => ({
+  ...list,
+  more: (list.more ?? []).slice(0, pages),
+});
 
 /** Whether two picks hold the same data, page for page: then there is nothing new to write. */
 function samePick(a: readonly Kept[], b: readonly Kept[]): boolean {
@@ -155,21 +166,27 @@ function samePick(a: readonly Kept[], b: readonly Kept[]): boolean {
 }
 
 /**
- * What of the page's queries is kept, within the limits: the lists viewed last (the very last
- * one with the pages loaded after its first, the others with their first page), the videos
- * opened last (each with its notes), as many as fit.
+ * What of the page's queries is kept, within the limits: the lists looked at last (the very last
+ * one with the pages loaded after its first, the others with their first page; lists only fetched
+ * ahead after those, newest first), the videos opened last (each with its notes), as many as fit.
  */
-function pick(client: QueryClient): Kept[] {
-  const found = client.getQueryCache().getAll().map(entryOf).filter(isPresent);
+function pick(client: QueryClient, viewed: Viewed): Kept[] {
+  const found = client
+    .getQueryCache()
+    .getAll()
+    .map((query) => entryOf(query, viewed))
+    .filter(isPresent);
   const newestFirst = (a: Kept, b: Kept) => b.at - a.at;
+  // Not by when its data last changed: one video changing is written into every list at once.
+  const lastViewed = (list: KeptList) => list.viewed ?? Number.NEGATIVE_INFINITY;
   const kept = found.filter(
     (e) => e.kind === "me" || e.kind === "limits" || e.kind === "categories",
   );
   const lists = found
     .filter((e): e is KeptList => e.kind === "list")
-    .sort(newestFirst)
+    .sort((a, b) => lastViewed(b) - lastViewed(a) || newestFirst(a, b))
     .slice(0, MAX_LISTS);
-  kept.push(...lists.map((list, i) => withMore(list, i === 0 ? MAX_MORE_CHARS : 0)));
+  kept.push(...lists.map((list, i) => withMore(list, i === 0 ? MAX_MORE_PAGES : 0)));
   let room = MAX_CHARS - kept.reduce((sum, entry) => sum + sizeOf(entry), 0);
   const ofVideos = found.filter((e): e is KeptOfVideo => e.kind === "video" || e.kind === "notes");
   const videos = ofVideos.filter((e) => e.kind === "video").sort(newestFirst);
@@ -194,7 +211,8 @@ function parsed<S extends z.ZodType>(schema: S, value: unknown): z.output<S> | u
  */
 /**
  * A kept list as the query it goes back into: its first page, then the later ones for as long as
- * each carries on from the one before (the cursor that page ends with is what asked for the next).
+ * each carries on from the one before (the cursor that page ends with is what asked for the next),
+ * no more of them than are kept now (an earlier build kept more).
  */
 function restoredList(first: unknown, more: unknown, sort: LibrarySort) {
   const page = parsed(routes.listVideos.response, first);
@@ -203,7 +221,7 @@ function restoredList(first: unknown, more: unknown, sort: LibrarySort) {
     pages: [{ ...page, sort }],
     pageParams: [undefined],
   };
-  for (const next of Array.isArray(more) ? more : []) {
+  for (const next of Array.isArray(more) ? more.slice(0, MAX_MORE_PAGES) : []) {
     const cursor = list.pages.at(-1)?.nextCursor;
     const later = parsed(routes.listVideos.response, next);
     if (!cursor || !later) break;
@@ -215,7 +233,7 @@ function restoredList(first: unknown, more: unknown, sort: LibrarySort) {
 
 function restorable(entry: unknown): Restorable["queries"][number] | null {
   if (typeof entry !== "object" || entry === null) return null;
-  const { kind, at, data, id, category, sort, more } = entry as Record<string, unknown>;
+  const { kind, at, data, id, category, sort, more, viewed } = entry as Record<string, unknown>;
   if (typeof at !== "number") return null;
   const query = (key: QueryKey, value: unknown) =>
     value === undefined ? null : { key, data: value, at };
@@ -230,7 +248,10 @@ function restorable(entry: unknown): Restorable["queries"][number] | null {
       const where = parsed(ListKey, { category, sort });
       if (!where) return null;
       const list = restoredList(data, more, where.sort);
-      return query(keys.videoList(where.category ?? undefined, where.sort), list);
+      const restored = query(keys.videoList(where.category ?? undefined, where.sort), list);
+      // Without it (never shown, or written by an older build) the list ranks after those that
+      // were, by the time of its data, as that build ranked them all.
+      return restored && typeof viewed === "number" ? { ...restored, viewed } : restored;
     }
     case "video": {
       const video = parsed(routes.getVideo.response, data);
@@ -290,6 +311,11 @@ export type Keeper = {
   forget(): Promise<void>;
   /** Writes now what was waiting to be written (the tab is being put away). */
   flush(): Promise<void>;
+  /**
+   * Whether the list the library shows would come back whole from what is kept: it holds no more
+   * pages than are kept. Scrolled further down, a reload would lose the place.
+   */
+  keepsWhole(): boolean;
 };
 
 /**
@@ -308,6 +334,12 @@ export function keepQueries(
   let fromLastTime = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let written: Kept[] = [];
+  /**
+   * When the library last showed each list: when it last started to (a list the page reads is
+   * one it shows), or, for one put back from the shelf, when it last did in an earlier visit.
+   */
+  const shownAt = new WeakMap<Query, number>();
+  const viewed: Viewed = (query) => shownAt.get(query);
 
   for (const queryKey of HELD) {
     client.setQueryDefaults(queryKey, { gcTime: Number.POSITIVE_INFINITY });
@@ -321,7 +353,7 @@ export function keepQueries(
     timer = null;
     const owner = shown;
     if (owner === null) return;
-    const queries = pick(client);
+    const queries = pick(client, viewed);
     if (samePick(queries, written)) return;
     written = queries;
     // Only into this person's own snapshot. One that was taken away (signed out, the session
@@ -364,6 +396,11 @@ export function keepQueries(
 
   client.getQueryCache().subscribe((event) => {
     const who = isMe(event.query);
+    if (event.type === "observerAdded" && isList(event.query)) {
+      // The library shows this list now, in place of the one before.
+      shownAt.set(event.query, now());
+      schedule();
+    }
     if (event.type === "removed") {
       // The page was emptied (signed out, about to sign in): it holds nobody's data now.
       if (who) {
@@ -384,8 +421,10 @@ export function keepQueries(
 
   return {
     restore(snapshot) {
-      for (const { key, data, at } of snapshot.queries) {
+      for (const { key, data, at, viewed: when } of snapshot.queries) {
         client.setQueryData(key, data, { updatedAt: at });
+        const query = client.getQueryCache().find({ queryKey: key, exact: true });
+        if (query && when !== undefined) shownAt.set(query, when);
       }
       void client.invalidateQueries({ refetchType: "none" });
       shown = snapshot.owner;
@@ -398,5 +437,17 @@ export function keepQueries(
       return write((lying) => (owner === null || ownerOf(lying) === owner ? null : undefined));
     },
     flush: () => (timer === null ? Promise.resolve() : save()),
+    keepsWhole() {
+      let shownLast: Query | undefined;
+      let latest = Number.NEGATIVE_INFINITY;
+      for (const query of client.getQueryCache().getAll()) {
+        const when = shownAt.get(query);
+        if (when === undefined || when < latest) continue;
+        latest = when;
+        shownLast = query;
+      }
+      const pages = (shownLast?.state.data as Partial<InfiniteData<ListPage>> | undefined)?.pages;
+      return (pages?.length ?? 0) <= 1 + MAX_MORE_PAGES;
+    },
   };
 }

@@ -1,6 +1,7 @@
 // Search results by video. The server hands out hits a page at a time, taking turns across videos
-// (a few of one video's, then the next video's); the page shows one row per video, with the lines
-// that matched under it, each opening the video at its moment. Pure, so the rules can be tested.
+// (each video's first few lines, then the next video's, then each one's next few); the page shows
+// one row per video, with the lines that matched under it, each opening the video at its moment.
+// Pure, so the rules can be tested.
 import type { SearchHit, SearchResult } from "@verbatim/contract";
 
 /**
@@ -8,8 +9,10 @@ import type { SearchHit, SearchResult } from "@verbatim/contract";
  * push the other videos far down the page.
  */
 export const FIRST_LINES = 3;
+/** The most videos the server lists with their counts: with that many there may be more. */
+const MAX_LISTED = 50;
 
-type Line = SearchHit & { startMs: number };
+export type Line = SearchHit & { startMs: number };
 
 export type HitGroup = {
   videoId: string;
@@ -69,13 +72,49 @@ export function groupHits(
   return [...groups.values()];
 }
 
+/** How many lines of the video match in all: its count, less its title when that matched too. */
+export const linesInAll = (group: HitGroup): number => group.count - (group.titleMatch ? 1 : 0);
+
+/**
+ * A row's lines together with more of the same video's (asked for on their own), each once, in
+ * the order they are spoken.
+ */
+export function withLines(group: HitGroup, more: readonly SearchHit[]): Line[] {
+  const lines = new Map(group.lines.map((line) => [line.startMs, line]));
+  for (const hit of more) {
+    if (hit.videoId !== group.videoId || hit.match === "title" || hit.startMs === null) continue;
+    if (!lines.has(hit.startMs)) lines.set(hit.startMs, { ...hit, startMs: hit.startMs });
+  }
+  return [...lines.values()].sort((a, b) => a.startMs - b.startMs);
+}
+
+/**
+ * What the next page of the library's hits would bring. `rows`: another video's row, for all the
+ * page can tell (the server lists every video with a match, up to 50: then it can tell; else it
+ * goes by whether the last page brought one). `videos`: anything but more lines of the videos
+ * shown, which each row's 「展开」 asks for itself.
+ */
+export function nextPageBrings(
+  pages: readonly { hits: readonly SearchHit[] }[],
+  groups: readonly HitGroup[],
+  videos: SearchResult["videos"],
+): { rows: boolean; videos: boolean } {
+  if (videos && videos.length < MAX_LISTED) {
+    const shown = new Set(groups.map((group) => group.videoId));
+    const unshown = videos.some((video) => !shown.has(video.videoId));
+    return { rows: unshown, videos: unshown };
+  }
+  const before = new Set(pages.slice(0, -1).flatMap((page) => page.hits.map((hit) => hit.videoId)));
+  const added = (pages.at(-1)?.hits ?? []).some((hit) => !before.has(hit.videoId));
+  return { rows: added, videos: true };
+}
+
 /** How many videos the hits come from: the server's list when it gave one, else as loaded. */
 export function videoCount(
   groups: readonly HitGroup[],
   videos: SearchResult["videos"],
 ): { count: number; atLeast: boolean } {
-  // The server lists 50 at most: with 50 there may be more.
   if (videos)
-    return { count: Math.max(videos.length, groups.length), atLeast: videos.length >= 50 };
+    return { count: Math.max(videos.length, groups.length), atLeast: videos.length >= MAX_LISTED };
   return { count: groups.length, atLeast: false };
 }

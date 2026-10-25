@@ -177,11 +177,106 @@ test("the server's count per video is shown, and how many videos the hits come f
     },
   });
   const results = await search();
-  expect(results.heading()).toBe("搜索结果 · 前 2 条，共 19 条，来自 2 个视频");
+  expect(results.heading()).toBe("搜索结果 · 19 条，来自 2 个视频");
   expect(rows(page.document.body).map((row) => row.meta)).toEqual([
     "本地上传17 处",
     "本地上传2 处",
   ]);
+  // By that count, not by the lines loaded so far.
+  expect(toggles().map((b) => b.textContent)).toEqual(["还有 16 处 · 展开", "还有 1 处 · 展开"]);
+});
+
+/** The quiet buttons under the rows (展开, 收起, what is left to load), in order. */
+const toggles = () => [...page.document.body.querySelectorAll(".hit-more")];
+/** The searches asked for so far. */
+const searches = () => requested.filter((url) => url.includes("/api/search"));
+/** Tells every watcher of 加载更多 still at work that it has scrolled into view. */
+async function scrolledToTheEnd() {
+  for (const watch of Watching.all.filter((w) => !w.gone)) {
+    await page.settle(() => watch.callback([{ isIntersecting: true }]));
+  }
+}
+
+/** Video `n`'s matching lines number `from` to `to` (one every ten seconds), in spoken order. */
+const linesOf = (n: number, from: number, to: number) =>
+  Array.from({ length: to - from }, (_, i) => line(n, (from + i) * 10));
+
+/**
+ * The first page for three videos with forty matches each, as the server hands it out: three of
+ * each one's lines a turn, so ten of each.
+ */
+const busyVideos = {
+  hits: [0, 3, 6, 9].flatMap((at) =>
+    [1, 2, 3].flatMap((n) => linesOf(n, at, Math.min(at + 3, 10))),
+  ),
+  total: 120,
+  nextCursor: "page-2",
+  videos: [1, 2, 3].map((n) => ({ videoId: `v${n}`, title: `视频 ${n}`, hits: 40 })),
+};
+
+test("once every video has its row, the next pages are not fetched by themselves", async () => {
+  page.api.answer("GET /api/search", { json: busyVideos });
+  const results = await search();
+  await scrolledToTheEnd();
+  expect(searches()).toHaveLength(1);
+  // What is left are more of these videos' lines: each row says how many, and opens them itself.
+  expect(results.more()).toBeUndefined();
+  expect(results.heading()).toBe("搜索结果 · 120 条，来自 3 个视频");
+  expect(toggles().map((b) => b.textContent)).toEqual(Array(3).fill("还有 37 处 · 展开"));
+});
+
+test("opening a row asks for the rest of that video's lines and shows them all", async () => {
+  page.api.answer("GET /api/search", { json: busyVideos });
+  await search();
+  const answer = page.api.hold("GET /api/search");
+  await page.fire(toggles()[1] as Element, "click");
+  expect(searches().at(-1)).toContain("videoId=v2");
+  expect(toggles().map((b) => b.textContent)).toEqual(["还有 37 处 · 展开", "收起", "还有 37 处 · 展开"]); // biome-ignore format: one row reads better
+  expect(page.document.body.querySelector(".hit-more-note")?.textContent).toBe(
+    "正在加载其余 30 处…",
+  );
+
+  await answer({ json: { hits: linesOf(2, 0, 40), total: 40, nextCursor: null } });
+  expect(rows(page.document.body).map((row) => row.lines.length)).toEqual([3, 40, 3]);
+  expect(page.document.body.querySelector(".hit-more-note")).toBeNull();
+});
+
+test("a row with more lines than come at once offers the rest", async () => {
+  const many = { ...busyVideos, videos: [{ videoId: "v1", title: "视频 1", hits: 70 }] };
+  page.api.answer("GET /api/search", () => {
+    const asked = new URL(requested.at(-1) ?? "", "http://localhost").searchParams;
+    if (asked.get("videoId") !== "v1") return { json: { ...many, hits: linesOf(1, 0, 3) } };
+    return asked.get("cursor")
+      ? { json: { hits: linesOf(1, 50, 70), total: 70, nextCursor: null } }
+      : { json: { hits: linesOf(1, 0, 50), total: 70, nextCursor: "more-of-v1" } };
+  });
+  await search();
+  await page.fire(toggles()[0] as Element, "click");
+  expect(toggles().map((b) => b.textContent)).toEqual(["还有 20 处没加载 · 加载", "收起"]);
+  await page.fire(toggles()[0] as Element, "click");
+  expect(searches().at(-1)).toContain("cursor=more-of-v1");
+  expect(rows(page.document.body)[0]?.lines).toHaveLength(70);
+  expect(toggles().map((b) => b.textContent)).toEqual(["收起"]);
+});
+
+test("without the server's count per video, a page that brought no other video stops the loading", async () => {
+  const pages = [
+    { hits: [line(1, 5), line(2, 10)], total: 6, nextCursor: "p2" },
+    { hits: [line(1, 15), line(2, 20)], total: 6, nextCursor: "p3" },
+    { hits: [line(1, 25), line(2, 30)], total: 6, nextCursor: null },
+  ];
+  page.api.answer("GET /api/search", () => ({ json: pages.shift() }));
+  const results = await search();
+  // The first page brought two videos: the next may bring more, and comes by itself.
+  await scrolledToTheEnd();
+  expect(searches()).toHaveLength(2);
+  // That one brought none: the rest waits to be asked for.
+  await scrolledToTheEnd();
+  expect(searches()).toHaveLength(2);
+  const more = results.more();
+  expect(more?.textContent).toBe("已显示 4 / 6 · 加载更多");
+  await page.fire(more as Element, "click");
+  expect(searches()).toHaveLength(3);
 });
 
 test("a later page adds its lines to the rows already there", async () => {
