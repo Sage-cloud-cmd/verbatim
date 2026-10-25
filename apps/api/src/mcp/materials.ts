@@ -1,14 +1,18 @@
 import type { Segment, TranscriptPage, VideoDetail } from "@verbatim/contract";
-import { DomainError, findTimeMarks } from "@verbatim/core";
+import { DomainError, findTimeMarks, formatTimestamp } from "@verbatim/core";
 import { ToolFailure } from "./errors";
 import {
   detailLink,
   failedAdvice,
+  howMade,
+  jobErrorText,
   linkTimestamps,
   momentLink,
   notesAdvice,
   notesLabel,
   oneLine,
+  remaking,
+  retryAgainAdvice,
   stamp,
   toMcpVideo,
   transcriptLabel,
@@ -101,10 +105,10 @@ export async function videoContext(
       title,
       start_seconds: mark.startMs / 1000,
       end_seconds: end,
-      link: momentLink(video, mark.startMs),
+      link: momentLink(ctx.publicOrigin, video, mark.startMs),
     });
   }
-  const markdown = notes ? linkTimestamps(notes.markdown, video) : null;
+  const markdown = notes ? linkTimestamps(ctx.publicOrigin, notes.markdown, video) : null;
   const budget = Math.max(0, input.max_chars - used);
   const preview = markdown?.slice(0, budget) ?? null;
   const nextActions =
@@ -115,17 +119,25 @@ export async function videoContext(
         ]
       : [
           video.transcript.state === "failed"
-            ? failedAdvice(video).replace(/^下一步：/, "")
-            : "调用 get_video_status：它会等待转录并报告进度，然后按返回的 next 做。",
+            ? failedAdvice(ctx.publicOrigin, video).replace(/^下一步：/, "")
+            : remaking(video)
+              ? "正在重新转录：之前的原文照常可用 get_transcript 读（转好后版本号会变）；要等新的一版就调用 get_video_status。"
+              : "调用 get_video_status：它会等待转录并报告进度，然后按返回的 next 做。",
         ];
   // Notes are only ever written from a ready transcript; what to do about them follows from where
   // they stand, so that notes on their way are neither waited for nor asked for again.
   const writing = video.notes.state === "queued" || video.notes.state === "generating";
   if (video.transcript.state === "ready") {
-    if (!notes) nextActions.push(`笔记：${notesAdvice(video.notes)}。`);
+    if (!notes) nextActions.push(`笔记：${notesAdvice(ctx.publicOrigin, video.notes)}。`);
     else if (writing) {
       nextActions.push("新版笔记正在生成，下面是上一版；不要调用 generate_video_notes。");
     }
+  }
+  const retried = video.transcript.state === "ready" ? video.transcript.retryFailed : undefined;
+  if (retried) {
+    nextActions.unshift(
+      `最近一次重新转录没有成功（${jobErrorText(retried)}）；${retryAgainAdvice(ctx.publicOrigin, retried.code, video.transcribeAgain)}之前那份原文还在，照常读。`,
+    );
   }
   if (notes?.stale) nextActions.push("笔记过时，事实以当前转录原文为准。");
   if (markdown !== preview) nextActions.push("笔记预览被截短，用 get_video_notes 读取完整笔记。");
@@ -159,11 +171,14 @@ export async function videoContext(
     chapters_truncated: chaptersTruncated,
     next_actions: nextActions,
   };
+  const missing = video.transcriptInfo?.speakersMissing;
   const lines = [
     `# ${oneLine(video.title)}`,
     `video_id: ${video.id} · ${transcriptLabel(video.transcript)} · ${notesLabel(video.notes)}`,
     `详情：${structured.detail_url}`,
     `原文来源：${video.transcriptInfo?.origin ?? "尚无转录"}；版本：${video.transcriptInfo?.revision ?? "无"}；语言：${video.language ?? "未知"}${video.transcriptInfo?.speakersPending ? "；说话人还在区分，一两分钟内补上，届时版本会变" : ""}`,
+    ...(missing ? [`没有分出说话人：${oneLine(missing)}。`] : []),
+    ...howMade(video).filter((line) => !line.startsWith("最近一次重新转录")),
     "",
     "AI 笔记仅作概览和目录；事实、数字、说话人身份与引用请核对原文。",
     "",
@@ -171,10 +186,15 @@ export async function videoContext(
   if (chapters.length)
     lines.push(
       "## 时间目录",
-      ...chapters.map(
-        (c) =>
-          `- ${stamp(video, c.start_seconds * 1000)} ${c.title}${c.end_seconds === null ? "" : `（至 ${c.end_seconds}s）`}`,
-      ),
+      // As the notes write a section's range, linked to where it starts.
+      ...chapters.map((c) => {
+        const start = c.start_seconds * 1000;
+        const range =
+          c.end_seconds === null
+            ? stamp(ctx.publicOrigin, video, start)
+            : `[${formatTimestamp(start)} ~ ${formatTimestamp(c.end_seconds * 1000)}](${momentLink(ctx.publicOrigin, video, start)})`;
+        return `- ${range} ${c.title}`;
+      }),
       "",
     );
   if (chaptersTruncated) lines.push("目录已截短，完整目录见 get_video_notes。");

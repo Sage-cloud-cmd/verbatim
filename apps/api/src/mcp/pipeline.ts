@@ -1,8 +1,9 @@
-import type { VideoDetail } from "@verbatim/contract";
+import type { Segment, VideoDetail } from "@verbatim/contract";
 import {
   type Db,
   type JobClock,
   latestHeartbeat,
+  readTextSoFar,
   recentTranscriptionRuns,
   type TranscriptionRun,
   transcribeJobClock,
@@ -30,7 +31,17 @@ export type Pipeline = {
   }): TranscriptionRun[];
   /** How long ago a file started arriving through the upload link; null while none is. */
   uploadingMs(userId: string, linkId: string): number | null;
+  /**
+   * What the video's running transcription has recognised so far, from its start and without a
+   * gap (`TextSoFar` in the contract): its owner's to read while the rest is still out, and gone
+   * when the transcript is stored or the attempt ends. Empty while there is none, and for anyone
+   * else's video.
+   */
+  textSoFar(userId: string, videoId: string): Segment[];
 };
+
+/** More sentences than the longest video allowed holds: the text so far is read in one go. */
+const SO_FAR_SENTENCES = 10_000;
 
 /** The worker writes a heartbeat every 15 s; three missed beats means it is down (as `/api/health` has it). */
 const WORKER_ALIVE_MS = 60_000;
@@ -45,6 +56,8 @@ export function dbPipeline(db: Db, now: () => number = Date.now): Pipeline {
     requeuedMs: (userId, videoId) => transcribeRequeuedMs(db, userId, videoId, now()),
     recentRuns: (query) => recentTranscriptionRuns(db, query),
     uploadingMs: (userId, linkId) => uploadLinkTransferMs(db, userId, linkId, now()),
+    textSoFar: (userId, videoId) =>
+      readTextSoFar(db, userId, videoId, 0, SO_FAR_SENTENCES).segments,
   };
 }
 

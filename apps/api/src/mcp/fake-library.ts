@@ -9,7 +9,8 @@ import {
 import type { Pipeline } from "./pipeline";
 
 // Test double for the MCP tests (and a local Inspector run): an in-memory library per person,
-// scoped the way the contract requires. Not used by the server itself.
+// scoped the way the contract requires. Not used by the server itself; `listing.ts` uses it to
+// list the tools without a database, for the deploy to compare releases by.
 
 export type FakeVideo = {
   owner: string;
@@ -178,6 +179,7 @@ export function fakePipeline(overrides: Partial<Pipeline> = {}): Pipeline {
     requeuedMs: () => null,
     recentRuns: () => [],
     uploadingMs: () => null,
+    textSoFar: () => [],
     ...overrides,
   };
 }

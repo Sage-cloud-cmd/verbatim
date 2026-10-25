@@ -13,8 +13,10 @@ import {
 /*
  * Tools served at `/mcp` (streamable HTTP, `Authorization: Bearer <mcp token>`).
  * Every tool returns `structuredContent` matching `output`, plus a Markdown `text` rendering
- * for models that ignore structured output. Timestamps in text are `[mm:ss](link)` when the
- * platform supports jumping to a time, plain `[mm:ss]` otherwise.
+ * for models that ignore structured output. Timestamps in text are `[mm:ss](link)`, and every
+ * `link` of a moment opens it: on the original where the platform can jump to a time (Bilibili,
+ * YouTube), else on the video's page in Verbatim (`<origin>/videos/<id>?t=<ms>`), which opens
+ * its transcript there. `link` fields stay nullable for clients written when they could be null.
  * Field names are snake_case because models read them.
  */
 
@@ -30,8 +32,11 @@ export const MCP_MAX_WAIT_SECONDS = 240;
  * What to do after an answer about a transcript. The server decides, from the state, the job's
  * age, the video's length and how fast comparable transcriptions ran, so the model neither
  * guesses whether holding on is worth it nor counts its calls.
- * `read`: the transcript is ready. `wait`: call get_video_status again now (it holds on too).
- * `later`: it takes longer than a person should sit through; tell them `eta_seconds` and stop.
+ * `read`: the transcript is ready. `wait`: call get_video_status again now (it holds on too);
+ * said only while the transcript is expected within two more such calls, since the conversation
+ * has the rest of its turn to read and answer in (DeepTutor gives a turn 8 model rounds).
+ * `later`: it takes longer than that; tell them `eta_seconds` and stop. While a video's first
+ * transcript is being made, the answer then carries what is recognised so far, to answer from.
  * `failed`: explain `transcript.error`.
  * `stalled`: no worker is running, so the job will not move; send the user to the site owner.
  */
@@ -104,6 +109,13 @@ const Awaited = {
   eta_seconds: Seconds.nullable(),
   eta_basis: McpEtaBasis.nullable(),
   transcript: z.object(PageInfo).nullable(),
+  /**
+   * With `later`, while the video's first transcript is still being made: the text recognised so
+   * far that the answer's text carries, from the start of the video to `to_seconds` (recognition
+   * has reached `recognized_to_seconds`). Not the transcript: no revision, no speakers, replaced
+   * once the transcript is stored. Absent when the answer carries none.
+   */
+  text_so_far: z.object({ to_seconds: Seconds, recognized_to_seconds: Seconds }).optional(),
 };
 
 const McpParagraph = z.object({
@@ -138,7 +150,7 @@ export const mcpTools = {
   transcribe_video: tool({
     title: "Transcribe video",
     description:
-      "Add a video to the library, transcribe it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it (the first http(s) link in it is used). The server fetches Bilibili and Douyin links and public audio/video URLs itself; a video already in the library is returned instead of being transcribed again. The answer ends with the one thing to do next (next). read: the transcript is ready and its first page is in the answer (the whole text for videos up to about 20 minutes), so answer what the user asked from it. wait: call get_video_status now, it holds on too; the server decides how long waiting is worth it, do not count calls. later: tell the user the time the answer gives and stop waiting. stalled: the transcription service is down; send the user to the site owner, do not wait or retry. failed: explain the reason the answer gives. For links the server cannot fetch (Xiaoe, YouTube) and Douyin videos it could not get, the answer says how the user can hand the video over (create_upload_link, or the browser extension on a computer).",
+      "Add a video to the library, transcribe it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it (the first http(s) link in it is used). The server fetches Bilibili and Douyin links and public audio/video URLs itself; a video already in the library is returned instead of being transcribed again, and so is the video a link to its page on this Verbatim site names (…/videos/<id>, with or without ?t=). The answer ends with the one thing to do next (next). read: the transcript is ready and its first page is in the answer (the whole text for videos up to about 20 minutes), so answer what the user asked from it. wait: call get_video_status now, it holds on too; the server decides how long waiting is worth it, do not count calls. later: stop waiting this turn and tell the user the time the answer gives; when the answer carries the text recognised so far, first answer from it and say how far it reaches. stalled: the transcription service is down; send the user to the site owner, do not wait or retry. failed: explain the reason the answer gives. For links the server cannot fetch (Xiaoe, YouTube, other sites) and Douyin videos it could not get, the answer says how the user can hand the video over: on a computer the browser extension, for the sites it works on (then call transcribe_video again with the same link: it finds that video and waits for it), else a file through create_upload_link.",
     input: z.object({ url: z.string().min(1).max(2000), wait_seconds: WaitSeconds.optional() }),
     output: z.object({
       ...Awaited,
@@ -204,13 +216,21 @@ export const mcpTools = {
       ),
       total: z.number().int().nonnegative(),
       next_cursor: Cursor.nullable(),
+      /**
+       * Without `video_id`: every video with a match and how many matches it has, most first (at
+       * most 50), what the text opens with. A page gives a few matches of each video in turn, so
+       * this, not the page, says how far a topic reaches. Absent within one video.
+       */
+      videos: z
+        .array(z.object({ video_id: Id, title: z.string(), hits: z.number().int().positive() }))
+        .optional(),
     }),
   }),
 
   get_video_status: tool({
     title: "Get video status",
     description:
-      "Wait for one video's transcript: the call holds on while it is being made and reports progress, then answers like transcribe_video (follow next; with read the first page of the transcript is in the answer). Call it when an answer says so (next: wait) or when the user comes back to a video that was still being transcribed. A video already transcribed is read with get_transcript or get_video_context.",
+      "Wait for one video's transcript: the call holds on while it is being made and reports progress, then answers like transcribe_video (follow next; with read the first page of the transcript is in the answer; with later, the text recognised so far may be, to answer from now, saying how far it reaches). Call it when an answer says so (next: wait) or when the user comes back to a video that was still being transcribed. A video already transcribed is read with get_transcript or get_video_context.",
     input: z.object({ video_id: Id, wait_seconds: WaitSeconds.optional() }),
     output: z.object(Awaited),
   }),
@@ -307,7 +327,7 @@ export const mcpTools = {
   retry_transcription: tool({
     title: "Retry transcription",
     description:
-      "Request transcription again only when the user asks to retry or rerecord this video. Reuses an active task. Requires a fetchable source or retained audio; may incur ASR charges. Read status to diagnose failures; do not automatically retry on a normal read failure. Existing edited notes follow the library's stale-note rule.",
+      "Request transcription again only when the user asks to retry or redo this video (for example to tell speakers apart). Reuses an active task. Requires a fetchable source or retained audio. It charges the user's speech-recognition service for the whole video again; for a video already transcribed, the new transcript replaces the old one once done and the AI notes are written again from it (notes a person edited are only marked stale), while until then the old transcript and notes stay readable. Read status to diagnose failures; do not automatically retry on a normal read failure.",
     input: z.object({ video_id: Id }),
     output: z.object({ video: McpVideo, reused: z.boolean() }),
   }),
@@ -330,7 +350,7 @@ export const mcpTools = {
   get_upload_link: tool({
     title: "Get upload link",
     description:
-      "Wait for the file a user uploads through a link from create_upload_link, then for its transcript. Call it when the user says the file is uploaded: the call holds on while the file arrives and while it is transcribed, and then answers like get_video_status (follow next; with read the first page of the transcript is in the answer). Before a video exists next is wait (the file is arriving: call this again now) or upload (nothing is arriving: the user still has to upload, or the link is spent; the answer says what to tell them).",
+      "Wait for the file a user uploads through a link from create_upload_link, then for its transcript. Call it when the user says the file is uploaded: the call holds on while the file arrives and while it is transcribed, and then answers like get_video_status (follow next; with read the first page of the transcript is in the answer). Before a video exists next is wait (the file is arriving: call this again now) or upload (nothing has reached the server: the user still has to choose a file, the page is still taking the sound out of it, or the link is spent; the answer says what to tell them).",
     input: z.object({ link_id: Id, wait_seconds: WaitSeconds.optional() }),
     output: z.object({
       state: z.enum(["open", "used", "expired"]),
@@ -344,6 +364,7 @@ export const mcpTools = {
       eta_seconds: Seconds.nullable(),
       eta_basis: McpEtaBasis.nullable(),
       transcript: z.object(PageInfo).nullable(),
+      text_so_far: Awaited.text_so_far,
     }),
   }),
 } as const;
@@ -362,5 +383,5 @@ export const mcpServer = {
     "Verbatim 是用户自己的视频转文字库。用户发来视频链接，或从 App 里复制出来的整段分享文字，就原样交给 transcribe_video；工具返回的文字里凡是写了「下一步」的，照它做。" +
     "原文才是依据：转录完成时随回答给出的那一页和 get_transcript 读到的都是原文，AI 笔记是模型写的概览和目录。引用原话、用到事实和数字、判断是谁说的、出题和判对错之前，先读那一段原文核对，两者不一致时以原文为准。" +
     "说话人编号只区分声音，不代表身份：谁是主持人、谁是嘉宾要结合开场介绍、谁提问谁回答来判断，拿不准就说「说话人 1」；没有标注说话人时照实说，不要替原文认定。" +
-    "引用内容时保留 [mm:ss](链接) 时间戳，方便用户跳回原视频。",
+    "引用内容时保留 [mm:ss](链接) 时间戳，用户点开就回到视频里的那一刻。",
 } as const;
