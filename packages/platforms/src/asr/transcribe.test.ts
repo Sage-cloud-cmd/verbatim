@@ -611,7 +611,12 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       fetch: typeof globalThis.fetch,
       audio: Audio,
       who: Credentials,
-      options: { unfinished?: Unfinished; speakers?: boolean; lanes?: number } = {},
+      options: {
+        unfinished?: Unfinished;
+        speakers?: boolean;
+        lanes?: number;
+        handOver?: boolean;
+      } = {},
     ) => {
       const progress: number[] = [];
       const partials: SegmentInput[][] = [];
@@ -631,6 +636,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
         (sentences) => partials.push([...sentences]),
         {
           log: (line) => lines.push(line),
+          handOver: options.handOver ?? false,
           ...(options.unfinished ? { unfinished: options.unfinished } : {}),
         },
       );
@@ -806,7 +812,9 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
 
       test("is given no more of the audio once trouble has outlasted the retries for several of its chunks and most of what it finished", async () => {
         const { fetch, asked } = siliconflowFor("all");
-        const stop = await stoppedShort(recognise(fetch, twenty, siliconflow).done);
+        const stop = await stoppedShort(
+          recognise(fetch, twenty, siliconflow, { handOver: true }).done,
+        );
         expect(stop.code).toBe("asr_failed");
         // Four side by side, two more as the first ones gave up, and then no more.
         expect(asked.size).toBeLessThanOrEqual(6);
@@ -836,11 +844,35 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
 
       test("an outage that begins after twelve chunks came back is noticed from the latest ones", async () => {
         const { fetch, asked } = siliconflowFor(new Set(), { outageAfter: 12 });
-        const stop = await stoppedShort(recognise(fetch, twenty, siliconflow).done);
+        const stop = await stoppedShort(
+          recognise(fetch, twenty, siliconflow, { handOver: true }).done,
+        );
         expect(stop.code).toBe("asr_failed");
         // Not every chunk after it waits out its retries: the last ones are never sent.
         expect(asked.size).toBeLessThan(20);
         expect(lines.some((line) => line.includes("不再接新的段"))).toBe(true);
+      });
+
+      test("three failing side by side stop it only when a backup is there to take the rest", async () => {
+        const wave = new Set([5, 6, 7]);
+        // The three drop their connections and give up while the slower chunks around them are
+        // still out: three failures in a row among the latest finished.
+        const dropped = (): Response => {
+          throw new TypeError("socket closed");
+        };
+        const options = { slowMs: 300, failing: dropped };
+        // Alone, it keeps going: every chunk is sent, and only those three are missing.
+        const alone = siliconflowFor(wave, options);
+        const kept = await stoppedShort(recognise(alone.fetch, twenty, siliconflow).done);
+        expect(alone.asked.size).toBe(20);
+        expect(kept.unfinished.left).toEqual([span(twenty, 5, 7)]);
+        // With a backup to hand over to, it stops and leaves the rest to it.
+        const paired = siliconflowFor(wave, options);
+        const handed = await stoppedShort(
+          recognise(paired.fetch, twenty, siliconflow, { handOver: true }).done,
+        );
+        expect(paired.asked.size).toBeLessThan(20);
+        expect(handed.unfinished.left.at(-1)?.endMs).toBe(twenty.plan.at(-1)?.endMs);
       });
 
       test("trouble here and there among chunks that come back stops nothing", async () => {

@@ -222,6 +222,25 @@ describe("a primary that stops short", () => {
     expect(asked).toEqual({ settled: 0, cancelled: 0 });
   });
 
+  test("a recognizer is told it may hand over only when a later slot is set up", async () => {
+    const told: (boolean | undefined)[] = [];
+    const base = fakePlatforms();
+    const platforms: Platforms = {
+      ...base,
+      async transcribe(audio, credentials, signal, onProgress, _onPartial, options) {
+        told.push(options?.handOver);
+        if (credentials.apiKey === "primary-key")
+          throw new JobFailure("asr_failed", "百炼返回 HTTP 503");
+        return base.transcribe(audio, credentials, signal, onProgress);
+      },
+    };
+    configure("asr_primary", "primary-key", "dashscope");
+    configure("asr_backup", "backup-key");
+    queueVideo();
+    await startWorker(platforms).worker.idle();
+    expect(told).toEqual([true, false]);
+  });
+
   test("a backup that did everything is said to have, as before", async () => {
     configure("asr_primary", "primary-key", "dashscope");
     configure("asr_backup", "backup-key");
