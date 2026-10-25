@@ -135,6 +135,36 @@ describe("across the library", () => {
     );
   });
 
+  test("a later page names no video as not reached: it cannot tell which earlier pages were through with", async () => {
+    await said("1", "一门讲学习方法的长课", 30);
+    await said("2", "访谈", 4);
+    await said("3", "讲座", 1);
+    const first = await search({ limit: 10 });
+    // The lecture's one match was on the first page, and the second page is the others'.
+    expect(headings(first.text)).toContain("### 讲座（本页 1 处，共 1 处）");
+    const second = await search({ limit: 10, cursor: first.structured.next_cursor });
+    expect(second.structured.hits.some((hit) => hit.title === "讲座")).toBe(false);
+    expect(second.text).not.toContain("本页没有轮到的视频");
+    expect(second.text).toContain("下一页：用 next_cursor=");
+  });
+
+  test("more videos than the library counts one by one: how many more is said as a least", async () => {
+    for (let i = 0; i < 55; i++) {
+      await server.library.importFromExtension("alice", {
+        kind: "subtitles",
+        pageUrl: `https://www.bilibili.com/video/BV1ab411c${String(i).padStart(3, "0")}`,
+        title: `讲座 ${i}`,
+        language: "zh",
+        segments: [{ startMs: 0, endMs: 4_000, text: "说到焦虑。" }],
+      });
+    }
+    const page = await search({ limit: 10 });
+    const [first] = page.text.split("\n");
+    expect(first).toStartWith("「焦虑」共 55 处命中，涉及 50 个以上视频：");
+    expect(first).toEndWith("，等另外 35 个以上的视频。");
+    expect(page.text).toContain("，等另外 25 个以上的视频。");
+  });
+
   test("following next_cursor reaches every match exactly once", async () => {
     const course = await said("1", "一门讲学习方法的长课", 30);
     const talk = await said("2", "访谈", 4);
