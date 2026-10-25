@@ -4,6 +4,7 @@ import { TopBarBack } from "../../components/TopBar";
 import { DeepTutorCard, DirectSection, SavingSection } from "../../features/mobile/Guide";
 import { defaultSystem, page } from "../../features/mobile/mobileGuide";
 import { currentBrowser, type MobileOs } from "../../lib/browser";
+import { useTitle } from "../../lib/useTitle";
 // Listens for the browser's install offer from the start, before this page is opened.
 import "../../features/mobile/install";
 import "../../features/mobile/mobile.css";
@@ -19,6 +20,7 @@ export const Route = createFileRoute("/_app/mobile")({
 function MobilePage() {
   const env = useMemo(currentBrowser, []);
   const [system, setSystem] = useState<MobileOs>(env.mobileOs ?? defaultSystem);
+  useTitle(page.title);
 
   return (
     <main className="mobile">

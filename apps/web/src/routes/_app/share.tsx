@@ -18,6 +18,7 @@ import {
 } from "../../features/mobile/mobileGuide";
 import { phoneOnlySource, readShare } from "../../features/mobile/share";
 import { currentBrowser } from "../../lib/browser";
+import { useTitle } from "../../lib/useTitle";
 import "../../features/mobile/mobile.css";
 
 // Where links shared into Verbatim land (the manifest's share target: Android's share sheet once
@@ -44,6 +45,7 @@ function SharePage() {
   const env = useMemo(currentBrowser, []);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  useTitle("转录分享的视频");
 
   const submit = useMutation({
     mutationFn: (url: string) => api("createVideo", { body: { kind: "url", url } }),

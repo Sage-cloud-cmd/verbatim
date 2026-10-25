@@ -29,7 +29,9 @@ import { type ScrollRequest, Transcript } from "../../../features/detail/Transcr
 import { paneScrollTarget, playerKnown, videoView } from "../../../features/detail/view";
 import { undoDelete, usePendingDeletes } from "../../../features/library/deleteQueue";
 import { useRetry } from "../../../features/library/VideoList";
+import { shortTitle } from "../../../lib/format";
 import { useMediaQuery } from "../../../lib/useMediaQuery";
+import { useTitle } from "../../../lib/useTitle";
 import "../../../features/detail/detail.css";
 
 type DetailSearch = { t?: number };
@@ -142,6 +144,8 @@ function VideoPage({ id, t }: { id: string; t: number | undefined }) {
   }
   const latest = followNews(news, view?.video.notes.state, pane);
   if (latest !== news) setNews(latest);
+  const gone = video.isLoadingError && isApiError(video.error, "not_found");
+  useTitle(view ? shortTitle(view.video.title, 60) : gone ? "视频不存在" : null);
 
   if (video.isLoadingError || !view) {
     return (

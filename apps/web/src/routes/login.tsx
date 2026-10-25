@@ -13,6 +13,7 @@ import { TranscriptDemo } from "../features/login/TranscriptDemo";
 import { randomPassword } from "../lib/password";
 import { safeRedirect } from "../lib/redirect";
 import { useMediaQuery, useReducedMotion } from "../lib/useMediaQuery";
+import { useTitle } from "../lib/useTitle";
 import "../features/login/login.css";
 import { Logo } from "../components/Logo";
 
@@ -54,6 +55,7 @@ function LoginPage() {
   const queryClient = useQueryClient();
   const wide = useMediaQuery("(min-width: 1024px)");
   const reduced = useReducedMotion();
+  useTitle("登录");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
