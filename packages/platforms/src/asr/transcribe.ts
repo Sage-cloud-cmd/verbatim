@@ -11,7 +11,7 @@ import {
   type Unfinished,
   UnfinishedRecognition,
 } from "@verbatim/core";
-import { type HttpFailure, providerFailure, throwIfAborted } from "../failures";
+import { classifyProblem, HttpFailure, providerFailure, throwIfAborted } from "../failures";
 import { type PlannedChunk, planChunks, planWithin, type Silences } from "../media/chunks";
 import { detectSilences, extractMp3, extractPcm, type MediaTools } from "../media/tools";
 import { wavFromPcm } from "../media/wav";
@@ -55,19 +55,22 @@ export type TranscribeContext = {
 export const MAX_MISSING_SHARE = 0.2;
 
 /**
- * Pieces in a row a recognizer may fail before it is given no more of this audio. One failure
- * after all its retries can be bad luck with that piece; two in a row, with nothing coming back in
- * between, are the provider, and every further piece would wait out the same retries (and might
- * be paid for and thrown away).
+ * When a recognizer that is not refused for its account is given no more of this audio: at least
+ * this many of its pieces failed with trouble that outlasted their retries (too many requests, a
+ * 5xx, a connection that dropped or went quiet), and they are at least half of the pieces it has
+ * finished. That is a provider that is down, where every further piece would wait out the same
+ * retries. Failures here and there among pieces that come back are bad luck, and so are answers
+ * the provider gave (a request turned down, a broken answer): they stop nothing.
  */
-const FAILURES_IN_A_ROW = 2;
+const DOWN_AFTER = 3;
 
 /**
  * How much sound above an ordinary pause (`PlannedChunk.soundMs`) makes a recognizer's "nobody
- * speaks here" worth doubting. Under a second it is a cough, a click or room tone, and the answer
- * is believed. From a second on, someone may have said something: 百炼's `400 CLIENT_ERROR` is
- * asked once more and then left for the next recognizer, and an empty answer from a recognizer
- * that took the stretch over leaves it marked missing instead of passed off as silence.
+ * speaks here" worth a second opinion. Under a second it is a cough, a click or room tone, and the
+ * answer is believed. From a second on, someone may have said something: 百炼's `400 CLIENT_ERROR`
+ * (also what it answers to music) is not asked again, since the same request gets the same answer,
+ * but left for the next recognizer; and an empty answer from one that took over a stretch the
+ * first could not do at all leaves it missing instead of passed off as silence.
  */
 const SOUND_MS = 1_000;
 
@@ -184,9 +187,10 @@ type Heard = { words: Word[] } | { sentences: SegmentInput[] };
 /**
  * Why a piece is still without text. `account`: a recognizer's account was refused, before or
  * while the piece was tried. `failed`: no answer to go by (trouble that outlasted the retries, a
- * timeout, a broken answer, a request turned down). `unheard`: an answer, but no words where there
- * is sound (see `SOUND_MS`). Only `failed` pieces count against `MAX_MISSING_SHARE`: the others
- * were answered, and transcribing again would not change that.
+ * timeout, a broken answer, a request turned down), and none from a recognizer that took it over
+ * either. `unheard`: 百炼 hears no voice where there is sound (see `SOUND_MS`), and no other
+ * recognizer had a say: that answer is honest, often music, so it does not count against
+ * `MAX_MISSING_SHARE`; `failed` pieces do.
  */
 type Short = "account" | "failed" | "unheard";
 
@@ -202,6 +206,11 @@ type Piece = PlannedChunk & {
   refusal: HttpFailure | null;
   /** Why it has no text yet, once a recognizer had it. */
   short: Short | null;
+  /**
+   * The recognizer that took it over after the first had failed at it, and came back without
+   * text too: it stays missing, and the takeover says so.
+   */
+  emptiedBy: number | null;
   /** What left it short: a `JobFailure` fit to show, or a bug as it was thrown. */
   failure: unknown;
 };
@@ -249,7 +258,15 @@ type Work = {
 };
 
 function freshPiece(chunk: PlannedChunk): Piece {
-  return { ...chunk, heard: null, round: null, refusal: null, short: null, failure: null };
+  return {
+    ...chunk,
+    heard: null,
+    round: null,
+    refusal: null,
+    short: null,
+    emptiedBy: null,
+    failure: null,
+  };
 }
 
 const hasText = (heard: Heard | null): boolean =>
@@ -444,8 +461,16 @@ function stopVoices(work: Work): Promise<unknown> {
 function finish(work: Work): Recognized {
   // What the speakers are added to, should they come later.
   const pieces = [...work.pieces];
-  const contributed = [...new Set(pieces.flatMap((p) => (p.round === null ? [] : [p.round])))];
-  const names = [...new Set(contributed.sort((a, b) => a - b).map((round) => work.rounds[round]))];
+  const said = (piece: Piece) => hasText(piece.heard);
+  // The recognizers that made text, or took over a stretch and came back without it: one name
+  // for each, even when both are the same service (two accounts of it), so a takeover of part of
+  // the audio always reads as one (" + ").
+  const turns = new Set<number>();
+  for (const piece of pieces) {
+    if (said(piece) && piece.round !== null) turns.add(piece.round);
+    if (piece.emptiedBy !== null) turns.add(piece.emptiedBy);
+  }
+  const names = [...turns].sort((a, b) => a - b).map((turn) => work.rounds[turn] ?? "");
   const result: Recognized = {
     segments: [],
     language: null,
@@ -453,9 +478,14 @@ function finish(work: Work): Recognized {
   };
   const gaps = stretchesOf(pieces, (piece) => piece.heard === null);
   if (gaps.length > 0) result.gaps = gaps;
-  const later = stretchesOf(pieces, (piece) => piece.round !== null && piece.round > 0);
-  if (later.length > 0) {
-    result.tookOver = { spans: later, all: !pieces.some((piece) => piece.round === 0) };
+  const later = stretchesOf(pieces, (piece) => said(piece) && (piece.round ?? 0) > 0);
+  const emptied = stretchesOf(pieces, (piece) => piece.heard === null && piece.emptiedBy !== null);
+  if (later.length > 0 || emptied.length > 0) {
+    result.tookOver = {
+      spans: later,
+      all: !pieces.some((piece) => said(piece) && piece.round === 0),
+      ...(emptied.length > 0 ? { emptied } : {}),
+    };
   }
   if (!pieces.some((piece) => hasText(piece.heard))) {
     // Nothing for speakers to be added to.
@@ -562,63 +592,67 @@ class Carry implements Unfinished {
   }
 }
 
-type Outcome = { heard: Heard; refusal: HttpFailure | null } | { short: Short; failure: unknown };
+type Outcome =
+  | { heard: Heard; refusal: HttpFailure | null }
+  /** `troubled`: trouble that outlasted its retries, which says the provider may be down. */
+  | { short: Short; failure: unknown; troubled?: boolean }
+  /** No text from this one either, for a piece an earlier recognizer failed at. */
+  | { emptied: true };
 
 /**
  * One piece through `engine`, with patience for a provider having a bad moment (`withPatience`).
- * 百炼 saying it hears no voice is believed where there is no sound to speak of; where there is,
- * it is asked once more, and then the piece is left as `unheard` (that answer is also how it turns
- * down a request). A piece an earlier recognizer `left` that comes back without words while it
- * holds sound is `unheard` too. Whatever goes wrong is the piece's own outcome; only the job's
- * abort is thrown.
+ * `before` is why an earlier recognizer left it, null for the first. 百炼 hearing no voice is
+ * believed where there is no sound to speak of, and where the recognizer before it heard none
+ * either; where there is sound it is left as `unheard` for the next one, not asked again. An empty
+ * answer is silence, except for a piece holding sound that an earlier recognizer failed at: that
+ * stays missing. Whatever goes wrong is the piece's own outcome; only the job's abort is thrown.
  */
 async function hear(
   ctx: TranscribeContext,
   engine: Engine,
   piece: Piece,
-  left: boolean,
+  before: Short | null,
   gate: Gate,
   signal: AbortSignal,
   label: string,
 ): Promise<Outcome> {
   const scale = ctx.retryTimeScale ?? 1;
   const sound = piece.soundMs >= SOUND_MS;
-  const unheard = (detail: string): Outcome => ({
-    short: "unheard",
-    failure: new JobFailure("asr_failed", detail),
-  });
+  // Both had a say and neither heard words: nobody speaks there.
+  const silence: Outcome = { heard: { words: [] }, refusal: null };
+  const nothing = (): Outcome =>
+    sound && (before === "failed" || before === "account") ? { emptied: true } : silence;
   try {
     if (engine.kind === "words") {
-      const once = () => withPatience(gate, signal, scale, () => engine.run(piece, signal));
-      let found = await once();
-      if (found.refused !== null && sound) found = await once();
+      const found = await withPatience(gate, signal, scale, () => engine.run(piece, signal));
       if (found.refused !== null) {
-        return sound
-          ? unheard(`${label}说有声音的一段里没有人声（HTTP 400 CLIENT_ERROR）`)
-          : { heard: { words: [] }, refusal: found.refused };
+        if (!sound || before === "unheard") return { heard: { words: [] }, refusal: found.refused };
+        return {
+          short: "unheard",
+          failure: new JobFailure(
+            "asr_failed",
+            `${label}说有声音的一段里没有人声（HTTP 400 CLIENT_ERROR）`,
+          ),
+        };
       }
-      if (found.words.length === 0 && left && sound) {
-        return unheard(`${label}在有声音的一段里没有识别出文字`);
-      }
-      return { heard: { words: found.words }, refusal: null };
+      return found.words.length > 0 ? { heard: { words: found.words }, refusal: null } : nothing();
     }
     const sentences = await withPatience(gate, signal, scale, () => engine.run(piece, signal));
-    if (sentences.length === 0 && left && sound) {
-      return unheard(`${label}在有声音的一段里没有识别出文字`);
-    }
-    return { heard: { sentences }, refusal: null };
+    return sentences.length > 0 ? { heard: { sentences }, refusal: null } : nothing();
   } catch (error) {
     if (signal.aborted) throw error;
     const failure = providerFailure("asr", label, error);
-    return { short: forAccount(failure) ? "account" : "failed", failure };
+    const troubled = error instanceof HttpFailure && classifyProblem(error.problem) === "transient";
+    return { short: forAccount(failure) ? "account" : "failed", failure, troubled };
   }
 }
 
 /**
  * This recognizer's turn: every piece of the work still without text (cut to its measure first),
  * side by side. A piece that fails is left for whoever comes next and the others go on, until the
- * recognizer is refused for its account, or fails `FAILURES_IN_A_ROW` pieces in a row: then no
- * more are started, and the pieces it never started are left for the same reason.
+ * recognizer is refused for its account or looks down (`DOWN_AFTER`): then no more are started,
+ * and the pieces it never started are left for the same reason. Returns why this recognizer left
+ * anything (its own refusal or failure, not an earlier one's), null when it left nothing.
  */
 async function takeTurn(
   ctx: TranscribeContext,
@@ -627,7 +661,7 @@ async function takeTurn(
   label: string,
   onProgress: Progress,
   onPartial: PartialText | undefined,
-): Promise<void> {
+): Promise<unknown> {
   const round = work.rounds.length - 1;
   work.pieces = work.pieces.flatMap((piece) =>
     piece.heard === null && piece.endMs - piece.startMs > engine.maxChunkMs
@@ -643,8 +677,8 @@ async function takeTurn(
   report();
   const arrived = textSoFar(work, onPartial);
   const todo = work.pieces.filter((piece) => piece.heard === null);
-  // What an earlier recognizer had and left: an empty answer for it is not taken as silence.
-  const handedOver = new Set(todo.filter((piece) => piece.short !== null));
+  // Why an earlier recognizer left each piece, as it stood when this turn began.
+  const before = new Map(todo.map((piece) => [piece, piece.short]));
   const width = Math.max(1, engine.lanes);
   // Every request goes through the gate, the retries too: once the provider has said "too many"
   // (or answered 5xx), half as many are in flight, whichever pieces they belong to.
@@ -652,7 +686,11 @@ async function takeTurn(
   const started = new Set<Piece>();
   // Set by whichever piece ends this recognizer's turn.
   const halt: { why: { short: Short; failure: unknown } | null } = { why: null };
-  let inARow = 0;
+  // Pieces this turn has finished, whatever came of them, and those that failed with trouble.
+  let finished = 0;
+  let troubled = 0;
+  // What went wrong here, piece by piece, whether or not it became the piece's reason.
+  const own = new Map<Piece, { short: Short; failure: unknown }>();
   await runEach(
     todo,
     () => width,
@@ -664,30 +702,45 @@ async function takeTurn(
         ctx,
         engine,
         piece,
-        handedOver.has(piece),
+        before.get(piece) ?? null,
         gate,
         work.signal,
         label,
       );
+      finished++;
       if ("heard" in outcome) {
-        Object.assign(piece, { ...outcome, round, short: null, failure: null });
-        inARow = 0;
+        Object.assign(piece, { ...outcome, round, short: null, emptiedBy: null, failure: null });
         report();
         arrived();
         return;
       }
-      piece.short = outcome.short;
-      piece.failure = outcome.failure;
-      // An answer with no words in it says nothing about the provider's state.
-      if (outcome.short === "unheard") return;
-      if (outcome.short === "account" || ++inARow >= FAILURES_IN_A_ROW) halt.why ??= outcome;
+      if ("emptied" in outcome) {
+        // Still missing, and counted so: the earlier recognizer's failure is why.
+        piece.short = "failed";
+        piece.emptiedBy = round;
+        return;
+      }
+      // Refused for its account, this recognizer did not have a say: an earlier one's reason for
+      // the piece stands, as if there had been no recognizer after it.
+      own.set(piece, outcome);
+      const asBefore = outcome.short === "account" && before.get(piece) != null;
+      if (!asBefore) {
+        piece.short = outcome.short;
+        piece.failure = outcome.failure;
+      }
+      if (outcome.troubled) troubled++;
+      const down = troubled >= DOWN_AFTER && troubled * 2 >= finished;
+      if (outcome.short === "account" || down) halt.why ??= outcome;
     },
   );
   const stop = halt.why;
   const unstarted = todo.filter((piece) => !started.has(piece));
   for (const piece of unstarted) {
-    piece.short = stop?.short ?? piece.short;
-    piece.failure = stop?.failure ?? piece.failure;
+    // Never tried here: why an earlier recognizer left it still stands; otherwise why this one stopped.
+    if (stop !== null && before.get(piece) == null) {
+      piece.short = stop.short;
+      piece.failure = stop.failure;
+    }
   }
   // What the log needs: counts, times and codes, never what was said.
   const where = (pieces: readonly Piece[]) => {
@@ -704,11 +757,19 @@ async function takeTurn(
   if (unheard.length > 0) {
     work.log(`${label}有 ${unheard.length} 段有声音却没有听出文字：${where(unheard)}`);
   }
+  const emptied = todo.filter((piece) => piece.emptiedBy === round);
+  if (emptied.length > 0) {
+    work.log(`${label}在前面没识别出来的 ${emptied.length} 段里也没识别出文字：${where(emptied)}`);
+  }
   if (stop !== null) {
     const code = stop.failure instanceof JobFailure ? stop.failure.code : "internal";
     work.log(`${label}不再接新的段（${code}），${unstarted.length} 段没有开始`);
   }
-  const failed = new Set(todo.filter((piece) => piece.heard === null && piece.short !== "unheard"));
+  const failed = new Set(
+    todo.filter(
+      (piece) => piece.heard === null && piece.short !== "unheard" && piece.emptiedBy !== round,
+    ),
+  );
   if (failed.size > 0) {
     const codes = new Set(
       [...failed].map((piece) =>
@@ -719,6 +780,15 @@ async function takeTurn(
       `${label}有 ${failed.size} 段没有识别出来（${[...codes].join("、")}）：${where([...failed])}`,
     );
   }
+  const mine = todo.flatMap((piece) => own.get(piece) ?? []);
+  const first = (short: Short) => mine.find((outcome) => outcome.short === short)?.failure;
+  const left = first("failed") ?? first("unheard");
+  if (stop !== null) return stop.failure;
+  if (left !== undefined) return left;
+  if (emptied.length > 0) {
+    return new JobFailure("asr_failed", `${label}在前面没识别出来的段里也没识别出文字`);
+  }
+  return null;
 }
 
 /**
@@ -800,15 +870,17 @@ export async function transcribe(
       work.voices = { none: noVoicesBecause(engine, audio) };
     }
   }
+  let why: unknown;
   try {
-    await takeTurn(ctx, engine, work, label, onProgress, onPartial);
+    why = await takeTurn(ctx, engine, work, label, onProgress, onPartial);
   } catch (error) {
     // The job's abort (or a bug): what runs beside goes with it.
     await stopVoices(work);
     throw providerFailure("asr", label, error);
   }
   if (work.pieces.some((piece) => piece.heard === null)) {
-    throw stoppedShort(work, reasonOf(work.pieces));
+    // Said as this recognizer's own reason, for whoever keeps track of how each one fares.
+    throw stoppedShort(work, why ?? reasonOf(work.pieces));
   }
   if (!work.pieces.some((piece) => hasText(piece.heard))) {
     await stopVoices(work);

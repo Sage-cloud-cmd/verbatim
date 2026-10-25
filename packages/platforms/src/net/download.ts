@@ -47,7 +47,20 @@ type Served = {
  * the server sends the whole file instead. Whatever a server answers (a status, a type, a size)
  * is final, and so is running out of time: none of that is tried again.
  */
-export async function download(options: DownloadOptions): Promise<{ bytes: number; url: URL }> {
+export async function download(given: DownloadOptions): Promise<{ bytes: number; url: URL }> {
+  // A second attempt that has to start over reports nothing below what the first got to.
+  let reached = 0;
+  const report = given.onProgress;
+  const options: DownloadOptions = report
+    ? {
+        ...given,
+        onProgress: (fraction) => {
+          if (fraction <= reached) return;
+          reached = fraction;
+          report(fraction);
+        },
+      }
+    : given;
   const deadline = Date.now() + options.totalMs;
   const partial = `${options.dest}.part`;
   // Set by whichever attempt first gets the file sent.

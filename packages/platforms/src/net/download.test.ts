@@ -124,7 +124,10 @@ function cdn(file: Uint8Array, script: Step[]) {
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         if (cut === undefined) {
-          controller.enqueue(body);
+          // In pieces, as a network delivers it.
+          for (let at = 0; at < body.byteLength; at += 10_000) {
+            controller.enqueue(body.slice(at, at + 10_000));
+          }
           controller.close();
           return;
         }
@@ -174,12 +177,15 @@ test("a connection that drops is picked up from the byte it got to, for the same
   expect(asked[1]?.headers.get("if-range")).toBe('"v1"');
 });
 
-test("a server that sends the whole file again is written from the start, not after what was there", async () => {
+test("a server that sends the whole file again is written from the start, not after what was there, and the progress does not drop", async () => {
   const file = media(100_000);
   const { fetch, asked } = cdn(file, [{ cut: 40_000 }, { range: false }]);
-  await download(options(fetch));
+  const reported: number[] = [];
+  await download(options(fetch, { onProgress: (fraction) => reported.push(fraction) }));
   expect(asked).toHaveLength(2);
   expect(await saved()).toEqual(file);
+  expect(reported.at(-1)).toBe(1);
+  expect(reported.every((fraction, i) => i === 0 || fraction > (reported[i - 1] ?? 0))).toBe(true);
 });
 
 test("the second attempt is the last: when it drops too, the download fails and leaves nothing", async () => {

@@ -22,10 +22,12 @@ import {
   findJob,
   findTranscript,
   keyContext,
+  latestJobs,
   openDatabase,
   providerSettings,
   readTextSoFar,
   SecretBox,
+  saveTranscript,
   transcriptGaps,
   user,
   videos,
@@ -213,7 +215,7 @@ describe("a primary that stops short", () => {
     expect(findJob(db, jobId)?.state).toBe("succeeded");
     expect(findTranscript(db, "v")).toMatchObject({
       engine: BOTH,
-      backupBecause: "百炼响应超时（只有 02:05–04:00 由备用服务识别，其余是主服务识别的）",
+      backupBecause: "02:05–04:00（百炼响应超时）",
       gaps: null,
     });
     expect(allSegments(db, "v").map((s) => s.text)).toEqual([A.text, B.text, C.text]);
@@ -243,6 +245,69 @@ describe("a primary that stops short", () => {
       engine: "siliconflow/asr_backup-model",
       backupBecause: "百炼账户欠费",
     });
+  });
+
+  test("where the backup was asked and came back without text too, the transcript says it was used there", async () => {
+    configure("asr_primary", "primary-key", "dashscope");
+    configure("asr_backup", "backup-key");
+    queueVideo();
+    const { unfinished } = leftover();
+    const platforms: Platforms = {
+      ...fakePlatforms(),
+      async transcribe(_audio, credentials) {
+        if (credentials.apiKey === "primary-key") {
+          throw new UnfinishedRecognition(
+            "asr_failed",
+            "百炼返回 HTTP 400（InvalidParameter）",
+            unfinished,
+          );
+        }
+        return {
+          segments: [A, C],
+          language: null,
+          engine: BOTH,
+          gaps: [LEFT],
+          tookOver: { spans: [], all: false, emptied: [LEFT] },
+        };
+      },
+    };
+    const { worker } = startWorker(platforms);
+    await worker.idle();
+    const stored = findTranscript(db, "v");
+    expect(stored).toMatchObject({
+      engine: BOTH,
+      backupBecause: "百炼返回 HTTP 400（InvalidParameter）；02:00–04:00 备用服务也没识别出文字",
+    });
+    expect(stored && transcriptGaps(stored)).toEqual([LEFT]);
+  });
+
+  test("a backup that filled part of what was left and was refused for the rest says both", async () => {
+    configure("asr_primary", "primary-key", "dashscope");
+    configure("asr_backup", "backup-key");
+    queueVideo();
+    const { unfinished } = leftover();
+    const rest = { startMs: 180_000, endMs: 240_000 };
+    const after = leftover(() => ({
+      segments: [A, B, C],
+      language: null,
+      engine: BOTH,
+      gaps: [rest],
+      tookOver: { spans: [{ startMs: 120_000, endMs: 180_000 }], all: false },
+    }));
+    const platforms: Platforms = {
+      ...fakePlatforms(),
+      async transcribe(_audio, credentials) {
+        if (credentials.apiKey === "primary-key") {
+          throw new UnfinishedRecognition("asr_failed", "百炼响应超时", unfinished);
+        }
+        throw new UnfinishedRecognition("asr_quota_exceeded", "硅基流动余额不足", after.unfinished);
+      },
+    };
+    const { worker } = startWorker(platforms);
+    await worker.idle();
+    expect(findTranscript(db, "v")?.backupBecause).toBe(
+      "02:00–03:00（百炼响应超时）；03:00–04:00 备用服务没补上：硅基流动余额不足",
+    );
   });
 
   test("with no backup, what came back is settled into the transcript and its gaps are kept; no backup is named", async () => {
@@ -323,10 +388,60 @@ describe("a primary that stops short", () => {
     await worker.idle();
     expect(handed).toBe(unfinished);
     const stored = findTranscript(db, "v");
-    expect(stored?.backupBecause).toBe(
-      "超时 ***（只有 02:00–04:00 由备用服务识别，其余是主服务识别的）",
-    );
+    expect(stored?.backupBecause).toBe("02:00–04:00（超时 ***）");
     expect(lines.join("\n")).not.toContain("LEAKY");
+  });
+});
+
+describe("transcribing again", () => {
+  const earlier = [0, 1, 2, 3].map((i) => ({
+    startMs: i * 2_500,
+    endMs: i * 2_500 + 2_000,
+    text: `原来的第 ${i + 1} 句。`,
+  }));
+  /** A recognizer whose transcript has only two sentences, after 10 s, and nothing before. */
+  const withGap = (gaps: AudioSpan[]): Platforms => ({
+    ...fakePlatforms(),
+    async transcribe() {
+      return {
+        segments: [
+          { startMs: 10_000, endMs: 12_000, text: "新的一句。" },
+          { startMs: 12_000, endMs: 14_000, text: "新的又一句。" },
+        ],
+        language: null,
+        engine: "dashscope/asr_primary-model",
+        gaps,
+      };
+    },
+  });
+
+  test("an attempt missing stretches where the transcript there has text fails, and that transcript stays as it was, notes and all", async () => {
+    configure("asr_primary", "primary-key", "dashscope");
+    configure("llm", "llm-key");
+    const jobId = queueVideo();
+    saveTranscript(db, "v", { origin: "asr", engine: "x", language: null, segments: earlier });
+    const { worker } = startWorker(withGap([{ startMs: 0, endMs: 9_000 }]));
+    await worker.idle();
+    expect(findJob(db, jobId)).toMatchObject({
+      state: "failed",
+      errorCode: "asr_failed",
+      errorDetail: "重新转录有 1 段没有识别出来（00:00–00:09），原来的转录保留不变",
+    });
+    expect(findTranscript(db, "v")).toMatchObject({ revision: 1, gaps: null, segmentCount: 4 });
+    expect(allSegments(db, "v").map((s) => s.text)).toEqual(earlier.map((s) => s.text));
+    expect(latestJobs(db, ["v"], "notes").get("v")).toBeUndefined();
+  });
+
+  test("where the transcript there had no text either, the new one with its gaps takes its place", async () => {
+    configure("asr_primary", "primary-key", "dashscope");
+    const jobId = queueVideo();
+    saveTranscript(db, "v", { origin: "asr", engine: "x", language: null, segments: earlier });
+    const { worker } = startWorker(withGap([{ startMs: 20_000, endMs: 30_000 }]));
+    await worker.idle();
+    expect(findJob(db, jobId)?.state).toBe("succeeded");
+    const stored = findTranscript(db, "v");
+    expect(stored?.revision).toBe(2);
+    expect(stored && transcriptGaps(stored)).toEqual([{ startMs: 20_000, endMs: 30_000 }]);
   });
 });
 
@@ -569,7 +684,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("through the real recognizers, scripted", (
     const stored = findTranscript(db, "v");
     expect(stored?.engine).toBe(BOTH);
     expect(stored?.backupBecause).toMatch(
-      /^百炼返回 HTTP 400（InvalidParameter）（只有 02:3\d–04:0\d 由备用服务识别，其余是主服务识别的）$/,
+      /^02:3\d–04:0\d（百炼返回 HTTP 400（InvalidParameter））$/,
     );
     expect(stored?.gaps).toBeNull();
     // The job's log says which job, which stretch and why; never what was said, a key or a link.
