@@ -128,7 +128,8 @@ type Page = {
 
 /**
  * The last line of an answer about a transcript: where it stands and the one thing to do next.
- * `page` is the page of transcript the answer carries above this line, when it carries one.
+ * `page` is the page of transcript the answer carries above this line, when it carries one;
+ * `soFar`, where the text recognised so far that a `later` answer carries above it stops.
  */
 export function nextStepText(
   video: Pick<VideoSummary, "id" | "platform" | "transcript" | "durationMs" | "notes"> & {
@@ -136,6 +137,7 @@ export function nextStepText(
   },
   { next, etaSeconds, etaBasis, ageSeconds, serverStopping }: Verdict,
   page: Page | null = null,
+  soFar: { shownToMs: number } | null = null,
 ): string {
   const label = transcriptLabel(video.transcript);
   const again = `get_video_status（video_id: \`${video.id}\`）`;
@@ -155,7 +157,7 @@ export function nextStepText(
           : notes === "queued" || notes === "generating"
             ? "笔记生成后可用 get_video_notes 看全貌；"
             : "";
-      return `下一步：上面只是原文的第一页（到 ${end}${length}），不要把它当成全文。问题涉及后面的内容或整个视频时，用 get_transcript 接着读（video_id: \`${video.id}\`，from_seconds=${page.next_from_seconds}，expected_revision=${page.transcript_revision ?? "当前版本"}）；${overview}找具体内容用 search_videos（带 video_id）。${ask}`;
+      return `下一步：上面只是原文的第一页（到 ${end}${length}），不要把它当成全文。问题涉及后面的内容或整个视频时，用 get_transcript 接着读（video_id: \`${video.id}\`，from_seconds=${page.next_from_seconds}，expected_revision=${page.transcript_revision ?? "当前版本"}）；${overview}找具体内容用 search_videos（带 video_id）。没读完全文就回答时，要说明只依据到哪个时间点。${ask}`;
     }
     case "wait": {
       const eta = etaSeconds === null ? "" : `，预计还要约 ${etaText(etaSeconds)}`;
@@ -169,18 +171,22 @@ export function nextStepText(
       // Always a number (see `Awaited` in the contract): the model repeats it and never makes one up.
       const wait = etaText(etaSeconds ?? 0);
       const back = `这一轮不要再等；他回来后调用 ${again}。`;
+      // What is recognised already is an answer the person can have now, said for what it is.
+      const meanwhile = soFar
+        ? `上面是已经识别出来的前 ${formatTimestamp(soFar.shownToMs)}（不是完整原文）：用户的问题这部分能回答的，就先据此回答，并说明只依据到 ${formatTimestamp(soFar.shownToMs)}；然后`
+        : "";
       if (etaBasis === "recheck") {
         const queued = video.transcript.state === "queued";
         const spent =
           ageSeconds === null ? "" : `已经${queued ? "等" : "用"}了约 ${etaText(ageSeconds)}，`;
         const why = queued ? "前面的任务还没有转完" : "比平时久";
         const tell = queued ? "前面还有视频在转" : "这次转得比平时慢";
-        return `还在处理：${label}，${spent}${why}，估不出还要多久。下一步：告诉用户${tell}，请他大约 ${wait}后再来问，${back}`;
+        return `还在处理：${label}，${spent}${why}，估不出还要多久。下一步：${meanwhile}告诉用户${tell}，请他大约 ${wait}后再来问，${back}`;
       }
       const length =
         video.durationMs === null ? "" : `，视频时长 ${formatTimestamp(video.durationMs)}`;
       const note = etaBasis === null ? "" : `（${basisNote[etaBasis]}）`;
-      return `还在处理：${label}${length}，大约还要 ${wait}${note}。下一步：告诉用户大约还要 ${wait}，请他到时候再来问，${back}`;
+      return `还在处理：${label}${length}，大约还要 ${wait}${note}。下一步：${meanwhile}告诉用户${soFar ? "全部转完" : ""}大约还要 ${wait}，请他到时候再来问，${back}`;
     }
     case "stalled":
       return `转录服务现在没有在运行，这个视频（${label}）不会被处理；它留在队列里，服务恢复后会自动转录，不用重新提交。下一步：告诉用户转录服务暂时停了，请他联系站长；这一轮不要再等，也不要重试。`;

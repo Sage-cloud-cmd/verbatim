@@ -10,10 +10,20 @@ import type { McpEtaBasis, McpNext, TranscriptState, VideoDetail } from "@verbat
 /** How often the video is read while a call holds on. */
 export const POLL_INTERVAL_MS = 1_000;
 /**
- * A transcript further away than this is not worth holding the conversation for. Nor is a job
- * that has gone this far past what was expected of it: nothing says any more when it will end.
+ * A job that has gone this far past what was expected of it is late: nothing says any more when
+ * it will end, whatever its progress promises. It is also how long the person is asked to wait
+ * before asking again about such a job, and how long a file may take to arrive through an upload
+ * link before that is the person's to look at.
  */
 export const LONG_ETA_SECONDS = 180;
+/**
+ * How many more calls a transcript is still worth waiting for in the conversation it was asked
+ * in. DeepTutor gives one turn 8 model rounds, each call that holds on takes one, and the
+ * transcript still has to be read and the question answered in the same turn: a transcript
+ * further away than this many of the server's waits is not waited for, and the answer gives what
+ * is ready now and when the rest will be.
+ */
+export const WAITS_AHEAD = 2;
 /**
  * How far an estimate may be stretched from what it was measured on. A job always spends some
  * seconds that do not grow with the video (being picked up, fetching, the first chunk), and an
@@ -120,54 +130,73 @@ function either(a: AbortSignal | undefined, b: AbortSignal | undefined): AbortSi
 /** How long the transcript still needs, and what says so. */
 type Estimate = { seconds: number; basis: Exclude<McpEtaBasis, "recheck"> };
 
+/**
+ * What can be said about a job that is neither ready nor failed: how long it still needs, null
+ * when nothing says, and how far it is past what was expected of it (its whole age while nothing
+ * was expected: queued, or fetching a video of unknown length).
+ */
+type Outlook = { estimate: Estimate | null; overdueSeconds: number };
+
 /** Rounded up to the step. Zero is reserved for a transcript that is ready. */
 function roundEta(seconds: number): number {
   return Math.max(ETA_STEP_SECONDS, Math.ceil(seconds / ETA_STEP_SECONDS) * ETA_STEP_SECONDS);
 }
 
 /**
- * How long the transcript still needs, null when nothing says, or that the job is late and
- * nothing can say any more. Two things can say:
+ * How long the transcript still needs, and how late the job is; null without the job's age. Two
+ * things can say how long:
  * - the video's length at the pace of comparable finished runs, less the time already spent,
  *   for as long as that leaves anything;
  * - once a quarter is transcribed, the job's own progress over its own running time: the same
  *   job measured over all of it, so it does not depend on which seconds a call watched.
  * Where both speak, the sooner one is taken: progress counts the start-up in with the pace and
  * so runs long early on, history may be from slower days, and nobody is sent away unless both
- * agree. A job more than `LONG_ETA_SECONDS` past what history expected of it (past any time at
- * all while it sits in the queue, or fetches a video whose length is still unknown) is late,
- * whatever its progress promises. Never a figure from the length alone: without the job's age
- * there is no estimate.
+ * agree. Never a figure from the length alone: without the job's age there is no estimate.
  */
-function outlook(video: VideoDetail, facts: Facts): Estimate | "late" | null {
+function outlook(video: VideoDetail, facts: Facts): Outlook | null {
   const state = video.transcript;
   const age = facts.ageSeconds;
   if (age === null) return null;
   const pace = state.state === "queued" ? null : facts.pace;
   const expected =
     pace === null || video.durationMs === null ? 0 : video.durationMs / 1000 / pace.speed;
-  if (age - expected > LONG_ETA_SECONDS) return "late";
   const byHistory: Estimate | null =
     pace !== null && expected > age ? { seconds: expected - age, basis: pace.basis } : null;
   const byProgress: Estimate | null =
     state.state === "transcribing" && state.progress * MAX_STRETCH >= 100
       ? { seconds: (age * (100 - state.progress)) / state.progress, basis: "progress" }
       : null;
-  if (byHistory === null || byProgress === null) return byHistory ?? byProgress;
-  return byHistory.seconds <= byProgress.seconds ? byHistory : byProgress;
+  const estimate =
+    byHistory === null || byProgress === null
+      ? (byHistory ?? byProgress)
+      : byHistory.seconds <= byProgress.seconds
+        ? byHistory
+        : byProgress;
+  return { estimate, overdueSeconds: age - expected };
 }
 
 /**
  * Reads the video every second until its transcript is ready or has failed, no worker is there
- * to make it, it is clear the wait would be too long, or `waitSeconds` have passed. With
+ * to make it, nothing says when it will end any more, or `waitSeconds` have passed. With
  * `waitSeconds: 0` it reads once and never sleeps. Whatever `read` throws (a video that is
  * missing or someone else's) is passed on.
+ *
+ * Then: `wait` (call again) only when the transcript will be ready within `horizonSeconds`, or
+ * nothing says when but the job is not yet that far past what was expected of it; `later` with
+ * the estimate when it is further away. A call that is going to answer `later` with an estimate
+ * still holds on to its end: a transcription in progress has more of its text recognised by then
+ * for the answer to give, and the estimate is the better for it.
  */
 export async function awaitTranscript(options: {
   read: () => Promise<VideoDetail>;
   /** What is known about the job behind a reading that is neither ready nor failed. */
   facts: (video: VideoDetail) => Facts;
   waitSeconds: number;
+  /**
+   * How far away a transcript may be and still be called for again (`WAITS_AHEAD` of the
+   * server's waits): what the rest of the conversation's turn can still wait.
+   */
+  horizonSeconds: number;
   signal?: AbortSignal | undefined;
   /**
    * Aborts when the server is told to stop. The call then answers at once with one last reading,
@@ -198,20 +227,26 @@ export async function awaitTranscript(options: {
       return { ...held, next: "stalled", etaSeconds: null, etaBasis: null };
     }
     const view = outlook(video, facts);
-    if (view === "late") {
-      // Not an estimate: when to ask again, the same patience the other way round.
+    const late =
+      view !== null &&
+      (view.overdueSeconds > LONG_ETA_SECONDS ||
+        (view.estimate === null && view.overdueSeconds > options.horizonSeconds));
+    if (late) {
+      // Not an estimate: when to ask again. Nothing says when this job will end, and holding on
+      // would only spend the turn.
       return { ...held, next: "later", etaSeconds: LONG_ETA_SECONDS, etaBasis: "recheck" };
     }
+    const ahead = view?.estimate ?? null;
     const estimate = {
-      etaSeconds: view === null ? null : roundEta(view.seconds),
-      etaBasis: view?.basis ?? null,
+      etaSeconds: ahead === null ? null : roundEta(ahead.seconds),
+      etaBasis: ahead?.basis ?? null,
     };
-    if (view !== null && view.seconds > LONG_ETA_SECONDS) {
-      return { ...held, next: "later", ...estimate };
-    }
     const now = clock.now();
     const stopping = options.stop?.aborted === true;
     if (now >= deadline || stopping) {
+      if (ahead !== null && ahead.seconds > options.horizonSeconds) {
+        return { ...held, next: "later", ...estimate };
+      }
       return { ...held, next: "wait", ...estimate, serverStopping: stopping };
     }
     await clock.sleep(

@@ -107,6 +107,45 @@ export async function firstPage(ctx: ToolContext, video: VideoDetail): Promise<R
   }
 }
 
+/** The text so far a `later` answer carries: its words, where they stop, how far recognition is. */
+export type SoFar = { text: string; shownToMs: number; recognizedToMs: number };
+
+/**
+ * The start of what a transcription that is still running has recognised, as one page to answer
+ * from in the meantime: for a video's first transcript only (one being made again has its earlier
+ * transcript, which `get_transcript` reads), and only what is there (null while nothing is). It
+ * says what it is: not the transcript, no speakers, ending where recognition has got to.
+ */
+export function soFarPage(ctx: ToolContext, video: VideoDetail): SoFar | null {
+  if (video.transcript.state !== "transcribing" || video.transcriptInfo !== null) return null;
+  const segments = ctx.pipeline.textSoFar(ctx.userId, video.id);
+  if (segments.length === 0) return null;
+  const recognizedToMs = Math.max(...segments.map((s) => s.endMs));
+  const render = (p: Paragraph) => `${stamp(ctx.publicOrigin, video, p.startMs)} ${p.text}`;
+  const length = video.durationMs === null ? "" : `，全长 ${formatTimestamp(video.durationMs)}`;
+  const header =
+    `# ${oneLine(video.title)} — 已经识别出来的部分（00:00–${formatTimestamp(recognizedToMs)}${length}）\n\n` +
+    "转录还没完成，这不是完整原文：后面的还在识别；没有标注说话人，专名和术语可能有同音错字；全部转完后会换成正式原文。\n\n";
+  const page = transcriptPage({
+    paragraphs: groupParagraphs(segments),
+    fromMs: 0,
+    maxChars: MCP_PAGE_CHARS,
+    usedChars: header.length,
+    render,
+  });
+  if (page.paragraphs.length === 0) return null;
+  const shownToMs = Math.max(...page.paragraphs.map((p) => p.endMs));
+  const footer =
+    page.nextFromMs === null
+      ? ""
+      : `\n\n（已经识别到 ${formatTimestamp(recognizedToMs)}，这里只放了到 ${formatTimestamp(shownToMs)} 的部分）`;
+  return {
+    text: `${header}${page.paragraphs.map(render).join("\n\n")}${footer}`,
+    shownToMs,
+    recognizedToMs,
+  };
+}
+
 /** Where a page stands, for the structured side of an answer that carries its words as text. */
 export function pageInfo({ structured }: Reading): PageInfo {
   return {
