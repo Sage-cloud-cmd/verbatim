@@ -6,7 +6,7 @@ import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "rea
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { addVideo } from "../../api/lists";
-import { applySummary } from "../../api/queries";
+import { applySummary, heldVideo } from "../../api/queries";
 import { Icon } from "../../components/Icon";
 import { showToast, toast } from "../../components/toast";
 import { UploadCard } from "../../components/UploadCard";
@@ -84,12 +84,14 @@ export function Composer({
   /** When 粘贴 last filled the box. */
   const pastedAt = useRef(Number.NEGATIVE_INFINITY);
 
+  /** Said before the answer is folded into the page: what it held of the video counts. */
   function announce(result: CreateVideoResponse) {
     const open = {
       label: "打开",
       onClick: () => void navigate({ to: "/videos/$id", params: { id: result.video.id } }),
     };
-    showToast(submittedText(result), { tone: result.reused ? "info" : "success", action: open });
+    const said = submittedText(result, heldVideo(queryClient, result.video.id));
+    showToast(said, { tone: result.reused ? "info" : "success", action: open });
   }
 
   const upload = useUpload({ limits, activeJobs, onCreated: announce });

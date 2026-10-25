@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { createElement, type FunctionComponent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { createElement, type FunctionComponent, useState } from "react";
 import { openFormPage } from "../../testing/formPage";
 import { untyped } from "../../testing/page";
 
@@ -23,9 +24,9 @@ const { Composer } = (await import(untyped("./Composer.tsx"))) as {
 // Files dropped on the page reach the composer through the app's own listeners (the layout
 // installs them); a file going up brings the composer into view, which the stand-in page cannot.
 const drops = (await import(untyped("./FileDrop.tsx"))) as {
-  installFileDrops: (elsewhere: (file: File) => void) => () => void;
+  installFileDrops: (on: { elsewhere: (file: File) => void; refused: () => void }) => () => void;
 };
-afterAll(drops.installFileDrops(() => undefined));
+afterAll(drops.installFileDrops({ elsewhere: () => undefined, refused: () => undefined }));
 const elements = (page.window as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement
   .prototype as unknown as Record<string, unknown>;
 elements.scrollIntoView = () => undefined;
@@ -108,6 +109,45 @@ test("a link that was taken says its place in the queue; one already in the libr
   await composer.submit("https://www.bilibili.com/video/BV1xx411c7mD");
   await page.wait(100);
   expect(page.toasts()).toContain("这个视频已经在库里了");
+});
+
+test("a link already in the library is said to be queued again only if the page held it as failed", async () => {
+  const video = {
+    id: "v2",
+    title: "B 站视频",
+    platform: "bilibili",
+    sourceUrl: "https://www.bilibili.com/video/BV1xx411c7mE",
+    durationMs: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    transcript: { state: "queued", position: 2 },
+    notes: { state: "waiting" },
+    coverUrl: null,
+  };
+  /** The composer on a page that holds the video as `transcript` says (a list, its own page). */
+  const holding = (transcript: unknown) => {
+    const Held = () => {
+      const client = useQueryClient();
+      useState(() => client.setQueryData(["video", "v2"], { ...video, transcript }));
+      return null;
+    };
+    return page.show(
+      createElement("div", null, createElement(Held), createElement(Composer, { limits: LIMITS, activeJobs: 0 })), // biome-ignore format: one row reads better
+    );
+  };
+  const submit = async (view: { container: HTMLElement }) => {
+    await page.type(view.container.querySelector("#composer-input") as Element, video.sourceUrl);
+    await page.fire(view.container.querySelector("form.composer-row") as Element, "submit");
+    await page.wait(100);
+  };
+  page.api.answer("POST /api/videos", { json: { video, reused: true } });
+  await submit(await holding({ state: "failed", error: { code: "asr_failed", detail: null } }));
+  expect(page.toasts()).toContain("这个视频已在库里，上次转录失败，已重新排队");
+  await page.finish();
+
+  // Queued already when the link came again (or sent twice while the server restarted).
+  page.api.answer("POST /api/videos", { json: { video, reused: true } });
+  await submit(await holding({ state: "queued", position: 2 }));
+  expect(page.toasts()).toEqual(["已提交，排第 2 位"]);
 });
 
 test("a server error that says nothing but its own code is not shown as that code", async () => {

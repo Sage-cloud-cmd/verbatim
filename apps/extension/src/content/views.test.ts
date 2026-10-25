@@ -166,14 +166,23 @@ describe("how the transcript came about", () => {
     expect(clicked).toEqual(["settings"]);
   });
 
-  test("a backup that made only some stretches says so, not that it made the whole transcript", () => {
-    const reason = "百炼响应超时（只有 02:05–04:00 由备用服务识别，其余是主服务识别的）";
-    const said = text(
-      transcriptTop(input({ info: info({ backupBecause: reason, partialBackup: true }) }), actions),
-    );
-    expect(said).toContain(`部分片段由备用服务识别：${reason}`);
-    expect(said).not.toContain("这次是备用服务识别的");
-    expect(said).toContain("去设置");
+  test("a backup used for only some stretches says so, not that it made, or even heard, them", () => {
+    // It may have recognised nothing there either: then the reason says so itself.
+    for (const reason of [
+      "百炼响应超时（只有 02:05–04:00 由备用服务识别，其余是主服务识别的）",
+      "百炼响应超时（02:05–04:00 备用服务也没识别出文字）",
+    ]) {
+      const said = text(
+        transcriptTop(
+          input({ info: info({ backupBecause: reason, partialBackup: true }) }),
+          actions,
+        ),
+      );
+      expect(said).toContain(`部分片段用了备用服务：${reason}`);
+      expect(said).not.toContain("由备用服务识别：");
+      expect(said).not.toContain("这次是备用服务识别的");
+      expect(said).toContain("去设置");
+    }
   });
 
   test("minutes that came back without text are named, a few of them, and voices not told apart say why", () => {
