@@ -145,7 +145,10 @@ test("nothing uploaded: the whole wait is held, then the user is asked to upload
     eta_seconds: null,
   });
   expect(slept()).toBe(4);
-  expect(result.text).toContain("还没有开始通过这个链接上传");
+  // Nothing arrived, but the page may still be taking the sound out of the file: not "not started".
+  expect(result.text).toStartWith("还没收到文件");
+  expect(result.text).toContain("如果页面显示正在处理，等它显示「已交给 Verbatim」再说一声");
+  expect(result.text).not.toContain("还没有开始");
   expect(result.text).toContain("这一轮不要再等");
   expect(result.text).not.toContain("现在就再调用");
 });
