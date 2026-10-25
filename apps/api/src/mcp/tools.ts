@@ -203,12 +203,8 @@ function waitBudget(ctx: ToolContext, asked: number | undefined): number {
  * change to a client that asked for progress. `report` carries on from whatever the caller
  * already reported.
  */
-/**
- * How a call holds on as part of its turn (`WaitSeries`): `fresh` for a call that starts one
- * (submitting a link); `series`, the key the turn's calls about this wait are counted under when
- * it is not the video's own (an upload link's, before the video existed).
- */
-type Turn = { fresh?: boolean; series?: string };
+/** How a call holds on as part of its turn (`WaitSeries`): `fresh` for one that starts a turn. */
+type Turn = { fresh?: boolean };
 
 async function holdOn(
   ctx: ToolContext,
@@ -219,7 +215,7 @@ async function holdOn(
   turn: Turn = {},
 ): Promise<Held> {
   const clock = ctx.clock ?? systemClock;
-  const key = turn.series ?? seriesKey(ctx, videoId);
+  const key = seriesKey(ctx, videoId);
   const calls = ctx.waitSeries
     ? seriesCall(ctx.waitSeries, key, clock.now(), turn.fresh === true)
     : 1;
@@ -243,14 +239,21 @@ async function holdOn(
   if (ctx.waitSeries) {
     const settled = held.next === "read" || held.next === "failed";
     seriesEnd(ctx.waitSeries, key, clock.now(), settled);
-    // The rest of this turn waits for the video by its own id: it carries on from here.
-    const counted = ctx.waitSeries.get(key);
-    if (turn.series && counted) {
-      ctx.waitSeries.delete(key);
-      ctx.waitSeries.set(seriesKey(ctx, videoId), counted);
-    }
   }
   return held;
+}
+
+/**
+ * The calls a turn made under `from` (an upload link's, while its file was arriving) go on under
+ * the video's own count once there is a video, whichever tool the turn then calls.
+ */
+function carrySeries(ctx: ToolContext, from: string, videoId: string): void {
+  const series = ctx.waitSeries;
+  const carried = series?.get(from);
+  if (!series || !carried) return;
+  series.delete(from);
+  const own = series.get(seriesKey(ctx, videoId));
+  if (!own || own.calls < carried.calls) series.set(seriesKey(ctx, videoId), carried);
 }
 
 /** Where the calls of a person's turn about one video are counted. */
@@ -428,13 +431,17 @@ export const toolHandlers: Handlers = {
     const resubmitted = requeuedMs !== null && requeuedMs <= spentMs + RESUBMIT_SLACK_MS;
     const report = call?.progress ? progressReporter(call.progress) : undefined;
     await report?.(receivedText(response.video), 0);
+    // The same link again while its video is still being made, soon after the last call, is that
+    // turn going on (a model calling this instead of get_video_status): it does not get a fresh
+    // budget. A new video, one queued again by this call, or a request after a pause does.
+    const continuing = reused && !resubmitted && inProgress(response.video);
     const held = await holdOn(
       ctx,
       response.video.id,
       Math.max(0, waitBudget(ctx, input.wait_seconds) - spentMs / 1000),
       call,
       report,
-      { fresh: true },
+      { fresh: !continuing },
     );
     const { video, next } = held;
     const done = next === "read";
@@ -720,9 +727,8 @@ export const toolHandlers: Handlers = {
     let held: Held;
     try {
       const spentSeconds = (clock.now() - started) / 1000;
-      held = await holdOn(ctx, link.videoId, Math.max(0, budget - spentSeconds), call, report, {
-        series: linkSeries,
-      });
+      carrySeries(ctx, linkSeries, link.videoId);
+      held = await holdOn(ctx, link.videoId, Math.max(0, budget - spentSeconds), call, report);
     } catch (error) {
       if (error instanceof DomainError && error.code === "not_found") return gone;
       throw error;
