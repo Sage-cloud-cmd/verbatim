@@ -24,9 +24,9 @@ const { Composer } = (await import(untyped("./Composer.tsx"))) as {
 // Files dropped on the page reach the composer through the app's own listeners (the layout
 // installs them); a file going up brings the composer into view, which the stand-in page cannot.
 const drops = (await import(untyped("./FileDrop.tsx"))) as {
-  installFileDrops: (elsewhere: (file: File) => void) => () => void;
+  installFileDrops: (on: { elsewhere: (file: File) => void; refused: () => void }) => () => void;
 };
-afterAll(drops.installFileDrops(() => undefined));
+afterAll(drops.installFileDrops({ elsewhere: () => undefined, refused: () => undefined }));
 const elements = (page.window as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement
   .prototype as unknown as Record<string, unknown>;
 elements.scrollIntoView = () => undefined;

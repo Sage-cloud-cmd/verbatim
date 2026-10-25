@@ -8,7 +8,7 @@ import { titleFromFilename } from "@verbatim/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type ErrorCode } from "../../api/client";
 import { describeError } from "../../api/errors";
-import { contentTypeOf } from "../../api/upload";
+import { contentTypeOf, isUploadable, NOT_UPLOADABLE } from "../../api/upload";
 import { putWithLink, type UploadLinkClient } from "../../api/uploadLink";
 import type { UploadProgress } from "../../components/UploadCard";
 import { prepareUpload, SILENT_VIDEO } from "../../lib/audio/prepare";
@@ -126,6 +126,10 @@ export function useLinkUpload({
       if (controller.current) return;
       if (file.size === 0) {
         setStage({ kind: "failed", message: "这是一个空文件，换一个试试", canRetry: false });
+        return;
+      }
+      if (!isUploadable(file)) {
+        setStage({ kind: "failed", message: NOT_UPLOADABLE, canRetry: false });
         return;
       }
       const abort = new AbortController();
