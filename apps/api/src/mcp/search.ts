@@ -1,3 +1,4 @@
+import type { SearchHit } from "@verbatim/contract";
 import { groupParagraphs, speakerLabel } from "@verbatim/core";
 import { ToolFailure } from "./errors";
 import { readySegments, revisionChanged } from "./materials";
@@ -6,6 +7,11 @@ import type { ToolContext, ToolInput, ToolResult } from "./tools";
 
 /** A video this long fits on one page of `get_transcript`: reading it beats guessing at phrases. */
 const ONE_PAGE_MS = 20 * 60_000;
+
+/** The video a hit is in, as `momentLink` takes it. */
+function linkable(hit: SearchHit) {
+  return { id: hit.videoId, platform: hit.platform, sourceUrl: hit.sourceUrl };
+}
 
 /**
  * What no hits means, so that it is not read as "never mentioned": the search finds the query
@@ -81,7 +87,7 @@ export async function searchVideos(
         end_seconds: p.endMs / 1000,
         text: p.text,
         ...(p.speaker === undefined ? {} : { speaker: p.speaker }),
-        link: momentLink(hit, p.startMs),
+        link: momentLink(ctx.publicOrigin, linkable(hit), p.startMs),
       });
     }
     remaining -= used;
@@ -91,7 +97,7 @@ export async function searchVideos(
       start_seconds: hit.startMs === null ? null : hit.startMs / 1000,
       end_seconds:
         paragraphs.at(-1)?.endMs === undefined ? null : (paragraphs.at(-1)?.endMs ?? 0) / 1000,
-      link: hit.startMs === null ? null : momentLink(hit, hit.startMs),
+      link: hit.startMs === null ? null : momentLink(ctx.publicOrigin, linkable(hit), hit.startMs),
       snippet: hit.snippet,
       match: hit.match,
       matched_seconds: window.matches,

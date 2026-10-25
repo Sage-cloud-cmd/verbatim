@@ -304,34 +304,39 @@ export function toMcpVideo(video: VideoSummary): McpVideo {
   };
 }
 
-type Linkable = { platform: Platform; sourceUrl: string | null };
+/** What a link to a moment of a video needs: its page here, and its original. */
+type Linkable = { id: string; platform: Platform; sourceUrl: string | null };
 
 /**
- * A link that opens the original video at `ms`, or null when the platform cannot jump to a time.
- * `timestampLink` falls back to the plain page for such platforms; the contract wants plain
- * `[mm:ss]` there, so a link that would not jump is dropped rather than shown as if it did.
+ * A link that opens the video at `ms`: the original where the platform can jump to a time
+ * (Bilibili, YouTube), else the video's page here (`?t=` in milliseconds, whole seconds), which
+ * opens its transcript, and its player when there is one, at that moment. Douyin, 小鹅通, 学丞,
+ * public links and uploads cannot be opened at a time anywhere else, so every timestamp an answer
+ * shows can still be followed, and the original's plain page is never passed off as the moment.
  */
-export function momentLink(video: Linkable, ms: number): string | null {
-  if (video.platform !== "bilibili" && video.platform !== "youtube") return null;
-  try {
-    return timestampLink(video.platform, video.sourceUrl, ms);
-  } catch {
-    return null;
+export function momentLink(origin: string, video: Linkable, ms: number): string {
+  if (video.platform === "bilibili" || video.platform === "youtube") {
+    try {
+      const link = timestampLink(video.platform, video.sourceUrl, ms);
+      if (link) return link;
+    } catch {
+      // A source address that is not a URL: the page here still opens the moment.
+    }
   }
+  return `${detailLink(origin, video.id)}?t=${Math.max(0, Math.floor(ms / 1000)) * 1000}`;
 }
 
-export function stamp(video: Linkable, ms: number): string {
-  const label = `[${formatTimestamp(ms)}]`;
-  const link = momentLink(video, ms);
-  return link ? `${label}(${link})` : label;
+/** `[mm:ss](link)`, the way every answer writes a moment of a video. */
+export function stamp(origin: string, video: Linkable, ms: number): string {
+  return `[${formatTimestamp(ms)}](${momentLink(origin, video, ms)})`;
 }
 
 /**
- * Turns the notes' bare `[mm:ss]` / `[h:mm:ss]` markers and `[mm:ss ~ mm:ss]` ranges into links
- * back to the original video (a range to where it starts), where the platform can jump to a time.
+ * Turns the notes' bare `[mm:ss]` / `[h:mm:ss]` markers and `[mm:ss ~ mm:ss]` ranges into links to
+ * that moment of the video (a range to where it starts), as `momentLink` makes them.
  */
-export function linkTimestamps(markdown: string, video: Linkable): string {
-  return linkTimeMarks(markdown, (ms) => momentLink(video, ms));
+export function linkTimestamps(origin: string, markdown: string, video: Linkable): string {
+  return linkTimeMarks(markdown, (ms) => momentLink(origin, video, ms));
 }
 
 /** 小鹅通 or YouTube: hosts the server cannot fetch; their videos arrive through the extension. */

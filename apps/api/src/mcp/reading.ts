@@ -37,7 +37,7 @@ export async function readTranscript(
 ): Promise<Reading> {
   const all = groupParagraphs(await readySegments(ctx, video));
   const render = (p: Paragraph) =>
-    `${stamp(video, p.startMs)} ${p.speaker === undefined ? "" : `${speakerLabel(p.speaker)}：`}${p.text}`;
+    `${stamp(ctx.publicOrigin, video, p.startMs)} ${p.speaker === undefined ? "" : `${speakerLabel(p.speaker)}：`}${p.text}`;
   const voices = provenance(
     video,
     all.some((p) => p.speaker !== undefined),
@@ -62,7 +62,7 @@ export async function readTranscript(
       end_seconds: p.endMs / 1000,
       text: p.text,
       ...(p.speaker === undefined ? {} : { speaker: p.speaker }),
-      link: momentLink(video, p.startMs),
+      link: momentLink(ctx.publicOrigin, video, p.startMs),
     })),
     next_from_seconds: nextFromSeconds,
     transcript_revision: revision,

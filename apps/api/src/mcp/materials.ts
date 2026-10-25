@@ -101,10 +101,10 @@ export async function videoContext(
       title,
       start_seconds: mark.startMs / 1000,
       end_seconds: end,
-      link: momentLink(video, mark.startMs),
+      link: momentLink(ctx.publicOrigin, video, mark.startMs),
     });
   }
-  const markdown = notes ? linkTimestamps(notes.markdown, video) : null;
+  const markdown = notes ? linkTimestamps(ctx.publicOrigin, notes.markdown, video) : null;
   const budget = Math.max(0, input.max_chars - used);
   const preview = markdown?.slice(0, budget) ?? null;
   const nextActions =
@@ -173,7 +173,7 @@ export async function videoContext(
       "## 时间目录",
       ...chapters.map(
         (c) =>
-          `- ${stamp(video, c.start_seconds * 1000)} ${c.title}${c.end_seconds === null ? "" : `（至 ${c.end_seconds}s）`}`,
+          `- ${stamp(ctx.publicOrigin, video, c.start_seconds * 1000)} ${c.title}${c.end_seconds === null ? "" : `（至 ${c.end_seconds}s）`}`,
       ),
       "",
     );

@@ -13,8 +13,10 @@ import {
 /*
  * Tools served at `/mcp` (streamable HTTP, `Authorization: Bearer <mcp token>`).
  * Every tool returns `structuredContent` matching `output`, plus a Markdown `text` rendering
- * for models that ignore structured output. Timestamps in text are `[mm:ss](link)` when the
- * platform supports jumping to a time, plain `[mm:ss]` otherwise.
+ * for models that ignore structured output. Timestamps in text are `[mm:ss](link)`, and every
+ * `link` of a moment opens it: on the original where the platform can jump to a time (Bilibili,
+ * YouTube), else on the video's page in Verbatim (`<origin>/videos/<id>?t=<ms>`), which opens
+ * its transcript there. `link` fields stay nullable for clients written when they could be null.
  * Field names are snake_case because models read them.
  */
 
@@ -362,5 +364,5 @@ export const mcpServer = {
     "Verbatim 是用户自己的视频转文字库。用户发来视频链接，或从 App 里复制出来的整段分享文字，就原样交给 transcribe_video；工具返回的文字里凡是写了「下一步」的，照它做。" +
     "原文才是依据：转录完成时随回答给出的那一页和 get_transcript 读到的都是原文，AI 笔记是模型写的概览和目录。引用原话、用到事实和数字、判断是谁说的、出题和判对错之前，先读那一段原文核对，两者不一致时以原文为准。" +
     "说话人编号只区分声音，不代表身份：谁是主持人、谁是嘉宾要结合开场介绍、谁提问谁回答来判断，拿不准就说「说话人 1」；没有标注说话人时照实说，不要替原文认定。" +
-    "引用内容时保留 [mm:ss](链接) 时间戳，方便用户跳回原视频。",
+    "引用内容时保留 [mm:ss](链接) 时间戳，用户点开就回到视频里的那一刻。",
 } as const;

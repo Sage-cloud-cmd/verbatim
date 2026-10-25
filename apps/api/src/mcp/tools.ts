@@ -380,7 +380,7 @@ export const toolHandlers: Handlers = {
         `「${oneLine(video.title)}」现在没有可读的 AI 笔记：${notesAdvice(video.notes)}。原文用 get_transcript 读（video_id: \`${video.id}\`）。`,
       );
     }
-    const markdown = linkTimestamps(notes.markdown, video);
+    const markdown = linkTimestamps(ctx.publicOrigin, notes.markdown, video);
     const facts = [
       `- 来源：${videoFacts(video)}`,
       `- 详情页：${detailLink(ctx.publicOrigin, video.id)}`,
