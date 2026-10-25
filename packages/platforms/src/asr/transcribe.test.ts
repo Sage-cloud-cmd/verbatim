@@ -686,6 +686,36 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       expect(result.gaps).toBeUndefined();
     });
 
+    test("two accounts of the same service: a takeover of part of the audio still names both, one of all of it the one", async () => {
+      const other: Credentials = { ...credentials, apiKey: "sk-second-account-for-fakes" };
+      /** 百炼 as `providers` has it, but for the second account every chunk has its words. */
+      const accounts = (answers: Record<number, () => Response>) => {
+        const base = providers(four, answers);
+        const fetch = (async (input: string | URL, init?: RequestInit) => {
+          const key = new Headers(init?.headers).get("authorization");
+          if (String(input) === GENERATION && key === `Bearer ${other.apiKey}`) {
+            const words = [word(0, 1_000, "乙", "。")];
+            return Response.json({ output: { text: "…", sentence: { words } } });
+          }
+          return base.fetch(input, init);
+        }) as unknown as typeof globalThis.fetch;
+        return fetch;
+      };
+      const SAME = "dashscope/qwen-audio-3.1-asr-flash";
+
+      const partly = accounts({ 2: invalid });
+      const stop = await stoppedShort(recognise(partly, four, credentials).done);
+      const some = await recognise(partly, four, other, { unfinished: stop.unfinished }).done;
+      expect(some.engine).toBe(`${SAME} + ${SAME}`);
+      expect(some.tookOver).toEqual({ spans: [span(four, 2)], all: false });
+
+      const wholly = accounts({ 0: arrears });
+      const refused = await stoppedShort(recognise(wholly, four, credentials, { lanes: 1 }).done);
+      const all = await recognise(wholly, four, other, { unfinished: refused.unfinished }).done;
+      expect(all.engine).toBe(SAME);
+      expect(all.tookOver?.all).toBe(true);
+    });
+
     test("a recognizer refused for its account is given no more chunks, keeps what came back, and leaves the rest to the next", async () => {
       const { fetch, asked, sent } = providers(four, { 1: arrears });
       const stop = await stoppedShort(recognise(fetch, four, credentials, { lanes: 1 }).done);

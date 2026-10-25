@@ -462,15 +462,15 @@ function finish(work: Work): Recognized {
   // What the speakers are added to, should they come later.
   const pieces = [...work.pieces];
   const said = (piece: Piece) => hasText(piece.heard);
-  // The recognizers that made text, or took over a stretch and came back without it.
+  // The recognizers that made text, or took over a stretch and came back without it: one name
+  // for each, even when both are the same service (two accounts of it), so a takeover of part of
+  // the audio always reads as one (" + ").
   const turns = new Set<number>();
   for (const piece of pieces) {
     if (said(piece) && piece.round !== null) turns.add(piece.round);
     if (piece.emptiedBy !== null) turns.add(piece.emptiedBy);
   }
-  const names = [
-    ...new Set([...turns].sort((a, b) => a - b).map((turn) => work.rounds[turn] ?? "")),
-  ];
+  const names = [...turns].sort((a, b) => a - b).map((turn) => work.rounds[turn] ?? "");
   const result: Recognized = {
     segments: [],
     language: null,
