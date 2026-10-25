@@ -1165,6 +1165,36 @@ describe("progress for a 2025-era client (DeepTutor)", () => {
     }
   });
 
+  test("while the audio arrives, how much of it has is said in the words, the figure staying the transcription's", async () => {
+    const script = [
+      { state: "fetching" } as const,
+      { state: "fetching", progress: 30 } as const,
+      { state: "fetching", progress: 80 } as const,
+      transcribing(5),
+      { state: "ready" } as const,
+    ];
+    const handle = endpointOver(fakeLibrary([scripted(script)]));
+    const { events } = await rpc(
+      handle,
+      "get_video_status",
+      { video_id: "v1" },
+      { progressToken: 9 },
+    );
+    expect(
+      events.slice(0, -1).map((event) => [event.params?.message, event.params?.progress]),
+    ).toEqual([
+      ["正在获取音频", 1],
+      ["正在获取音频（已下载 30%）", 1],
+      ["正在获取音频（已下载 80%）", 1],
+      ["转录中", 5],
+      ["转录已完成", 100],
+    ]);
+
+    // And in the answer of a call that stops while it does.
+    const still = scene([scripted([{ state: "fetching", progress: 45 }])]);
+    expect((await still.status(0)).lastLine).toStartWith("还在处理：正在获取音频（已下载 45%）");
+  });
+
   test("the figure never goes down and stays within 2 of the real percentage", async () => {
     const script = [
       transcribing(1),
