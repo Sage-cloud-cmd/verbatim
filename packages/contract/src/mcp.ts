@@ -47,10 +47,12 @@ export type McpNext = z.infer<typeof McpNext>;
  * What `eta_seconds` rests on. `progress`: how far this job has come in the time it has run.
  * `history`: the video's length at the pace of recent transcriptions of comparable length.
  * `default`: the length at a cautious built-in pace, while there is no such history.
+ * `download`: while the audio is still being fetched, the rest of the download at its pace so
+ * far; recognising the audio comes after it, so `eta_seconds` is then a least.
  * `recheck`: the job is well past what was expected and nothing says when it will end;
  * `eta_seconds` is then when to ask again, not a remaining time.
  */
-export const McpEtaBasis = z.enum(["progress", "history", "default", "recheck"]);
+export const McpEtaBasis = z.enum(["progress", "history", "default", "download", "recheck"]);
 export type McpEtaBasis = z.infer<typeof McpEtaBasis>;
 
 const WaitSeconds = z
