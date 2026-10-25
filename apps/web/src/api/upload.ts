@@ -2,6 +2,7 @@
 // XHR rather than fetch because fetch cannot report upload progress.
 // `headers`: only the upload-link page passes one (its code, see ./uploadLink.ts).
 import { validateUpload } from "@verbatim/core";
+import { sentAs } from "../lib/audio/prepare";
 import { ApiError, type ErrorCode, errorFromBody } from "./client";
 
 /**
@@ -75,13 +76,14 @@ export function contentTypeOf(file: Pick<File, "name" | "type">): string {
 }
 
 /**
- * Whether the server takes this file to transcribe, by its name and type as an upload would send
- * them: the server's own check (core `validateUpload`), so a file dropped on the page and one
- * picked with 上传 are told the same, before anything is sent.
+ * Whether the server takes this file to transcribe, by the name and type it will go up as (a big
+ * MP4/MOV video as its sound: `sentAs`): the server's own check (core `validateUpload`), so a
+ * file dropped on the page and one picked with 上传 are told the same, before anything is sent.
  */
-export function isUploadable(file: Pick<File, "name" | "type">): boolean {
+export function isUploadable(file: Pick<File, "name" | "type" | "size">): boolean {
+  const sent = sentAs(file);
   try {
-    validateUpload(file.name, contentTypeOf(file));
+    validateUpload(sent.name, contentTypeOf(sent));
     return true;
   } catch {
     return false;
