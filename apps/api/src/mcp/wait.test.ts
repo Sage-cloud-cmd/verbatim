@@ -503,8 +503,12 @@ describe("a server that is told to stop does not keep its callers", () => {
     expect(result).toMatchObject({ next: "wait", state: "transcribing", waited: 3 });
     expect(made.reads).toHaveLength(4);
     expect(result.lastLine).toContain("服务器正在重启");
-    expect(result.lastLine).toContain("过几秒再调用 get_video_status（video_id: `v1`）");
+    // Calling again now would find nobody there and cost DeepTutor its connection: not this turn.
+    expect(result.lastLine).toContain(
+      "下一步：这一轮不要再调用 Verbatim 的工具，告诉用户服务器正在更新，请他一分钟后再问；他回来后调用 get_video_status（video_id: `v1`）。",
+    );
     expect(result.lastLine).not.toContain("现在就再调用");
+    expect(result.lastLine).not.toContain("过几秒");
 
     // Without a stop the same call holds on to the end and says nothing of the kind.
     const calm = await scene([scripted([transcribing(10)])]).status();

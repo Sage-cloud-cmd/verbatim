@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  CLIENT_INFO_META_KEY,
+  PROTOCOL_VERSION_META_KEY,
+} from "@modelcontextprotocol/server";
 import { type McpToolName, mcpTools } from "@verbatim/contract";
 import { groupParagraphs } from "@verbatim/core";
 import { user } from "@verbatim/db";
@@ -530,6 +535,90 @@ test("a notes draft or thinking being written never reaches MCP clients", async 
       leaked: false,
     });
   }
+});
+
+describe("a person over the request limit", () => {
+  /** 120 requests of alice's, so that the next one is over the limit. */
+  async function spent(handle: (request: Request) => Promise<Response>) {
+    for (let i = 0; i < 120; i++) {
+      const response = await handle(
+        post(
+          {
+            jsonrpc: "2.0",
+            id: i,
+            method: "tools/call",
+            params: { name: "list_videos", arguments: {} },
+          },
+          { authorization: "Bearer alice-token" },
+        ),
+      );
+      expect(response.status).toBe(200);
+    }
+  }
+
+  test("a tool call is answered as that tool's error, so the client keeps its connection", async () => {
+    const handle = endpoint();
+    await spent(handle);
+    const over = await callTool(handle, "get_video_status", { video_id: "a1" });
+    expect(over.isError).toBe(true);
+    expect(over.structuredContent).toBeUndefined();
+    const text = over.content[0]?.text ?? "";
+    expect(text).toStartWith("MCP 请求太频繁：每人每分钟最多 120 次，这次调用没有执行。");
+    expect(text).toMatch(
+      /这一轮不要再调用 Verbatim 的工具，告诉用户请求太多了，请他 \d+ 秒后再问。$/,
+    );
+    // Someone else is not held up by it.
+    expect((await callTool(handle, "list_videos", {}, "bob-token")).isError).toBeFalsy();
+  });
+
+  test("the same over the 2026-07-28 protocol", async () => {
+    const handle = endpoint();
+    await spent(handle);
+    const response = await handle(
+      new Request("http://localhost/mcp", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer alice-token",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2026-07-28",
+          "mcp-method": "tools/call",
+          "mcp-name": "list_videos",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 7,
+          method: "tools/call",
+          params: {
+            name: "list_videos",
+            arguments: {},
+            _meta: {
+              [PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+              [CLIENT_INFO_META_KEY]: { name: "test", version: "1" },
+              [CLIENT_CAPABILITIES_META_KEY]: {},
+            },
+          },
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { result: RpcResult };
+    expect(body.result.isError).toBe(true);
+    expect(body.result.content[0]?.text).toStartWith("MCP 请求太频繁");
+  });
+
+  test("anything else is still refused at the door", async () => {
+    const handle = endpoint();
+    await spent(handle);
+    const listing = await handle(
+      post(
+        { jsonrpc: "2.0", id: 1, method: "tools/list" },
+        { authorization: "Bearer alice-token" },
+      ),
+    );
+    expect(listing.status).toBe(429);
+    expect(Number(listing.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
 });
 
 test("each person gets 120 requests a minute, independently", () => {

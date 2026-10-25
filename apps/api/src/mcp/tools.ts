@@ -67,6 +67,11 @@ export type ToolOutput<N extends McpToolName> = z.output<Tools[N]["output"]>;
 export type ToolResult<N extends McpToolName> = { text: string; structured: ToolOutput<N> };
 
 export type ToolContext = {
+  /**
+   * Set when the call is not to run at all (the person is over the request limit): every tool then
+   * answers with this as its error.
+   */
+  refusal?: string | undefined;
   library: Library;
   uploadLinks: UploadLinks;
   /** What the waiting tools know about the work behind a video: worker, job clock, past pace. */
