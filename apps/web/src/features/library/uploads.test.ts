@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { CreateVideoResponse } from "@verbatim/contract";
+import { isUploadable } from "../../api/upload";
 import {
   cancelUpload,
   dismissUpload,
@@ -132,6 +133,20 @@ test("a file the server would not take is refused before anything is sent, picke
   await startUpload(new File([new Uint8Array(64)], "课.avi", { type: "" }), lesson);
   expect(posts[0]?.body.contentType).toBe("video/x-msvideo");
   expect(lesson.created).toHaveLength(1);
+});
+
+test("a big MP4/MOV video is judged as the sound it goes up as; a small one as itself", () => {
+  const MB = 1024 * 1024;
+  const file = (name: string, type: string, size: number) => ({ name, type, size });
+  // Over 50 MB the sound is cut out and goes up as an .m4a, which the server takes.
+  expect(isUploadable(file("课.m4v", "video/x-m4v", 60 * MB))).toBe(true);
+  expect(isUploadable(file("录屏.mp4", "video/quicktime", 60 * MB))).toBe(true);
+  expect(isUploadable(file("录屏.mov", "video/mp4", 60 * MB))).toBe(true);
+  // Smaller ones go up as they are: the server takes no .m4v, nor an .mp4 called QuickTime.
+  expect(isUploadable(file("课.m4v", "video/x-m4v", 10 * MB))).toBe(false);
+  expect(isUploadable(file("录屏.mp4", "video/quicktime", 10 * MB))).toBe(false);
+  // A big file that is no MP4/MOV video is not cut: judged as itself.
+  expect(isUploadable(file("录音.amr", "", 60 * MB))).toBe(false);
 });
 
 test("a file the network dropped is held, and goes up again as it is on retry", async () => {

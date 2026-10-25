@@ -14,6 +14,7 @@ import {
   QTFF,
   StreamSource,
 } from "mediabunny";
+import { audioFileName } from "./prepare";
 
 export type Sound =
   /** The sound alone, ready to upload in place of the video. */
@@ -33,11 +34,8 @@ export type SoundOptions = {
   cover?: (durationSeconds: number) => Promise<Uint8Array | null>;
 };
 
-/** `课程录屏.MOV` → `课程录屏.m4a`. */
-export function audioFileName(name: string): string {
-  const base = name.replace(/\.[^.]*$/, "").trim();
-  return `${base || "audio"}.m4a`;
-}
+// Named in prepare.ts, which says what goes up before this is loaded.
+export { audioFileName };
 
 function aborted(): DOMException {
   return new DOMException("已取消", "AbortError");

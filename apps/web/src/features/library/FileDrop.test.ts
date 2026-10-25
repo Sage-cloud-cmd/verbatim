@@ -243,3 +243,17 @@ test("a sound file the server takes no such format of (an .amr) is refused, as �
   expect(uploadsAsked()).toHaveLength(0);
   expect(refused).toEqual(["录音.amr not-media", "录音.amr not-media"]);
 });
+
+test("a big .m4v dropped is offered like any video: it goes up as its sound", async () => {
+  await otherPage();
+  const MB = 1024 * 1024;
+  // As the browser describes a dropped file; its bytes are not read here.
+  const big = { name: "课.m4v", type: "video/x-m4v", size: 60 * MB } as File;
+  const small = { name: "片段.m4v", type: "video/x-m4v", size: 10 * MB } as File;
+  for (const file of [big, small]) {
+    await drag("dragenter", true, undefined, file.type);
+    await drag("drop", true, file, file.type);
+  }
+  expect(elsewhere).toEqual([big]);
+  expect(refused).toEqual(["片段.m4v not-media"]);
+});
