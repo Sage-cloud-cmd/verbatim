@@ -1,6 +1,6 @@
 import { platformNames, recognizePage } from "../capture/pages";
 import type { Result } from "../lib/api";
-import { importStageText, launcherLabel, problemText, statusLine } from "../lib/labels";
+import { importStageText, launcherLabel, problemText, soFarLine, statusLine } from "../lib/labels";
 import type { BackgroundRequest, ImportProgress, PageTarget } from "../lib/messages";
 import type { PanelPosition, Prefs } from "../lib/prefs";
 import { transcriptRevision } from "../lib/refresh";
@@ -26,6 +26,7 @@ import {
   problemView,
   progressBlock,
   slowView,
+  soFarFoot,
   staleView,
   transcriptTop,
   type ViewActions,
@@ -87,12 +88,14 @@ export function createPageUi() {
   const notesPane = h("div", { class: "view", attrs: { role: "tabpanel" } }, notesBody);
   const transcriptHead = h("div");
   const transcriptList = h("div");
+  const transcriptFoot = h("div");
   // Not focusable: a click in the text leaves the keyboard with the page (space pauses the video).
   const transcriptPane = h(
     "div",
     { class: "view", attrs: { role: "tabpanel" } },
     transcriptHead,
     transcriptList,
+    transcriptFoot,
   );
   const resume = button("回到当前位置", () => follow.resume(), { class: "resume" });
   resume.hidden = true;
@@ -194,8 +197,16 @@ export function createPageUi() {
     }, 1_500);
   }
 
+  /** The transcript, or the text recognised so far while that is what there is to read. */
+  function shownParagraphs() {
+    return s.paragraphs ?? s.soFar?.paragraphs ?? null;
+  }
+
   function copyText(): string {
-    if (shownTab === "transcript") return s.paragraphs ? transcriptText(s.paragraphs) : "";
+    if (shownTab === "transcript") {
+      const shown = shownParagraphs();
+      return shown ? transcriptText(shown) : "";
+    }
     if (s.video?.notes.state === "generating" && s.video.notesDraft) return s.video.notesDraft;
     return s.notes?.markdown ?? "";
   }
@@ -222,14 +233,14 @@ export function createPageUi() {
 
   const follow = createFollow({
     scroller: transcriptPane,
-    starts: () => s.paragraphs ?? [],
+    starts: () => shownParagraphs() ?? [],
     row: (index) => (index < 0 ? null : (transcriptList.children[index] as HTMLElement | null)),
     shown: () =>
       s.open &&
       !s.stale &&
       shownTab === "transcript" &&
       document.visibilityState === "visible" &&
-      (s.paragraphs?.length ?? 0) > 0,
+      (shownParagraphs()?.length ?? 0) > 0,
     offTrack: (off) => {
       resume.hidden = !off || shownTab !== "transcript";
     },
@@ -252,6 +263,7 @@ export function createPageUi() {
   const drawNotes = keyed(notesBody);
   const drawTranscriptHead = keyed(transcriptHead);
   const drawParagraphs = keyed(transcriptList);
+  const drawTranscriptFoot = keyed(transcriptFoot);
 
   /** What is going on while the page is handed over, with the seconds it has taken so far. */
   function stageText(importing: ImportProgress | null): string | null {
@@ -352,7 +364,11 @@ export function createPageUi() {
 
     const choice = s.tabChoice ?? defaultTab(video, s.notes !== null);
     notesTab.toggleAttribute("data-alert", video.notes.state === "failed");
-    transcriptTab.toggleAttribute("data-alert", video.transcript.state === "failed");
+    // A failure, or a new transcription that did not work out over the text still shown.
+    const transcriptAlert =
+      video.transcript.state === "failed" ||
+      (video.transcript.state === "ready" && video.transcript.retryFailed !== undefined);
+    transcriptTab.toggleAttribute("data-alert", transcriptAlert);
 
     const draft = video.notes.state === "generating" ? video.notesDraft : null;
     const notesError = s.actionError?.action === "regenerate_notes" ? s.actionError.message : null;
@@ -395,6 +411,17 @@ export function createPageUi() {
         : null;
     // Handing the page over again, over a video that failed.
     const again = s.busy === "import" ? stage : null;
+    // The text recognised so far, while there is no transcript on screen to read instead.
+    const soFar = s.paragraphs === null ? s.soFar : null;
+    const partial = soFar !== null;
+    const record = video.transcriptInfo;
+    const info = record
+      ? {
+          backupBecause: record.backupBecause ?? null,
+          gaps: record.gaps ?? [],
+          speakersMissing: record.speakersMissing ?? null,
+        }
+      : null;
     drawTranscriptHead(
       JSON.stringify([
         video.id,
@@ -409,6 +436,8 @@ export function createPageUi() {
         again,
         video.transcribeAgain,
         s.videoRead,
+        info,
+        partial,
       ]),
       () =>
         transcriptTop(
@@ -417,20 +446,28 @@ export function createPageUi() {
             readable,
             transcribeAgain: s.videoRead ? video.transcribeAgain : null,
             paragraphs: s.paragraphs,
+            partial,
             problem: s.transcriptProblem,
             speakersPending,
             busy: s.busy,
             stage: again,
             error: retryError,
+            info,
           },
           actions,
         ),
     );
-    const list = s.paragraphs;
-    const redrawn = drawParagraphs(`${video.id}:${list === null ? "none" : s.shownRevision}`, () =>
+    const list = shownParagraphs();
+    const which =
+      s.paragraphs !== null ? `r${s.shownRevision}` : soFar !== null ? `s${soFar.seq}` : "none";
+    const redrawn = drawParagraphs(`${video.id}:${which}`, () =>
       list ? paragraphRows(list, seek) : [],
     );
     if (redrawn) follow.redrawn();
+    const finished = video.transcript.state === "ready";
+    drawTranscriptFoot(soFar ? `${soFarLine(soFar, finished)}` : "", () =>
+      soFar ? soFarFoot(soFar, finished) : [],
+    );
     showTab(choice);
   }
 

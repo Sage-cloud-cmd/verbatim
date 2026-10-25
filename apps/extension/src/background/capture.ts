@@ -2,13 +2,15 @@ import type { ImportRequest } from "@verbatim/contract";
 import { browser } from "wxt/browser";
 import {
   bilibiliBodyToSegments,
+  bilibiliDurationMs,
+  bilibiliLink,
+  bilibiliTitle,
   chooseSubtitleTrack,
   resolveCid,
   subtitleLanguage,
   subtitleUrl,
 } from "../capture/bilibili";
 import { recognizePage, type VideoPage } from "../capture/pages";
-import { cleanTitle, positiveMs } from "../capture/segments";
 import { sanitizeTracks } from "../capture/youtube";
 import { httpsAddress } from "../content/cover";
 import type { Result } from "../lib/api";
@@ -59,13 +61,15 @@ async function captureBilibili(
     return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
   };
 
-  const link: ImportRequest = { kind: "link", pageUrl: page.pageUrl };
+  let link: ImportRequest = bilibiliLink(page.pageUrl, null, page.p);
   // A bangumi page: the server fetches it, and tells apart what it cannot (members only, region).
   if (page.bvid === null && page.aid === null) return link;
   try {
     const view = await step("view");
     const aid = view?.aid;
     if (!view || typeof aid !== "number" || !Number.isSafeInteger(aid) || aid <= 0) return link;
+    // Whatever goes over from here on, link or captions, carries the title and length just read.
+    link = bilibiliLink(page.pageUrl, view, page.p);
     const cid = resolveCid(view.pages, page.p);
     if (!cid) return link;
     const player = await step("player", { aid, cid });
@@ -77,19 +81,12 @@ async function captureBilibili(
       const file = await step("subtitle", { url });
       const segments = bilibiliBodyToSegments(file?.body);
       if (segments.length === 0) continue;
-      const pages = view.pages as { duration?: unknown; part?: unknown }[];
-      const part = pages.length > 1 ? pages[page.p - 1]?.part : undefined;
-      const baseTitle = cleanTitle(view.title, "B 站视频");
-      const title = cleanTitle(
-        typeof part === "string" && part ? `${baseTitle} · ${part}` : baseTitle,
-        baseTitle,
-      );
-      const durationMs = positiveMs(pages[page.p - 1]?.duration ?? view.duration, 1000);
+      const durationMs = bilibiliDurationMs(view, page.p);
       const cover = httpsAddress(view.pic, page.pageUrl);
       return {
         kind: "subtitles",
         pageUrl: page.pageUrl,
-        title,
+        title: bilibiliTitle(view, page.p),
         ...(durationMs === undefined ? {} : { durationMs }),
         language: subtitleLanguage(track),
         segments,

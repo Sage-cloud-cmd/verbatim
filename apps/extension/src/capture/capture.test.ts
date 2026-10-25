@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bilibiliBodyToSegments, chooseSubtitleTrack } from "./bilibili";
+import { bilibiliBodyToSegments, bilibiliLink, chooseSubtitleTrack } from "./bilibili";
 import { douyinSighting, isDouyinAudioUrl, trustedCapture, xiaoeSighting } from "./media";
 import { recognizePage, unsupportedPage } from "./pages";
 import { MAX_SEGMENTS } from "./segments";
@@ -99,6 +99,43 @@ describe("Bilibili subtitle track", () => {
         { from: 4, to: 5, content: "   " },
       ]),
     ).toEqual([{ startMs: 1500, endMs: 3250, text: "第一句" }]);
+  });
+});
+
+describe("Bilibili without captions: the link the server fetches", () => {
+  const PAGE = "https://www.bilibili.com/video/BV1ab411c7de?p=2";
+
+  test("carries the title and length the page's video record already gave", () => {
+    const view = {
+      title: "  线性代数  ",
+      duration: 3_000,
+      pages: [
+        { cid: 1, part: "第一讲", duration: 1_200 },
+        { cid: 2, part: "第二讲", duration: 1_800 },
+      ],
+    };
+    // Part 2 of a video in parts: its own name and its own length.
+    expect(bilibiliLink(PAGE, view, 2)).toEqual({
+      kind: "link",
+      pageUrl: PAGE,
+      title: "线性代数 · 第二讲",
+      durationMs: 1_800_000,
+    });
+    // A single video: the video's own title and length.
+    expect(bilibiliLink(PAGE, { title: "一集", duration: 95, pages: [{ cid: 1 }] }, 1)).toEqual({
+      kind: "link",
+      pageUrl: PAGE,
+      title: "一集",
+      durationMs: 95_000,
+    });
+  });
+
+  test("names nothing it did not read: the server titles the video itself then", () => {
+    expect(bilibiliLink(PAGE, null, 1)).toEqual({ kind: "link", pageUrl: PAGE });
+    expect(bilibiliLink(PAGE, { title: " ", duration: -5, pages: [] }, 1)).toEqual({
+      kind: "link",
+      pageUrl: PAGE,
+    });
   });
 });
 

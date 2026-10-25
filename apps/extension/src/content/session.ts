@@ -12,11 +12,13 @@ import {
   nextRefreshDelay,
   notesDue,
   retryDelay,
+  SO_FAR_MS,
   transcriptDue,
   transcriptRevision,
 } from "../lib/refresh";
-import { type Call, StaleExtension } from "./link";
+import { type Call, readPrefs, StaleExtension } from "./link";
 import { type Busy, defaultTab, type PanelTab } from "./model";
+import { foldTextSoFar, type TextSoFarHeld } from "./so-far";
 
 // What the launcher and the panel know about the page's video, and when they ask the server
 // again. No DOM here: the panel draws `state` whenever `changed` is called.
@@ -44,6 +46,20 @@ export type SessionState = {
   /** Null until the transcript has been read. */
   paragraphs: Paragraph[] | null;
   shownRevision: number | null;
+  /**
+   * While the video is transcribed for the first time, what has been recognised so far, to read
+   * in the meantime (`TextSoFar`); null when there is none. It gives way to the transcript the
+   * moment that has been read, and goes with the attempt that made it.
+   */
+  soFar: {
+    paragraphs: Paragraph[];
+    coveredMs: number;
+    durationMs: number | null;
+    /** The transcript is stored and on its way: the text so far stays until it is read. */
+    transcriptRevision: number | null;
+    /** Changes whenever the sentences do. */
+    seq: number;
+  } | null;
   transcriptProblem: Problem | null;
   notes: Notes | null;
   notesProblem: Problem | null;
@@ -103,6 +119,7 @@ export function createSession(deps: SessionDeps) {
     videoRead: false,
     paragraphs: null,
     shownRevision: null,
+    soFar: null,
     transcriptProblem: null,
     notes: null,
     notesProblem: null,
@@ -126,6 +143,12 @@ export function createSession(deps: SessionDeps) {
   let failures = 0;
   /** The launcher was clicked for 「转文字」 before the lookup said whether there is anything to do. */
   let wantImport = false;
+  /**
+   * The page was to be handed over, but the extension turned out not to be connected (no token, or
+   * one the server refused). Once it is connected — from the panel's 「去连接」, in another tab — the
+   * hand-over goes ahead without another click.
+   */
+  let importAfterConnect = false;
   let transcriptLoad = idleLoad();
   let notesLoad = idleLoad();
   let notesReadOnce = false;
@@ -139,6 +162,21 @@ export function createSession(deps: SessionDeps) {
    * audio by itself (Douyin's public videos), it is asked to — once, without another click.
    */
   let serverFetchFor: string | null = null;
+  /** The text so far as the answers so far make it (`soFar` is what of it is shown). */
+  let soFarHeld: TextSoFarHeld | null = null;
+  /**
+   * Bumped whenever the text held stops being the one to go on from (another stretch of
+   * transcribing, another video, the panel closed): answers asked for before are dropped.
+   */
+  let soFarStretch = 0;
+  /** The read of the text so far that is out, if any, and what drops it; the next one, if set. */
+  let soFarOut: number | null = null;
+  let soFarAbort: AbortController | null = null;
+  let soFarReads = 0;
+  let soFarTimer: unknown;
+  let soFarStarted = Number.NEGATIVE_INFINITY;
+  let soFarFailures = 0;
+  let soFarSeq = 0;
 
   const refresher = createRefresher(tick, deps.clock);
 
@@ -165,6 +203,7 @@ export function createSession(deps: SessionDeps) {
     serverFetchFor = null;
     failures = 0;
     wantImport = false;
+    dropSoFar();
   }
 
   /** The server's latest word on the page's video, from a lookup, an import or an action. */
@@ -172,12 +211,34 @@ export function createSession(deps: SessionDeps) {
     if (s.video && s.video.id !== video.id) forgetVideo();
     if (s.video) s.video = { ...s.video, ...video };
     else s.video = provisionalDetail(video);
+    clearDoneError(video);
+  }
+
+  /**
+   * An action whose answer never came ("没等到回音") or that was turned down says so until the
+   * video shows that what it asked for is happening after all: the page handed over, once the
+   * video is there and has not failed; 「重新转录」, once the transcript is under way; the notes,
+   * once they are queued or being written. A refusal the state does not answer stays.
+   */
+  function clearDoneError(video: Pick<VideoSummary, "transcript" | "notes">): void {
+    const action = s.actionError?.action;
+    if (action === undefined) return;
+    const transcript = video.transcript.state;
+    const notes = video.notes.state;
+    const happening =
+      action === "import"
+        ? transcript !== "failed"
+        : action === "retry"
+          ? transcript === "queued" || transcript === "fetching" || transcript === "transcribing"
+          : notes === "queued" || notes === "generating";
+    if (happening) s.actionError = null;
   }
 
   function goStale(): void {
     if (s.stale) return;
     s.stale = true;
     refresher.stop();
+    stopSoFar();
     dropped.abort();
     deps.changed();
   }
@@ -234,6 +295,7 @@ export function createSession(deps: SessionDeps) {
       fail(null);
       s.video = answer.value;
       s.videoRead = true;
+      clearDoneError(answer.value);
       if (s.tab) s.tab = { ...s.tab, video: answer.value };
       startReads();
       notesAsked = false;
@@ -265,7 +327,8 @@ export function createSession(deps: SessionDeps) {
         code: answer.problemCode,
         transient: answer.problemTransient,
       });
-      // Asked for 「转文字」 and the answer is "connect first": not something to do later unasked.
+      // Asked for 「转文字」 and the answer is "connect first": done once connected, not before.
+      if (wantImport && answer.problemCode === "unauthorized") importAfterConnect = true;
       if (answer.problemTransient === null) wantImport = false;
       return;
     }
@@ -309,7 +372,10 @@ export function createSession(deps: SessionDeps) {
    */
   function startReads(): void {
     const video = s.video;
-    if (!s.open || s.stale || video === null) return;
+    if (!s.open || s.stale || video === null) {
+      pollSoFar();
+      return;
+    }
     s.tabChoice ??= defaultTab(video, s.notes !== null);
     const revision = transcriptRevision(video);
     // After a revision turned out gone, the next one the record names is read without delay.
@@ -329,6 +395,11 @@ export function createSession(deps: SessionDeps) {
     } else if (notesDue(video.notes, notesReadOnce) && !notesAsked && ready(notesLoad)) {
       readNotes(video.id);
     }
+    // A text so far belongs to one stretch of transcribing: a video that is anything else now
+    // (failed, queued again) has none, and the next stretch starts from nothing.
+    const live = video.transcript.state === "transcribing" || video.transcript.state === "ready";
+    if (!live && (soFarHeld !== null || soFarOut !== null)) dropSoFar();
+    pollSoFar();
   }
 
   function readTranscript(videoId: string, revision: number | null): void {
@@ -365,10 +436,137 @@ export function createSession(deps: SessionDeps) {
     s.paragraphs = groupParagraphs(segments);
     s.shownRevision = revision;
     s.transcriptProblem = null;
+    // The transcript takes the place of the text so far, in this same step.
+    dropSoFar();
     // What was read is at least as new as what the record on hand says.
     if (s.video && revision > (transcriptRevision(s.video) ?? 0)) {
       s.video = { ...s.video, transcriptRevision: revision };
     }
+  }
+
+  // ------------------------------------------------------------------ the text so far
+
+  /**
+   * Whether the text recognised so far is to be read now: the panel is open on a page in view, and
+   * its video is being transcribed with no transcript to read yet (the first time; while one is
+   * transcribed again, the previous transcript stays on screen instead).
+   */
+  function soFarDue(): boolean {
+    const video = s.video;
+    return (
+      s.open &&
+      !s.stale &&
+      deps.visible() &&
+      video !== null &&
+      video.transcript.state === "transcribing" &&
+      transcriptRevision(video) === null
+    );
+  }
+
+  function stopSoFar(): void {
+    if (soFarTimer !== undefined) deps.clock.clearTimeout(soFarTimer);
+    soFarTimer = undefined;
+  }
+
+  /** Lets go of the text so far: what is out is dropped, and the next read starts from nothing. */
+  function dropSoFar(): void {
+    soFarStretch++;
+    soFarHeld = null;
+    s.soFar = null;
+    soFarOut = null;
+    soFarAbort?.abort();
+    soFarAbort = null;
+    soFarFailures = 0;
+    soFarStarted = Number.NEGATIVE_INFINITY;
+    stopSoFar();
+  }
+
+  /**
+   * Reads the text so far now, or sets the next read, at the website's rhythm (`SO_FAR_MS`, less
+   * often after failures); stops whenever it is not wanted (`soFarDue`): the panel closed, the page
+   * hidden, the transcription over. Whatever brings it back calls this again.
+   */
+  function pollSoFar(): void {
+    if (!soFarDue()) {
+      stopSoFar();
+      return;
+    }
+    if (soFarOut !== null || soFarTimer !== undefined) return;
+    const gap = soFarFailures === 0 ? SO_FAR_MS : Math.max(SO_FAR_MS, retryDelay(soFarFailures));
+    const wait = soFarStarted + gap - deps.clock.now();
+    if (wait <= 0) {
+      void readSoFar();
+      return;
+    }
+    soFarTimer = deps.clock.setTimeout(() => {
+      soFarTimer = undefined;
+      pollSoFar();
+    }, wait);
+  }
+
+  async function readSoFar(): Promise<void> {
+    const video = s.video;
+    if (video === null) return;
+    const mine = generation;
+    const stretch = soFarStretch;
+    const read = ++soFarReads;
+    soFarOut = read;
+    soFarStarted = deps.clock.now();
+    // Dropped with the video, and on its own when the text so far is let go.
+    const abort = new AbortController();
+    soFarAbort = abort;
+    const videoGone = dropped.signal;
+    const drop = () => abort.abort();
+    videoGone.addEventListener("abort", drop, { once: true });
+    try {
+      const answer = await deps.call(
+        { type: "panel_so_far", videoId: video.id, after: soFarHeld?.next ?? 0 },
+        { signal: abort.signal },
+      );
+      if (mine !== generation || stretch !== soFarStretch) return;
+      if (answer.ok) {
+        soFarFailures = 0;
+        holdSoFar(foldTextSoFar(soFarHeld, answer.value));
+        deps.changed();
+      } else {
+        soFarFailures++;
+      }
+    } catch (error) {
+      if (error instanceof StaleExtension) {
+        goStale();
+        return;
+      }
+      if (mine !== generation || stretch !== soFarStretch) return;
+      soFarFailures++;
+    } finally {
+      videoGone.removeEventListener("abort", drop);
+      if (soFarOut === read) {
+        soFarOut = null;
+        soFarAbort = null;
+      }
+    }
+    pollSoFar();
+  }
+
+  /** Keeps what the answers make of the text, and shows it once there is something to read. */
+  function holdSoFar(next: TextSoFarHeld): void {
+    const before = soFarHeld;
+    soFarHeld = next;
+    if (next === before) return;
+    if (next.segments.length === 0) {
+      s.soFar = null;
+      return;
+    }
+    const about = {
+      coveredMs: next.coveredMs,
+      durationMs: next.durationMs,
+      transcriptRevision: next.transcriptRevision,
+    };
+    // The same sentences: only what is said about them changed.
+    s.soFar =
+      s.soFar !== null && before?.segments === next.segments
+        ? { ...s.soFar, ...about }
+        : { paragraphs: groupParagraphs(next.segments), ...about, seq: ++soFarSeq };
   }
 
   function readNotes(videoId: string): void {
@@ -433,7 +631,13 @@ export function createSession(deps: SessionDeps) {
     if (!wantImport || s.tab === null || !s.open) return;
     if (s.problem?.transient) return;
     wantImport = false;
-    if (importable()) void importPage();
+    if (!s.tab.paired) importAfterConnect = true;
+    else if (importable()) void importPage();
+  }
+
+  /** The panel says "connect first": no token, or the server refused the one there is. */
+  function notConnected(): boolean {
+    return s.tab?.paired === false || s.problem?.code === "unauthorized";
   }
 
   /** An import or an action ended: what it said replaces whatever was asked for before it. */
@@ -452,6 +656,7 @@ export function createSession(deps: SessionDeps) {
 
   function imported(result: Imported): void {
     if (!result.ok) {
+      if (result.code === "unauthorized") importAfterConnect = true;
       // A video already on screen (found by a lookup meanwhile) is not taken back by a late error.
       if (s.video === null || s.video.transcript.state === "failed") {
         s.actionError = { action: "import", message: result.message };
@@ -572,6 +777,9 @@ export function createSession(deps: SessionDeps) {
       if (!refresher.running()) void refresher.now();
     } else {
       wantImport = false;
+      importAfterConnect = false;
+      // Read again from the start when it opens again: nothing of it is kept meanwhile.
+      dropSoFar();
       deps.changed();
     }
   }
@@ -579,6 +787,7 @@ export function createSession(deps: SessionDeps) {
   function leavePage(): void {
     s.tab = null;
     s.problem = null;
+    importAfterConnect = false;
     forgetVideo();
   }
 
@@ -595,14 +804,8 @@ export function createSession(deps: SessionDeps) {
 
     /** Reads the stored preferences and looks the page up. */
     start(): void {
-      deps.call({ type: "prefs_get" }).then(applyPrefs, (error: unknown) => {
-        if (error instanceof StaleExtension) goStale();
-        else {
-          // No answer: the defaults will do, and the launcher is not held back for them.
-          s.prefsKnown = true;
-          deps.changed();
-        }
-      });
+      // No answer: the defaults will do, and the launcher is not held back for them.
+      readPrefs(deps.call).then(applyPrefs, goStale);
       void refresher.now();
     },
 
@@ -657,11 +860,19 @@ export function createSession(deps: SessionDeps) {
       if (next) refresher.restart();
     },
 
-    /** The account or server changed: whatever was shown belonged to the previous one. */
+    /**
+     * The account or server changed: whatever was shown belonged to the previous one, so the panel
+     * closes and the page is looked up again. Except when the panel was saying "connect first" —
+     * that is what the person went to do, in another tab — then it stays open, and a hand-over
+     * the person had asked for goes ahead.
+     */
     reset(): void {
       if (s.stale) return;
-      s.open = false;
+      const carryOn = s.open && notConnected();
+      const handOver = carryOn && importAfterConnect;
+      s.open = carryOn;
       leavePage();
+      wantImport = handOver;
       deps.changed();
       refresher.restart();
     },
@@ -676,7 +887,10 @@ export function createSession(deps: SessionDeps) {
     },
 
     /** The page came back into view. */
-    wake: () => refresher.soon(),
+    wake(): void {
+      refresher.soon();
+      pollSoFar();
+    },
 
     /** A request found the extension gone from under this page. */
     lost: goStale,
@@ -685,6 +899,7 @@ export function createSession(deps: SessionDeps) {
     destroy(): void {
       s.stale = true;
       refresher.stop();
+      stopSoFar();
       dropped.abort();
     },
   };

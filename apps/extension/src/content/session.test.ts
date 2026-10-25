@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { Notes, Segment, VideoDetail, VideoSummary } from "@verbatim/contract";
+import type { Notes, Segment, TextSoFar, VideoDetail, VideoSummary } from "@verbatim/contract";
 import { recognizePage } from "../capture/pages";
+import { NO_ANSWER } from "../lib/labels";
 import type { BackgroundRequest, BackgroundResponse, TabState } from "../lib/messages";
-import { BUSY_MS, type Clock, IDLE_MS } from "../lib/refresh";
+import { BUSY_MS, type Clock, IDLE_MS, SO_FAR_MS } from "../lib/refresh";
 import { type Call, NoAnswer, StaleExtension } from "./link";
 import { createSession } from "./session";
 
@@ -85,6 +86,7 @@ function page(address = PAGE_A) {
   const { clock, advance, flush } = manualClock();
   const sent: Sent[] = [];
   let url = address;
+  let shown = true;
   const call = ((message, options) =>
     new Promise<unknown>((resolve, reject) => {
       sent.push({ message, signal: options?.signal, open: true, resolve, reject });
@@ -93,7 +95,7 @@ function page(address = PAGE_A) {
     call,
     clock,
     page: () => recognizePage(url),
-    visible: () => true,
+    visible: () => shown,
     changed: () => undefined,
   });
   const waiting = (type: BackgroundRequest["type"]) =>
@@ -135,6 +137,10 @@ function page(address = PAGE_A) {
     },
     goTo(next: string) {
       url = next;
+    },
+    /** The page goes out of view, or comes back. */
+    show(visible: boolean) {
+      shown = visible;
     },
     /** The page with its launcher up and the lookup answered. */
     async started(state: Partial<TabState> = {}) {
@@ -572,6 +578,223 @@ describe("the launcher's one click", () => {
   });
 });
 
+describe("the text recognised so far, while the video is transcribed", () => {
+  const transcribing = summary({
+    transcriptRevision: null,
+    transcript: { state: "transcribing", progress: 30 },
+    notes: { state: "waiting" },
+  });
+  const record = (over: Partial<VideoDetail> = {}) =>
+    detail({ ...transcribing, transcriptInfo: null, ...over });
+  const line = (index: number, text: string) => ({
+    index,
+    startMs: index * 60_000,
+    endMs: index * 60_000 + 5_000,
+    text,
+  });
+  const soFar = (
+    segments: Segment[],
+    next: number,
+    over: Partial<TextSoFar> = {},
+  ): BackgroundResponse["panel_so_far"] => ({
+    ok: true,
+    value: {
+      segments,
+      next,
+      fromStart: segments[0]?.index === 0,
+      coveredMs: (segments.at(-1)?.endMs ?? 0) as number,
+      durationMs: 600_000,
+      transcriptRevision: null,
+      ...over,
+    },
+  });
+  /** Requests out and still wanted: one that was dropped ends there (`link.ts` rejects it). */
+  const asked = (p: ReturnType<typeof page>) =>
+    p
+      .waiting("panel_so_far")
+      .filter((request) => !request.signal?.aborted)
+      .map((request) => request.message);
+  const shownText = (p: ReturnType<typeof page>) =>
+    p.s.soFar?.paragraphs.map((paragraph) => paragraph.text).join(" ") ?? null;
+
+  test("is read at once when the panel opens, then every two seconds from where it stands", async () => {
+    const p = page();
+    await p.started({ video: transcribing });
+    p.session.setOpen(true);
+    expect(asked(p)).toEqual([{ type: "panel_so_far", videoId: "a", after: 0 }]);
+    await p.answer("panel_so_far", soFar([line(0, "第一句"), line(1, "第二句")], 7));
+    expect(shownText(p)).toContain("第一句");
+    expect(p.s.soFar?.coveredMs).toBe(65_000);
+    // Not again in the same breath…
+    await p.advance(1_999);
+    expect(asked(p)).toEqual([]);
+    // …but two seconds after the last one, as on the website, asking only for what is new.
+    await p.advance(1);
+    expect(asked(p)).toEqual([{ type: "panel_so_far", videoId: "a", after: 7 }]);
+    await p.answer("panel_so_far", soFar([line(2, "第三句")], 9));
+    expect(shownText(p)).toContain("第一句");
+    expect(shownText(p)).toContain("第三句");
+  });
+
+  test("stops while the panel is closed or the page hidden, and picks up again when they are back", async () => {
+    const p = page();
+    await p.started({ video: transcribing });
+    p.session.setOpen(true);
+    await p.answer("panel_so_far", soFar([line(0, "第一句")], 3));
+    await p.answer("panel_video", { ok: true, value: record() });
+    p.session.setOpen(false);
+    expect(p.s.soFar).toBeNull();
+    // The launcher keeps the page looked up meanwhile; the text so far is not read.
+    for (let round = 0; round < 3; round++) {
+      await p.advance(BUSY_MS);
+      while (p.waiting("page_state").length > 0) {
+        await p.answer("page_state", p.lookup({ video: transcribing }));
+      }
+    }
+    expect(asked(p)).toEqual([]);
+    // Opened again: read from the start, since nothing was kept meanwhile.
+    p.session.setOpen(true);
+    expect(asked(p)).toEqual([{ type: "panel_so_far", videoId: "a", after: 0 }]);
+    await p.answer("panel_so_far", soFar([line(0, "第一句")], 3));
+    p.show(false);
+    await p.advance(SO_FAR_MS * 5);
+    expect(asked(p)).toEqual([]);
+    p.show(true);
+    p.session.wake();
+    expect(asked(p)).toEqual([{ type: "panel_so_far", videoId: "a", after: 3 }]);
+  });
+
+  test("stays until the transcript itself has been read, which then takes its place", async () => {
+    const p = page();
+    await p.started({ video: transcribing });
+    p.session.setOpen(true);
+    await p.answer("panel_so_far", soFar([line(0, "识别中的一句")], 3));
+    await p.answer("panel_video", { ok: true, value: record() });
+    // The transcript is stored: the record says so, and the transcript is asked for.
+    const info = { origin: "asr" as const, engine: null, segmentCount: 1, revision: 1 };
+    await p.advance(BUSY_MS);
+    await p.answer("panel_video", {
+      ok: true,
+      value: record({
+        transcriptRevision: 1,
+        transcript: { state: "ready" },
+        transcriptInfo: info,
+      }),
+    });
+    expect(shownText(p)).toBe("识别中的一句");
+    expect(p.waiting("panel_transcript")).toHaveLength(1);
+    await p.answer("panel_transcript", {
+      ok: true,
+      value: { segments: segments("完整的转录"), revision: 1 },
+    });
+    expect(p.s.soFar).toBeNull();
+    expect(p.s.paragraphs?.map((paragraph) => paragraph.text)).toEqual(["完整的转录"]);
+    await p.advance(SO_FAR_MS * 3);
+    expect(asked(p)).toEqual([]);
+  });
+
+  test("goes with the attempt: after a failure the next attempt's text starts from nothing", async () => {
+    const p = page();
+    await p.started({ video: transcribing });
+    p.session.setOpen(true);
+    await p.answer("panel_so_far", soFar([line(0, "旧的一句")], 3));
+    await p.answer("panel_video", {
+      ok: true,
+      value: record({
+        transcript: { state: "failed", error: { code: "asr_failed", detail: null } },
+      }),
+    });
+    expect(p.s.soFar).toBeNull();
+    await p.advance(IDLE_MS);
+    await p.answer("panel_video", { ok: true, value: record() });
+    expect(asked(p)).toEqual([{ type: "panel_so_far", videoId: "a", after: 0 }]);
+  });
+
+  test("the backup recognizer starting over replaces what was held", async () => {
+    const p = page();
+    await p.started({ video: transcribing });
+    p.session.setOpen(true);
+    await p.answer("panel_so_far", soFar([line(0, "主服务"), line(1, "的两句")], 5));
+    await p.advance(SO_FAR_MS);
+    await p.answer("panel_so_far", soFar([line(0, "备用服务从头来")], 2, { fromStart: true }));
+    expect(shownText(p)).toBe("备用服务从头来");
+  });
+
+  test("a video transcribed again keeps its previous transcript on screen and reads no text so far", async () => {
+    const p = page();
+    const again = summary({ transcript: { state: "transcribing", progress: 10 } });
+    await p.started({ video: again });
+    p.session.setOpen(true);
+    await p.advance(SO_FAR_MS * 2);
+    expect(asked(p)).toEqual([]);
+    expect(p.waiting("panel_transcript")).toHaveLength(1);
+  });
+});
+
+describe("connecting from the panel, in another tab", () => {
+  test("the panel stays open, and the click on 「转文字」 that met 「还没连接」 is carried on", async () => {
+    const p = page();
+    p.session.start();
+    await p.answer("prefs_get", { launcher: true, panelPosition: null });
+    // Clicked before the lookup said the extension is not connected.
+    p.session.launch();
+    await p.answer("page_state", p.lookup({ paired: false }));
+    expect(p.s.open).toBe(true);
+    expect(p.waiting("page_import")).toHaveLength(0);
+    // 「去连接」: the website pairs the extension, and every page is told the account changed.
+    p.session.reset();
+    expect(p.s.open).toBe(true);
+    while (p.waiting("page_state").length > 0) await p.answer("page_state", p.lookup());
+    expect(p.waiting("page_import")).toHaveLength(1);
+  });
+
+  test("a token the server had refused: connected again, the hand-over goes ahead too", async () => {
+    const p = page();
+    p.session.start();
+    await p.answer("prefs_get", { launcher: true, panelPosition: null });
+    p.session.launch();
+    const refused = { problem: "令牌无效", problemCode: "unauthorized" as const };
+    await p.answer("page_state", p.lookup(refused));
+    expect(p.waiting("page_import")).toHaveLength(0);
+    p.session.reset();
+    expect(p.s.open).toBe(true);
+    while (p.waiting("page_state").length > 0) await p.answer("page_state", p.lookup());
+    expect(p.waiting("page_import")).toHaveLength(1);
+  });
+
+  test("a hand-over the server refused the token for is made again once connected", async () => {
+    const p = page();
+    await p.started();
+    p.session.launch();
+    await p.answer("page_import", { ok: false, message: "令牌无效", code: "unauthorized" });
+    const refused = { problem: "令牌无效", problemCode: "unauthorized" as const };
+    while (p.waiting("page_state").length > 0) await p.answer("page_state", p.lookup(refused));
+    p.session.reset();
+    expect(p.s.open).toBe(true);
+    while (p.waiting("page_state").length > 0) await p.answer("page_state", p.lookup());
+    expect(p.waiting("page_import")).toHaveLength(1);
+  });
+
+  test("opened from the toolbar, only opened: connecting keeps it open and hands nothing over", async () => {
+    const p = page();
+    await p.started({ paired: false });
+    p.session.setOpen(true);
+    p.session.reset();
+    expect(p.s.open).toBe(true);
+    while (p.waiting("page_state").length > 0) await p.answer("page_state", p.lookup());
+    expect(p.waiting("page_import")).toHaveLength(0);
+  });
+
+  test("another account while a video is on screen closes the panel: what it showed was the old one's", async () => {
+    const p = page();
+    await p.started({ video: summary() });
+    p.session.setOpen(true);
+    p.session.reset();
+    expect(p.s.open).toBe(false);
+    expect(p.s.video).toBeNull();
+  });
+});
+
 describe("the page moves to another video", () => {
   test("the old video's reads are dropped at once and the new page is looked up without waiting for them", async () => {
     const p = page();
@@ -640,6 +863,22 @@ describe("the page moves to another video", () => {
 });
 
 describe("requests that get no answer", () => {
+  test("stored preferences that never arrive leave the defaults, launcher and all", async () => {
+    const p = page();
+    p.session.start();
+    expect(p.s.prefsKnown).toBe(false);
+    await p.fail("prefs_get", new NoAnswer());
+    // The launcher waits for the preferences (it may be switched off); not for good.
+    expect(p.s.prefsKnown).toBe(true);
+    expect(p.s.prefs.launcher).toBe(true);
+    expect(p.s.stale).toBe(false);
+    // Only an extension that is gone from under the page is something else.
+    const gone = page();
+    gone.session.start();
+    await gone.fail("prefs_get", new StaleExtension());
+    expect(gone.s.stale).toBe(true);
+  });
+
   test("a status read that timed out says so and is made again at the busy rhythm, not after half a minute", async () => {
     const p = page();
     await p.started({ video: summary() });
@@ -707,6 +946,88 @@ describe("requests that get no answer", () => {
     });
     expect(p.s.transcriptProblem).toBeNull();
     expect(p.s.paragraphs).toHaveLength(1);
+  });
+
+  test("「没等到回音」 goes once the video shows the page was handed over after all", async () => {
+    const p = page();
+    await p.started();
+    p.session.launch();
+    // The worker stopped mid-import, but the server had the request.
+    await p.fail("page_import", new NoAnswer());
+    expect(p.s.actionError?.message).toBe(NO_ANSWER);
+    const transcribing = summary({
+      transcriptRevision: null,
+      transcript: { state: "transcribing", progress: 5 },
+      notes: { state: "waiting" },
+    });
+    // The lookup asked before the import ended is thrown away; the one asked after it counts.
+    while (p.waiting("page_state").length > 0) {
+      await p.answer("page_state", p.lookup({ video: transcribing }));
+    }
+    expect(p.s.video?.transcript.state).toBe("transcribing");
+    expect(p.s.actionError).toBeNull();
+  });
+
+  test("handing a failed video over again: why it did not work stays while the video is still failed", async () => {
+    const p = page("https://shop1.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5");
+    const failed = {
+      state: "failed" as const,
+      error: { code: "source_unavailable" as const, detail: null },
+    };
+    const video = summary({ platform: "xiaoe", transcript: failed, notes: { state: "waiting" } });
+    await p.started({ video });
+    p.session.setOpen(true);
+    const record = detail({ ...video, transcribeAgain: false });
+    await p.answer("panel_video", { ok: true, value: record });
+    p.session.importPage();
+    await p.answer("page_import", { ok: false, message: "还没有从页面读到这节课的音频地址" });
+    expect(p.s.actionError?.message).toBe("还没有从页面读到这节课的音频地址");
+    await p.answer("panel_video", { ok: true, value: record });
+    expect(p.s.actionError?.message).toBe("还没有从页面读到这节课的音频地址");
+  });
+
+  test("the same goes for 「重新转录」 once it is under way; a refusal the state does not answer stays", async () => {
+    const failed = {
+      state: "failed" as const,
+      error: { code: "asr_failed" as const, detail: null },
+    };
+    const p = page();
+    await p.started({ video: summary({ transcript: failed, notes: { state: "waiting" } }) });
+    p.session.setOpen(true);
+    await p.answer("panel_video", {
+      ok: true,
+      value: detail({ transcript: failed, notes: { state: "waiting" } }),
+    });
+    p.session.runAction("retry");
+    await p.fail("video_action", new NoAnswer());
+    expect(p.s.actionError?.action).toBe("retry");
+    // Read again at once: still failed, so the message stays…
+    await p.answer("panel_video", {
+      ok: true,
+      value: detail({ transcript: failed, notes: { state: "waiting" } }),
+    });
+    expect(p.s.actionError?.action).toBe("retry");
+    // …until the record shows the video queued again.
+    await p.advance(IDLE_MS);
+    await p.answer("panel_video", {
+      ok: true,
+      value: detail({ transcript: { state: "queued", position: 1 }, notes: { state: "waiting" } }),
+    });
+    expect(p.s.actionError).toBeNull();
+  });
+
+  test("and for notes once they are queued, not while there are still none", async () => {
+    const p = page();
+    await p.started({ video: summary({ notes: { state: "none" } }) });
+    p.session.setOpen(true);
+    await p.answer("panel_video", { ok: true, value: detail({ notes: { state: "none" } }) });
+    p.session.runAction("regenerate_notes");
+    await p.fail("video_action", new NoAnswer());
+    await p.answer("panel_video", { ok: true, value: detail({ notes: { state: "none" } }) });
+    expect(p.s.actionError?.action).toBe("regenerate_notes");
+    await p.advance(IDLE_MS);
+    await p.answer("panel_video", { ok: true, value: detail({ notes: { state: "queued" } }) });
+    expect(p.s.actionError).toBeNull();
   });
 
   test("an action whose answer never comes frees the button and looks at the state again", async () => {
