@@ -116,7 +116,8 @@ installTheme();
 const builds = installBuildReload({
   running: runningBuild(),
   uploading: () => uploadsNow().progress !== null || uploadsNow().held !== null,
-  onLibrary: () => router.state.location.pathname === "/",
+  // Only while it would come back as it is: scrolled further than is kept, a reload loses the place.
+  onLibrary: () => router.state.location.pathname === "/" && keeper.keepsWhole(),
   keep: () => keeper.flush(),
 });
 installWorker(builds.shellReady);

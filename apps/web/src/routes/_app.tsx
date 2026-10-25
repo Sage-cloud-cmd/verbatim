@@ -95,22 +95,31 @@ function AppLayout() {
     void navigate({ to: "/login", search: { redirect: here, expired: true } });
   }
 
-  // A file dragged onto any page: the library takes it at once (features/library/FileDrop.tsx);
-  // anywhere else it is kept, and goes up only if the person takes it there.
+  // A sound or video file dragged onto any page: the library takes it at once
+  // (features/library/FileDrop.tsx); anywhere else it is offered, and goes up only if the person
+  // takes it there, then and there. Any other file is not taken, and the person is told why.
   useEffect(
     () =>
-      installFileDrops((file) => {
-        showToast(`「${truncate(file.name, 24)}」要到视频库上传`, {
-          tone: "info",
-          durationMs: 10_000,
-          action: {
-            label: "去上传",
-            onClick: () => {
-              handOver(file);
-              void navigate({ to: "/" });
+      installFileDrops({
+        elsewhere: (file) =>
+          showToast(`「${truncate(file.name, 24)}」要到视频库上传`, {
+            tone: "info",
+            durationMs: 10_000,
+            action: {
+              label: "去上传",
+              onClick: () => {
+                handOver(file);
+                void navigate({ to: "/" });
+              },
             },
-          },
-        });
+          }),
+        refused: (file, why) =>
+          showToast(
+            why === "install"
+              ? "安装包要拖到浏览器的扩展管理页上松手，不是这个页面"
+              : `「${truncate(file.name, 24)}」不是视频或音频文件，传不了`,
+            { tone: "info" },
+          ),
       }),
     [navigate],
   );

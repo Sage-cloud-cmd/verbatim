@@ -147,18 +147,33 @@ export function routeUrl<N extends RouteName>(
 
 const gatewayStatuses = new Set([502, 503, 504]);
 /**
- * The proxy answering 502 or 503 for the API: it is not taking requests (a release restarts it;
- * apps/api shutdown.ts), so this one never reached it. 504 is the proxy giving up on an API that
- * was working on the request, which may have been done.
+ * The proxy answering 502 or 503 for the API: the API is not taking requests (a release restarts
+ * it: apps/api shutdown.ts), or it went away part-way through this one (a restart stops what is
+ * still running after 20 seconds; a crash). Mostly the request never reached it, but not always:
+ * a write may have been done. 504 is the proxy giving up on an API that was working on the
+ * request, which may have been done too.
  */
 const restartStatuses = new Set([502, 503]);
 
-/** The server was not reached because it is restarting: sending the same request again is safe. */
+/** The proxy says the server is restarting (or went away while it had this request). */
 export const isRestartAnswer = (error: unknown): boolean =>
   error instanceof ApiError &&
   error.code === "network" &&
   error.status !== null &&
   restartStatuses.has(error.status);
+
+/**
+ * The writes sent again by themselves while the server restarts, because the server does not do
+ * them twice (apps/api library.ts): a link already submitted is answered with its video
+ * (`reused`), and notes already being written are not started again. Any other write may have
+ * been done before the proxy answered; sent again it could be done twice (a second token) or
+ * fail for having been done (删除: 找不到了; an upload's last step: 上传不存在), so the page says
+ * the server is restarting and the person tries again.
+ */
+const SAFE_TWICE: Partial<Record<RouteName, (body: unknown) => boolean>> = {
+  createVideo: (body) => (body as { kind?: unknown } | undefined)?.kind === "url",
+  regenerateNotes: () => true,
+};
 
 /**
  * How long to wait before sending a request the restarting server did not take, each time: most
@@ -200,7 +215,7 @@ export function errorFromBody(status: number, text: string, statusText = ""): Ap
     // Not JSON (a proxy error page, an empty body): use the status alone.
   }
   const parsed = ApiErrorBody.safeParse(body);
-  // A proxy in front of the API answering for it (502/503/504) means the API was not reached.
+  // A proxy in front of the API answering for it (502/503/504): the API did not answer this one.
   if (!parsed.success && gatewayStatuses.has(status))
     return new ApiError(
       "network",
@@ -294,13 +309,14 @@ export function createApiClient({
       }
     }
 
-    // The server restarting (a release) did not take the request: it is sent again, read or write
-    // alike, until it is back. An upload's bytes are not: its own card offers to send them again.
+    // While the server restarts (a release) a read is sent again until it is back, and so is a
+    // write it does not do twice; any other write, an upload's bytes among them, is not.
+    const again = def.method === "GET" || SAFE_TWICE[name]?.(input.body) === true;
     for (let tries = 0; ; tries += 1) {
       try {
         return await once();
       } catch (error) {
-        if (!isRestartAnswer(error) || def.body === "raw") throw error;
+        if (!isRestartAnswer(error) || !again) throw error;
         const before = restartWaits[tries];
         // Given up on: the page says so, and nothing behind it sends this one again at once.
         if (before === undefined) {
