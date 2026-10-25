@@ -13,6 +13,7 @@ import {
   recordTranscript,
   reportLive,
   saveMediaFile,
+  transcripts,
   user,
   videos,
   writeGeneratedNotes,
@@ -474,6 +475,31 @@ test("a transcript whose speakers are still to come says so, and stops saying so
   recordTranscript(server.db, row, { ...text, segments: spoken });
   expect(await info()).toMatchObject({ revision: 3 });
   expect(await info()).not.toHaveProperty("speakersPending");
+});
+
+test("minutes the transcript has no text for, and voices not told apart, are shown with it", async () => {
+  const { video } = await library.importFromExtension("alice", subtitles(BILI));
+  const info = async () => (await library.getVideo("alice", video.id)).transcriptInfo;
+  // The only transcript there is: as the worker would have stored it.
+  const store = (set: Partial<typeof transcripts.$inferInsert>) =>
+    server.db.update(transcripts).set(set).run();
+  expect(await info()).not.toHaveProperty("gaps");
+  expect(await info()).not.toHaveProperty("speakersMissing");
+
+  store({ gaps: "[[60000,95000],[120000,121500]]", speakersMissing: "说话人分离没有完成" });
+  expect(await info()).toMatchObject({
+    gaps: [
+      { startMs: 60_000, endMs: 95_000 },
+      { startMs: 120_000, endMs: 121_500 },
+    ],
+    speakersMissing: "说话人分离没有完成",
+  });
+  // Whatever else is in the column leaves the video readable, with what can be read of it.
+  store({ gaps: '[[5000,1000],"x",[7000,9000,1],[-5,10],[1.5,2],[3000,4000]]' });
+  expect((await info())?.gaps).toEqual([{ startMs: 3_000, endMs: 4_000 }]);
+  store({ gaps: "{not json", speakersMissing: null });
+  expect(await info()).not.toHaveProperty("gaps");
+  expect(await info()).not.toHaveProperty("speakersMissing");
 });
 
 test("regenerating needs a ready transcript and an LLM", async () => {
