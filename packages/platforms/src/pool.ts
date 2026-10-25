@@ -61,6 +61,52 @@ export async function runPool<T, R>(
 }
 
 /**
+ * Runs `task` for the items in order, at most `limit()` at a time, starting each only while
+ * `proceed()` says so: unlike `runPool`, one item going wrong is no reason to drop the others,
+ * which tasks say in what they record rather than by throwing. A task that throws all the same (a
+ * bug) stops further starts, and that error is thrown once the running ones are done. Rejects
+ * with the abort's failure when `signal` fires.
+ */
+export async function runEach<T>(
+  items: readonly T[],
+  limit: () => number,
+  signal: AbortSignal,
+  proceed: () => boolean,
+  task: (item: T) => Promise<void>,
+): Promise<void> {
+  if (signal.aborted) throw abortFailure(signal);
+  let next = 0;
+  let active = 0;
+  const state: { thrown: { error: unknown } | null } = { thrown: null };
+  let wake: (() => void)[] = [];
+  const go = () => state.thrown === null && !signal.aborted && proceed();
+
+  const worker = async () => {
+    while (next < items.length && go()) {
+      while (active >= Math.max(1, limit()))
+        await new Promise<void>((resolve) => wake.push(resolve));
+      if (next >= items.length || !go()) return;
+      const item = items[next++] as T;
+      active++;
+      try {
+        await task(item);
+      } catch (error) {
+        state.thrown ??= { error };
+      } finally {
+        active--;
+        const waiting = wake;
+        wake = [];
+        for (const resolve of waiting) resolve();
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(items.length, Math.max(1, limit())) }, worker));
+  if (signal.aborted) throw abortFailure(signal);
+  if (state.thrown !== null) throw state.thrown.error;
+}
+
+/**
  * Lets at most `limit` holders in at a time. The limit can be lowered while some are in: they
  * stay, and whoever comes next waits until enough have left.
  */

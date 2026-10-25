@@ -26,6 +26,50 @@ export function speakersPending(row: TranscriptRow, now = Date.now()): boolean {
   return since !== null && now - since < SPEAKERS_PENDING_MS;
 }
 
+/** Most gaps a transcript keeps, as many as the contract lets it show. */
+export const MAX_GAPS = 200;
+
+type Span = { startMs: number; endMs: number };
+
+/**
+ * `gaps` as the column keeps them: `[[startMs, endMs], …]` in order, null when nothing is
+ * missing. Past `MAX_GAPS`, the two nearest are joined until they fit: a reader then sees a
+ * longer stretch marked missing, never a missing stretch unmarked.
+ */
+export function gapsColumn(gaps: readonly Span[] | null | undefined): string | null {
+  if (!gaps || gaps.length === 0) return null;
+  const spans = gaps
+    .map((gap): [number, number] => [Math.round(gap.startMs), Math.round(gap.endMs)])
+    .sort((a, b) => a[0] - b[0]);
+  while (spans.length > MAX_GAPS) {
+    let nearest = 1;
+    for (let i = 2; i < spans.length; i++) {
+      const apart = (spans[i]?.[0] ?? 0) - (spans[i - 1]?.[1] ?? 0);
+      if (apart < (spans[nearest]?.[0] ?? 0) - (spans[nearest - 1]?.[1] ?? 0)) nearest = i;
+    }
+    const [before, after] = [spans[nearest - 1], spans[nearest]];
+    if (before && after) before[1] = Math.max(before[1], after[1]);
+    spans.splice(nearest, 1);
+  }
+  return JSON.stringify(spans);
+}
+
+/** The gaps a stored transcript keeps (see `gapsColumn`); empty when nothing is missing. */
+export function transcriptGaps(row: Pick<TranscriptRow, "gaps">): Span[] {
+  if (row.gaps === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(row.gaps);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((pair) =>
+      Array.isArray(pair) && typeof pair[0] === "number" && typeof pair[1] === "number"
+        ? [{ startMs: pair[0], endMs: pair[1] }]
+        : [],
+    );
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Replaces a video's segments and bumps the transcript revision. Returns the new revision.
  * `speakersPending` marks the text as stored ahead of its speakers; any other save clears that.
@@ -38,6 +82,8 @@ export function saveTranscript(
     engine: string | null;
     /** Why the primary recognizer was left for the backup; absent or null when it was not. */
     backupBecause?: string | null;
+    /** Stretches with sound but no text (see `Recognized.gaps`); absent or null when none. */
+    gaps?: readonly Span[] | null;
     language: string | null;
     segments: readonly SegmentInput[];
     speakersPending?: boolean;
@@ -65,6 +111,7 @@ export function saveTranscript(
     origin: input.origin,
     engine: input.engine,
     backupBecause: input.backupBecause ?? null,
+    gaps: gapsColumn(input.gaps),
     language: input.language,
     revision,
     segmentCount: rows.length,

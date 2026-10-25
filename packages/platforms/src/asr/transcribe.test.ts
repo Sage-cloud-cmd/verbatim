@@ -13,9 +13,17 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SegmentInput } from "@verbatim/contract";
-import type { Credentials } from "@verbatim/core";
+import {
+  type AudioSpan,
+  type Credentials,
+  type Unfinished,
+  UnfinishedRecognition,
+} from "@verbatim/core";
 import { createPlatforms } from "../index";
+import { type PlannedChunk, planChunks } from "../media/chunks";
 import { prepareAudio } from "../media/prepare";
+import { detectSilences } from "../media/tools";
+import { DASHSCOPE_MAX_CHUNK_MS } from "./dashscope";
 import { sentencesFromWords, type Word } from "./sentences";
 import { settledSentences, transcribe } from "./transcribe";
 
@@ -242,6 +250,57 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     { ...bye, speaker: 1 },
   ];
 
+  /** Tone for each length in turn with a pause after it, normalised: a chunk per tone. */
+  async function tones(name: string, seconds: number[], pause: number) {
+    const inputs = seconds.flatMap((d, i) => [
+      `sine=f=${440 + i * 110}:d=${d}[t${i}]`,
+      `anullsrc=r=44100:cl=mono:d=${pause}[p${i}]`,
+    ]);
+    const order = seconds.map((_, i) => `[t${i}][p${i}]`).join("");
+    const graph = `${inputs.join(";")};${order}concat=n=${seconds.length * 2}:v=0:a=1[out]`;
+    const wav = join(dir, `${name}.wav`);
+    const made = Bun.spawnSync([
+      tools.ffmpeg,
+      ...["-v", "error", "-filter_complex", graph, "-map", "[out]", wav],
+    ]);
+    expect(made.exitCode).toBe(0);
+    const work = join(dir, name);
+    await Bun.write(join(work, ".keep"), "");
+    const prepared = await prepareAudio(tools, wav, work, 900_000, new AbortController().signal);
+    return { path: prepared.audioPath, durationMs: prepared.durationMs };
+  }
+
+  /** One held door per chunk: a test opens them in the order chunks are to come back. */
+  function doors(count: number) {
+    const each = Array.from({ length: count }, () => Promise.withResolvers<void>());
+    return { wait: (i: number) => each[i]?.promise, open: (i: number) => each[i]?.resolve() };
+  }
+
+  /**
+   * Which chunk the upload named `key` belongs to, once `count` uploads are in: each chunk is
+   * longer than the one before, so they are told apart by how much was sent for them.
+   */
+  async function chunkOf(sizes: Map<string, number>, key: string, count: number) {
+    while (sizes.size < count) await Bun.sleep(1);
+    const sorted = [...sizes.values()].sort((a, b) => a - b);
+    expect(new Set(sorted).size).toBe(count);
+    return sorted.indexOf(sizes.get(key) ?? -1);
+  }
+
+  async function until(done: () => boolean) {
+    for (let waited = 0; !done(); waited++) {
+      if (waited > 5_000) throw new Error("timed out");
+      await Bun.sleep(1);
+    }
+  }
+
+  const word = (begin: number, end: number, text: string, punctuation = "") => ({
+    begin_time: begin,
+    end_time: end,
+    text,
+    punctuation,
+  });
+
   test("百炼: the text does not wait for the speakers, which follow when their job is done", async () => {
     // As with real audio, the diarization job outlasts the chunks: here until it is let go.
     let release = false;
@@ -382,17 +441,343 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     expect(seen.length).toBe(count);
   });
 
-  test("a failed chunk stops the diarization job", async () => {
-    const generation = () => Response.json({ code: "InvalidParameter" }, { status: 400 });
-    const { fetch, seen } = fakeFetch(bailian({ statuses: ["RUNNING"], generation }));
-    const error = await run(fetch).done.then(
-      () => null,
-      (e: unknown) => e,
-    );
-    expect(error).toMatchObject({ code: "asr_failed" });
-    const count = seen.length;
-    await Bun.sleep(50);
-    expect(seen.length).toBe(count);
+  describe("a chunk that fails", () => {
+    const SILICONFLOW = "https://api.siliconflow.cn/v1/audio/transcriptions";
+    const SUBMIT = `${DS}/api/v1/services/audio/asr/transcription`;
+    const backup: Credentials = {
+      provider: "siliconflow",
+      baseUrl: null,
+      model: "FunAudioLLM/SenseVoiceSmall",
+      apiKey: "sk-backup-key-for-fakes",
+    };
+    const BOTH = "dashscope/qwen-audio-3.1-asr-flash + siliconflow/FunAudioLLM/SenseVoiceSmall";
+    type Audio = { path: string; durationMs: number; plan: PlannedChunk[] };
+    /** Tones of the given lengths with a pause after each, and where 百炼's chunks of it are. */
+    async function planned(name: string, seconds: number[]): Promise<Audio> {
+      const audio = await tones(name, seconds, 1);
+      const signal = new AbortController().signal;
+      const silences = await detectSilences(tools, audio.path, audio.durationMs, signal);
+      return { ...audio, plan: planChunks(audio.durationMs, silences, DASHSCOPE_MAX_CHUNK_MS) };
+    }
+    let four: Audio = { path: "", durationMs: 0, plan: [] };
+    let six: Audio = { path: "", durationMs: 0, plan: [] };
+    beforeAll(async () => {
+      // A chunk per tone in both.
+      four = await planned("fail-four", [70, 80, 90, 100]);
+      six = await planned("fail-six", [61, 62, 63, 64, 65, 66]);
+      expect(four.plan).toHaveLength(4);
+      expect(six.plan).toHaveLength(6);
+    });
+    let lines: string[] = [];
+    beforeEach(() => {
+      lines = [];
+    });
+    const span = (audio: Audio, from: number, to = from): AudioSpan => ({
+      startMs: audio.plan[from]?.startMs ?? -1,
+      endMs: audio.plan[to]?.endMs ?? -1,
+    });
+    const invalid = () => Response.json({ code: "InvalidParameter" }, { status: 400 });
+    const arrears = () => Response.json({ code: "Arrearage" }, { status: 400 });
+
+    /**
+     * 百炼 and 硅基流动 side by side. 百炼 tells the chunks of `audio` apart by how much was
+     * uploaded for them (the whole file goes up for the speakers) and answers chunk `i` with
+     * `answers[i]` when there is one, else with its one sentence 甲i。; `asked` lists the chunks
+     * it recognised, in order. 硅基流动 answers every piece with 备用。; `sent` is how many
+     * seconds of audio each piece was.
+     */
+    function providers(
+      audio: Audio,
+      answers: Record<number, () => Response> = {},
+      script: Script = { statuses: ["RUNNING"] },
+    ) {
+      const route = bailian(script);
+      const uploaded = new Map<string, number | "whole">();
+      const asked: number[] = [];
+      const sent: number[] = [];
+      const chunkOf = (bytes: number) => {
+        // 64 kbps: 8 bytes a millisecond.
+        const off = (chunk: PlannedChunk) => Math.abs(bytes - (chunk.endMs - chunk.startMs) * 8);
+        if (bytes > 130_000 * 8) return "whole" as const;
+        return audio.plan.reduce(
+          (best, chunk, i) => (off(chunk) < off(audio.plan[best] as PlannedChunk) ? i : best),
+          0,
+        );
+      };
+      const { fetch, seen } = fakeFetch(async (request) => {
+        if (request.url === SILICONFLOW) {
+          const file = (request.body as FormData).get("file") as File;
+          // 16 kHz mono 16-bit WAV: 32 bytes a millisecond after its header.
+          sent.push((file.size - 44) / 32_000);
+          return Response.json({ text: "备用。" });
+        }
+        if (request.url.startsWith(OSS)) {
+          const form = request.body as FormData;
+          uploaded.set(String(form.get("key")), chunkOf((form.get("file") as File).size));
+        }
+        if (request.url === GENERATION) {
+          const index = uploaded.get(/oss:\/\/([^"]+)/.exec(String(request.body))?.[1] ?? "");
+          if (typeof index === "number") {
+            asked.push(index);
+            const answer = answers[index];
+            if (answer) return answer();
+            const words = [word(0, 1_000, `甲${index}`, "。")];
+            return Response.json({ output: { text: "…", sentence: { words } } });
+          }
+        }
+        return route(request);
+      });
+      return { fetch, seen, asked, sent };
+    }
+
+    const recognise = (
+      fetch: typeof globalThis.fetch,
+      audio: Audio,
+      who: Credentials,
+      options: { unfinished?: Unfinished; speakers?: boolean; lanes?: number } = {},
+    ) => {
+      const progress: number[] = [];
+      const partials: SegmentInput[][] = [];
+      const done = transcribe(
+        {
+          fetch,
+          userAgent: "test",
+          tools,
+          concurrency: options.lanes ?? 4,
+          diarizeTimeScale: 0.001,
+          retryTimeScale: 0.001,
+        },
+        { path: audio.path, durationMs: audio.durationMs, speakers: options.speakers ?? false },
+        who,
+        new AbortController().signal,
+        (n) => progress.push(n),
+        (sentences) => partials.push([...sentences]),
+        {
+          log: (line) => lines.push(line),
+          ...(options.unfinished ? { unfinished: options.unfinished } : {}),
+        },
+      );
+      return { done, progress, partials };
+    };
+
+    async function stoppedShort(done: Promise<unknown>): Promise<UnfinishedRecognition> {
+      const error = await done.then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(UnfinishedRecognition);
+      return error as UnfinishedRecognition;
+    }
+
+    const texts = (segments: readonly SegmentInput[]) => segments.map((s) => s.text);
+    const total = (seconds: readonly number[]) => seconds.reduce((sum, n) => sum + n, 0);
+    const inOrder = (segments: readonly SegmentInput[]) =>
+      segments.every((s, i) => i === 0 || s.startMs >= (segments[i - 1]?.startMs ?? 0));
+
+    test("only that chunk is left: the others are recognised once each and kept, and the next recognizer gets that chunk alone, cut to its measure", async () => {
+      const { fetch, seen, asked, sent } = providers(four, { 2: invalid });
+      const stop = await stoppedShort(recognise(fetch, four, credentials).done);
+      expect(stop).toMatchObject({
+        code: "asr_failed",
+        detail: "百炼返回 HTTP 400（InvalidParameter）",
+      });
+      expect(stop.unfinished.left).toEqual([span(four, 2)]);
+      expect(asked.toSorted()).toEqual([0, 1, 2, 3]);
+
+      const before = generations(seen);
+      const result = await recognise(fetch, four, backup, { unfinished: stop.unfinished }).done;
+      // 百炼 is asked nothing more; 硅基流动 only for that chunk's stretch, at most 20 s a piece.
+      expect(generations(seen)).toBe(before);
+      expect(sent.length).toBeGreaterThan(1);
+      expect(Math.max(...sent)).toBeLessThanOrEqual(20.01);
+      const left = span(four, 2);
+      expect(total(sent)).toBeCloseTo((left.endMs - left.startMs) / 1000, 0);
+      // Everything in time order, each part where it was said.
+      expect(texts(result.segments)).toEqual([
+        "甲0。",
+        "甲1。",
+        ...sent.map(() => "备用。"),
+        "甲3。",
+      ]);
+      expect(inOrder(result.segments)).toBe(true);
+      for (const s of result.segments.filter((s) => s.text === "备用。")) {
+        expect(s.startMs).toBeGreaterThanOrEqual(left.startMs);
+        expect(s.endMs).toBeLessThanOrEqual(left.endMs);
+      }
+      expect(result.engine).toBe(BOTH);
+      expect(result.tookOver).toEqual({ spans: [left], all: false });
+      expect(result.gaps).toBeUndefined();
+    });
+
+    test("a recognizer refused for its account is given no more chunks, keeps what came back, and leaves the rest to the next", async () => {
+      const { fetch, asked, sent } = providers(four, { 1: arrears });
+      const stop = await stoppedShort(recognise(fetch, four, credentials, { lanes: 1 }).done);
+      expect(stop.code).toBe("asr_quota_exceeded");
+      // The third and fourth chunks were never sent: each would have been refused too.
+      expect(asked).toEqual([0, 1]);
+      expect(stop.unfinished.left).toEqual([span(four, 1, 3)]);
+      const result = await recognise(fetch, four, backup, { unfinished: stop.unfinished }).done;
+      expect(texts(result.segments)).toEqual(["甲0。", ...sent.map(() => "备用。")]);
+      expect(result.tookOver).toEqual({ spans: [span(four, 1, 3)], all: false });
+      expect(result.engine).toBe(BOTH);
+    });
+
+    test("with no recognizer left, a refused account is the failure, however little is missing", async () => {
+      const { fetch } = providers(six, { 5: arrears });
+      const stop = await stoppedShort(recognise(fetch, six, credentials).done);
+      expect(stop.unfinished.left).toEqual([span(six, 5)]);
+      expect(() => stop.unfinished.settle()).toThrow(
+        expect.objectContaining({ code: "asr_quota_exceeded" }),
+      );
+    });
+
+    test("two chunks failing in a row give that recognizer no more; one failure between successes does not", async () => {
+      const inARow = providers(six, { 1: invalid, 2: invalid });
+      const stop = await stoppedShort(recognise(inARow.fetch, six, credentials, { lanes: 1 }).done);
+      expect(inARow.asked).toEqual([0, 1, 2]);
+      expect(stop.unfinished.left).toEqual([span(six, 1, 5)]);
+
+      const apart = providers(six, { 1: invalid, 3: invalid });
+      const kept = await stoppedShort(recognise(apart.fetch, six, credentials, { lanes: 1 }).done);
+      expect(apart.asked).toEqual([0, 1, 2, 3, 4, 5]);
+      expect(kept.unfinished.left).toEqual([span(six, 1), span(six, 3)]);
+    });
+
+    test("with no recognizer left, what came back is the transcript and what is missing its gaps, up to a fifth of the audio; more is the failure", async () => {
+      const one = providers(six, { 0: invalid });
+      const small = await stoppedShort(recognise(one.fetch, six, credentials).done);
+      const result = small.unfinished.settle();
+      expect(texts(result.segments)).toEqual(["甲1。", "甲2。", "甲3。", "甲4。", "甲5。"]);
+      expect(result.gaps).toEqual([span(six, 0)]);
+      expect(result.engine).toBe("dashscope/qwen-audio-3.1-asr-flash");
+      expect(result.tookOver).toBeUndefined();
+      // The log says where, never what.
+      expect(lines.some((line) => line.includes("记为缺失") && line.includes("00:00–01:"))).toBe(
+        true,
+      );
+
+      const two = providers(six, { 0: invalid, 3: invalid });
+      const large = await stoppedShort(recognise(two.fetch, six, credentials).done);
+      expect(() => large.unfinished.settle()).toThrow(
+        expect.objectContaining({
+          code: "asr_failed",
+          detail: "百炼返回 HTTP 400（InvalidParameter）",
+        }),
+      );
+      // Settling is once: the work is gone after it.
+      expect(() => large.unfinished.settle()).toThrow(
+        expect.objectContaining({ code: "internal" }),
+      );
+    });
+
+    test("a sentence never runs across a gap: what was said before it ends there", async () => {
+      // The second chunk ends mid-sentence; the third, which would have finished it, is missing.
+      const unfinishedSentence = () =>
+        Response.json({ output: { text: "…", sentence: { words: [word(0, 1_000, "甲1")] } } });
+      const { fetch } = providers(six, { 1: unfinishedSentence, 2: invalid });
+      const stop = await stoppedShort(recognise(fetch, six, credentials).done);
+      const result = stop.unfinished.settle();
+      const gap = span(six, 2);
+      expect(result.gaps).toEqual([gap]);
+      expect(texts(result.segments)).toEqual(["甲0。", "甲1", "甲3。", "甲4。", "甲5。"]);
+      expect(result.segments[1]?.endMs).toBeLessThanOrEqual(gap.startMs);
+    });
+
+    test("the text so far goes on from where the first recognizer was, and the progress does not drop", async () => {
+      const twice = () =>
+        Response.json({
+          output: {
+            text: "…",
+            sentence: { words: [word(0, 1_000, "甲0一", "。"), word(2_000, 3_000, "甲0二", "。")] },
+          },
+        });
+      const { fetch } = providers(four, { 0: twice, 1: invalid });
+      const first = recognise(fetch, four, credentials);
+      const stop = await stoppedShort(first.done);
+      // The second chunk is out, so only the first one's settled sentence could be read.
+      expect(first.partials.map(texts)).toEqual([["甲0一。"]]);
+      const second = recognise(fetch, four, backup, { unfinished: stop.unfinished });
+      const result = await second.done;
+      const shown = [...first.partials, ...second.partials];
+      expect(second.partials.length).toBeGreaterThan(0);
+      shown.forEach((sentences, i) => {
+        const before = shown[i - 1] ?? [];
+        expect(sentences.slice(0, before.length)).toStrictEqual(before);
+        expect(result.segments.slice(0, sentences.length)).toStrictEqual(sentences);
+      });
+      expect(second.progress[0]).toBeGreaterThanOrEqual(first.progress.at(-1) ?? 100);
+      expect(second.progress.every((n, i) => i === 0 || n >= (second.progress[i - 1] ?? 0))).toBe(
+        true,
+      );
+      expect(second.progress.at(-1)).toBe(100);
+    });
+
+    test("speakers from the pass the first recognizer started are given to what the next one heard, by time", async () => {
+      const turns = () =>
+        Response.json({
+          transcripts: [
+            {
+              sentences: [
+                { begin_time: 0, end_time: 200_000, text: "…", speaker_id: 4 },
+                { begin_time: 200_000, end_time: 400_000, text: "…", speaker_id: 2 },
+              ],
+            },
+          ],
+        });
+      const { fetch, seen } = providers(four, { 2: invalid }, { result: turns });
+      const stop = await stoppedShort(recognise(fetch, four, credentials, { speakers: true }).done);
+      const result = await recognise(fetch, four, backup, {
+        unfinished: stop.unfinished,
+        speakers: false,
+      }).done;
+      const segments = result.speakers ? await result.speakers.ready : result.segments;
+      expect(seen.filter((s) => s.url === SUBMIT)).toHaveLength(1);
+      expect(segments?.at(0)).toMatchObject({ text: "甲0。", speaker: 0 });
+      expect(segments?.at(-1)).toMatchObject({ text: "甲3。", speaker: 1 });
+      const middle = (segments ?? []).filter((s) => s.text === "备用。");
+      // Each takes the voice it overlaps most.
+      const firstVoice = (s: SegmentInput) =>
+        Math.min(s.endMs, 200_000) - s.startMs >= s.endMs - Math.max(s.startMs, 200_000);
+      for (const s of middle) expect(s.speaker).toBe(firstVoice(s) ? 0 : 1);
+      expect(new Set(middle.map((s) => s.speaker))).toEqual(new Set([0, 1]));
+    });
+
+    test("the pass goes on while what was left waits for the next recognizer, and cancelling ends it", async () => {
+      const { fetch, seen } = providers(four, { 2: invalid }, { statuses: ["RUNNING"] });
+      const stop = await stoppedShort(recognise(fetch, four, credentials, { speakers: true }).done);
+      const checks = () => seen.filter((s) => s.url === TASK).length;
+      const before = checks();
+      await Bun.sleep(40);
+      expect(checks()).toBeGreaterThan(before);
+      stop.unfinished.cancel();
+      await Bun.sleep(10);
+      const after = seen.length;
+      await Bun.sleep(40);
+      expect(seen.length).toBe(after);
+      // Cancelled is cancelled: nothing is left to settle.
+      expect(() => stop.unfinished.settle()).toThrow(expect.objectContaining({ code: "internal" }));
+    });
+
+    test("a recognizer that cannot even be asked leaves what it was handed as it was", async () => {
+      const { fetch, seen } = providers(six, { 0: invalid });
+      const stop = await stoppedShort(recognise(fetch, six, credentials).done);
+      const unsafe: Credentials = {
+        provider: "openai_compatible",
+        baseUrl: "http://192.168.1.2:8000/v1",
+        model: "whisper-1",
+        apiKey: "sk-unsafe",
+      };
+      const count = seen.length;
+      const again = await stoppedShort(
+        recognise(fetch, six, unsafe, { unfinished: stop.unfinished }).done,
+      );
+      expect(again.code).toBe("asr_failed");
+      expect(seen.length).toBe(count);
+      expect(again.unfinished.left).toEqual([span(six, 0)]);
+      const result = again.unfinished.settle();
+      expect(result.gaps).toEqual([span(six, 0)]);
+      expect(texts(result.segments)).toEqual(["甲1。", "甲2。", "甲3。", "甲4。", "甲5。"]);
+    });
   });
 
   describe("sound nobody speaks in", () => {
@@ -632,57 +1017,6 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
   });
 
   describe("text so far", () => {
-    /** Tone for each length in turn with a pause after it, normalised: a chunk per tone. */
-    async function tones(name: string, seconds: number[], pause: number) {
-      const inputs = seconds.flatMap((d, i) => [
-        `sine=f=${440 + i * 110}:d=${d}[t${i}]`,
-        `anullsrc=r=44100:cl=mono:d=${pause}[p${i}]`,
-      ]);
-      const order = seconds.map((_, i) => `[t${i}][p${i}]`).join("");
-      const graph = `${inputs.join(";")};${order}concat=n=${seconds.length * 2}:v=0:a=1[out]`;
-      const wav = join(dir, `${name}.wav`);
-      const made = Bun.spawnSync([
-        tools.ffmpeg,
-        ...["-v", "error", "-filter_complex", graph, "-map", "[out]", wav],
-      ]);
-      expect(made.exitCode).toBe(0);
-      const work = join(dir, name);
-      await Bun.write(join(work, ".keep"), "");
-      const prepared = await prepareAudio(tools, wav, work, 900_000, new AbortController().signal);
-      return { path: prepared.audioPath, durationMs: prepared.durationMs };
-    }
-
-    /** One held door per chunk: a test opens them in the order chunks are to come back. */
-    function doors(count: number) {
-      const each = Array.from({ length: count }, () => Promise.withResolvers<void>());
-      return { wait: (i: number) => each[i]?.promise, open: (i: number) => each[i]?.resolve() };
-    }
-
-    /**
-     * Which chunk the upload named `key` belongs to, once `count` uploads are in: each chunk is
-     * longer than the one before, so they are told apart by how much was sent for them.
-     */
-    async function chunkOf(sizes: Map<string, number>, key: string, count: number) {
-      while (sizes.size < count) await Bun.sleep(1);
-      const sorted = [...sizes.values()].sort((a, b) => a - b);
-      expect(new Set(sorted).size).toBe(count);
-      return sorted.indexOf(sizes.get(key) ?? -1);
-    }
-
-    async function until(done: () => boolean) {
-      for (let waited = 0; !done(); waited++) {
-        if (waited > 5_000) throw new Error("timed out");
-        await Bun.sleep(1);
-      }
-    }
-
-    const word = (begin: number, end: number, text: string, punctuation = "") => ({
-      begin_time: begin,
-      end_time: end,
-      text,
-      punctuation,
-    });
-
     test("百炼: only the unbroken run of finished chunks from the start is handed over, its last sentence held back", async () => {
       // Tones of 70, 80, 90 and 100 s: four chunks; the fifth and largest upload is the whole
       // file, for the speakers.

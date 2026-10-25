@@ -99,7 +99,7 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
 
     findCover: (video, signal) => findCover(platformHttp, cookies, video, signal),
 
-    transcribe: (audio, credentials, signal, onProgress, onPartial) =>
+    transcribe: (audio, credentials, signal, onProgress, onPartial, options) =>
       transcribe(
         { ...providerHttp, tools, concurrency: config.asrConcurrency },
         audio,
@@ -107,6 +107,7 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
         signal,
         steadyProgress(onProgress),
         onPartial,
+        options,
       ),
 
     writeNotes: (input, credentials, signal, onProgress, live) =>
