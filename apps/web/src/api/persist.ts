@@ -1,9 +1,9 @@
 // What the page last showed, kept in the browser so the next visit opens on it at once instead
 // of on a spinner: who is signed in, the lists of the library looked at last (the very last one
-// with every page that was loaded, so a reload comes back to where the person had scrolled; the
-// others their first page), the category counts, the limits, and the videos opened lately with
-// their notes. It is put back before the first page is drawn, marked as out of date, and
-// everything asks the server again straight away; the answers replace it in place.
+// with the first few pages that were loaded, so a reload comes back to where the person had
+// scrolled, near the top; the others their first page), the category counts, the limits, and the
+// videos opened lately with their notes. It is put back before the first page is drawn, marked as
+// out of date, and everything asks the server again straight away; the answers replace it in place.
 //
 // It belongs to one person. What is kept carries its owner's id, is written only by a tab the
 // server has told who is signed in, and goes when that person signs out, when the server no
@@ -26,10 +26,11 @@ const MAX_VIDEOS = 12;
 /** For everything kept together, measured as JSON. */
 const MAX_CHARS = 600_000;
 /**
- * For the pages after the first of the list looked at last (a page of 24 cards takes some 11 000):
- * a library scrolled through some 25 pages comes back where it was left.
+ * How many of the pages after the first are kept, of the list looked at last: three pages in all.
+ * A list put back asks again for every page it holds, one after the other, when it is opened and
+ * each time a video finishes or is added; each is a listing of the whole library on the server.
  */
-const MAX_MORE_CHARS = 300_000;
+const MAX_MORE_PAGES = 2;
 /** Changes are written this long after the first of them, together. */
 const WRITE_AFTER_MS = 1_000;
 
@@ -140,17 +141,11 @@ function sizeOf(entry: Kept): number {
   return more.reduce((sum: number, page) => sum + sizeOfData(page), sizeOfData(entry.data));
 }
 
-/** A list with as many of its later pages as fit in `room`, in order; none past the first that does not. */
-function withMore(list: KeptList, room: number): KeptList {
-  const more: unknown[] = [];
-  let left = room;
-  for (const page of list.more ?? []) {
-    left -= sizeOfData(page);
-    if (left < 0) break;
-    more.push(page);
-  }
-  return { ...list, more };
-}
+/** A list with the first `pages` of its later pages, in order. */
+const withMore = (list: KeptList, pages: number): KeptList => ({
+  ...list,
+  more: (list.more ?? []).slice(0, pages),
+});
 
 /** Whether two picks hold the same data, page for page: then there is nothing new to write. */
 function samePick(a: readonly Kept[], b: readonly Kept[]): boolean {
@@ -191,7 +186,7 @@ function pick(client: QueryClient, viewed: Viewed): Kept[] {
     .filter((e): e is KeptList => e.kind === "list")
     .sort((a, b) => lastViewed(b) - lastViewed(a) || newestFirst(a, b))
     .slice(0, MAX_LISTS);
-  kept.push(...lists.map((list, i) => withMore(list, i === 0 ? MAX_MORE_CHARS : 0)));
+  kept.push(...lists.map((list, i) => withMore(list, i === 0 ? MAX_MORE_PAGES : 0)));
   let room = MAX_CHARS - kept.reduce((sum, entry) => sum + sizeOf(entry), 0);
   const ofVideos = found.filter((e): e is KeptOfVideo => e.kind === "video" || e.kind === "notes");
   const videos = ofVideos.filter((e) => e.kind === "video").sort(newestFirst);
@@ -216,7 +211,8 @@ function parsed<S extends z.ZodType>(schema: S, value: unknown): z.output<S> | u
  */
 /**
  * A kept list as the query it goes back into: its first page, then the later ones for as long as
- * each carries on from the one before (the cursor that page ends with is what asked for the next).
+ * each carries on from the one before (the cursor that page ends with is what asked for the next),
+ * no more of them than are kept now (an earlier build kept more).
  */
 function restoredList(first: unknown, more: unknown, sort: LibrarySort) {
   const page = parsed(routes.listVideos.response, first);
@@ -225,7 +221,7 @@ function restoredList(first: unknown, more: unknown, sort: LibrarySort) {
     pages: [{ ...page, sort }],
     pageParams: [undefined],
   };
-  for (const next of Array.isArray(more) ? more : []) {
+  for (const next of Array.isArray(more) ? more.slice(0, MAX_MORE_PAGES) : []) {
     const cursor = list.pages.at(-1)?.nextCursor;
     const later = parsed(routes.listVideos.response, next);
     if (!cursor || !later) break;
@@ -315,6 +311,11 @@ export type Keeper = {
   forget(): Promise<void>;
   /** Writes now what was waiting to be written (the tab is being put away). */
   flush(): Promise<void>;
+  /**
+   * Whether the list the library shows would come back whole from what is kept: it holds no more
+   * pages than are kept. Scrolled further down, a reload would lose the place.
+   */
+  keepsWhole(): boolean;
 };
 
 /**
@@ -436,5 +437,17 @@ export function keepQueries(
       return write((lying) => (owner === null || ownerOf(lying) === owner ? null : undefined));
     },
     flush: () => (timer === null ? Promise.resolve() : save()),
+    keepsWhole() {
+      let shownLast: Query | undefined;
+      let latest = Number.NEGATIVE_INFINITY;
+      for (const query of client.getQueryCache().getAll()) {
+        const when = shownAt.get(query);
+        if (when === undefined || when < latest) continue;
+        latest = when;
+        shownLast = query;
+      }
+      const pages = (shownLast?.state.data as Partial<InfiniteData<ListPage>> | undefined)?.pages;
+      return (pages?.length ?? 0) <= 1 + MAX_MORE_PAGES;
+    },
   };
 }
