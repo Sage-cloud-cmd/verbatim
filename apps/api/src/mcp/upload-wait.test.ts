@@ -201,6 +201,22 @@ test("a file still arriving at the deadline: call again; one that has been arriv
   expect(late.pipeline.uploadingMs("alice", link.id)).toBeGreaterThan(180_000);
 });
 
+test("asked again and again once the upload is a video, the turn's calls go on being counted", async () => {
+  const link = await linked();
+  link.start();
+  await link.finish();
+  const ctx = tools(stagedClock().clock, 25);
+  ctx.waitSeries = new Map();
+  const answers: string[] = [];
+  for (let calls = 0; calls < 9; calls++) {
+    const result = await toolHandlers.get_upload_link(ctx, { link_id: link.id });
+    answers.push(result.structured.next);
+    if (result.structured.next !== "wait") break;
+  }
+  // Nobody transcribes it: the first call and five more, then later, as for get_video_status.
+  expect(answers).toEqual(["wait", "wait", "wait", "wait", "wait", "later"]);
+});
+
 test("a link that can no longer take a file is not waited on", async () => {
   const expired = await linked();
   server.db.$client.run("UPDATE upload_links SET expires_at = ? WHERE id = ?", [

@@ -385,11 +385,29 @@ test("asked again after a pause, a fresh turn has its whole budget; right away, 
   expect(fresh.structured.next).toBe("wait");
 });
 
-test("pasting the link again is a new request: its turn has the whole budget", async () => {
+test("pasting the link of a video still being made, again and again in one turn, gets no fresh budget", async () => {
+  const ctx = stuckAs({ state: "queued", position: 2 });
+  const paste = () =>
+    toolHandlers.transcribe_video(ctx, { url: "https://www.bilibili.com/video/BV1v1xxxxxxx" });
+  const answers: string[] = [];
+  for (let calls = 0; calls < 9; calls++) {
+    const answer = await paste();
+    answers.push(answer.structured.next);
+    if (answer.structured.next !== "wait") break;
+  }
+  expect(answers).toEqual(["wait", "wait", "wait", "wait", "wait", "later"]);
+  // After a pause it is a new request, with the whole budget again.
+  await (ctx.clock as WaitClock).sleep(SERIES_GAP_MS + 1_000);
+  expect((await paste()).structured).toMatchObject({ reused: true, next: "wait" });
+});
+
+test("a paste that queues the video again is a new request even right away", async () => {
   const ctx = stuckAs({ state: "queued", position: 2 });
   await turn(ctx);
+  // This call put the video back in the queue (it had failed): a request of its own.
+  ctx.pipeline = { ...ctx.pipeline, requeuedMs: () => 0 };
   const again = await toolHandlers.transcribe_video(ctx, {
     url: "https://www.bilibili.com/video/BV1v1xxxxxxx",
   });
-  expect(again.structured).toMatchObject({ reused: true, next: "wait" });
+  expect(again.structured).toMatchObject({ resubmitted: true, next: "wait" });
 });
