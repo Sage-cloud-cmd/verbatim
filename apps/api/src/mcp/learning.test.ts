@@ -353,8 +353,11 @@ test("missing notes yield useful context and a configured-service recovery path"
     chapters: context?.structuredContent?.chapters,
     next: actions?.some((a) => a.includes("写笔记的模型")),
     failed: generated?.isError,
+    settings: generated?.content[0]?.text.includes(
+      "设置里配好写笔记的模型：https://v.example.test/settings",
+    ),
     jobs: server.db.select().from(jobs).all().length,
-  }).toEqual({ notes: null, chapters: [], next: true, failed: true, jobs: 0 });
+  }).toEqual({ notes: null, chapters: [], next: true, failed: true, settings: true, jobs: 0 });
 });
 
 test("overlapping search context is merged and over-budget original is explicitly truncated", async () => {

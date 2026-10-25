@@ -268,10 +268,30 @@ describe("what is said about notes and speakers that are still on their way", ()
       code: "llm_quota_exceeded",
       detail: null,
     });
+    // Out of credit: nothing comes of asking again until the person puts it right, and where.
     const failed = await said(id);
     for (const text of [failed.status, failed.actions, failed.notes.text]) {
       expect(text).toContain("生成失败：写笔记的模型的余额或免费额度不够了");
-      expect(text).toContain("用户要求时才调用 generate_video_notes 重试");
+      expect(text).toContain(
+        "现在重试还会失败：要先在 Verbatim 设置里把写笔记的模型配好（Key 有效、额度够）：https://v.example.test/settings，配好之后用户要求时再调用 generate_video_notes",
+      );
+      expect(text).not.toContain("再试一次可能成功");
+    }
+
+    // A failure of the model's own: another try may work.
+    await toolHandlers.generate_video_notes(ctx, { video_id: id });
+    const second = claimNextJob(server.db, "w", 90_000);
+    finishJob(server.db, second?.id ?? "", "w", {
+      state: "failed",
+      code: "llm_failed",
+      detail: null,
+    });
+    const flaky = await said(id);
+    for (const text of [flaky.status, flaky.actions, flaky.notes.text]) {
+      expect(text).toContain(
+        "这类失败再试一次可能成功，用户要求时才调用 generate_video_notes 重试",
+      );
+      expect(text).not.toContain("设置");
     }
 
     writeGeneratedNotes(

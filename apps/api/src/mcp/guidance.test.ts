@@ -278,7 +278,7 @@ describe("a transcription that failed", () => {
     ["asr_auth_failed", needsFix, "再试一次可能成功"],
     [
       "asr_quota_exceeded",
-      "把语音识别服务配好（Key 有效、额度够），自己处理不了就联系站长",
+      "把语音识别服务配好（Key 有效、额度够）：https://v.example.test/settings，自己处理不了就联系站长",
       "原样重试",
     ],
     ["asr_failed", mayHelp, "不会成功"],
