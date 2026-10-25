@@ -18,7 +18,7 @@ import type { z } from "zod";
 import { ToolFailure } from "./errors";
 import { revisionChanged, videoContext } from "./materials";
 import { factsReader, type Pipeline } from "./pipeline";
-import { firstPage, pageInfo, readTranscript, soFarPage } from "./reading";
+import { firstPage, pageInfo, readTranscript, soFarPage, soFarReading } from "./reading";
 import { searchVideos } from "./search";
 import {
   activeLimitText,
@@ -479,6 +479,12 @@ export const toolHandlers: Handlers = {
     // The transcript there is, also while it is being made again: the old one stays until the
     // new one replaces it, and a page names its revision.
     if (video.transcript.state !== "ready" && video.transcriptInfo === null) {
+      // A first transcript still being made: what is recognised of it so far, said for what it
+      // is, so that an answer that could not wait for it can still read on.
+      const range = { fromMs, toMs, maxChars: input.max_chars };
+      const partial =
+        input.expected_revision === undefined ? soFarReading(ctx, video, range) : null;
+      if (partial) return { text: partial.text, structured: partial.structured };
       throw notReady(ctx, video);
     }
 

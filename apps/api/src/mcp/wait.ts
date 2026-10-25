@@ -17,13 +17,23 @@ export const POLL_INTERVAL_MS = 1_000;
  */
 export const LONG_ETA_SECONDS = 180;
 /**
- * How many more calls a transcript is still worth waiting for in the conversation it was asked
- * in. DeepTutor gives one turn 8 model rounds, each call that holds on takes one, and the
- * transcript still has to be read and the question answered in the same turn: a transcript
- * further away than this many of the server's waits is not waited for, and the answer gives what
- * is ready now and when the rest will be.
+ * Model rounds DeepTutor gives one turn (its agent loop's DEFAULT_MAX_ROUNDS); every call that
+ * holds on for a transcript takes one.
  */
-export const WAITS_AHEAD = 2;
+export const TURN_ROUNDS = 8;
+/**
+ * Of those, the rounds a turn needs besides waiting: loading the tools, the call that started the
+ * wait (transcribe_video), and the answer. Further pages of a long transcript can still be read in
+ * the rounds DeepTutor adds for a turn to settle in.
+ */
+export const RESERVED_ROUNDS = 3;
+/**
+ * How many more calls a transcript is still worth waiting for in the turn it was asked in: the
+ * rounds the turn has left for it. A transcript further away than this many of the server's waits
+ * cannot be there before the turn runs out, and only then is it not waited for: the answer gives
+ * what is recognised so far and when the rest will be.
+ */
+export const WAITS_AHEAD = TURN_ROUNDS - RESERVED_ROUNDS;
 /**
  * How far an estimate may be stretched from what it was measured on. A job always spends some
  * seconds that do not grow with the video (being picked up, fetching, the first chunk), and an
