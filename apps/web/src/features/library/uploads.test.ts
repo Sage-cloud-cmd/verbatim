@@ -122,6 +122,18 @@ const paths = () => posts.map((p) => p.path);
 
 // ---------------------------------------------------------------- the behaviour
 
+test("a file the server would not take is refused before anything is sent, picked or dropped", async () => {
+  // An .amr recording: the browser gives it no type, the server takes no .amr.
+  await startUpload(new File([new Uint8Array(64)], "录音.amr", { type: "" }), context());
+  expect(posts).toEqual([]);
+  expect(uploadsNow().error).toContain("这种格式传不了");
+  // An .avi without a type goes up as the type the server takes for it.
+  const lesson = context();
+  await startUpload(new File([new Uint8Array(64)], "课.avi", { type: "" }), lesson);
+  expect(posts[0]?.body.contentType).toBe("video/x-msvideo");
+  expect(lesson.created).toHaveLength(1);
+});
+
 test("a file the network dropped is held, and goes up again as it is on retry", async () => {
   FakeXhr.outcomes = ["network", "ok"];
   const ctx = context();

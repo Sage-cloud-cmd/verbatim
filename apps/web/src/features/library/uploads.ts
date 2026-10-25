@@ -11,7 +11,13 @@ import { ApiError, api, type ErrorCode } from "../../api/client";
 import { describeError } from "../../api/errors";
 import { addVideo } from "../../api/lists";
 import { applySummary } from "../../api/queries";
-import { contentTypeOf, putFile, RETRYABLE_UPLOAD } from "../../api/upload";
+import {
+  contentTypeOf,
+  isUploadable,
+  NOT_UPLOADABLE,
+  putFile,
+  RETRYABLE_UPLOAD,
+} from "../../api/upload";
 import { toast } from "../../components/toast";
 import type { UploadProgress } from "../../components/UploadCard";
 import { prepareUpload, SILENT_VIDEO } from "../../lib/audio/prepare";
@@ -141,6 +147,10 @@ export async function startUpload(file: File, context: UploadContext): Promise<v
   const { limits, activeJobs } = context;
   if (file.size === 0) {
     set({ error: "这是一个空文件" });
+    return;
+  }
+  if (!isUploadable(file)) {
+    set({ error: `「${truncate(file.name, 40)}」${NOT_UPLOADABLE}` });
     return;
   }
   if (limits && activeJobs >= limits.maxActiveJobsPerUser) {
