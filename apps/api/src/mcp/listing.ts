@@ -6,8 +6,9 @@ import { mcpEndpoint } from "./index";
 // instructions and the tool list, exactly as `initialize` and `tools/list` give them to a
 // 2025-era client (DeepTutor). DeepTutor keeps one connection per person for days and never
 // reads either again, so a release that changes them is to make it connect again, and only such a
-// release. `deploy/remote.sh` runs this file with the old release's code and with the new one's
-// and compares what each prints.
+// release. `deploy/remote.sh` runs this file with the new release's code and compares what it
+// prints with what DeepTutor was last given (kept in a file), or else with what the old release's
+// code prints.
 //
 // Run as `bun apps/api/src/mcp/listing.ts` from a release: it prints the SHA-256 of the listing.
 // Nothing is read but the code: no database, no configuration, no network.
