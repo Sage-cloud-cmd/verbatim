@@ -1,6 +1,7 @@
 // Step 2 of a local upload: PUT the raw bytes to the `putPath` the server handed out.
 // XHR rather than fetch because fetch cannot report upload progress.
 // `headers`: only the upload-link page passes one (its code, see ./uploadLink.ts).
+import { validateUpload } from "@verbatim/core";
 import { ApiError, type ErrorCode, errorFromBody } from "./client";
 
 /**
@@ -63,11 +64,30 @@ const typesByExtension: Record<string, string> = {
   mov: "video/quicktime",
   webm: "video/webm",
   mkv: "video/x-matroska",
+  avi: "video/x-msvideo",
 };
 
 /** Browsers leave `file.type` empty for some formats (mkv, opus); fall back to the extension. */
-export function contentTypeOf(file: File): string {
+export function contentTypeOf(file: Pick<File, "name" | "type">): string {
   if (file.type) return file.type;
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   return typesByExtension[ext] ?? "application/octet-stream";
 }
+
+/**
+ * Whether the server takes this file to transcribe, by its name and type as an upload would send
+ * them: the server's own check (core `validateUpload`), so a file dropped on the page and one
+ * picked with 上传 are told the same, before anything is sent.
+ */
+export function isUploadable(file: Pick<File, "name" | "type">): boolean {
+  try {
+    validateUpload(file.name, contentTypeOf(file));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What is said of a file the server would not take. */
+export const NOT_UPLOADABLE =
+  "这种格式传不了，只支持常见的音频和视频格式（mp3、m4a、wav、mp4、mov 等）";
