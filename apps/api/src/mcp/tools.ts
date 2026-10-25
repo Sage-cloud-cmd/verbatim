@@ -622,6 +622,14 @@ export const toolHandlers: Handlers = {
           structured: { ...where, uploading: false, ...nothing, next: "upload" as const },
         };
       }
+      // A server that is restarting is not called again in this turn: the call would find nobody
+      // there, and DeepTutor loses its connection for half a minute over it.
+      if (ctx.stopping?.aborted) {
+        return {
+          text: `文件正在上传，还没有传完。服务器正在重启（更新版本），这次没有接着等。下一步：这一轮不要再调用 Verbatim 的工具；告诉用户服务器正在更新，请他一分钟后看一下上传页面：传断了就点「重试」，显示「已交给 Verbatim」后再说一声；他回来后调用 ${again}。`,
+          structured: { ...where, uploading: true, ...nothing, next: "upload" as const },
+        };
+      }
       // The same patience as for a transcript: past it, how long is the person's to say.
       const waiting = sinceMs <= LONG_ETA_SECONDS * 1000;
       const since = etaText(sinceMs / 1000);
