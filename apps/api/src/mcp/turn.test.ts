@@ -13,7 +13,7 @@ import { testServer } from "../testing";
 import { fakeLibrary, fakePipeline, fakeVideo, noUploadLinks } from "./fake-library";
 import { dbPipeline } from "./index";
 import { type ToolContext, toolHandlers } from "./tools";
-import { type Run, WAITS_AHEAD, type WaitClock } from "./wait";
+import { type ProgressLog, type Run, WAITS_AHEAD, type WaitClock } from "./wait";
 
 // One DeepTutor turn: the model has 8 rounds for everything, each call that holds on takes one,
 // and after the transcript is there it still has to read it and answer. What a long video gets
@@ -82,6 +82,77 @@ function transcription(minutes: number, overrides: Partial<VideoDetail> = {}) {
   };
   return { ctx, sleeps };
 }
+
+/**
+ * A 10-minute video whose transcription shows `progressAt(seconds)` (null once it is ready), with
+ * a server that remembers progress across calls the way the endpoint does.
+ */
+function profile(progressAt: (seconds: number) => number | null) {
+  let now = 0;
+  const clock: WaitClock = {
+    now: () => now,
+    async sleep(ms) {
+      now += ms;
+    },
+  };
+  const all = sentences(10 * MINUTE);
+  const library = fakeLibrary([
+    fakeVideo("alice", "v1", { durationMs: 10 * MINUTE, notes: { state: "waiting" } }, all),
+  ]);
+  const read = library.getVideo.bind(library);
+  library.getVideo = async (userId, id) => {
+    const detail = await read(userId, id);
+    const progress = progressAt(now / 1000);
+    return progress === null
+      ? { ...detail, transcript: { state: "ready" } }
+      : { ...detail, transcript: { state: "transcribing", progress } };
+  };
+  const progressLog: ProgressLog = new Map();
+  const ctx: ToolContext = {
+    library,
+    uploadLinks: noUploadLinks,
+    pipeline: fakePipeline({
+      jobClock: () => ({ queuedMs: now, runningMs: now }),
+      recentRuns: () => [{ durationMs: 43 * MINUTE, elapsedMs: (43 * MINUTE) / SPEED }],
+    }),
+    userId: "alice",
+    publicOrigin: "https://v.example.test",
+    defaultWaitSeconds: 25,
+    clock,
+    progressLog,
+  };
+  return { ctx, progressLog };
+}
+
+test("progress stuck at 95% is not promised seconds call after call: past its promise it is late", async () => {
+  // 95% after 20 seconds, and then nothing for five minutes (a chunk in its retries).
+  const { ctx } = profile((t) => (t < 300 ? Math.min(95, Math.floor(t * 5)) : null));
+  const { calls, answer } = await turn(ctx);
+  expect(calls).toBe(3);
+  expect(answer.structured).toMatchObject({ next: "later", eta_basis: "recheck" });
+  const step = answer.text.split("\n").at(-1) ?? "";
+  expect(step).toContain("比平时久，估不出还要多久");
+  expect(step).not.toContain("现在就再调用");
+});
+
+test("a job slower than its first promise but still moving is waited for to the end", async () => {
+  // Half in 10 seconds, the other half in 100 more: every reading moves on.
+  const { ctx } = profile((t) =>
+    t >= 110 ? null : Math.floor(t < 10 ? t * 5 : 50 + (t - 10) / 2),
+  );
+  const { calls, answer } = await turn(ctx);
+  expect(answer.structured.next).toBe("read");
+  expect(calls).toBe(5);
+});
+
+test("a promise is about one attempt: a new one starts with a clean slate", async () => {
+  const { ctx, progressLog } = profile(() => 95);
+  await (ctx.clock as WaitClock).sleep(200_000);
+  // An earlier attempt was at 95% at 500 seconds, promised by 100: this one is 200 seconds in.
+  progressLog.set("alice:v1:transcribing", { progress: 95, endAge: 100, lastAge: 500 });
+  const first = await toolHandlers.get_video_status(ctx, { video_id: "v1", wait_seconds: 0 });
+  expect(first.structured).toMatchObject({ next: "wait", eta_basis: "progress" });
+});
 
 /** What a model following `next` does in one turn: call again while it says wait. */
 async function turn(ctx: ToolContext) {

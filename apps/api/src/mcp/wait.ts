@@ -42,6 +42,51 @@ export const WAITS_AHEAD = TURN_ROUNDS - RESERVED_ROUNDS;
  * of it once a quarter is done.
  */
 export const MAX_STRETCH = 4;
+/**
+ * How far past what its progress promised a job may run before that progress is no longer believed:
+ * still at the same percentage this long after the time it said it would be done, it is stuck
+ * where progress does not show (a chunk in its retries, the backup taking over a stretch).
+ */
+export const OVERRUN_SECONDS = 50;
+
+/**
+ * What earlier readings of a running job's progress promised, kept by the server across calls (one
+ * call holds on for a fraction of the time a job can be stuck): per video and stage, the progress
+ * last seen, the age of the job by which that progress said it would be done, and the age it was
+ * last seen at (a lower one is a new attempt).
+ */
+export type ProgressLog = Map<string, { progress: number; endAge: number; lastAge: number }>;
+
+/** Entries a log keeps at most; the oldest go first. */
+const PROGRESS_LOG_SIZE = 10_000;
+
+/**
+ * Whether the job's progress has been outrun: the same percentage as when it last promised an end,
+ * more than `OVERRUN_SECONDS` past that end. A new percentage, or a new attempt, makes a new
+ * promise from this reading.
+ */
+function outrun(
+  log: ProgressLog,
+  key: string,
+  reading: { progress: number; age: number; promisedSeconds: number },
+): boolean {
+  const seen = log.get(key);
+  if (!seen || seen.progress !== reading.progress || reading.age < seen.lastAge) {
+    if (log.size >= PROGRESS_LOG_SIZE) {
+      const oldest = log.keys().next().value;
+      if (oldest !== undefined) log.delete(oldest);
+    }
+    log.set(key, {
+      progress: reading.progress,
+      endAge: reading.age + reading.promisedSeconds,
+      lastAge: reading.age,
+    });
+    return false;
+  }
+  seen.lastAge = reading.age;
+  return reading.age > seen.endAge + OVERRUN_SECONDS;
+}
+
 /** How many of the latest comparable runs the pace is taken from. */
 export const RECENT_RUNS = 5;
 /**
@@ -220,6 +265,8 @@ export async function awaitTranscript(options: {
    * server's waits): what the rest of the conversation's turn can still wait.
    */
   horizonSeconds: number;
+  /** What this server remembers of the video's progress across calls, under `key`. */
+  progressLog?: { log: ProgressLog; key: string } | undefined;
   signal?: AbortSignal | undefined;
   /**
    * Aborts when the server is told to stop. The call then answers at once with one last reading,
@@ -237,6 +284,11 @@ export async function awaitTranscript(options: {
     const video = await options.read();
     await options.onRead?.(video);
     const state = video.transcript.state;
+    const memory = options.progressLog;
+    if (state === "ready" || state === "failed") {
+      memory?.log.delete(`${memory.key}:fetching`);
+      memory?.log.delete(`${memory.key}:transcribing`);
+    }
     if (state === "ready") {
       return { video, next: "read", etaSeconds: 0, etaBasis: null, ageSeconds: null };
     }
@@ -255,13 +307,28 @@ export async function awaitTranscript(options: {
     // promises. A transcription with nothing to go by is not waited for past what the turn can
     // wait; a job still queued or fetching a video of unknown length, which cannot say anything
     // yet, is not called late that early.
+    // A promise from progress that has not held: the job is stuck where progress does not show.
+    const fromProgress =
+      view?.estimate && (view.estimate.basis === "progress" || view.estimate.basis === "download")
+        ? view.estimate
+        : null;
+    const stuck =
+      fromProgress !== null &&
+      memory !== undefined &&
+      facts.ageSeconds !== null &&
+      outrun(memory.log, `${memory.key}:${state}`, {
+        progress: video.transcript.state === "queued" ? 0 : (video.transcript.progress ?? 0),
+        age: facts.ageSeconds,
+        promisedSeconds: fromProgress.seconds,
+      });
     const late =
-      view !== null &&
-      view.estimate?.basis !== "download" &&
-      (view.overdueSeconds > LONG_ETA_SECONDS ||
-        (view.estimate === null &&
-          state === "transcribing" &&
-          view.overdueSeconds > options.horizonSeconds));
+      stuck ||
+      (view !== null &&
+        view.estimate?.basis !== "download" &&
+        (view.overdueSeconds > LONG_ETA_SECONDS ||
+          (view.estimate === null &&
+            state === "transcribing" &&
+            view.overdueSeconds > options.horizonSeconds)));
     if (late) {
       // Not an estimate: when to ask again. Nothing says when this job will end, and holding on
       // would only spend the turn.
