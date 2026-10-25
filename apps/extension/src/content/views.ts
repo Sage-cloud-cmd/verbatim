@@ -2,7 +2,9 @@ import type { JobError, Notes, NotesState, TranscriptState } from "@verbatim/con
 import { formatTimestamp, isSettingsProblem, type Paragraph, speakerLabel } from "@verbatim/core";
 import type { VideoPage } from "../capture/pages";
 import {
+  backupText,
   failureText,
+  gapsText,
   HAND_OVER_AGAIN_HINT,
   importHint,
   type Problem,
@@ -10,6 +12,7 @@ import {
   retryFailedText,
   SLOW_RETRYING,
   SPEAKERS_PENDING,
+  speakersMissingText,
   transcriptStatus,
 } from "../lib/labels";
 import { button, h } from "./dom";
@@ -348,6 +351,15 @@ export type TranscriptInput = {
   /** What is going on while the page is handed over again (`importStageText`). */
   stage: string | null;
   error: string | null;
+  /**
+   * How the transcript on hand was made (`VideoDetail.transcriptInfo`, missing fields as none);
+   * null until the video's record has been read.
+   */
+  info: {
+    backupBecause: string | null;
+    gaps: readonly { startMs: number; endMs: number }[];
+    speakersMissing: string | null;
+  } | null;
 };
 
 /** What sits above the paragraphs: progress, failure, or why there are none. */
@@ -388,6 +400,18 @@ export function transcriptTop(input: TranscriptInput, actions: ViewActions): Nod
       nodes.push(h("p", { class: "sub", attrs: { role: "status" }, text: input.stage }));
     } else if (input.transcribeAgain === false) {
       nodes.push(h("p", { class: "sub", text: HAND_OVER_AGAIN_HINT }));
+    }
+  }
+  if (state.state === "ready" && input.info) {
+    // How this transcript came about, where that matters to whoever reads it, as on the website.
+    const { backupBecause, gaps, speakersMissing } = input.info;
+    if (backupBecause) {
+      nodes.push(note("warn", backupText(backupBecause), null, button("去设置", actions.settings)));
+    }
+    const missing = gapsText(gaps);
+    if (missing) nodes.push(note("warn", missing, null));
+    if (speakersMissing) {
+      nodes.push(h("p", { class: "sub", text: speakersMissingText(speakersMissing) }));
     }
   }
   if (input.error) nodes.push(h("p", { class: "error-text", text: input.error }));

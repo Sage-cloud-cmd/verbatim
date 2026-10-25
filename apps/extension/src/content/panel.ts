@@ -399,6 +399,14 @@ export function createPageUi() {
         : null;
     // Handing the page over again, over a video that failed.
     const again = s.busy === "import" ? stage : null;
+    const record = video.transcriptInfo;
+    const info = record
+      ? {
+          backupBecause: record.backupBecause ?? null,
+          gaps: record.gaps ?? [],
+          speakersMissing: record.speakersMissing ?? null,
+        }
+      : null;
     drawTranscriptHead(
       JSON.stringify([
         video.id,
@@ -413,6 +421,7 @@ export function createPageUi() {
         again,
         video.transcribeAgain,
         s.videoRead,
+        info,
       ]),
       () =>
         transcriptTop(
@@ -426,6 +435,7 @@ export function createPageUi() {
             busy: s.busy,
             stage: again,
             error: retryError,
+            info,
           },
           actions,
         ),

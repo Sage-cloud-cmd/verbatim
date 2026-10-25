@@ -5,7 +5,7 @@ import type {
   TranscriptState,
   VideoSummary,
 } from "@verbatim/contract";
-import { describeJobError } from "@verbatim/core";
+import { describeJobError, formatTimestamp } from "@verbatim/core";
 import type { VideoPage } from "../capture/pages";
 import type { LessonState, RunEnd, RunProgress } from "../capture/xuecheng";
 import type { Failure } from "./api";
@@ -105,6 +105,33 @@ export const SLOW_RETRYING = "连接慢，正在重试";
 /** An action (hand over, transcribe again, write notes) whose answer never arrived. */
 export const NO_ANSWER =
   "没等到回音：网络慢，或者浏览器暂停了扩展。状态会自己刷新，没有变化的话再点一次。";
+
+/**
+ * `transcriptInfo.backupBecause`: the backup recognizer made this transcript, and why the primary
+ * was left (欠费, 超时…). The website's words, so both say the same.
+ */
+export function backupText(reason: string): string {
+  return `这次是备用服务识别的，主服务没用上：${reason}`;
+}
+
+/** `transcriptInfo.speakersMissing`: voices were to be told apart, and the transcript has none. */
+export function speakersMissingText(reason: string): string {
+  return `没有分出说话人：${reason}`;
+}
+
+/**
+ * `transcriptInfo.gaps`: stretches that held sound but came back without text. How many, the
+ * first three of them, and that the transcript has nothing there; null when nothing is missing.
+ */
+export function gapsText(gaps: readonly { startMs: number; endMs: number }[]): string | null {
+  if (gaps.length === 0) return null;
+  const named = gaps
+    .slice(0, 3)
+    .map((gap) => `${formatTimestamp(gap.startMs)}–${formatTimestamp(gap.endMs)}`)
+    .join("、");
+  const more = gaps.length > 3 ? " 等" : "";
+  return `有 ${gaps.length} 段没识别出文字（${named}${more}），原文里这几段是空的。`;
+}
 
 /** `VideoDetail.transcriptInfo.speakersPending`: the text is complete, its speakers are not. */
 export const SPEAKERS_PENDING = "正在区分说话人，完成后会自动标上";
