@@ -96,7 +96,7 @@ function AppLayout() {
   }
 
   // A file dragged onto any page: the library takes it at once (features/library/FileDrop.tsx);
-  // anywhere else it is kept, and goes up only if the person takes it there.
+  // anywhere else it is offered, and goes up only if the person takes it there, then and there.
   useEffect(
     () =>
       installFileDrops((file) => {
