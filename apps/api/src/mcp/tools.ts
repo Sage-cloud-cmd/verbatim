@@ -50,6 +50,7 @@ import {
   awaitTranscript,
   type Held,
   LONG_ETA_SECONDS,
+  type ProgressLog,
   pollUntil,
   progressPercent,
   progressReporter,
@@ -82,6 +83,11 @@ export type ToolContext = {
   defaultWaitSeconds: number;
   /** Time and sleep while holding on; tests replace it so that nothing really waits. */
   clock?: WaitClock | undefined;
+  /**
+   * What the server remembers of running jobs' progress across calls (one per server), so that a
+   * job stuck at a percentage is not promised to be done in seconds call after call.
+   */
+  progressLog?: ProgressLog | undefined;
   /** Aborts when the server is told to stop: calls that are holding on answer at once. */
   stopping?: AbortSignal | undefined;
   /**
@@ -201,6 +207,9 @@ function holdOn(
     facts: factsReader(ctx.pipeline, ctx.userId),
     waitSeconds,
     horizonSeconds: WAITS_AHEAD * ctx.defaultWaitSeconds,
+    progressLog: ctx.progressLog
+      ? { log: ctx.progressLog, key: `${ctx.userId}:${videoId}` }
+      : undefined,
     signal: call?.signal,
     stop: ctx.stopping,
     clock: ctx.clock,

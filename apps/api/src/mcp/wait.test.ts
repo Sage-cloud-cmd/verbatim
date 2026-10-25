@@ -1571,6 +1571,24 @@ describe("over HTTP, whatever the wait decides", () => {
   });
 });
 
+test("over HTTP, what a job's progress promised is remembered from one call to the next", async () => {
+  // Stuck at 95%, 100 seconds into a run history expected to take 30: each call alone would
+  // promise a few seconds; only the server's memory sees the promise fail.
+  const { clock } = fakeClock();
+  const handle = endpointOver(fakeLibrary([scripted([transcribing(95)])]), 25, clock, {
+    jobClock: () => ({ queuedMs: clock.now() + 100_000, runningMs: clock.now() + 100_000 }),
+    recentRuns: () => [ran(10, 30)],
+  });
+  const answers: string[] = [];
+  for (let calls = 0; calls < 8; calls++) {
+    const { json } = await rpc(handle, "get_video_status", { video_id: "v1" });
+    const next = String(json?.result.structuredContent?.next);
+    answers.push(next);
+    if (next !== "wait") break;
+  }
+  expect(answers).toEqual(["wait", "wait", "later"]);
+});
+
 describe("VERBATIM_MCP_WAIT_SECONDS", () => {
   test("defaults to 25 and accepts 0 to 240", () => {
     expect(apiConfig({}).mcpWaitSeconds).toBe(25);
