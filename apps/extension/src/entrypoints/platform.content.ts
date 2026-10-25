@@ -7,6 +7,7 @@ import { createCourseUi } from "../content/course";
 import { pageCover } from "../content/cover";
 import { createMediaRelay, listenToPage, mediaImport } from "../content/media-relay";
 import { createPageUi } from "../content/panel";
+import { videoHasPlayed } from "../content/playback";
 import { captureYoutube } from "../content/youtube";
 import type { CaptureResponse, ContentRequest } from "../lib/messages";
 import { prefsFrom } from "../lib/prefs";
@@ -59,7 +60,13 @@ export default defineContentScript({
         if (recognizePage(location.href)?.pageUrl !== page.pageUrl) {
           return { ok: false, message: "页面已经换到别的视频了，请在这个视频上再点一次。" };
         }
-        return mediaImport(page, outcome, pageCover(), relay.misses(page.videoId));
+        return mediaImport(
+          page,
+          outcome,
+          pageCover(),
+          relay.misses(page.videoId),
+          videoHasPlayed(),
+        );
       }
       return { ok: false, message: "这个页面由扩展后台读取。" };
     }
