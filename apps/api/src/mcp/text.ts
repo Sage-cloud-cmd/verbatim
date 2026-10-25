@@ -150,7 +150,7 @@ export function nextStepText(
   },
   { next, etaSeconds, etaBasis, ageSeconds, serverStopping }: Verdict,
   page: Page | null = null,
-  soFar: { shownToMs: number } | null = null,
+  soFar: { shownToMs: number; nextFromSeconds?: number | null } | null = null,
 ): string {
   const label = transcriptLabel(video.transcript);
   const again = `get_video_status（video_id: \`${video.id}\`）`;
@@ -192,8 +192,12 @@ export function nextStepText(
       const back = `这一轮不要再等；他回来后调用 ${again}。`;
       // What is recognised already, or the transcript being replaced, is an answer the person can
       // have now, said for what it is.
+      const readOn =
+        soFar?.nextFromSeconds == null
+          ? ""
+          : `已识别的部分还有，要看后面的用 get_transcript 接着读（video_id: \`${video.id}\`，from_seconds=${soFar.nextFromSeconds}）；`;
       const meanwhile = soFar
-        ? `上面是已经识别出来的前 ${formatTimestamp(soFar.shownToMs)}（不是完整原文）：用户的问题这部分能回答的，就先据此回答，并说明只依据到 ${formatTimestamp(soFar.shownToMs)}；然后`
+        ? `上面是已经识别出来的前 ${formatTimestamp(soFar.shownToMs)}（不是完整原文）：用户的问题这部分能回答的，就先据此回答，并说明只依据到 ${formatTimestamp(soFar.shownToMs)}；${readOn}然后`
         : remaking(video)
           ? `之前那份原文还在，用户的问题可以先用 get_transcript 读它来回答（video_id: \`${video.id}\`）；然后`
           : "";

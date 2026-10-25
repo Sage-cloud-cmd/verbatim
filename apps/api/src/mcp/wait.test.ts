@@ -248,13 +248,13 @@ describe("holding on for the transcript", () => {
     const at = (stage: Stage) => scene([long(60)], stage).status(0);
     // One run held up (6 a second) and one clean (30 a second): an hour takes 2 minutes.
     expect(await at({ runs: { own: [ran(30, 300), ran(30, 60)] } })).toMatchObject({
-      next: "later",
+      next: "wait",
       eta_seconds: 120,
       eta_basis: "history",
     });
     // A one-minute clip says nothing about an hour: everyone's comparable runs are asked.
     expect(await at({ runs: { own: [ran(1, 12)], site: [ran(40, 80)] } })).toMatchObject({
-      next: "later",
+      next: "wait",
       eta_seconds: 120,
       eta_basis: "history",
     });
@@ -296,7 +296,7 @@ describe("holding on for the transcript", () => {
     // A quarter is where it starts: 25% in 40 seconds leaves 120; at 24% history still speaks.
     const quarter = scene([long(35, transcribing(25))], { age: 40, runs: stale });
     expect(await quarter.status(0)).toMatchObject({
-      next: "later",
+      next: "wait",
       eta_seconds: 120,
       eta_basis: "progress",
     });
@@ -307,10 +307,10 @@ describe("holding on for the transcript", () => {
       eta_basis: "history",
     });
     // Progress counts the start-up in with the pace: a quarter of two hours after 61 seconds
-    // would mean 183 more, but the last two-hour run took 150 in all: 89 are what is said.
+    // would mean 183 more, but the last two-hour run took 150 in all. Nobody is sent away.
     const early = scene([long(120, transcribing(25))], { age: 61, runs: { own: [ran(120, 150)] } });
     expect(await early.status(0)).toMatchObject({
-      next: "later",
+      next: "wait",
       eta_seconds: 90,
       eta_basis: "history",
     });
@@ -345,13 +345,13 @@ describe("holding on for the transcript", () => {
     ).toMatchObject({ next: "wait", eta_seconds: 10, eta_basis: "progress" });
   });
 
-  test("with nothing to say when, a job is waited for only two waits past what was expected", async () => {
-    // Expected after 30 seconds; at 10% nothing says when it ends.
+  test("with nothing to say when, a job is waited for only as far past what was expected as the turn can wait", async () => {
+    // Expected after 30 seconds; at 10% nothing says when it ends; five waits of 25 are 125.
     const quick = { own: [ran(10, 30)] };
     const overdue = (age: number) =>
       scene([long(10, transcribing(10))], { age, runs: quick }).status(0);
-    expect(await overdue(79)).toMatchObject({ next: "wait", eta_seconds: null, eta_basis: null });
-    const given = await overdue(81);
+    expect(await overdue(154)).toMatchObject({ next: "wait", eta_seconds: null, eta_basis: null });
+    const given = await overdue(156);
     expect(given).toMatchObject({ next: "later", eta_seconds: 180, eta_basis: "recheck" });
     expect(given.lastLine).toContain("比平时久，估不出还要多久");
     expect(given.lastLine).toContain("这一轮不要再等");
@@ -372,12 +372,12 @@ describe("holding on for the transcript", () => {
     for (const state of [queued, { state: "fetching" } as const]) {
       const young = await scene([scripted([state], unknown)], { age: 20 }).status();
       expect(young).toMatchObject({ next: "wait", eta_seconds: null, eta_basis: null, waited: 25 });
-      const older = await scene([scripted([state], unknown)], { age: 40 }).status();
+      const older = await scene([scripted([state], unknown)], { age: 110 }).status();
       expect(older).toMatchObject({
         next: "later",
         eta_seconds: 180,
         eta_basis: "recheck",
-        waited: 11,
+        waited: 16,
       });
     }
     // A queued video's length says nothing about when its turn comes.
