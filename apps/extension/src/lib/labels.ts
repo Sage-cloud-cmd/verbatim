@@ -21,7 +21,9 @@ export function transcriptStatus(state: TranscriptState): string {
     case "queued":
       return state.position === null ? "排队中" : `排队中（第 ${state.position} 位）`;
     case "fetching":
-      return "正在获取音频";
+      return typeof state.progress === "number"
+        ? `正在获取音频 ${state.progress}%`
+        : "正在获取音频";
     case "transcribing":
       return `转录中 ${state.progress}%`;
     case "ready":
@@ -72,6 +74,14 @@ export function statusLine(video: Pick<VideoSummary, "transcript" | "notes">): {
 /** `转录失败：语音识别服务拒绝了访问` */
 export function failureText(what: "转录" | "笔记生成", error: JobError): string {
   return `${what}失败：${describeJobError(error.code)}`;
+}
+
+/**
+ * `ready.retryFailed`: the video was sent to be transcribed again and that did not work out. The
+ * transcript on screen is the earlier one, untouched; this says so, and why.
+ */
+export function retryFailedText(error: JobError): string {
+  return `重新转录没有成功：${describeJobError(error.code)}。下面还是之前的原文。`;
 }
 
 /**
@@ -193,7 +203,10 @@ export function launcherLabel(view: {
     case "queued":
       return { text: "排队", tone: "busy" };
     case "fetching":
-      return { text: "获取音频", tone: "busy" };
+      return {
+        text: typeof t.progress === "number" ? `获取音频 ${t.progress}%` : "获取音频",
+        tone: "busy",
+      };
     case "transcribing":
       return { text: `转录 ${t.progress}%`, tone: "busy" };
     case "failed":

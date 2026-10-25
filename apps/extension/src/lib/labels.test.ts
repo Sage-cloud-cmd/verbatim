@@ -5,6 +5,7 @@ import {
   launcherLabel,
   type Problem,
   SLOW_RETRYING,
+  transcriptStatus,
 } from "./labels";
 import type { TabState } from "./messages";
 
@@ -72,4 +73,31 @@ test("sending lessons says about how long the ones still to go take, whatever th
   // Nothing left to send, or not known yet: no estimate, only the request to keep the page open.
   expect(keepPageOpen(0)).not.toContain("大约");
   expect(keepPageOpen(0)).toContain("别关掉这个页面");
+});
+
+test("the launcher and the status line say how much of the audio has arrived, once the server knows", () => {
+  const fetching = (progress?: number | null) =>
+    lookup({
+      video: {
+        id: "v",
+        title: "t",
+        platform: "xiaoe",
+        sourceUrl: null,
+        durationMs: null,
+        createdAt: "2026-10-01T08:00:00.000Z",
+        transcript:
+          progress === undefined ? { state: "fetching" } : { state: "fetching", progress },
+        notes: { state: "waiting" },
+        coverUrl: null,
+      },
+    });
+  expect(launcherLabel({ tab: fetching(42), problem: null, importing: false }).text).toBe(
+    "获取音频 42%",
+  );
+  expect(launcherLabel({ tab: fetching(), problem: null, importing: false }).text).toBe("获取音频");
+  expect(launcherLabel({ tab: fetching(null), problem: null, importing: false }).text).toBe(
+    "获取音频",
+  );
+  expect(transcriptStatus({ state: "fetching", progress: 0 })).toBe("正在获取音频 0%");
+  expect(transcriptStatus({ state: "fetching" })).toBe("正在获取音频");
 });
