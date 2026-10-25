@@ -18,7 +18,8 @@ import type {
   VideoSummary,
 } from "@verbatim/contract";
 import { isInProgress } from "../lib/format";
-import { ApiError, api } from "./client";
+import { ApiError, api, routeUrl } from "./client";
+import { hasEarly } from "./early";
 import { isApiError } from "./errors";
 import { keepProgress, LIST_POLL_MS, openPollMs, settledIds, summaryOf } from "./progress";
 import { PAGE_SIZE, TRANSCRIPT_LIMIT } from "./sizes";
@@ -331,12 +332,25 @@ async function readTranscript(
  * there is (from the video, or from the list it was opened from), so the browser keeps the answer
  * and opening the video again reads it without the network; when the server has moved on from
  * that revision, or none is known, it is asked for whatever there is.
+ *
+ * A video page opened from its address (a link from DeepTutor, a reload) asked for the whole
+ * transcript before anything knew which revision it is (./earlyScript.ts). That answer is the
+ * server's latest: when it is the revision the page knows of, or a newer one, it is the one read,
+ * instead of downloading the same text a second time.
  */
 export const transcriptQuery = (id: string) =>
   queryOptions({
     queryKey: keys.transcript(id),
     queryFn: async ({ client, signal }): Promise<TranscriptData> => {
       const revision = heldRevision(client, id) ?? undefined;
+      const early = routeUrl("getTranscript", {
+        params: { id },
+        query: { limit: TRANSCRIPT_LIMIT },
+      });
+      if (revision !== undefined && hasEarly(early)) {
+        const latest = await readTranscript(id, undefined, signal).catch(() => null);
+        if (latest && (latest.revision ?? 0) >= revision) return latest;
+      }
       try {
         return await readTranscript(id, revision, signal);
       } catch (error) {

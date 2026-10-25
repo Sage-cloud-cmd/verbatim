@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { type InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { VideoSummary } from "@verbatim/contract";
+import type { EarlyStore } from "./earlyScript";
 import {
   keys,
   type ListPage,
@@ -11,8 +12,10 @@ import {
 } from "./queries";
 
 const realFetch = globalThis.fetch;
+const globals = globalThis as { window?: unknown };
 afterEach(() => {
   globalThis.fetch = realFetch;
+  delete globals.window;
 });
 
 const json = (body: unknown, status = 200) =>
@@ -125,6 +128,43 @@ test("a transcript too long for one answer is followed to its end, in the same r
     "/api/videos/v1/transcript?limit=10000&expectedRevision=7&cursor=1",
   ]);
   expect(data.segments.length).toBe(2);
+});
+
+/**
+ * The video's page opened from its address: the inline script asked for the whole transcript
+ * (without a revision, which it cannot know) while the app was still loading.
+ */
+function openedFromAddress(answer: Response) {
+  const store: EarlyStore = {
+    at: Date.now(),
+    requests: { "/api/videos/v1/transcript?limit=10000": Promise.resolve(answer) },
+  };
+  globals.window = { __verbatimEarly: store };
+}
+
+test("a reload of a video whose revision is known reads the transcript asked for early, once", async () => {
+  openedFromAddress(transcriptPage(7));
+  const seen = serve(() => transcriptPage(7));
+  // What the browser kept from last time says revision 7.
+  const data = await clientHolding(listed).fetchQuery(transcriptQuery("v1"));
+  expect(seen).toEqual([]);
+  expect(data).toEqual({ revision: 7, segments: [segment] });
+});
+
+test("the early answer is the latest: a newer revision than the one known is read as it is", async () => {
+  openedFromAddress(transcriptPage(8));
+  const seen = serve(() => transcriptPage(8));
+  const data = await clientHolding(listed).fetchQuery(transcriptQuery("v1"));
+  expect(seen).toEqual([]);
+  expect(data.revision).toBe(8);
+});
+
+test("an early answer that did not work out leaves the transcript to be asked for by revision", async () => {
+  openedFromAddress(json({ error: { code: "internal", message: "出错了" } }, 500));
+  const seen = serve(() => transcriptPage(7));
+  const data = await clientHolding(listed).fetchQuery(transcriptQuery("v1"));
+  expect(seen).toEqual(["/api/videos/v1/transcript?limit=10000&expectedRevision=7"]);
+  expect(data.revision).toBe(7);
 });
 
 /** What `loadVideoPage` asks for, as paths under the video. */
