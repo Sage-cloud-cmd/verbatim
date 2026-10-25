@@ -1,5 +1,5 @@
 import type { Segment, TranscriptPage, VideoDetail } from "@verbatim/contract";
-import { DomainError, findTimeMarks } from "@verbatim/core";
+import { DomainError, findTimeMarks, formatTimestamp } from "@verbatim/core";
 import { ToolFailure } from "./errors";
 import {
   detailLink,
@@ -171,10 +171,15 @@ export async function videoContext(
   if (chapters.length)
     lines.push(
       "## 时间目录",
-      ...chapters.map(
-        (c) =>
-          `- ${stamp(ctx.publicOrigin, video, c.start_seconds * 1000)} ${c.title}${c.end_seconds === null ? "" : `（至 ${c.end_seconds}s）`}`,
-      ),
+      // As the notes write a section's range, linked to where it starts.
+      ...chapters.map((c) => {
+        const start = c.start_seconds * 1000;
+        const range =
+          c.end_seconds === null
+            ? stamp(ctx.publicOrigin, video, start)
+            : `[${formatTimestamp(start)} ~ ${formatTimestamp(c.end_seconds * 1000)}](${momentLink(ctx.publicOrigin, video, start)})`;
+        return `- ${range} ${c.title}`;
+      }),
       "",
     );
   if (chaptersTruncated) lines.push("目录已截短，完整目录见 get_video_notes。");
