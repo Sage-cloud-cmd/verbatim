@@ -128,7 +128,7 @@ test("MCP scoped search gives timestamped surrounding original voices and paging
     truncated: hit?.context_truncated,
     total: data?.total,
     next: data?.next_cursor,
-    rangeVisible: result?.content[0]?.text.includes("原文范围：0s–22s"),
+    rangeVisible: result?.content[0]?.text.includes("原文范围：00:00–00:22"),
   }).toEqual({
     id: own,
     match: "transcript",
@@ -141,6 +141,48 @@ test("MCP scoped search gives timestamped surrounding original voices and paging
     next: null,
     rangeVisible: true,
   });
+});
+
+test("search and the time outline write moments as the transcript does, a match at its own moment", async () => {
+  const { video } = await server.library.importFromExtension("alice", {
+    kind: "subtitles",
+    pageUrl: "https://www.bilibili.com/video/BV1ab411c7d1",
+    title: "访谈",
+    language: "zh",
+    segments: [
+      { startMs: 0, endMs: 4000, text: "今天先聊开场。" },
+      { startMs: 4000, endMs: 9000, text: "然后说说作息。" },
+      { startMs: 1_234_000, endMs: 1_238_000, text: "学习焦虑要具体分析。" },
+      { startMs: 1_238_000, endMs: 1_242_000, text: "不能一概而论。" },
+      { startMs: 1_242_000, endMs: 1_246_000, text: "再说一次学习焦虑。" },
+    ],
+  });
+  writeGeneratedNotes(server.db, {
+    videoId: video.id,
+    markdown: "# 访谈\n\n## 开场 [00:00 ~ 00:09]\n内容\n## 焦虑 [20:34 ~ 20:46]\n内容",
+    model: "m",
+    transcriptRevision: 1,
+    requestedAt: 0,
+  });
+  const page = "https://www.bilibili.com/video/BV1ab411c7d1";
+  const found = await call("search_videos", { query: "学习焦虑", video_id: video.id });
+  const text = found?.content[0]?.text ?? "";
+  // Both matches sit in one paragraph that starts at 20:34; the second is quoted at 20:42.
+  expect(text).toContain(
+    `命中 2 处（转录版本 1）：\n- [20:34](${page}?t=1234) 学习焦虑要具体分析。\n- [20:42](${page}?t=1242) 再说一次学习焦虑。`,
+  );
+  expect(text).toContain("原文范围：20:34–20:46（本次实际返回）");
+  expect(text).toContain(
+    `[20:34](${page}?t=1234) 学习焦虑要具体分析。不能一概而论。再说一次学习焦虑。`,
+  );
+  // No time is written as a bare number of seconds any more.
+  expect(text).not.toMatch(/\d(?:\.\d+)?s[\]–）,]/);
+
+  const context = await call("get_video_context", { video_id: video.id });
+  const outline = context?.content[0]?.text ?? "";
+  expect(outline).toContain(`- [00:00 ~ 00:09](${page}?t=0) 开场`);
+  expect(outline).toContain(`- [20:34 ~ 20:46](${page}?t=1234) 焦虑`);
+  expect(outline).not.toMatch(/\d(?:\.\d+)?s[\]–）,]/);
 });
 
 test("reading gaps and positions after the end never repeats an earlier paragraph", () => {

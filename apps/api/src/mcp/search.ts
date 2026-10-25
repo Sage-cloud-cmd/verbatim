@@ -1,8 +1,8 @@
 import type { SearchHit } from "@verbatim/contract";
-import { groupParagraphs, speakerLabel } from "@verbatim/core";
+import { formatTimestamp, groupParagraphs, speakerLabel } from "@verbatim/core";
 import { ToolFailure } from "./errors";
 import { readySegments, revisionChanged } from "./materials";
-import { detailLink, momentLink, oneLine } from "./text";
+import { detailLink, momentLink, oneLine, stamp } from "./text";
 import type { ToolContext, ToolInput, ToolResult } from "./tools";
 
 /** A video this long fits on one page of `get_transcript`: reading it beats guessing at phrases. */
@@ -41,12 +41,8 @@ export async function searchVideos(
     cursor: input.cursor,
   });
   const hits: ToolResult<"search_videos">["structured"]["hits"] = [];
-  const windows: {
-    hit: (typeof result.hits)[number];
-    from: number;
-    to: number;
-    matches: number[];
-  }[] = [];
+  /** A stretch of one video around one or more matches (`found`, its lines that matched). */
+  const windows: { hit: SearchHit; from: number; to: number; found: SearchHit[] }[] = [];
   for (const hit of result.hits) {
     const from = Math.max(0, (hit.startMs ?? 0) - input.context_seconds * 1000);
     const to = (hit.startMs ?? 0) + Math.max(1, input.context_seconds * 1000);
@@ -59,9 +55,8 @@ export async function searchVideos(
     ) {
       if (hit.transcriptRevision !== previous.hit.transcriptRevision) throw revisionChanged();
       previous.to = Math.max(previous.to, to);
-      previous.matches.push(hit.startMs / 1000);
-    } else
-      windows.push({ hit, from, to, matches: hit.startMs === null ? [] : [hit.startMs / 1000] });
+      previous.found.push(hit);
+    } else windows.push({ hit, from, to, found: hit.startMs === null ? [] : [hit] });
   }
   let remaining = 12_000;
   for (const window of windows) {
@@ -100,7 +95,7 @@ export async function searchVideos(
       link: hit.startMs === null ? null : momentLink(ctx.publicOrigin, linkable(hit), hit.startMs),
       snippet: hit.snippet,
       match: hit.match,
-      matched_seconds: window.matches,
+      matched_seconds: window.found.map((line) => (line.startMs ?? 0) / 1000),
       context,
       context_truncated: context.length !== paragraphs.length,
       transcript_revision: video?.transcriptInfo?.revision ?? null,
@@ -114,7 +109,10 @@ export async function searchVideos(
   const lines = [
     `「${query}」共 ${structured.total} 处命中；本页 ${hits.length} 个结果（重叠原文已合并）。`,
   ];
-  for (const hit of hits) {
+  hits.forEach((hit, index) => {
+    const window = windows[index] as (typeof windows)[number];
+    const at = (seconds: number) => stamp(ctx.publicOrigin, linkable(window.hit), seconds * 1000);
+    const { found } = window;
     lines.push(
       "",
       `### ${oneLine(hit.title)}`,
@@ -122,17 +120,22 @@ export async function searchVideos(
     );
     if (hit.match === "title") lines.push(`标题命中：${oneLine(hit.snippet)}`);
     else {
-      lines.push(
-        `命中：${hit.matched_seconds.join(", ")}s · 转录版本 ${hit.transcript_revision ?? "未知"}`,
-      );
-      if (hit.context.length)
-        lines.push(
-          `原文范围：${hit.context[0]?.start_seconds}s–${hit.context.at(-1)?.end_seconds}s（本次实际返回）`,
-        );
+      // Each matched line at its own moment, to quote it by: the context below starts each
+      // paragraph at the paragraph's start, which can be well before the words.
+      lines.push(`命中 ${found.length} 处（转录版本 ${hit.transcript_revision ?? "未知"}）：`);
+      for (const line of found) {
+        lines.push(`- ${at((line.startMs ?? 0) / 1000)} ${oneLine(line.snippet)}`);
+      }
+      const first = hit.context[0];
+      const last = hit.context.at(-1);
+      if (first && last) {
+        const range = `${formatTimestamp(first.start_seconds * 1000)}–${formatTimestamp(last.end_seconds * 1000)}`;
+        lines.push(`原文范围：${range}（本次实际返回）`);
+      }
       lines.push(
         ...hit.context.map(
           (p) =>
-            `[${p.start_seconds}s]${p.link ? `(${p.link})` : ""} ${p.speaker === undefined ? "" : `${speakerLabel(p.speaker)}：`}${p.text}`,
+            `${at(p.start_seconds)} ${p.speaker === undefined ? "" : `${speakerLabel(p.speaker)}：`}${p.text}`,
         ),
       );
       if (hit.context_truncated)
@@ -140,7 +143,7 @@ export async function searchVideos(
           `原文上下文已截短，请用 get_transcript(video_id="${hit.video_id}", from_seconds=${hit.start_seconds}, expected_revision=${hit.transcript_revision ?? "当前版本"}) 继续核对。`,
         );
     }
-  }
+  });
   if (structured.total === 0) lines.push(await noHitsText(ctx, input.video_id));
   if (structured.next_cursor)
     lines.push(
