@@ -19,8 +19,11 @@ export function isMp4Video(file: { name: string; type: string }): boolean {
   return MP4_EXTENSIONS.has(file.name.split(".").pop()?.toLowerCase() ?? "");
 }
 
-/** For `<input type="file">`: `video/*` makes phones offer the photo library next to files. */
-export const UPLOAD_ACCEPT = "video/*,audio/*,.mkv,.opus";
+/**
+ * For `<input type="file">`: `video/*` makes phones offer the photo library next to files. Only
+ * what the picker offers: what is picked is then checked like a dropped file (`isUploadable`).
+ */
+export const UPLOAD_ACCEPT = "video/*,audio/*,.mkv";
 
 export const SILENT_VIDEO =
   "这个视频没有声音，转录不了。录屏时要把声音一起录下来：iPhone 录屏会录下 App 里的声音，录之前确认没有静音；安卓录屏时，声音来源选「媒体声音」或「系统声音」。";

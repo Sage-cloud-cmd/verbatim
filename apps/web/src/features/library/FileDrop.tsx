@@ -7,7 +7,7 @@
 // taken: the layer and a message say so, and on the extension's install guide that the install
 // package goes onto the browser's extensions page.
 import { useEffect, useSyncExternalStore } from "react";
-import { contentTypeOf } from "../../api/upload";
+import { isUploadable } from "../../api/upload";
 import { Icon, type IconName } from "../../components/Icon";
 
 type Receive = (file: File) => void;
@@ -27,10 +27,10 @@ function kindOfType(type: string): Kind | null {
   return t === "" ? null : "other";
 }
 
-/** A file let go on the page: by its type, or by its name where the browser gives none (mkv). */
+/** A file let go on the page: one the server would take is media, as for 上传 (`isUploadable`). */
 function kindOfFile(file: File): Kind {
   if (file.name.toLowerCase().endsWith(".zip")) return "zip";
-  return kindOfType(contentTypeOf(file)) ?? "other";
+  return isUploadable(file) ? "media" : "other";
 }
 
 /**
