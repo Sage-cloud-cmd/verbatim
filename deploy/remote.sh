@@ -102,15 +102,37 @@ curl -fsS http://127.0.0.1:5320/api/health
 echo
 
 # DeepTutor reads Verbatim's tools once, when it connects, and keeps what it read for as long as
-# it runs: their descriptions and what they take. A release that changes the tool list is
-# invisible to it until it connects again (and before 2026-10-11, when tools still listed the
-# exact shape of their answers, a changed answer made every call fail in it). So when the list
-# this release publishes differs from the one before, DeepTutor is restarted: about 20 seconds of
-# it being away, instead of friends talking to a model that was told about tools as they used to
-# be. VERBATIM_KEEP_DEEPTUTOR=1 skips it.
+# it runs: the server's instructions, the tools' descriptions and what they take. A release that
+# changes them is invisible to it until it connects again (and before 2026-10-11, when tools still
+# listed the exact shape of their answers, a changed answer made every call fail in it). So when
+# what this release publishes differs from what the one before did, DeepTutor is restarted: about
+# 20 seconds of it being away, instead of friends talking to a model that was told about tools as
+# they used to be; and only then, not for every change to the file the tools are written in.
+# VERBATIM_KEEP_DEEPTUTOR=1 skips it.
+#
+# What a release publishes is what its own code answers to `initialize` and `tools/list`:
+# apps/api/src/mcp/listing.ts prints a hash of it, from code alone (no database, configuration
+# or network). A release from before that script, or one where it cannot run, is compared by the
+# file the tools are defined in, as it used to be.
+# >>> tools-changed (deploy tests run this block on its own)
 listing=packages/contract/src/mcp.ts
-if [[ -n "${previous}" && "${previous}" != "${RELEASE}" && -f "${previous}/${listing}" ]] &&
-  ! cmp -s "${previous}/${listing}" "${RELEASE}/${listing}"; then
+tool_listing() {
+  [[ -f "$1/apps/api/src/mcp/listing.ts" ]] || return 1
+  local hash
+  hash=$(cd "$1" && timeout 60 /usr/local/bin/bun apps/api/src/mcp/listing.ts 2>/dev/null) || return 1
+  [[ "${hash}" =~ ^[0-9a-f]{64}$ ]] || return 1
+  echo "${hash}"
+}
+tools_changed=""
+if [[ -n "${previous}" && "${previous}" != "${RELEASE}" ]]; then
+  if old_tools=$(tool_listing "${previous}") && new_tools=$(tool_listing "${RELEASE}"); then
+    [[ "${old_tools}" == "${new_tools}" ]] || tools_changed=1
+  elif [[ -f "${previous}/${listing}" ]] && ! cmp -s "${previous}/${listing}" "${RELEASE}/${listing}"; then
+    tools_changed=1
+  fi
+fi
+# <<< tools-changed
+if [[ -n "${tools_changed}" ]]; then
   if [[ "${VERBATIM_KEEP_DEEPTUTOR:-}" == 1 ]]; then
     echo "MCP 工具说明有变化；按 VERBATIM_KEEP_DEEPTUTOR=1 没有重启 DeepTutor，它重连之前用的还是旧说明。"
   elif command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx deeptutor; then
