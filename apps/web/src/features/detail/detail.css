@@ -797,6 +797,15 @@
   .detail-player {
     grid-area: player;
   }
+  /* On a short window (a laptop 768 high) the player gives up height before the transcript does:
+     it keeps the transcript about 300px (eight lines) below it, keeps its 16:9 shape, and never
+     gets shorter than 35% of the window. With room to spare it is the column's width as before.
+     470px: the top bar and margins (108), the player's footer and the gaps (42), 300 of text,
+     some 20 for a footer on two lines. */
+  .detail-player .frame-box {
+    width: min(100%, calc(max(35dvh, 100dvh - 470px) * 16 / 9));
+    margin-inline: auto;
+  }
   .detail-transcript {
     grid-area: transcript;
     min-height: 0;
