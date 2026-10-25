@@ -11,7 +11,7 @@ import {
   type Unfinished,
   UnfinishedRecognition,
 } from "@verbatim/core";
-import { type HttpFailure, providerFailure, throwIfAborted } from "../failures";
+import { classifyProblem, HttpFailure, providerFailure, throwIfAborted } from "../failures";
 import { type PlannedChunk, planChunks, planWithin, type Silences } from "../media/chunks";
 import { detectSilences, extractMp3, extractPcm, type MediaTools } from "../media/tools";
 import { wavFromPcm } from "../media/wav";
@@ -55,12 +55,14 @@ export type TranscribeContext = {
 export const MAX_MISSING_SHARE = 0.2;
 
 /**
- * Pieces in a row a recognizer may fail before it is given no more of this audio. One failure
- * after all its retries can be bad luck with that piece; two in a row, with nothing coming back in
- * between, are the provider, and every further piece would wait out the same retries (and might
- * be paid for and thrown away).
+ * When a recognizer that is not refused for its account is given no more of this audio: at least
+ * this many of its pieces failed with trouble that outlasted their retries (too many requests, a
+ * 5xx, a connection that dropped or went quiet), and they are at least half of the pieces it has
+ * finished. That is a provider that is down, where every further piece would wait out the same
+ * retries. Failures here and there among pieces that come back are bad luck, and so are answers
+ * the provider gave (a request turned down, a broken answer): they stop nothing.
  */
-const FAILURES_IN_A_ROW = 2;
+const DOWN_AFTER = 3;
 
 /**
  * How much sound above an ordinary pause (`PlannedChunk.soundMs`) makes a recognizer's "nobody
@@ -592,7 +594,8 @@ class Carry implements Unfinished {
 
 type Outcome =
   | { heard: Heard; refusal: HttpFailure | null }
-  | { short: Short; failure: unknown }
+  /** `troubled`: trouble that outlasted its retries, which says the provider may be down. */
+  | { short: Short; failure: unknown; troubled?: boolean }
   /** No text from this one either, for a piece an earlier recognizer failed at. */
   | { emptied: true };
 
@@ -639,15 +642,16 @@ async function hear(
   } catch (error) {
     if (signal.aborted) throw error;
     const failure = providerFailure("asr", label, error);
-    return { short: forAccount(failure) ? "account" : "failed", failure };
+    const troubled = error instanceof HttpFailure && classifyProblem(error.problem) === "transient";
+    return { short: forAccount(failure) ? "account" : "failed", failure, troubled };
   }
 }
 
 /**
  * This recognizer's turn: every piece of the work still without text (cut to its measure first),
  * side by side. A piece that fails is left for whoever comes next and the others go on, until the
- * recognizer is refused for its account, or fails `FAILURES_IN_A_ROW` pieces in a row: then no
- * more are started, and the pieces it never started are left for the same reason.
+ * recognizer is refused for its account or looks down (`DOWN_AFTER`): then no more are started,
+ * and the pieces it never started are left for the same reason.
  */
 async function takeTurn(
   ctx: TranscribeContext,
@@ -681,7 +685,9 @@ async function takeTurn(
   const started = new Set<Piece>();
   // Set by whichever piece ends this recognizer's turn.
   const halt: { why: { short: Short; failure: unknown } | null } = { why: null };
-  let inARow = 0;
+  // Pieces this turn has finished, whatever came of them, and those that failed with trouble.
+  let finished = 0;
+  let troubled = 0;
   await runEach(
     todo,
     () => width,
@@ -698,9 +704,9 @@ async function takeTurn(
         work.signal,
         label,
       );
+      finished++;
       if ("heard" in outcome) {
         Object.assign(piece, { ...outcome, round, short: null, emptiedBy: null, failure: null });
-        inARow = 0;
         report();
         arrived();
         return;
@@ -713,9 +719,9 @@ async function takeTurn(
       }
       piece.short = outcome.short;
       piece.failure = outcome.failure;
-      // An answer with no words in it says nothing about the provider's state.
-      if (outcome.short === "unheard") return;
-      if (outcome.short === "account" || ++inARow >= FAILURES_IN_A_ROW) halt.why ??= outcome;
+      if (outcome.troubled) troubled++;
+      const down = troubled >= DOWN_AFTER && troubled * 2 >= finished;
+      if (outcome.short === "account" || down) halt.why ??= outcome;
     },
   );
   const stop = halt.why;

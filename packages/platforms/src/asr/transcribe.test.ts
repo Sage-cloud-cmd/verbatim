@@ -24,6 +24,7 @@ import { type PlannedChunk, planChunks } from "../media/chunks";
 import { prepareAudio } from "../media/prepare";
 import { detectSilences } from "../media/tools";
 import { DASHSCOPE_MAX_CHUNK_MS } from "./dashscope";
+import { OPENAI_MAX_CHUNK_MS } from "./openai";
 import { sentencesFromWords, type Word } from "./sentences";
 import { settledSentences, transcribe } from "./transcribe";
 
@@ -561,7 +562,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
      */
     function providers(
       audio: Audio,
-      answers: Record<number, () => Response> = {},
+      answers: Record<number, () => Response | Promise<Response>> = {},
       script: Script = { statuses: ["RUNNING"] },
       backupText = "备用。",
     ) {
@@ -705,16 +706,102 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       );
     });
 
-    test("two chunks failing in a row give that recognizer no more; one failure between successes does not", async () => {
-      const inARow = providers(six, { 1: invalid, 2: invalid });
-      const stop = await stoppedShort(recognise(inARow.fetch, six, credentials, { lanes: 1 }).done);
-      expect(inARow.asked).toEqual([0, 1, 2]);
-      expect(stop.unfinished.left).toEqual([span(six, 1, 5)]);
+    test("quick failures side by side, before anything has come back, do not stop the recognizer", async () => {
+      // Side by side: the first and third fail at once, the second and fourth take their time.
+      const slow = async () => {
+        await Bun.sleep(40);
+        return Response.json({
+          output: { text: "…", sentence: { words: [word(0, 1_000, "慢", "。")] } },
+        });
+      };
+      const { fetch, asked } = providers(six, { 0: invalid, 1: slow, 2: invalid, 3: slow });
+      const stop = await stoppedShort(recognise(fetch, six, credentials, { lanes: 4 }).done);
+      expect(asked.toSorted()).toEqual([0, 1, 2, 3, 4, 5]);
+      expect(stop.unfinished.left).toEqual([span(six, 0), span(six, 2)]);
+    });
 
-      const apart = providers(six, { 1: invalid, 3: invalid });
-      const kept = await stoppedShort(recognise(apart.fetch, six, credentials, { lanes: 1 }).done);
-      expect(apart.asked).toEqual([0, 1, 2, 3, 4, 5]);
-      expect(kept.unfinished.left).toEqual([span(six, 1), span(six, 3)]);
+    describe("a provider that is down", () => {
+      let twenty: Audio = { path: "", durationMs: 0, plan: [] };
+      beforeAll(async () => {
+        // Twenty tones of 10 to 15.7 s: a chunk each for 硅基流动, told apart by their length.
+        const seconds = Array.from({ length: 20 }, (_, i) => Math.round((10 + i * 0.3) * 10) / 10);
+        const audio = await tones("twenty", seconds, 0.5);
+        const signal = new AbortController().signal;
+        const silences = await detectSilences(tools, audio.path, audio.durationMs, signal);
+        twenty = { ...audio, plan: planChunks(audio.durationMs, silences, OPENAI_MAX_CHUNK_MS) };
+        expect(twenty.plan).toHaveLength(20);
+      });
+      const siliconflow: Credentials = {
+        provider: "siliconflow",
+        baseUrl: null,
+        model: "FunAudioLLM/SenseVoiceSmall",
+        apiKey: KEY,
+      };
+      /**
+       * 硅基流动 answering `failing` (503 unless told otherwise) for the chunks in `down` (every one,
+       * with `all`), and words otherwise, after `slowMs`.
+       */
+      function siliconflowFor(
+        down: Set<number> | "all",
+        { slowMs = 0, failing = () => new Response("busy", { status: 503 }) } = {},
+      ) {
+        const asked = new Set<number>();
+        const { fetch } = fakeFetch(async (request) => {
+          const file = (request.body as FormData).get("file") as File;
+          const ms = (file.size - 44) / 32;
+          const index = twenty.plan.reduce(
+            (best, chunk, i) =>
+              Math.abs(ms - (chunk.endMs - chunk.startMs)) <
+              Math.abs(ms - ((twenty.plan[best]?.endMs ?? 0) - (twenty.plan[best]?.startMs ?? 0)))
+                ? i
+                : best,
+            0,
+          );
+          asked.add(index);
+          if (down === "all" || down.has(index)) return failing();
+          await Bun.sleep(slowMs);
+          return Response.json({ text: `第${index}段。` });
+        });
+        return { fetch, asked };
+      }
+
+      test("is given no more of the audio once trouble has outlasted the retries for several of its chunks and most of what it finished", async () => {
+        const { fetch, asked } = siliconflowFor("all");
+        const stop = await stoppedShort(recognise(fetch, twenty, siliconflow).done);
+        expect(stop.code).toBe("asr_failed");
+        // Four side by side, two more as the first ones gave up, and then no more.
+        expect(asked.size).toBeLessThanOrEqual(6);
+        expect(stop.unfinished.left).toEqual([span(twenty, 0, 19)]);
+        expect(lines.some((line) => line.includes("不再接新的段"))).toBe(true);
+      });
+
+      test("the first chunks to fail before anything else is back do not stop it", async () => {
+        // Dropped connections: waited out without slowing the others down, so these two are
+        // given up while nothing has come back yet.
+        const dropped = (): Response => {
+          throw new TypeError("socket closed");
+        };
+        const { fetch, asked } = siliconflowFor(new Set([0, 1]), { slowMs: 150, failing: dropped });
+        const stop = await stoppedShort(recognise(fetch, twenty, siliconflow).done);
+        expect(asked.size).toBe(20);
+        expect(stop.unfinished.left).toEqual([span(twenty, 0, 1)]);
+      });
+
+      test("answers the provider does give, a request turned down however often, stop nothing", async () => {
+        const turnedDown = () => Response.json({ code: "InvalidParameter" }, { status: 400 });
+        const half = new Set([0, 2, 4, 6, 8, 10, 12, 14, 16, 18]);
+        const { fetch, asked } = siliconflowFor(half, { failing: turnedDown });
+        await stoppedShort(recognise(fetch, twenty, siliconflow).done);
+        expect(asked.size).toBe(20);
+      });
+
+      test("trouble here and there among chunks that come back stops nothing", async () => {
+        const { fetch, asked } = siliconflowFor(new Set([0, 7, 14]));
+        const stop = await stoppedShort(recognise(fetch, twenty, siliconflow).done);
+        expect(asked.size).toBe(20);
+        expect(stop.unfinished.left).toEqual([span(twenty, 0), span(twenty, 7), span(twenty, 14)]);
+        expect(lines.some((line) => line.includes("不再接新的段"))).toBe(false);
+      });
     });
 
     test("chunks with sound that 百炼 hears no voice in, one after another, do not stop it: they say nothing about its state", async () => {
