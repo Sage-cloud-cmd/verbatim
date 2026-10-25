@@ -43,7 +43,8 @@ Verbatim 对应完整 release 为 `/opt/verbatim/releases/e6f4313-mcp-learning-2
 `transcribe_video` 和 `get_video_status` 自己等转录并报告进度（Verbatim 0.4.0 起），返回里的 `next` 告诉模型下一步。这些都在 Verbatim 这边，DeepTutor 升级不受影响；补丁失效时，工具说明和返回文字仍会把同样的指引带给模型。
 
 - DeepTutor 每个 MCP 服务有自己的工具超时（`tool_timeout`，默认 30 秒，上限 600 秒；`add-friend.sh` 开通的是 120 秒），进度通知不会延长它。Verbatim 单次调用默认只等 25 秒（`/etc/verbatim/verbatim.env` 的 `VERBATIM_MCP_WAIT_SECONDS`），没转完就让模型接着调 `get_video_status`。
-- 想让一次调用等得更久：先确认这台服务器上每个 DeepTutor 账号的 Verbatim 服务 `tool_timeout` 都不小于 120，再把 `VERBATIM_MCP_WAIT_SECONDS` 调到 100 并重启 `verbatim-api`。顺序反了会出现「MCP tool call timed out」。
+- 不要把单次等待调长：DeepTutor 1.6.14 的 HTTP 读超时是 60 秒，排队时没有进度可发，超过 60 秒的等待会被它掐断；而且从 2026-10-25 起，Verbatim 只在「再等两次左右就能转完」时才叫模型接着等，否则这一轮先交出已识别的部分和预计时间，单次等待调长只会让一轮等得更久。`VERBATIM_MCP_WAIT_SECONDS` 保持 25。
+- 一轮里模型能调用工具的次数由 DeepTutor 的 `capabilities.chat.max_rounds` 决定（1.6.14 默认 8）。长视频要多等几次时可以在 DeepTutor 设置里调到 16 左右；这是 DeepTutor 的设置，不归 Verbatim 管，改前先在设置页确认这一项存在。
 - 进度靠事件流送达：nginx 的 `/mcp` 必须保持 `proxy_buffering off`（`deploy/nginx.conf` 已是）。
 
 # 多用户：每位朋友一个 DeepTutor 账号，连自己的 Verbatim
