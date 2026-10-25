@@ -352,7 +352,11 @@ export function createPageUi() {
 
     const choice = s.tabChoice ?? defaultTab(video, s.notes !== null);
     notesTab.toggleAttribute("data-alert", video.notes.state === "failed");
-    transcriptTab.toggleAttribute("data-alert", video.transcript.state === "failed");
+    // A failure, or a new transcription that did not work out over the text still shown.
+    const transcriptAlert =
+      video.transcript.state === "failed" ||
+      (video.transcript.state === "ready" && video.transcript.retryFailed !== undefined);
+    transcriptTab.toggleAttribute("data-alert", transcriptAlert);
 
     const draft = video.notes.state === "generating" ? video.notesDraft : null;
     const notesError = s.actionError?.action === "regenerate_notes" ? s.actionError.message : null;

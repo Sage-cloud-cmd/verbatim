@@ -7,6 +7,7 @@ import {
   importHint,
   type Problem,
   problemText,
+  retryFailedText,
   SLOW_RETRYING,
   SPEAKERS_PENDING,
   transcriptStatus,
@@ -155,14 +156,24 @@ function readProblem(problem: Problem, actions: ViewActions): HTMLElement {
   );
 }
 
-/** Stage and bar while the transcript is queued, fetched or transcribed; nothing otherwise. */
+/**
+ * Stage and bar while the transcript is queued, fetched or transcribed; nothing otherwise. The bar
+ * fills as far as the server says (the audio fetched so far, then the transcribing), and sweeps
+ * while that is not known.
+ */
 export function progressBlock(state: TranscriptState): Node[] {
   if (state.state !== "queued" && state.state !== "fetching" && state.state !== "transcribing") {
     return [];
   }
   const fill = h("i");
   const bar = h("div", { class: "bar", attrs: { "aria-hidden": "true" } }, fill);
-  if (state.state === "transcribing") fill.style.width = `${state.progress}%`;
+  const percent =
+    state.state === "transcribing"
+      ? state.progress
+      : state.state === "fetching"
+        ? (state.progress ?? null)
+        : null;
+  if (percent !== null) fill.style.width = `${percent}%`;
   else bar.dataset.indeterminate = "";
   return [
     h("div", { class: "stage", attrs: { role: "status" }, text: transcriptStatus(state) }),
@@ -351,6 +362,14 @@ export function transcriptTop(input: TranscriptInput, actions: ViewActions): Nod
         ? note("info", "正在重新转录，好了会替换下面的原文。", null)
         : empty(null, "原文正在生成，好了会自动显示在这里。"),
     );
+  }
+  if (state.state === "ready" && state.retryFailed) {
+    // The text below is the earlier transcript: say so, why the new one did not come, and try again.
+    const failed = state.retryFailed;
+    const again = input.transcribeAgain
+      ? failureActions(failed, "再试一次", actions.retry, input.busy === "retry", actions)
+      : [];
+    nodes.push(note("warn", retryFailedText(failed), failed.detail, ...again));
   }
   if (state.state === "failed") {
     // No audio on the server to transcribe from again: the page itself can hand it over again.
