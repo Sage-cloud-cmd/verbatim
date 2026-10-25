@@ -1,6 +1,13 @@
 import { platformNames, recognizePage } from "../capture/pages";
 import type { Result } from "../lib/api";
-import { importStageText, launcherLabel, problemText, soFarLine, statusLine } from "../lib/labels";
+import {
+  enginesShared,
+  importStageText,
+  launcherLabel,
+  problemText,
+  soFarLine,
+  statusLine,
+} from "../lib/labels";
 import type { BackgroundRequest, ImportProgress, PageTarget } from "../lib/messages";
 import type { PanelPosition, Prefs } from "../lib/prefs";
 import { transcriptRevision } from "../lib/refresh";
@@ -418,6 +425,7 @@ export function createPageUi() {
     const info = record
       ? {
           backupBecause: record.backupBecause ?? null,
+          partialBackup: enginesShared(record.engine),
           gaps: record.gaps ?? [],
           speakersMissing: record.speakersMissing ?? null,
         }
