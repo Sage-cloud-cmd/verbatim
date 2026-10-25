@@ -43,9 +43,13 @@ afterAll(async () => {
   await page.close();
 });
 const { SearchBox, SearchResults, useLibrarySearch } = (await import(untyped("./Search.tsx"))) as {
-  SearchBox: FunctionComponent<{ value: string; onChange: (v: string) => void }>;
+  SearchBox: FunctionComponent<{
+    value: string;
+    onChange: (v: string) => void;
+    onSubmit?: (v: string) => void;
+  }>;
   SearchResults: FunctionComponent<{ search: unknown }>;
-  useLibrarySearch: (term: string) => unknown;
+  useLibrarySearch: (term: string, asked?: string | null) => unknown;
 };
 
 const hit = (n: number, match: "title" | "transcript" = "transcript"): SearchHit => ({
@@ -193,11 +197,52 @@ test("a later page adds its lines to the rows already there", async () => {
   expect(rows(page.document.body).map((row) => row.lines.length)).toEqual([2, 1]);
 });
 
+test("a video with many matches shows three until opened, so the next videos stay in sight", async () => {
+  page.api.answer("GET /api/search", {
+    json: {
+      hits: [...[50, 10, 30, 5, 70].map((s) => line(1, s)), line(2, 20)],
+      total: 6,
+      nextCursor: null,
+    },
+  });
+  await search();
+  const toggle = () => page.document.body.querySelector(".hit-more");
+  const shownTimes = () =>
+    rows(page.document.body).map((row) => row.lines.map((href) => href?.replace(/^.*t=/, "")));
+  expect(shownTimes()).toEqual([["10000", "30000", "50000"], ["20000"]]);
+  expect(toggle()?.textContent).toBe("还有 2 处 · 展开");
+
+  await page.fire(toggle() as Element, "click");
+  expect(shownTimes()[0]).toEqual(["5000", "10000", "30000", "50000", "70000"]);
+  expect(toggle()?.textContent).toBe("收起");
+  expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+
+  await page.fire(toggle() as Element, "click");
+  expect(shownTimes()[0]).toHaveLength(3);
+});
+
+test("a new search starts with every row closed", async () => {
+  page.api.answer("GET /api/search", {
+    json: { hits: [50, 10, 30, 5, 70].map((s) => line(1, s)), total: 5, nextCursor: null },
+  });
+  const view = await results("梯度");
+  const toggle = () => page.document.body.querySelector(".hit-more");
+  await page.fire(toggle() as Element, "click");
+  expect(toggle()?.textContent).toBe("收起");
+  await view.change("梯度下降");
+  expect(toggle()?.textContent).toBe("还有 2 处 · 展开");
+});
+
 /** The search box with a term in it, and the fingers that use it: Enter, and the ✕. */
 async function searchBox(term: string) {
   const terms: string[] = [];
+  const submitted: string[] = [];
   const view = await page.show(
-    createElement(SearchBox, { value: term, onChange: (v) => terms.push(v) }),
+    createElement(SearchBox, {
+      value: term,
+      onChange: (v) => terms.push(v),
+      onSubmit: (v) => submitted.push(v),
+    }),
   );
   // The page's stand-in elements have no blur() of their own.
   const blurred: string[] = [];
@@ -210,6 +255,7 @@ async function searchBox(term: string) {
   return {
     input,
     terms,
+    submitted,
     blurred,
     press: (props: Record<string, unknown>) => page.fire(input(), "keydown", props),
     clear: () => page.fire(view.container.querySelector(".search-clear") as Element, "click"),
@@ -223,6 +269,8 @@ test("the keyboard's 搜索 key closes the keyboard so the results can be seen",
   expect(hint?.value).toBe("search");
   await box.press({ key: "Enter", keyCode: 13 });
   expect(box.blurred).toEqual(["INPUT"]);
+  // And it asks for the term, however short (see below).
+  expect(box.submitted).toEqual(["梯度"]);
 });
 
 test("the Enter that picks a pinyin candidate is not a search", async () => {
@@ -232,6 +280,59 @@ test("the Enter that picks a pinyin candidate is not a search", async () => {
   await box.press({ key: "Enter", keyCode: 229 });
   await box.press({ key: "a", keyCode: 65 });
   expect(box.blurred).toEqual([]);
+  expect(box.submitted).toEqual([]);
+});
+
+// ---------------------------------------------------------------- a single character
+
+/** The results for `term` as typed (`asked`: the term Enter was pressed on); the requests sent. */
+async function results(term: string, asked: string | null = null) {
+  const Host = ({ t, a }: { t: string; a: string | null }) =>
+    createElement(SearchResults, { search: useLibrarySearch(t, a) });
+  const view = await page.show(createElement(Host, { t: term, a: asked }));
+  await page.wait(400);
+  return {
+    text: () => view.container.textContent ?? "",
+    asked: () => requested.filter((url) => url.includes("/api/search")),
+    /** The same page, the term changed (typed on, deleted back). */
+    async change(next: string, nextAsked: string | null = asked) {
+      await view.render(createElement(Host, { t: next, a: nextAsked }));
+      await page.wait(400);
+    },
+  };
+}
+
+test("a single character typed is not searched: a second one, or Enter, is", async () => {
+  page.api.answer("GET /api/search", { json: { hits: [hit(1)], total: 1, nextCursor: null } });
+  const one = await results("梯");
+  expect(one.asked()).toEqual([]);
+  expect(one.text()).toContain("再输入一个字，或按回车搜索「梯」。");
+  expect(one.text()).not.toContain("搜索中");
+
+  await one.change("梯度");
+  expect(one.asked()).toHaveLength(1);
+  expect(one.asked()[0]).toContain(`q=${encodeURIComponent("梯度")}`);
+
+  requested.length = 0;
+  const entered = await results("梯", "梯");
+  expect(entered.asked()).toHaveLength(1);
+  expect(entered.text()).toContain("1 条");
+});
+
+test("going back to one character shows no hits of the longer term, but keeps its own", async () => {
+  page.api.answer("GET /api/search", { json: { hits: [hit(1)], total: 1, nextCursor: null } });
+  const view = await results("梯度");
+  expect(view.text()).toContain("1 条");
+  await view.change("梯");
+  expect(view.text()).toContain("再输入一个字");
+  expect(view.text()).not.toContain("视频 1");
+
+  // Searched with Enter, then come back to (from a result): its hits are there, not the hint.
+  await view.change("x", "x");
+  expect(view.text()).toContain("视频 1");
+  await view.change("x", null);
+  expect(view.text()).toContain("视频 1");
+  expect(view.text()).not.toContain("再输入一个字");
 });
 
 test("clearing the box leaves the cursor in it, for the next word", async () => {
