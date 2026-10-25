@@ -7,6 +7,7 @@ import {
   JobFailure,
   type Library,
   NO_LINK,
+  noAudioReason,
   type Platforms,
   UNSUPPORTED_LINK,
 } from "@verbatim/core";
@@ -769,9 +770,7 @@ test("transcribing again needs audio: fetched again, the original, or the kept a
   for (const id of ["up", "xe"]) expect(await again(id)).toBe(false);
   expect(await again("dy")).toBe(true);
   expect(await refusal("up")).toBe("音频已经不在服务器上了，请重新上传这个文件");
-  expect(await refusal("xe")).toBe(
-    "音频已经不在服务器上了：删除这个视频后，回到视频页面用浏览器扩展重新导入",
-  );
+  expect(await refusal("xe")).toBe(noAudioReason("xiaoe"));
 
   // The upload's original back, the audio kept after the lesson's transcription.
   mkdirSync(join(server.paths.sources, "up"), { recursive: true });
@@ -785,6 +784,28 @@ test("transcribing again needs audio: fetched again, the original, or the kept a
   // A kept-audio row without its file is no audio.
   rmSync(join(server.paths.media, "xe"), { recursive: true });
   expect(await again("xe")).toBe(false);
+});
+
+test("a 小鹅通 lesson whose audio never arrived is handed over again from its page, without deleting it", async () => {
+  const lesson: ImportRequest = {
+    kind: "media",
+    pageUrl: "https://appabc.h5.xet.pomoho.com/p/course/video/v_66a1b2c3d4e5f",
+    title: "第一课",
+    mediaUrl: "https://media.example.test/expired/audio.m4a",
+  };
+  const { video } = await library.importFromExtension("alice", lesson);
+  await server.downloads.idle();
+  const failed = await library.getVideo("alice", video.id);
+  expect(failed).toMatchObject({ transcript: { state: "failed" }, transcribeAgain: false });
+
+  // What the page is told to do (「重新交给 Verbatim」) works on the very same video.
+  const again = await library.importFromExtension("alice", {
+    ...lesson,
+    mediaUrl: "https://media.example.test/fresh/audio.m4a",
+  });
+  expect(again).toMatchObject({ reused: true, video: { id: video.id } });
+  await server.downloads.idle();
+  expect((await library.getVideo("alice", video.id)).transcript.state).toBe("queued");
 });
 
 test("categories and orders are worked out over the whole library, and pages follow them", async () => {
