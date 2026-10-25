@@ -164,6 +164,21 @@ test("a server told to stop does not go on waiting for a file", async () => {
   expect(slept()).toBe(2);
 });
 
+test("a file still arriving when the server is told to stop: this turn stops, and the user is told what to look at", async () => {
+  const link = await linked();
+  link.start();
+  const stop = new AbortController();
+  const { clock } = stagedClock({ 1: () => stop.abort() });
+  const ctx = tools(clock, 25);
+  ctx.stopping = stop.signal;
+  const result = await toolHandlers.get_upload_link(ctx, { link_id: link.id });
+  expect(result.structured).toMatchObject({ state: "open", uploading: true, next: "upload" });
+  expect(result.text).toContain("服务器正在重启");
+  expect(result.text).toContain("这一轮不要再调用 Verbatim 的工具");
+  expect(result.text).toContain("传断了就点「重试」");
+  expect(result.text).not.toContain("现在就再调用");
+});
+
 test("a file still arriving at the deadline: call again; one that has been arriving for too long: over to the user", async () => {
   const link = await linked();
   link.start();
