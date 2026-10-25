@@ -258,6 +258,23 @@
 .player-delete:hover {
   color: var(--danger);
 }
+/* Offered at the first jump in the B 站 player: the audio jumps without loading a page. A note
+   like the others, in the accent's quiet tint (a suggestion, not a warning). */
+.player-hint {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 8px 8px 13px;
+  background: var(--accent-soft);
+  color: var(--ink-2);
+}
+.player-hint > .icon {
+  margin-top: 0;
+  color: var(--accent);
+}
+.player-hint > .note-text {
+  flex-basis: 12em;
+}
 
 /* ------------------------------------------------------------------ transcript */
 
@@ -917,6 +934,9 @@
   }
   .player {
     gap: 0;
+  }
+  .player-hint {
+    margin-top: 8px;
   }
   .player-foot {
     gap: 3px 10px;
