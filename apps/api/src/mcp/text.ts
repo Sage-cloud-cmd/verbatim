@@ -128,6 +128,7 @@ export type Verdict = {
   etaBasis: McpEtaBasis | null;
   ageSeconds: number | null;
   serverStopping?: boolean;
+  outOfTurn?: boolean;
 };
 
 /** Where the page of transcript in an answer stands (`PageInfo` in the contract). */
@@ -149,7 +150,7 @@ export function nextStepText(
     transcribeAgain?: boolean;
     transcriptInfo?: VideoDetail["transcriptInfo"];
   },
-  { next, etaSeconds, etaBasis, ageSeconds, serverStopping }: Verdict,
+  { next, etaSeconds, etaBasis, ageSeconds, serverStopping, outOfTurn }: Verdict,
   page: Page | null = null,
   soFar: { shownToMs: number; nextFromSeconds?: number | null } | null = null,
 ): string {
@@ -215,6 +216,9 @@ export function nextStepText(
               ? `排在第 ${state.position} 位，前面还有 ${state.position - 1} 个视频`
               : "排在最前面，等正在转的视频空出位置就开始";
           return `还在排队：${ahead}，估不出什么时候轮到它。下一步：${meanwhile}告诉用户还在排队，请他大约 ${wait}后再来问，${back}`;
+        }
+        if (outOfTurn) {
+          return `还在处理：${label}，这一轮等不到它转完了，估不出还要多久。下一步：${meanwhile}告诉用户还没转完，请他大约 ${wait}后再来问，${back}`;
         }
         const spent = ageSeconds === null ? "" : `已经用了约 ${etaText(ageSeconds)}，`;
         return `还在处理：${label}，${spent}比平时久，估不出还要多久。下一步：${meanwhile}告诉用户这次转得比平时慢，请他大约 ${wait}后再来问，${back}`;
@@ -618,8 +622,10 @@ export function howMade(video: VideoDetail): string[] {
   if (info?.backupBecause) {
     // A backup that took over some chunks only is named with the primary ("a + b"), and its
     // reason says which stretches it made.
+    // Where the backup took over, it may have recognised nothing either (the reason then says
+    // so), so a partial one is not said to have made those stretches.
     const partly = info.engine?.includes(" + ") === true;
-    const who = partly ? "部分片段由备用服务识别" : "这次是备用服务识别的";
+    const who = partly ? "部分片段用了备用服务" : "这次是备用服务识别的，主服务没用上";
     lines.push(`${who}：${oneLine(info.backupBecause)}。`);
   }
   const gaps = info?.gaps ?? [];

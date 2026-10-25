@@ -167,29 +167,31 @@ describe("how a transcript was made", () => {
       speakersMissing: "音频超过 2 小时，没有区分",
     });
     const page = (await made.page()).text;
-    expect(page).toContain("这次是备用服务识别的：主识别欠费。");
+    expect(page).toContain("这次是备用服务识别的，主服务没用上：主识别欠费。");
     expect(page).toContain(
       "这几段没识别出来：12:00–13:30、45:10–46:00，原文里没有这些时间的内容，不要当成没讲话。",
     );
     expect(page).toContain("语音识别原文：没有分出说话人（音频超过 2 小时，没有区分）");
     expect(page).not.toContain("没有标注说话人");
     const context = (await made.context()).text;
-    expect(context).toContain("这次是备用服务识别的：主识别欠费。");
+    expect(context).toContain("这次是备用服务识别的，主服务没用上：主识别欠费。");
     expect(context).toContain("这几段没识别出来：12:00–13:30、45:10–46:00");
     expect(context).toContain("没有分出说话人：音频超过 2 小时，没有区分。");
   });
 
-  test("a backup that made some stretches only is said to have made those, not the whole", async () => {
+  test("a backup that took over some stretches only is said to have been used there, not to have made them", async () => {
+    // Where it took over it may have recognised nothing either, as its reason then says.
     const page = (
       await reading({
         engine: "dashscope/qwen-audio-3.1-asr-flash + siliconflow/Qwen/Qwen3-ASR-1.7B",
-        backupBecause: "百炼响应超时（只有 02:05–04:00 由备用服务识别，其余是主服务识别的）",
+        backupBecause: "02:05–04:00（百炼响应超时，备用服务也没识别出文字）",
       }).page()
     ).text;
     expect(page).toContain(
-      "部分片段由备用服务识别：百炼响应超时（只有 02:05–04:00 由备用服务识别，其余是主服务识别的）。",
+      "部分片段用了备用服务：02:05–04:00（百炼响应超时，备用服务也没识别出文字）。",
     );
     expect(page).not.toContain("这次是备用服务识别的");
+    expect(page).not.toContain("由备用服务识别：");
   });
 
   test("many missing stretches: the first ten, and how many in all", async () => {

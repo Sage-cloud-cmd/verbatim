@@ -13,7 +13,7 @@ import { testServer } from "../testing";
 import { fakeLibrary, fakePipeline, fakeVideo, noUploadLinks } from "./fake-library";
 import { dbPipeline } from "./index";
 import { type ToolContext, toolHandlers } from "./tools";
-import { type ProgressLog, type Run, WAITS_AHEAD, type WaitClock } from "./wait";
+import { type ProgressLog, type Run, SERIES_GAP_MS, WAITS_AHEAD, type WaitClock } from "./wait";
 
 // One DeepTutor turn: the model has 8 rounds for everything, each call that holds on takes one,
 // and after the transcript is there it still has to read it and answer. What a long video gets
@@ -79,6 +79,7 @@ function transcription(minutes: number, overrides: Partial<VideoDetail> = {}) {
     publicOrigin: "https://v.example.test",
     defaultWaitSeconds: 25,
     clock,
+    waitSeries: new Map(),
   };
   return { ctx, sleeps };
 }
@@ -120,6 +121,7 @@ function profile(progressAt: (seconds: number) => number | null) {
     defaultWaitSeconds: 25,
     clock,
     progressLog,
+    waitSeries: new Map(),
   };
   return { ctx, progressLog };
 }
@@ -335,4 +337,59 @@ test("the text so far is read from the worker's table, for the video's owner onl
   } finally {
     server.cleanup();
   }
+});
+
+/** A video that stays as `state` for as long as the test goes on. */
+function stuckAs(state: VideoDetail["transcript"], durationMs: number | null = 60 * MINUTE) {
+  const { ctx } = profile(() => 0);
+  const library = fakeLibrary([
+    fakeVideo("alice", "v1", { durationMs, transcript: state, notes: { state: "waiting" } }),
+  ]);
+  return { ...ctx, library };
+}
+
+test.each([
+  [
+    "queued for five minutes, second in line",
+    { state: "queued", position: 2 },
+    "排在第 2 位，前面还有 1 个视频",
+  ],
+  ["fetching a video of unknown size", { state: "fetching" }, "正在获取音频，这一轮等不到它转完了"],
+  ["stuck at 10%", { state: "transcribing", progress: 10 }, "转录中 10%，这一轮等不到它转完了"],
+] as const)(
+  "%s: no more calls than the turn has, then later with what is known",
+  async (_, state, says) => {
+    const ctx = stuckAs(state, state.state === "fetching" ? null : 60 * MINUTE);
+    const { calls, answer } = await turn(ctx);
+    expect(calls).toBe(1 + WAITS_AHEAD);
+    expect(answer.structured).toMatchObject({
+      next: "later",
+      eta_seconds: 180,
+      eta_basis: "recheck",
+    });
+    expect(answer.text.split("\n").at(-1)).toContain(says);
+  },
+);
+
+test("asked again after a pause, a fresh turn has its whole budget; right away, the same turn goes on", async () => {
+  const ctx = stuckAs({ state: "queued", position: 2 });
+  await turn(ctx);
+  const clock = ctx.clock as WaitClock;
+  // A moment later (the model calling once more in the same turn): nothing left to wait with.
+  await clock.sleep(10_000);
+  const same = await toolHandlers.get_video_status(ctx, { video_id: "v1" });
+  expect(same.structured.next).toBe("later");
+  // The person asks again later: one call of a new turn, held on for as usual.
+  await clock.sleep(SERIES_GAP_MS + 1_000);
+  const fresh = await toolHandlers.get_video_status(ctx, { video_id: "v1" });
+  expect(fresh.structured.next).toBe("wait");
+});
+
+test("pasting the link again is a new request: its turn has the whole budget", async () => {
+  const ctx = stuckAs({ state: "queued", position: 2 });
+  await turn(ctx);
+  const again = await toolHandlers.transcribe_video(ctx, {
+    url: "https://www.bilibili.com/video/BV1v1xxxxxxx",
+  });
+  expect(again.structured).toMatchObject({ reused: true, next: "wait" });
 });
