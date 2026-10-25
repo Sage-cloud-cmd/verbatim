@@ -49,6 +49,10 @@ export function keepProgress<V extends Pick<VideoSummary, "transcript" | "notes"
       ...transcript,
       progress: Math.max(before.transcript.progress, transcript.progress),
     };
+  // The audio arriving: a share once known stays at least that (a later answer may not know it).
+  const fetched = before?.transcript.state === "fetching" ? before.transcript.progress : null;
+  if (typeof fetched === "number" && transcript.state === "fetching")
+    transcript = { ...transcript, progress: Math.max(fetched, transcript.progress ?? 0) };
   if (before?.notes.state === "generating" && notes.state === "generating")
     notes = { ...notes, progress: Math.max(before.notes.progress, notes.progress) };
   return { ...after, transcript, notes };

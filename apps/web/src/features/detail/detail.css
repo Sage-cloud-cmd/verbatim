@@ -315,9 +315,18 @@
   font-size: 12px;
   color: var(--mute);
 }
-/* The backup made this transcript: the reason is worth seeing, the primary needs attention. */
+/* The backup made this transcript: the reason is worth seeing, the primary needs attention. The
+   same tone says what the transcript lacks: voices not told apart, stretches without text. */
 .transcript-note.transcript-backup {
   color: var(--warn);
+}
+/* The stretches without text, each a time chip as in the notes: a press plays it. */
+.transcript-gaps {
+  line-height: 2;
+}
+.transcript-gaps .ts-chip {
+  margin-left: 6px;
+  white-space: nowrap;
 }
 .transcript-body {
   flex: 1;

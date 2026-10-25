@@ -271,11 +271,21 @@ export function createMockApp(options: MockOptions = {}) {
         return { state: "queued", position: position > 0 ? position : null };
       }
       case "fetching":
-        return { state: "fetching" };
+        // Like the server: how much of the audio has arrived where the source says its size (the
+        // server downloads these itself); unknown otherwise.
+        return {
+          state: "fetching",
+          progress: SERVER_FETCHED.has(v.platform) ? (t.ticks === 0 ? 35 : 80) : null,
+        };
       case "transcribing":
         return { state: "transcribing", progress: t.progress };
       case "ready":
-        return { state: "ready" };
+        return v.retryFailed
+          ? {
+              state: "ready",
+              retryFailed: { code: v.retryFailed.error, detail: v.retryFailed.detail },
+            }
+          : { state: "ready" };
       case "failed":
         return { state: "failed", error: { code: t.error, detail: t.detail } };
     }
@@ -411,6 +421,8 @@ export function createMockApp(options: MockOptions = {}) {
               segmentCount: v.segments.length,
               revision,
               ...(v.speakersPending ? { speakersPending: true } : {}),
+              ...(v.gaps?.length ? { gaps: v.gaps } : {}),
+              ...(v.speakersMissing ? { speakersMissing: v.speakersMissing } : {}),
             },
       media: {
         available: media,
@@ -465,7 +477,14 @@ export function createMockApp(options: MockOptions = {}) {
       const t = v.transcript;
       if (t.phase === "fetching") {
         if (v.failWith) {
-          v.transcript = { phase: "failed", error: v.failWith, detail: null };
+          // Like the server: a transcription again that fails leaves the earlier transcript as
+          // it was, readable, and says why; only a first one fails the video.
+          if (v.segments.length > 0) {
+            v.transcript = { phase: "ready" };
+            v.retryFailed = { error: v.failWith, detail: null };
+          } else {
+            v.transcript = { phase: "failed", error: v.failWith, detail: null };
+          }
           continue;
         }
         v.durationMs ??= isLong(v)
@@ -594,6 +613,10 @@ export function createMockApp(options: MockOptions = {}) {
     v.segments = makeSegments(duration, speakersLater ? withoutSpeakers(lines) : lines);
     v.transcript = { phase: "ready" };
     v.transcriptRevision += 1;
+    // A transcript made whole by this attempt: nothing missing, nothing failed.
+    delete v.retryFailed;
+    delete v.gaps;
+    delete v.speakersMissing;
     // Transcribed: the original goes, the audio is kept (counted from now).
     v.original = false;
     if (v.platform !== "youtube") {
@@ -1061,6 +1084,8 @@ export function createMockApp(options: MockOptions = {}) {
       if (!transcribeAgain(v)) fail("conflict", noAudioReason(v.platform));
       requireCapacity(me.id);
       v.failWith = null;
+      // The attempt that failed is over: the new one says how it goes.
+      delete v.retryFailed;
       enqueueTranscript(v);
       return summary(v);
     },

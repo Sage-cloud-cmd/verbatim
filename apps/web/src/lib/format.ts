@@ -129,7 +129,8 @@ export function transcriptLabel(t: TranscriptState, workerDown = false): string 
       if (workerDown) return WORKER_DOWN;
       return t.position ? `排队中 · 第 ${t.position} 位` : "排队中";
     case "fetching":
-      return "正在获取音频";
+      // How much of the audio has arrived, when the source says how big it is.
+      return typeof t.progress === "number" ? `正在获取音频 ${t.progress}%` : "正在获取音频";
     case "transcribing":
       return `转录中 ${t.progress}%`;
     case "ready":

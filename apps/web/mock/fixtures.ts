@@ -91,6 +91,12 @@ export type MockVideo = {
    * `missing` claims one but has no picture behind it, so the page has to fall back.
    */
   cover: MockCover | "missing" | null;
+  /** It was transcribed again and that failed: why. The transcript there is the earlier one. */
+  retryFailed?: { error: JobErrorCode; detail: string | null };
+  /** Stretches of the audio with sound that came back without text. */
+  gaps?: { startMs: number; endMs: number }[];
+  /** Voices were to be told apart and are not: why, in plain words. */
+  speakersMissing?: string;
 };
 
 export type MockCover = { label: string; shade: number };
@@ -440,6 +446,9 @@ type SeedVideo = {
   notesExtra?: string;
   notesModel?: string;
   cover?: MockCover | "missing";
+  retryFailed?: MockVideo["retryFailed"];
+  gaps?: MockVideo["gaps"];
+  speakersMissing?: string;
 };
 
 function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
@@ -497,6 +506,9 @@ function build(ownerId: string, seed: SeedVideo, now: number): MockVideo {
     script: seed.script,
     cover: seed.cover ?? null,
     ...(ready && seed.speakersPending ? { speakersPending: { seen: false, ticks: 0 } } : {}),
+    ...(ready && seed.retryFailed ? { retryFailed: seed.retryFailed } : {}),
+    ...(ready && seed.gaps ? { gaps: seed.gaps } : {}),
+    ...(ready && seed.speakersMissing ? { speakersMissing: seed.speakersMissing } : {}),
   };
 }
 
@@ -688,6 +700,8 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       transcript: { phase: "failed", error: "download_failed", detail: null },
     },
     {
+      // A transcript with holes: two stretches came back without text, and the voices were to be
+      // told apart and were not.
       title: "讲座录音：如何做文献综述 #学习方法 #科研",
       platform: "upload",
       sourceUrl: null,
@@ -697,6 +711,11 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       transcript: { phase: "ready" },
       notes: "ai",
       media: true,
+      gaps: [
+        { startMs: 125_000, endMs: 171_000 },
+        { startMs: 298_000, endMs: 316_000 },
+      ],
+      speakersMissing: "区分说话人的那一步没成功（百炼返回 HTTP 500），文字照常可用",
     },
     {
       title: "访谈：一位博士的学习方法 #学习方法 #家庭教育",
@@ -726,6 +745,7 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       media: true,
     },
     {
+      // Transcribed again (to get the speakers) and that failed: the earlier text stays.
       title: "【概率论】贝叶斯定理直觉 #考研数学 #概率论",
       platform: "bilibili",
       sourceUrl: "https://www.bilibili.com/video/BV1R4411o7BS",
@@ -735,6 +755,11 @@ export function seedVideos(now = Date.now()): MockVideo[] {
       transcript: { phase: "ready" },
       notesJob: { phase: "generating", progress: 20 },
       cover: "missing",
+      retryFailed: {
+        error: "asr_quota_exceeded",
+        detail:
+          "百炼返回 HTTP 400（Arrearage）：Access denied, please make sure your account is in good standing.",
+      },
     },
   ];
   // Earlier this week and weeks ago, with shared hashtags and very different lengths.
