@@ -302,6 +302,24 @@ export function sentencesGivenUp(earlier: readonly Segment[], gaps: readonly Aud
   }).length;
 }
 
+/** What of `spans` lies outside every one of `cut`. */
+function outside(spans: readonly AudioSpan[], cut: readonly AudioSpan[]): AudioSpan[] {
+  return spans.flatMap((span) =>
+    cut.reduce<AudioSpan[]>(
+      (left, c) =>
+        left.flatMap((part) =>
+          c.endMs <= part.startMs || c.startMs >= part.endMs
+            ? [part]
+            : [
+                ...(c.startMs > part.startMs ? [{ startMs: part.startMs, endMs: c.startMs }] : []),
+                ...(c.endMs < part.endMs ? [{ startMs: c.endMs, endMs: part.endMs }] : []),
+              ],
+        ),
+      [{ startMs: span.startMs, endMs: span.endMs }],
+    ),
+  );
+}
+
 /** Stretches for people to read: the first few, then how many more. */
 function stretches(spans: readonly AudioSpan[]): string {
   const shown = spans
@@ -334,6 +352,11 @@ function asSpeech(
     // Where the backup was asked and came back without text too: it was used there all the same.
     if (tookOver.emptied?.length) {
       parts.push(`${stretches(tookOver.emptied)} 备用服务也没识别出文字`);
+    }
+    // What is still missing beyond that, when the backup stopped short itself (欠费, say).
+    const unfilled = outside(rest.gaps ?? [], tookOver.emptied ?? []);
+    if (unfilled.length > 0 && reasons.length > 1) {
+      parts.push(`${stretches(unfilled)} 备用服务没补上：${reasons[1]}`);
     }
     backupBecause = parts.length > 0 ? `${reasons[0]}（${parts.join("；")}）` : reasons.join("；");
   }

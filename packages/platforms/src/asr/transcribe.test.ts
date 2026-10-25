@@ -564,7 +564,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       audio: Audio,
       answers: Record<number, () => Response | Promise<Response>> = {},
       script: Script = { statuses: ["RUNNING"] },
-      backupText = "备用。",
+      backupText: string | (() => Response) = "备用。",
     ) {
       const route = bailian(script);
       const uploaded = new Map<string, number | "whole">();
@@ -584,7 +584,9 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
           const file = (request.body as FormData).get("file") as File;
           // 16 kHz mono 16-bit WAV: 32 bytes a millisecond after its header.
           sent.push((file.size - 44) / 32_000);
-          return Response.json({ text: backupText });
+          return typeof backupText === "string"
+            ? Response.json({ text: backupText })
+            : backupText();
         }
         if (request.url.startsWith(OSS)) {
           const form = request.body as FormData;
@@ -820,8 +822,8 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       const after = await stoppedShort(
         recognise(one.fetch, six, backup, { unfinished: first.unfinished }).done,
       );
-      // The real cause is still the first recognizer's.
-      expect(after.detail).toBe("百炼返回 HTTP 400（InvalidParameter）");
+      // Each recognizer says what it found itself; what is missing stays the first one's doing.
+      expect(after.detail).toBe("硅基流动在前面没识别出来的段里也没识别出文字");
       const result = after.unfinished.settle();
       expect(result.gaps).toEqual([span(six, 0)]);
       expect(result.tookOver).toEqual({ spans: [], all: false, emptied: [span(six, 0)] });
@@ -838,6 +840,34 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
           code: "asr_failed",
           detail: "百炼返回 HTTP 400（InvalidParameter）",
         }),
+      );
+    });
+
+    test("a backup refused for its account leaves what it was to fill as if there were no backup", async () => {
+      const broke = () => Response.json({ code: "insufficient_quota" }, { status: 402 });
+      const one = providers(six, { 0: invalid }, undefined, broke);
+      const first = await stoppedShort(recognise(one.fetch, six, credentials).done);
+      // One piece at a time: refused at the first, it never starts the others.
+      const after = await stoppedShort(
+        recognise(one.fetch, six, backup, { unfinished: first.unfinished, lanes: 1 }).done,
+      );
+      expect(after.code).toBe("asr_quota_exceeded");
+      expect(one.sent).toHaveLength(1);
+      // One chunk in six missing is not too much: the transcript is what the primary made.
+      const result = after.unfinished.settle();
+      expect(result.gaps).toEqual([span(six, 0)]);
+      expect(texts(result.segments)).toEqual(["甲1。", "甲2。", "甲3。", "甲4。", "甲5。"]);
+      expect(result.tookOver).toBeUndefined();
+      expect(result.engine).toBe("dashscope/qwen-audio-3.1-asr-flash");
+
+      // What the primary's own account left is still the failure, the backup refused as well.
+      const both = providers(six, { 5: arrears }, undefined, broke);
+      const stop = await stoppedShort(recognise(both.fetch, six, credentials).done);
+      const refused = await stoppedShort(
+        recognise(both.fetch, six, backup, { unfinished: stop.unfinished }).done,
+      );
+      expect(() => refused.unfinished.settle()).toThrow(
+        expect.objectContaining({ code: "asr_quota_exceeded" }),
       );
     });
 
