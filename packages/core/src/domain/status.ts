@@ -52,9 +52,11 @@ export function transcriptState(input: VideoStatusInput): TranscriptState {
   const job = input.transcribeJob;
   if (job?.state === "queued") return { state: "queued", position: input.queuePosition };
   if (job?.state === "running") {
-    return job.stage === "transcribing"
-      ? { state: "transcribing", progress: clampProgress(job.progress) }
-      : { state: "fetching" };
+    const progress = clampProgress(job.progress);
+    if (job.stage === "transcribing") return { state: "transcribing", progress };
+    // How much of the audio is in, when the source said how big it is. A download that cannot
+    // tell (a stream, the audio kept from before) stays at 0: no measurement, so none is shown.
+    return progress > 0 ? { state: "fetching", progress } : { state: "fetching" };
   }
   if (failedAfter(job, input.transcript?.updatedAt ?? null)) {
     const error = jobError(job);

@@ -28,6 +28,11 @@ test("transcript state follows the latest job, then the stored transcript", () =
       { state: "queued", position: 3 },
     ],
     [{ transcribeJob: job("running", { stage: "fetching" }) }, { state: "fetching" }],
+    // How much of the audio is in, once the download says; nothing measured is no number.
+    [
+      { transcribeJob: job("running", { stage: "fetching", progress: 37.4 }) },
+      { state: "fetching", progress: 37 },
+    ],
     [
       { transcribeJob: job("running", { stage: "transcribing", progress: 41.6 }) },
       { state: "transcribing", progress: 42 },
