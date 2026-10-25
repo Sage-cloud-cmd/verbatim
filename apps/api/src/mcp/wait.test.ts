@@ -92,6 +92,8 @@ type Stage = {
   runs?: { own?: Run[]; site?: Run[] };
   /** Whether a worker is there. */
   alive?: boolean;
+  /** Whether the server counts the turn's calls (`WaitSeries`), as the endpoint does. */
+  series?: boolean;
 };
 
 /** A pipeline over `clock` that answers as the real one would for what `stage` describes. */
@@ -134,6 +136,7 @@ function scene(videos: FakeVideo[], stage: Stage = {}) {
     publicOrigin: "https://v.example.test",
     defaultWaitSeconds: stage.wait ?? 25,
     clock,
+    ...(stage.series ? { waitSeries: new Map() } : {}),
   };
   const status = async (wait_seconds?: number) => {
     const result = await toolHandlers.get_video_status(ctx, { video_id: "v1", wait_seconds });
@@ -345,50 +348,57 @@ describe("holding on for the transcript", () => {
     ).toMatchObject({ next: "wait", eta_seconds: 10, eta_basis: "progress" });
   });
 
-  test("with nothing to say when, a job is waited for only as far past what was expected as the turn can wait", async () => {
-    // Expected after 30 seconds; at 10% nothing says when it ends; five waits of 25 are 125.
+  test("with nothing to say when, a job is waited for as long as the turn has calls for it, and no longer", async () => {
+    // Expected after 30 seconds; at 10% nothing says when it ends.
     const quick = { own: [ran(10, 30)] };
-    const overdue = (age: number) =>
-      scene([long(10, transcribing(10))], { age, runs: quick }).status(0);
-    expect(await overdue(154)).toMatchObject({ next: "wait", eta_seconds: null, eta_basis: null });
-    const given = await overdue(156);
-    expect(given).toMatchObject({ next: "later", eta_seconds: 180, eta_basis: "recheck" });
-    expect(given.lastLine).toContain("比平时久，估不出还要多久");
-    expect(given.lastLine).toContain("这一轮不要再等");
+    const made = scene([long(10, transcribing(10))], { age: 60, runs: quick, series: true });
+    const answers: string[] = [];
+    for (let call = 0; call < 8; call++) {
+      const result = await made.status();
+      answers.push(result.next);
+      if (result.next !== "wait") {
+        expect(result).toMatchObject({ eta_seconds: 180, eta_basis: "recheck" });
+        expect(result.lastLine).toContain("这一轮等不到它转完了，估不出还要多久");
+        expect(result.lastLine).not.toContain("比平时久");
+        break;
+      }
+    }
+    // The first call and five more: with loading the tools and the answer, the turn's eight.
+    expect(answers).toEqual(["wait", "wait", "wait", "wait", "wait", "later"]);
   });
 
-  test("three minutes in the queue, or fetching a video of unknown length, is late too", async () => {
+  test("queued, or fetching a video of unknown length, a job is never late for its age: the turn's calls decide", async () => {
     const unknown = { durationMs: null };
-    const waiting = await scene([scripted([queued], unknown)], { age: 181 }).status();
-    expect(waiting).toMatchObject({ next: "later", eta_seconds: 180, eta_basis: "recheck" });
-    // What the queue says now, and nothing it cannot know: a job put back in the queue (its
-    // worker went away) is timed from when it was first queued.
-    expect(waiting.lastLine).toStartWith(
+    // Even after five minutes (a job put back in the queue counts from its first time) one call
+    // is held on for as usual.
+    for (const state of [queued, { state: "fetching" } as const]) {
+      expect(await scene([scripted([state], unknown)], { age: 300 }).status()).toMatchObject({
+        next: "wait",
+        eta_seconds: null,
+        waited: 25,
+      });
+    }
+    // The sixth call of a turn: what the queue says now, and nothing it cannot know.
+    const turn = async (state: TranscriptState) => {
+      const made = scene([scripted([state], unknown)], { age: 300, series: true });
+      let result = await made.status();
+      for (let call = 1; call < 6 && result.next === "wait"; call++) result = await made.status();
+      return result;
+    };
+    const first = await turn(queued);
+    expect(first).toMatchObject({ next: "later", eta_seconds: 180, eta_basis: "recheck" });
+    expect(first.lastLine).toStartWith(
       "还在排队：排在最前面，等正在转的视频空出位置就开始，估不出什么时候轮到它。下一步：告诉用户还在排队，请他大约 3 分钟后再来问",
     );
-    expect(waiting.lastLine).not.toContain("已经等了");
-    expect(waiting.lastLine).not.toContain("前面的任务");
-    const third = await scene([scripted([{ state: "queued", position: 3 }], unknown)], {
-      age: 181,
-    }).status(0);
+    expect(first.lastLine).not.toContain("已经等了");
+    const third = await turn({ state: "queued", position: 3 });
     expect(third.lastLine).toStartWith(
       "还在排队：排在第 3 位，前面还有 2 个视频，估不出什么时候轮到它。",
     );
+    const fetching = await turn({ state: "fetching" });
+    expect(fetching).toMatchObject({ next: "later", eta_basis: "recheck" });
+    expect(fetching.lastLine).toContain("正在获取音频，这一轮等不到它转完了");
 
-    const fetching = scene([scripted([{ state: "fetching" }], unknown)], { age: 181 });
-    expect(await fetching.status(0)).toMatchObject({ next: "later", eta_basis: "recheck" });
-
-    // Until then nothing can be said either way, and nothing is given up over: the call holds on.
-    for (const state of [queued, { state: "fetching" } as const]) {
-      for (const age of [20, 110]) {
-        expect(await scene([scripted([state], unknown)], { age }).status()).toMatchObject({
-          next: "wait",
-          eta_seconds: null,
-          eta_basis: null,
-          waited: 25,
-        });
-      }
-    }
     // A queued video's length says nothing about when its turn comes.
     expect(await scene([long(120, queued)], { runs }).status(0)).toMatchObject({
       next: "wait",
@@ -780,7 +790,7 @@ describe("what the wait is decided from, read from the real database", () => {
     }
   });
 
-  test("time in the queue counts while queued, time running once a worker has the job", async () => {
+  test("time in the queue ends no wait; time running is what a running job is judged by", async () => {
     const { server, video } = world();
     try {
       // Queued three minutes ago, taken ten seconds ago.
@@ -796,8 +806,9 @@ describe("what the wait is decided from, read from the real database", () => {
         // As configured on the server; each call here answers at once.
         defaultWaitSeconds: 25,
       };
+      // Three minutes in the queue are no reason by themselves to stop waiting.
       const waiting = await toolHandlers.get_video_status(ctx, { video_id: id, wait_seconds: 0 });
-      expect(waiting.structured).toMatchObject({ next: "later", eta_basis: "recheck" });
+      expect(waiting.structured).toMatchObject({ next: "wait", eta_seconds: null });
 
       claimNextJob(server.db, "w", 90_000, now - 10_000);
       const taken = await toolHandlers.get_video_status(ctx, { video_id: id, wait_seconds: 0 });
@@ -1589,6 +1600,20 @@ test("over HTTP, what a job's progress promised is remembered from one call to t
     if (next !== "wait") break;
   }
   expect(answers).toEqual(["wait", "wait", "later"]);
+});
+
+test("over HTTP, the calls of one turn are counted from one request to the next", async () => {
+  // Queued and never taken: no age makes it late; only the turn's six calls end the waiting.
+  const { clock } = fakeClock();
+  const handle = endpointOver(fakeLibrary([scripted([queued])]), 25, clock);
+  const answers: string[] = [];
+  for (let calls = 0; calls < 9; calls++) {
+    const { json } = await rpc(handle, "get_video_status", { video_id: "v1" });
+    const next = String(json?.result.structuredContent?.next);
+    answers.push(next);
+    if (next !== "wait") break;
+  }
+  expect(answers).toEqual(["wait", "wait", "wait", "wait", "wait", "later"]);
 });
 
 describe("VERBATIM_MCP_WAIT_SECONDS", () => {
