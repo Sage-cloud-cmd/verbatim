@@ -243,8 +243,25 @@ export function runProgressText(progress: RunProgress): string {
   return `已发送 ${progress.sent} / ${progress.total}，跳过 ${progress.skipped}，不支持 ${progress.unsupported}`;
 }
 
-/** Asked of the person while lessons are being sent: a closed page stops the sending. */
-export const KEEP_PAGE_OPEN = "发送期间请别关掉这个页面，可以先去看别的。45 节大约要两分钟。";
+/**
+ * About how long one lesson takes to send: the pause the site is given before each video address
+ * (1.5 s, `capture/xuecheng.ts`), then Verbatim's lookup and the import itself.
+ */
+export const SECONDS_PER_LESSON = 2.5;
+
+/**
+ * Asked of the person while lessons are being sent, since a closed page stops the sending, with
+ * about how long the `lessons` still to go will take: seconds in tens below a minute, then whole
+ * minutes. Lessons already in Verbatim go faster; it is an estimate and says so.
+ */
+export function keepPageOpen(lessons: number): string {
+  const ask = "发送期间请别关掉这个页面，可以先去看别的。";
+  if (!(lessons > 0)) return ask;
+  const seconds = lessons * SECONDS_PER_LESSON;
+  if (seconds < 50) return `${ask}还要大约 ${Math.max(10, Math.ceil(seconds / 10) * 10)} 秒。`;
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return `${ask}还要大约${minutes === 2 ? "两" : ` ${minutes} `}分钟。`;
+}
 
 /**
  * How a job on a course page ended, as one message: its tone and text, and the server's or the

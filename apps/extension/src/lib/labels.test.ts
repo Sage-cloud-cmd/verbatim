@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { importStageText, launcherLabel, type Problem, SLOW_RETRYING } from "./labels";
+import {
+  importStageText,
+  keepPageOpen,
+  launcherLabel,
+  type Problem,
+  SLOW_RETRYING,
+} from "./labels";
 import type { TabState } from "./messages";
 
 const lookup = (over: Partial<TabState> = {}): TabState => ({
@@ -54,4 +60,16 @@ test("while a page is handed over, nothing is said to be with the server before 
   expect(importStageText("xiaoe", "reading", 5)).toContain("5 秒");
   // A second or two is not worth counting.
   expect(importStageText("xiaoe", "sent", 1)).not.toContain("秒");
+});
+
+test("sending lessons says about how long the ones still to go take, whatever the course's size", () => {
+  // About two and a half seconds a lesson: the site's pause before each address, then Verbatim.
+  expect(keepPageOpen(45)).toContain("还要大约两分钟");
+  expect(keepPageOpen(100)).toContain("还要大约 4 分钟");
+  expect(keepPageOpen(8)).toContain("还要大约 20 秒");
+  // A lesson or two is not "a minute"; seconds come in tens.
+  expect(keepPageOpen(1)).toContain("还要大约 10 秒");
+  // Nothing left to send, or not known yet: no estimate, only the request to keep the page open.
+  expect(keepPageOpen(0)).not.toContain("大约");
+  expect(keepPageOpen(0)).toContain("别关掉这个页面");
 });

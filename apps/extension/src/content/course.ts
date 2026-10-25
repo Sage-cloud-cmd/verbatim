@@ -11,7 +11,7 @@ import {
 import type { Result } from "../lib/api";
 import {
   courseLauncherLabel,
-  KEEP_PAGE_OPEN,
+  keepPageOpen,
   lessonStateLabel,
   runEndText,
   runProgressText,
@@ -357,7 +357,13 @@ export function createCourseUi() {
             "span",
             { class: "text" },
             what,
-            run.mode === "send" ? h("span", { class: "detail", text: KEEP_PAGE_OPEN }) : null,
+            run.mode === "send"
+              ? h("span", {
+                  class: "detail",
+                  // The lessons still to go: the estimate shrinks as they are sent.
+                  text: keepPageOpen(progress ? progress.total - progress.done : 0),
+                })
+              : null,
             bar,
           ),
           h(
