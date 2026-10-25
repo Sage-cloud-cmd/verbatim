@@ -25,6 +25,14 @@ export const DASHSCOPE_MAX_CHUNK_MS = 120_000;
  * Up to this much is clamped to the chunk end; more is a broken response.
  */
 const END_SLACK_MS = 500;
+/**
+ * How far a word may start before the word ahead of it ends and still be taken as the next word:
+ * it is moved to start where that one ends. Word boundaries are where alignment wavers, by tens of
+ * milliseconds, and half a second is still less than a spoken syllable or two (the same slack the
+ * chunk's end gets). A word that starts further back than that is out of order: the times are not
+ * to be trusted, and the whole answer is refused.
+ */
+const OVERLAP_SLACK_MS = 500;
 
 export type DashscopeContext = { fetch: Fetch; userAgent: string };
 
@@ -180,9 +188,10 @@ async function recognize(
 
 /**
  * Words from one chunk's response, moved to absolute time. Word times (ms, relative to the chunk)
- * must never go backwards; ends up to `END_SLACK_MS` past the chunk are clamped to it. No words
- * and no text is a chunk nobody speaks in (music, applause, room tone), however long it is; text
- * without words is a broken response.
+ * never go backwards in what comes out: a word that starts up to `OVERLAP_SLACK_MS` before the one
+ * ahead of it ends is moved up to that end, and further back is a broken response. Ends up to
+ * `END_SLACK_MS` past the chunk are clamped to it. No words and no text is a chunk nobody speaks
+ * in (music, applause, room tone), however long it is; text without words is a broken response.
  */
 export function wordsFromResponse(
   payload: unknown,
@@ -205,19 +214,22 @@ export function wordsFromResponse(
     if (typeof begin !== "number" || typeof end !== "number") {
       throw invalidResponse("词时间不是数字");
     }
-    if (begin < previous) throw invalidResponse("词开始早于上一个词结束");
+    if (begin < previous - OVERLAP_SLACK_MS) throw invalidResponse("词开始早于上一个词结束");
     if (end < begin) throw invalidResponse("词结束早于开始");
     if (end > durationMs + END_SLACK_MS) throw invalidResponse("词结束超出本段");
     if (typeof text !== "string" || typeof punctuation !== "string") {
       throw invalidResponse("词缺少文字或标点");
     }
+    // A word that lies inside the one ahead of it altogether keeps no length of its own.
+    const from = Math.max(begin, previous);
+    const to = Math.max(end, from);
     result.push({
-      startMs: chunk.startMs + Math.round(Math.min(begin, durationMs)),
-      endMs: chunk.startMs + Math.round(Math.min(end, durationMs)),
+      startMs: chunk.startMs + Math.round(Math.min(from, durationMs)),
+      endMs: chunk.startMs + Math.round(Math.min(to, durationMs)),
       text,
       punctuation,
     });
-    previous = end;
+    previous = to;
   }
   return result;
 }
