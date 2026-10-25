@@ -205,7 +205,7 @@ export function nextStepText(
     case "stalled":
       return `转录服务现在没有在运行，这个视频（${label}）不会被处理；它留在队列里，服务恢复后会自动转录，不用重新提交。下一步：告诉用户转录服务暂时停了，请他联系站长；这一轮不要再等，也不要重试。`;
     case "failed":
-      return `${label}。${failedAdvice(video)}`;
+      return `${label}。${failedAdvice(publicOrigin, video)}`;
   }
 }
 
@@ -284,13 +284,14 @@ export function retryAgainAdvice(
 }
 
 export function failedAdvice(
+  publicOrigin: string,
   video: Pick<VideoSummary, "platform" | "transcript"> & { transcribeAgain?: boolean },
 ): string {
   const state = video.transcript;
   if (state.state !== "failed") return "下一步：向用户说明情况。";
   const code = state.error.code;
   if (video.platform === "douyin" && DOUYIN_NOT_FETCHED.has(code)) {
-    return "下一步：向用户说明原因，并提出可以把视频保存到手机（抖音里点「分享」→「保存本地」；作者关了下载就录屏），再调用 create_upload_link 给他一个上传链接；用户要求重试时才调用 retry_transcription。";
+    return `下一步：向用户说明原因，再把交视频的两种办法都告诉他（电脑上的优先）：${onComputer(publicOrigin, "抖音视频页")}；在手机上，抖音里点「分享」→「保存本地」（作者关了下载就录屏），再调用 create_upload_link 给他一个上传链接。用户要求重试时才调用 retry_transcription。`;
   }
   switch (retryOutlook[code]) {
     case "no_use":
@@ -299,9 +300,32 @@ export function failedAdvice(
       return "下一步：向用户说明原因。解决之前重试还会失败，不要调用 retry_transcription：要先在 Verbatim 的设置里把语音识别服务配好（Key 有效、额度够），自己处理不了就联系站长。";
     case "may_help":
       return video.transcribeAgain === false
-        ? "下一步：向用户说明原因。服务器上已经没有这个视频的音频，也抓不到它的来源，不能直接重试：请用户重新发链接，或用 create_upload_link 重新上传。"
+        ? `下一步：向用户说明原因。服务器上已经没有这个视频的音频，也抓不到它的来源，不能直接重试：${handOverAgain(publicOrigin, video.platform)}`
         : "下一步：向用户说明原因；这类失败再试一次可能成功，但只在用户要求时才调用 retry_transcription，不要自己反复重试。";
   }
+}
+
+/** The sites the Verbatim browser extension works on (its `PLATFORM_MATCHES`), by platform. */
+const EXTENSION_SITES = new Set<Platform>(["bilibili", "douyin", "youtube", "xiaoe", "xuecheng"]);
+
+/** Where the browser extension is installed, updated and connected. */
+export function extensionLink(publicOrigin: string): string {
+  return `${publicOrigin.replace(/\/+$/, "")}/connect/extension`;
+}
+
+/**
+ * The way on a computer, for a video on one of the extension's sites: hand it over from its own
+ * page, then ask again with the same link, which finds the video and waits for it. One clause.
+ */
+function onComputer(publicOrigin: string, page: string): string {
+  return `在电脑上（推荐），请他用 Chrome 打开这个${page}，点页面右侧 Verbatim 的「转文字」（还没装 Verbatim 浏览器扩展就先打开 ${extensionLink(publicOrigin)} 按提示装好），交过去之后用同一个链接再调用一次 transcribe_video，它会找到这个视频并等它转完，不用去搜`;
+}
+
+/** How a person gets a video whose audio the server no longer has, and cannot fetch, back in. */
+export function handOverAgain(publicOrigin: string, platform: Platform): string {
+  return EXTENSION_SITES.has(platform)
+    ? `${onComputer(publicOrigin, "视频的原页面")}；在手机上，请他连声音录屏，再调用 create_upload_link 给他一个上传链接。`
+    : "请用户用 create_upload_link 再上传一次原文件（电脑、手机都能打开）。";
 }
 
 export function notesLabel(state: NotesState): string {
@@ -405,16 +429,8 @@ export function linkTimestamps(origin: string, markdown: string, video: Linkable
 
 /** 小鹅通 or YouTube: hosts the server cannot fetch; their videos arrive through the extension. */
 export function extensionOnlyPlatform(url: string): "xiaoe" | "youtube" | null {
-  let host: string;
-  try {
-    host = new URL(url).hostname.toLowerCase();
-  } catch {
-    return null;
-  }
-  const under = (domain: string) => host === domain || host.endsWith(`.${domain}`);
-  if (under("xet.pomoho.com") || under("xiaoe-tech.com") || under("xiaoeknow.com")) return "xiaoe";
-  if (under("youtube.com") || host === "youtu.be") return "youtube";
-  return null;
+  const site = extensionSite(url);
+  return site === "xiaoe" || site === "youtube" ? site : null;
 }
 
 /** b23.tv and v.douyin.com: links that name no video until they are followed over the network. */
@@ -450,12 +466,50 @@ export function activeLimitText(active: readonly VideoSummary[]): string {
 }
 
 /** What to do with a link the server cannot fetch, when the library does not have it yet. */
-export function cannotFetchHint(platform: "xiaoe" | "youtube"): string {
+export function cannotFetchHint(publicOrigin: string, platform: "xiaoe" | "youtube"): string {
+  const page =
+    platform === "xiaoe"
+      ? "小鹅通课程的播放页（扩展认的是 …h5.xet.pomoho.com 上的页面）"
+      : "YouTube 视频页";
   return [
-    `服务器抓不到${platformLabel[platform]}的视频，库里也还没有这个视频。不确定用户在用什么设备就先问一句。`,
-    "- 在手机或平板上：请用户先把视频连声音一起录屏，然后调用 create_upload_link（分享文字里有标题就作为 title 传入），把返回的 url 原样发给用户打开上传；用户说传好后用 get_upload_link 找到视频。",
-    "- 在电脑上：请用户在浏览器里打开这个视频页面，点 Verbatim 扩展的「交给 Verbatim」；导入后可以用 search_videos 或 list_videos 找到它。",
+    `服务器抓不到${platformLabel[platform]}的视频，库里也还没有这个视频。下一步：把下面两种办法都告诉用户，电脑上的优先，他按自己手边的设备选：`,
+    `- ${onComputer(publicOrigin, page)}。`,
+    "- 在手机或平板上：请他把视频连声音一起录屏，然后调用 create_upload_link（分享文字里有标题就作为 title 传入），把返回的 url 原样发给他打开上传；他说传好后用 get_upload_link 等这个视频。",
   ].join("\n");
+}
+
+/** Which of the extension's sites a link is on, by its host; null for any other site. */
+function extensionSite(url: string): Platform | null {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
+  } catch {
+    return null;
+  }
+  const under = (domain: string) => host === domain || host.endsWith(`.${domain}`);
+  if (under("bilibili.com") || host === "b23.tv") return "bilibili";
+  if (under("douyin.com") || under("iesdouyin.com")) return "douyin";
+  if (under("youtube.com") || host === "youtu.be") return "youtube";
+  if (under("xet.pomoho.com") || under("xiaoe-tech.com") || under("xiaoeknow.com")) return "xiaoe";
+  if (under("ixuecheng.cn")) return "xuecheng";
+  return null;
+}
+
+/**
+ * What to do with a link the server could not take (`unsupported_source`): a page of one of the
+ * extension's sites that is not one video, a 学丞 course page (the extension hands courses over),
+ * or a site Verbatim has no way into, where the file itself is the way.
+ */
+export function unsupportedHint(publicOrigin: string, url: string): string {
+  const site = extensionSite(url);
+  if (site === "xuecheng") {
+    return `服务器不能直接抓学丞的课程页面。下一步：告诉用户，在电脑上（推荐）用 Chrome 打开这门课，点页面上 Verbatim 的「转录整门课」，或进到某一节点「转录这节」（还没装 Verbatim 浏览器扩展就先打开 ${extensionLink(publicOrigin)} 按提示装好），交过去之后用 list_videos 找到这些课；在手机上，把要转的那一节连声音录屏，再调用 create_upload_link 给他一个上传链接。`;
+  }
+  if (site === "bilibili" || site === "douyin") {
+    const which = site === "bilibili" ? " B 站" : "抖音";
+    return `这个${which}链接不是单个视频的页面（比如主页、合集或搜索页），服务器认不出要转哪一个。下一步：请用户打开要转的那一个视频，把它的链接或 App 里的分享文字发来，再调用 transcribe_video。`;
+  }
+  return "服务器抓不到这个链接：它能直接抓的是 B 站视频、抖音作品、学丞的课程视频和公开的音视频文件链接；Verbatim 浏览器扩展也只支持 B 站、抖音、YouTube、小鹅通和学丞，这个网站不在其中。下一步：请用户把这个视频下载下来（下载不了就连声音录屏），再调用 create_upload_link 给他一个上传链接，电脑、手机都能打开。";
 }
 
 /** The page a person opens to upload through a link; the code stays in the fragment. */

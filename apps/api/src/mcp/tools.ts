@@ -27,6 +27,7 @@ import {
   etaText,
   extensionOnlyPlatform,
   failedAdvice,
+  handOverAgain,
   isShortLink,
   linkTimestamps,
   nextStepText,
@@ -39,6 +40,7 @@ import {
   toMcpVideo,
   transcriptLabel,
   transcriptStage,
+  unsupportedHint,
   uploadLinkUrl,
 } from "./text";
 import {
@@ -116,12 +118,12 @@ function videoFacts(video: VideoDetail): string {
 }
 
 /** Why there is nothing to read yet, and the one thing to do about it with the tools at hand. */
-function notReady(video: VideoDetail): ToolFailure {
+function notReady(ctx: ToolContext, video: VideoDetail): ToolFailure {
   const lines =
     video.transcript.state === "failed"
       ? [
           `「${oneLine(video.title)}」没有可读的原文：${transcriptLabel(video.transcript)}。`,
-          failedAdvice(video),
+          failedAdvice(ctx.publicOrigin, video),
         ]
       : [
           `「${oneLine(video.title)}」的转录还没好：${transcriptLabel(video.transcript)}。`,
@@ -311,7 +313,7 @@ export const toolHandlers: Handlers = {
       // 小鹅通 and YouTube arrive through the extension; the server cannot fetch them, but it may
       // already have one.
       const existing = await ctx.library.lookup(ctx.userId, url);
-      if (!existing) throw new ToolFailure(cannotFetchHint(extensionOnly));
+      if (!existing) throw new ToolFailure(cannotFetchHint(ctx.publicOrigin, extensionOnly));
       response = { video: existing, reused: true };
     } else {
       try {
@@ -319,8 +321,10 @@ export const toolHandlers: Handlers = {
       } catch (error) {
         if (!(error instanceof DomainError)) throw error;
         // A short link is no kind of source yet: what failed is following it.
-        if (error.code === "unsupported_source" && isShortLink(url)) {
-          throw new ToolFailure(SHORT_LINK_HINT);
+        if (error.code === "unsupported_source") {
+          throw new ToolFailure(
+            isShortLink(url) ? SHORT_LINK_HINT : unsupportedHint(ctx.publicOrigin, url),
+          );
         }
         if (error.code === "limit_reached") {
           throw new ToolFailure(activeLimitText(await activeTranscriptions(ctx)));
@@ -380,7 +384,7 @@ export const toolHandlers: Handlers = {
 
   async get_video_notes(ctx, input) {
     const video = await ctx.library.getVideo(ctx.userId, input.video_id);
-    if (video.transcript.state !== "ready") throw notReady(video);
+    if (video.transcript.state !== "ready") throw notReady(ctx, video);
     let notes: Notes;
     try {
       notes = await ctx.library.notes(ctx.userId, video.id);
@@ -431,7 +435,7 @@ export const toolHandlers: Handlers = {
       throw new ToolFailure("to_seconds 必须大于 from_seconds。");
     }
     const video = await ctx.library.getVideo(ctx.userId, input.video_id);
-    if (video.transcript.state !== "ready") throw notReady(video);
+    if (video.transcript.state !== "ready") throw notReady(ctx, video);
 
     if (
       input.expected_revision !== undefined &&
@@ -446,7 +450,7 @@ export const toolHandlers: Handlers = {
     const active = inProgress(detail);
     if (!active && !detail.transcribeAgain)
       throw new ToolFailure(
-        "无法重新转录：服务器上已经没有这个视频的音频，也不能直接抓取它的来源。请用户重新发链接、在原视频页用 Verbatim 扩展重新导入，或用 create_upload_link 重新上传。",
+        `无法重新转录：服务器上已经没有这个视频的音频，也不能直接抓取它的来源。下一步：${handOverAgain(ctx.publicOrigin, detail.platform)}`,
       );
     let reused = active;
     const video = active
@@ -471,7 +475,7 @@ export const toolHandlers: Handlers = {
   },
   async generate_video_notes(ctx, input) {
     const detail = await ctx.library.getVideo(ctx.userId, input.video_id);
-    if (detail.transcript.state !== "ready") throw notReady(detail);
+    if (detail.transcript.state !== "ready") throw notReady(ctx, detail);
     if (detail.notes.state === "unconfigured")
       throw new ToolFailure(
         "尚未配置写笔记的模型，无法生成笔记。请先在 Verbatim 设置中配置写笔记的模型；已有转录可用 get_transcript 阅读。",
