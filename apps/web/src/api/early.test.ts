@@ -4,7 +4,7 @@ import { defaultParseSearch } from "@tanstack/react-router";
 import { parseLibrarySearch } from "../features/library/shelf";
 import { createApiClient } from "./client";
 import { takeEarly } from "./early";
-import { type EarlyStore, earlyScript } from "./earlyScript";
+import { type EarlyStore, earlyScript, startEarly } from "./earlyScript";
 import { limitsQuery, loadLibrary, loadVideoPage, meQuery } from "./queries";
 import { PAGE_SIZE, TRANSCRIPT_LIMIT } from "./sizes";
 
@@ -92,6 +92,37 @@ test("on any other page the early script only asks who is signed in", async () =
   for (const pageUrl of ["/login?redirect=%2F", "/settings", "/videos", "/u"]) {
     expect({ pageUrl, asked: scriptAsks(pageUrl) }).toEqual({ pageUrl, asked: me });
   }
+});
+
+/** What the sign-in page starts for the page it is letting the person into, at `destination`. */
+function enteringAsks(destination: string): string[] {
+  const asked: string[] = [];
+  const fakeWindow: { __verbatimEarly?: EarlyStore } = {};
+  globals.window = fakeWindow;
+  globalThis.fetch = ((url: string) => {
+    asked.push(url);
+    return Promise.resolve(new Response(null, { status: 204 }));
+  }) as unknown as typeof fetch;
+  const scope = globalThis as { location?: unknown };
+  const before = scope.location;
+  scope.location = new URL("/login?redirect=%2F", "https://verbatim.test");
+  try {
+    startEarly(PAGE_SIZE, TRANSCRIPT_LIMIT, destination);
+  } finally {
+    if (before === undefined) delete scope.location;
+    else scope.location = before;
+    delete globals.window;
+  }
+  expect(Object.keys(fakeWindow.__verbatimEarly?.requests ?? {})).toEqual(asked);
+  return asked;
+}
+
+test("signing in asks for the first data of the page being entered, not of the sign-in page", async () => {
+  const destination = "/?category=failed&sort=oldest";
+  const library = await libraryAsks(destination);
+  expect(enteringAsks(destination).toSorted()).toEqual(library.toSorted());
+  expect(enteringAsks("/videos/v_3f9a0c1d2e4b5a67")).toHaveLength(5);
+  expect(enteringAsks("/settings#providers")).toEqual(["/api/me"]);
 });
 
 const ok = (body: unknown) =>

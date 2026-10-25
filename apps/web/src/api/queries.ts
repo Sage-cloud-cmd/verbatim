@@ -7,15 +7,16 @@ import {
   type QueryClient,
   queryOptions,
 } from "@tanstack/react-query";
-import type {
-  LibraryCategory,
-  LibrarySort,
-  Me,
-  Segment,
-  TextSoFar,
-  VideoDetail,
-  VideoPage,
-  VideoSummary,
+import {
+  type LibraryCategory,
+  type LibrarySort,
+  type Me,
+  routes,
+  type Segment,
+  type TextSoFar,
+  type VideoDetail,
+  type VideoPage,
+  type VideoSummary,
 } from "@verbatim/contract";
 import { isInProgress } from "../lib/format";
 import { ApiError, api, routeUrl } from "./client";
@@ -79,6 +80,24 @@ export async function whoIsSignedIn(client: QueryClient): Promise<Me | null> {
     if (isApiError(error, "unauthorized")) return null;
     throw error;
   }
+}
+
+/**
+ * Who has just signed in, from the user in the answer to signing in (Better Auth's, which carries
+ * the admin plugin's `role`), as `me` would answer: by the server's own rule (apps/api `roleOf`),
+ * an admin's role says so and anything else is a member. Null when the answer does not say enough
+ * to tell; then the page asks `me` instead.
+ */
+export function meFromSignIn(user: { id: string; email: string; name: string }): Me | null {
+  const { role } = user as { role?: unknown };
+  if (typeof role !== "string") return null;
+  const me = routes.me.response.safeParse({
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: role === "admin" ? "admin" : "member",
+  });
+  return me.success ? me.data : null;
 }
 
 /**
