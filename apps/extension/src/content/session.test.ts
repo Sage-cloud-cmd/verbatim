@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Notes, Segment, VideoDetail, VideoSummary } from "@verbatim/contract";
 import { recognizePage } from "../capture/pages";
+import { NO_ANSWER } from "../lib/labels";
 import type { BackgroundRequest, BackgroundResponse, TabState } from "../lib/messages";
 import { BUSY_MS, type Clock, IDLE_MS } from "../lib/refresh";
 import { type Call, NoAnswer, StaleExtension } from "./link";
@@ -723,6 +724,88 @@ describe("requests that get no answer", () => {
     });
     expect(p.s.transcriptProblem).toBeNull();
     expect(p.s.paragraphs).toHaveLength(1);
+  });
+
+  test("「没等到回音」 goes once the video shows the page was handed over after all", async () => {
+    const p = page();
+    await p.started();
+    p.session.launch();
+    // The worker stopped mid-import, but the server had the request.
+    await p.fail("page_import", new NoAnswer());
+    expect(p.s.actionError?.message).toBe(NO_ANSWER);
+    const transcribing = summary({
+      transcriptRevision: null,
+      transcript: { state: "transcribing", progress: 5 },
+      notes: { state: "waiting" },
+    });
+    // The lookup asked before the import ended is thrown away; the one asked after it counts.
+    while (p.waiting("page_state").length > 0) {
+      await p.answer("page_state", p.lookup({ video: transcribing }));
+    }
+    expect(p.s.video?.transcript.state).toBe("transcribing");
+    expect(p.s.actionError).toBeNull();
+  });
+
+  test("handing a failed video over again: why it did not work stays while the video is still failed", async () => {
+    const p = page("https://shop1.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5");
+    const failed = {
+      state: "failed" as const,
+      error: { code: "source_unavailable" as const, detail: null },
+    };
+    const video = summary({ platform: "xiaoe", transcript: failed, notes: { state: "waiting" } });
+    await p.started({ video });
+    p.session.setOpen(true);
+    const record = detail({ ...video, transcribeAgain: false });
+    await p.answer("panel_video", { ok: true, value: record });
+    p.session.importPage();
+    await p.answer("page_import", { ok: false, message: "还没有从页面读到这节课的音频地址" });
+    expect(p.s.actionError?.message).toBe("还没有从页面读到这节课的音频地址");
+    await p.answer("panel_video", { ok: true, value: record });
+    expect(p.s.actionError?.message).toBe("还没有从页面读到这节课的音频地址");
+  });
+
+  test("the same goes for 「重新转录」 once it is under way; a refusal the state does not answer stays", async () => {
+    const failed = {
+      state: "failed" as const,
+      error: { code: "asr_failed" as const, detail: null },
+    };
+    const p = page();
+    await p.started({ video: summary({ transcript: failed, notes: { state: "waiting" } }) });
+    p.session.setOpen(true);
+    await p.answer("panel_video", {
+      ok: true,
+      value: detail({ transcript: failed, notes: { state: "waiting" } }),
+    });
+    p.session.runAction("retry");
+    await p.fail("video_action", new NoAnswer());
+    expect(p.s.actionError?.action).toBe("retry");
+    // Read again at once: still failed, so the message stays…
+    await p.answer("panel_video", {
+      ok: true,
+      value: detail({ transcript: failed, notes: { state: "waiting" } }),
+    });
+    expect(p.s.actionError?.action).toBe("retry");
+    // …until the record shows the video queued again.
+    await p.advance(IDLE_MS);
+    await p.answer("panel_video", {
+      ok: true,
+      value: detail({ transcript: { state: "queued", position: 1 }, notes: { state: "waiting" } }),
+    });
+    expect(p.s.actionError).toBeNull();
+  });
+
+  test("and for notes once they are queued, not while there are still none", async () => {
+    const p = page();
+    await p.started({ video: summary({ notes: { state: "none" } }) });
+    p.session.setOpen(true);
+    await p.answer("panel_video", { ok: true, value: detail({ notes: { state: "none" } }) });
+    p.session.runAction("regenerate_notes");
+    await p.fail("video_action", new NoAnswer());
+    await p.answer("panel_video", { ok: true, value: detail({ notes: { state: "none" } }) });
+    expect(p.s.actionError?.action).toBe("regenerate_notes");
+    await p.advance(IDLE_MS);
+    await p.answer("panel_video", { ok: true, value: detail({ notes: { state: "queued" } }) });
+    expect(p.s.actionError).toBeNull();
   });
 
   test("an action whose answer never comes frees the button and looks at the state again", async () => {

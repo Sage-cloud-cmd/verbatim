@@ -172,6 +172,27 @@ export function createSession(deps: SessionDeps) {
     if (s.video && s.video.id !== video.id) forgetVideo();
     if (s.video) s.video = { ...s.video, ...video };
     else s.video = provisionalDetail(video);
+    clearDoneError(video);
+  }
+
+  /**
+   * An action whose answer never came ("没等到回音") or that was turned down says so until the
+   * video shows that what it asked for is happening after all: the page handed over, once the
+   * video is there and has not failed; 「重新转录」, once the transcript is under way; the notes,
+   * once they are queued or being written. A refusal the state does not answer stays.
+   */
+  function clearDoneError(video: Pick<VideoSummary, "transcript" | "notes">): void {
+    const action = s.actionError?.action;
+    if (action === undefined) return;
+    const transcript = video.transcript.state;
+    const notes = video.notes.state;
+    const happening =
+      action === "import"
+        ? transcript !== "failed"
+        : action === "retry"
+          ? transcript === "queued" || transcript === "fetching" || transcript === "transcribing"
+          : notes === "queued" || notes === "generating";
+    if (happening) s.actionError = null;
   }
 
   function goStale(): void {
@@ -234,6 +255,7 @@ export function createSession(deps: SessionDeps) {
       fail(null);
       s.video = answer.value;
       s.videoRead = true;
+      clearDoneError(answer.value);
       if (s.tab) s.tab = { ...s.tab, video: answer.value };
       startReads();
       notesAsked = false;
