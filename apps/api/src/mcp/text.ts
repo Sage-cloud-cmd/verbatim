@@ -118,6 +118,7 @@ const basisNote: Record<Exclude<McpEtaBasis, "recheck">, string> = {
   progress: "按这个视频目前的转录进度估算",
   history: "按视频时长和最近的转录速度估算",
   default: "服务器上还没有可参考的转录记录，按保守速度估算",
+  download: "按目前的下载进度估算，还没算下载完以后识别要的时间",
 };
 
 /** What the wait decided, as `awaitTranscript` reports it (`Held` without the video). */
@@ -150,7 +151,7 @@ export function nextStepText(
   },
   { next, etaSeconds, etaBasis, ageSeconds, serverStopping }: Verdict,
   page: Page | null = null,
-  soFar: { shownToMs: number } | null = null,
+  soFar: { shownToMs: number; nextFromSeconds?: number | null } | null = null,
 ): string {
   const label = transcriptLabel(video.transcript);
   const again = `get_video_status（video_id: \`${video.id}\`）`;
@@ -178,7 +179,10 @@ export function nextStepText(
       return `下一步：上面只是原文的第一页（到 ${end}${length}），不要把它当成全文。${missingNote(video)}问题涉及后面的内容或整个视频时，用 get_transcript 接着读（video_id: \`${video.id}\`，from_seconds=${page.next_from_seconds}，expected_revision=${page.transcript_revision ?? "当前版本"}）；${overview}找具体内容用 search_videos（带 video_id）。没读完全文就回答时，要说明只依据到哪个时间点。${ask}`;
     }
     case "wait": {
-      const eta = etaSeconds === null ? "" : `，预计还要约 ${etaText(etaSeconds)}`;
+      const eta =
+        etaSeconds === null
+          ? ""
+          : `，${etaBasis === "download" ? "光下载" : ""}预计还要约 ${etaText(etaSeconds)}`;
       if (serverStopping) {
         // The server is restarting: a call now finds nobody there, and a client such as DeepTutor
         // then loses its connection for half a minute. Nothing more is called in this turn.
@@ -192,22 +196,35 @@ export function nextStepText(
       const back = `这一轮不要再等；他回来后调用 ${again}。`;
       // What is recognised already, or the transcript being replaced, is an answer the person can
       // have now, said for what it is.
+      const readOn =
+        soFar?.nextFromSeconds == null
+          ? ""
+          : `已识别的部分还有，要看后面的用 get_transcript 接着读（video_id: \`${video.id}\`，from_seconds=${soFar.nextFromSeconds}）；`;
       const meanwhile = soFar
-        ? `上面是已经识别出来的前 ${formatTimestamp(soFar.shownToMs)}（不是完整原文）：用户的问题这部分能回答的，就先据此回答，并说明只依据到 ${formatTimestamp(soFar.shownToMs)}；然后`
+        ? `上面是已经识别出来的前 ${formatTimestamp(soFar.shownToMs)}（不是完整原文）：用户的问题这部分能回答的，就先据此回答，并说明只依据到 ${formatTimestamp(soFar.shownToMs)}；${readOn}然后`
         : remaking(video)
           ? `之前那份原文还在，用户的问题可以先用 get_transcript 读它来回答（video_id: \`${video.id}\`）；然后`
           : "";
       if (etaBasis === "recheck") {
-        const queued = video.transcript.state === "queued";
-        const spent =
-          ageSeconds === null ? "" : `已经${queued ? "等" : "用"}了约 ${etaText(ageSeconds)}，`;
-        const why = queued ? "前面的任务还没有转完" : "比平时久";
-        const tell = queued ? "前面还有视频在转" : "这次转得比平时慢";
-        return `还在处理：${label}，${spent}${why}，估不出还要多久。下一步：${meanwhile}告诉用户${tell}，请他大约 ${wait}后再来问，${back}`;
+        const state = video.transcript;
+        if (state.state === "queued") {
+          // How long it has been queued is not known for a job put back in the queue (a worker
+          // that went away), so only what the queue says now is said.
+          const ahead =
+            state.position !== null && state.position > 1
+              ? `排在第 ${state.position} 位，前面还有 ${state.position - 1} 个视频`
+              : "排在最前面，等正在转的视频空出位置就开始";
+          return `还在排队：${ahead}，估不出什么时候轮到它。下一步：${meanwhile}告诉用户还在排队，请他大约 ${wait}后再来问，${back}`;
+        }
+        const spent = ageSeconds === null ? "" : `已经用了约 ${etaText(ageSeconds)}，`;
+        return `还在处理：${label}，${spent}比平时久，估不出还要多久。下一步：${meanwhile}告诉用户这次转得比平时慢，请他大约 ${wait}后再来问，${back}`;
       }
       const length =
         video.durationMs === null ? "" : `，视频时长 ${formatTimestamp(video.durationMs)}`;
       const note = etaBasis === null ? "" : `（${basisNote[etaBasis]}）`;
+      if (etaBasis === "download") {
+        return `还在处理：${label}${length}，光下载就还要约 ${wait}${note}。下一步：${meanwhile}告诉用户至少还要 ${wait}，请他到时候再来问，${back}`;
+      }
       return `还在处理：${label}${length}，大约还要 ${wait}${note}。下一步：${meanwhile}告诉用户${soFar ? "全部转完" : ""}大约还要 ${wait}，请他到时候再来问，${back}`;
     }
     case "stalled":

@@ -72,11 +72,16 @@ function byVideo(found: readonly SearchHit[], contextMs: number): Window[][] {
   });
 }
 
-/** `《A》30 处、《B》4 处`, the first `VIDEOS_NAMED`, and how many more there are. */
-function countsOf(videos: readonly { title: string; hits: number }[]): string {
+/**
+ * `《A》30 处、《B》4 处`, the first `VIDEOS_NAMED`, and how many more there are: a least when the
+ * library listed only the videos with the most matches (`capped`).
+ */
+function countsOf(videos: readonly { title: string; hits: number }[], capped: boolean): string {
   const named = videos.slice(0, VIDEOS_NAMED).map((v) => `${shortTitle(v.title)}${v.hits} 处`);
   const more = videos.length - VIDEOS_NAMED;
-  return more > 0 ? `${named.join("、")}，等另外 ${more} 个视频` : named.join("、");
+  return more > 0
+    ? `${named.join("、")}，等另外 ${more} 个${capped ? "以上的" : ""}视频`
+    : named.join("、");
 }
 
 export async function searchVideos(
@@ -173,6 +178,9 @@ export async function searchVideos(
       : {}),
   };
 
+  // The library lists the videos with the most matches only (at most 50): their matches then add
+  // up to less than all there are, and how many videos there are is not known.
+  const capped = (counted?.reduce((sum, v) => sum + v.hits, 0) ?? 0) < total;
   const shown = new Map<string, number>();
   for (const hit of result.hits) shown.set(hit.videoId, (shown.get(hit.videoId) ?? 0) + 1);
   const lines: string[] = [];
@@ -181,9 +189,8 @@ export async function searchVideos(
   } else if (total > 0) {
     // How far the topic reaches comes first, from every video's count: a page shows only a few
     // matches of each, and the model is not to take the videos on it for all there are.
-    const listedHits = counted?.reduce((sum, v) => sum + v.hits, 0) ?? 0;
     const reach = counted?.length
-      ? `，涉及 ${counted.length} 个${listedHits < total ? "以上" : ""}视频：${countsOf(counted)}`
+      ? `，涉及 ${counted.length} 个${capped ? "以上" : ""}视频：${countsOf(counted, capped)}`
       : "";
     lines.push(
       `「${query}」共 ${total} 处命中${reach}。`,
@@ -235,16 +242,17 @@ export async function searchVideos(
   });
   if (total === 0) lines.push(await noHitsText(ctx, input.video_id));
   if (everywhere) {
-    const elsewhere = (counted ?? []).filter((v) => !shown.has(v.videoId));
+    // Which videos have matches no page has shown yet is only known on the first page: a later
+    // one does not say which videos earlier pages were through with.
+    const elsewhere =
+      input.cursor === undefined ? (counted ?? []).filter((v) => !shown.has(v.videoId)) : [];
     if (elsewhere.length > 0) {
       const named = elsewhere
         .slice(0, VIDEOS_NAMED)
         .map((v) => `${shortTitle(v.title)}${v.hits} 处（video_id: \`${v.videoId}\`）`);
       const more = elsewhere.length - VIDEOS_NAMED;
-      lines.push(
-        "",
-        `本页没有轮到的视频：${named.join("、")}${more > 0 ? `，等另外 ${more} 个` : ""}。`,
-      );
+      const others = more > 0 ? `，等另外 ${more} 个${capped ? "以上的视频" : ""}` : "";
+      lines.push("", `本页没有轮到的视频：${named.join("、")}${others}。`);
     }
     if (structured.next_cursor)
       lines.push(

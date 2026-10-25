@@ -47,10 +47,12 @@ export type McpNext = z.infer<typeof McpNext>;
  * What `eta_seconds` rests on. `progress`: how far this job has come in the time it has run.
  * `history`: the video's length at the pace of recent transcriptions of comparable length.
  * `default`: the length at a cautious built-in pace, while there is no such history.
+ * `download`: while the audio is still being fetched, the rest of the download at its pace so
+ * far; recognising the audio comes after it, so `eta_seconds` is then a least.
  * `recheck`: the job is well past what was expected and nothing says when it will end;
  * `eta_seconds` is then when to ask again, not a remaining time.
  */
-export const McpEtaBasis = z.enum(["progress", "history", "default", "recheck"]);
+export const McpEtaBasis = z.enum(["progress", "history", "default", "download", "recheck"]);
 export type McpEtaBasis = z.infer<typeof McpEtaBasis>;
 
 const WaitSeconds = z
@@ -256,7 +258,7 @@ export const mcpTools = {
   get_transcript: tool({
     title: "Get transcript",
     description:
-      "Read original transcript paragraphs (~45 seconds, broken at speaker changes) to verify notes and facts. origin identifies ASR or platform subtitles; neither guarantees accurate names. Speaker numbers distinguish voices, not identities. Use from_seconds/to_seconds for a range. Pages stop near max_chars (one paragraph may exceed it); continue with next_from_seconds AND expected_revision=transcript_revision. complete means this requested range was fully read, not that all video content fit on the page. A changed revision requires restarting the read. returned_range reports the actual overlapping paragraphs, which may extend beyond requested bounds. speakers_pending: voices are still being told apart; a new revision with speaker numbers may follow within a minute or two.",
+      "Read original transcript paragraphs (~45 seconds, broken at speaker changes) to verify notes and facts. origin identifies ASR or platform subtitles; neither guarantees accurate names. Speaker numbers distinguish voices, not identities. Use from_seconds/to_seconds for a range. Pages stop near max_chars (one paragraph may exceed it); continue with next_from_seconds AND expected_revision=transcript_revision. complete means this requested range was fully read, not that all video content fit on the page. A changed revision requires restarting the read. returned_range reports the actual overlapping paragraphs, which may extend beyond requested bounds. speakers_pending: voices are still being told apart; a new revision with speaker numbers may follow within a minute or two. While a video's first transcription is still running, it returns the text recognised so far instead, said to be that (no revision, it may still change): answer from it saying how far it reaches.",
     input: z.object({
       video_id: Id,
       from_seconds: Seconds.default(0),
@@ -283,6 +285,12 @@ export const mcpTools = {
        */
       ...PageInfo,
       complete: z.boolean(),
+      /**
+       * Set while the video's first transcript is still being made: the page is then of the text
+       * recognised so far (no revision, no speakers, and it may still change), which reaches
+       * `recognized_to_seconds`. Absent for a page of the transcript.
+       */
+      text_so_far: z.object({ recognized_to_seconds: Seconds }).optional(),
     }),
   }),
 
