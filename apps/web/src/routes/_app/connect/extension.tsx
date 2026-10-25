@@ -15,6 +15,7 @@ import {
   updateIntro,
 } from "../../../features/connect/browserGuide";
 import { EnvNotice, StepsGuide, Troubles, TryIt } from "../../../features/connect/Guide";
+import { useInstallGuideDrops } from "../../../features/library/FileDrop";
 import { currentBrowser } from "../../../lib/browser";
 import { type ExtensionPresence, pairExtension } from "../../../lib/extension";
 import { useExtensionPresence, useExtensionRelease } from "../../../lib/useExtension";
@@ -56,6 +57,8 @@ const isOutdated = (presence: ExtensionPresence, release: ExtensionRelease | nul
 
 function ConnectExtensionPage() {
   useTitle("浏览器扩展");
+  // The install package dropped here by mistake is told it goes onto the browser's extensions page.
+  useInstallGuideDrops();
   const queryClient = useQueryClient();
   const reduced = useReducedMotion();
   const env = useMemo(currentBrowser, []);

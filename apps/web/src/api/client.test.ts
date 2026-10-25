@@ -122,18 +122,46 @@ const restartingFor = (times: number, then: () => Response) => {
     left-- > 0 ? new Response("<html>502 Bad Gateway</html>", { status: 502 }) : then();
 };
 
-test("while the server restarts a request is sent again until it is back: reads and writes", async () => {
+test("while the server restarts a read is sent again until it is back", async () => {
   const read = clientReturning(
     restartingFor(2, () => json({ id: "u1", email: "a@verbatim.test", name: "A", role: "member" })),
   );
   expect((await read.call("me")).name).toBe("A");
   expect(read.seen).toHaveLength(3);
+});
 
-  // The proxy answered for an API that took nothing: sending a link again is safe.
-  const write = clientReturning(restartingFor(1, () => json({ video, reused: false })));
-  const sent = await write.call("createVideo", { body: { kind: "url", url: "https://e.com/x" } });
+test("so is a write the server does not do twice: a link, notes written again", async () => {
+  // A link it already has is answered with its video; notes being written are not started again.
+  const link = clientReturning(restartingFor(1, () => json({ video, reused: false })));
+  const sent = await link.call("createVideo", { body: { kind: "url", url: "https://e.com/x" } });
   expect(sent.reused).toBe(false);
-  expect(write.seen.map((s) => s.init.method)).toEqual(["POST", "POST"]);
+  expect(link.seen.map((s) => s.init.method)).toEqual(["POST", "POST"]);
+
+  const notes = clientReturning(restartingFor(1, () => json(video)));
+  await notes.call("regenerateNotes", { params: { id: "v1" } });
+  expect(notes.seen).toHaveLength(2);
+});
+
+test("any other write is not sent again: the 502 may have come after it was done", async () => {
+  // Cut off part-way (a restart stops what still runs after 20 s), it may have been done: sent
+  // again it would be done twice, or fail for having been done.
+  const writes = [
+    (call: ReturnType<typeof clientReturning>["call"]) =>
+      call("createVideo", { body: { kind: "upload", uploadId: "u1" } }),
+    (call: ReturnType<typeof clientReturning>["call"]) =>
+      call("retryVideo", { params: { id: "v1" } }),
+    (call: ReturnType<typeof clientReturning>["call"]) =>
+      call("deleteVideo", { params: { id: "v1" } }),
+    (call: ReturnType<typeof clientReturning>["call"]) =>
+      call("updateNotes", { params: { id: "v1" }, body: { markdown: "笔记", baseRevision: 1 } }),
+  ];
+  for (const write of writes) {
+    const { call, seen } = clientReturning(restartingFor(1, () => json(video)));
+    const error = await write(call).catch((e: unknown) => e);
+    // Said as the server restarting, for the person to try again; not as given up on.
+    expect(error).toMatchObject({ code: "network", status: 502, timedOut: false });
+    expect(seen).toHaveLength(1);
+  }
 });
 
 test("a server still restarting after the waits is given up on, as not reached", async () => {

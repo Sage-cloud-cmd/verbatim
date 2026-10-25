@@ -21,13 +21,24 @@ const { Composer } = (await import(untyped("./Composer.tsx"))) as {
 };
 const drop = (await import(untyped("./FileDrop.tsx"))) as {
   FileDropZone: FunctionComponent;
-  installFileDrops: (elsewhere: (file: File) => void) => () => void;
+  installFileDrops: (on: {
+    elsewhere: (file: File) => void;
+    refused: (file: File, why: string) => void;
+  }) => () => void;
   handOver: (file: File) => void;
+  useInstallGuideDrops: () => void;
 };
 
 /** Files dropped where nothing takes them, as the app's layout is told of them. */
 const elsewhere: File[] = [];
-afterAll(drop.installFileDrops((file) => elsewhere.push(file)));
+/** Files dropped that are not taken at all, and why, as the layout is told of them. */
+const refused: string[] = [];
+afterAll(
+  drop.installFileDrops({
+    elsewhere: (file) => elsewhere.push(file),
+    refused: (file, why) => refused.push(`${file.name} ${why}`),
+  }),
+);
 const elements = (page.window as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement
   .prototype as unknown as Record<string, unknown>;
 const scrolled: string[] = [];
@@ -40,16 +51,24 @@ afterAll(() => {
 afterAll(page.close);
 beforeEach(() => {
   elsewhere.length = 0;
+  refused.length = 0;
   scrolled.length = 0;
 });
 
 const LIMITS = { maxActiveJobsPerUser: 3, maxUploadBytes: 500 * 1024 * 1024 };
 const VIDEO = () => new File(["一段录音"], "组会录音.m4a", { type: "audio/mp4" });
 
-/** A drag from the computer: `files` true carries files, false something else (a link, text). */
-const drag = (type: string, files = true, file?: File) =>
-  page.fire(page.window, type, {
-    dataTransfer: { types: files ? ["Files"] : ["text/plain"], files: file ? [file] : [] },
+/**
+ * A drag from the computer: `files` true carries files, false something else (a link, text).
+ * `type`: what the browser says the dragged file is while it is on its way (it gives no name).
+ */
+const drag = (event: string, files = true, file?: File, type = "audio/mp4") =>
+  page.fire(page.window, event, {
+    dataTransfer: {
+      types: files ? ["Files"] : ["text/plain"],
+      items: files ? [{ kind: "file", type }] : [{ kind: "string", type: "text/plain" }],
+      files: file ? [file] : [],
+    },
   });
 const uploadsAsked = () => page.api.calls.filter((c) => c.route === "POST /api/uploads");
 
@@ -104,8 +123,8 @@ test("the file goes up when the person takes it to the library, and only then", 
   await page.wait(50);
   expect(uploadsAsked()).toHaveLength(0);
   // Taken there with 「去上传」.
-  drop.handOver(VIDEO());
   await otherPage();
+  drop.handOver(VIDEO());
   await library();
   await page.wait(50);
   expect(uploadsAsked()).toHaveLength(1);
@@ -114,6 +133,28 @@ test("the file goes up when the person takes it to the library, and only then", 
   await library();
   await page.wait(50);
   expect(uploadsAsked()).toHaveLength(1);
+});
+
+test("on the library already (come back to another way), a file handed over goes up at once", async () => {
+  await library();
+  drop.handOver(VIDEO());
+  await page.wait(50);
+  expect(uploadsAsked()).toHaveLength(1);
+  // And is not held for the next time the library opens.
+  await otherPage();
+  await library();
+  await page.wait(50);
+  expect(uploadsAsked()).toHaveLength(1);
+});
+
+test("a file handed over that the library does not take right away never goes up later", async () => {
+  await otherPage();
+  drop.handOver(VIDEO());
+  // The library did not open (the person stayed); a while later they go there.
+  await page.wait(15_000);
+  await library();
+  await page.wait(50);
+  expect(uploadsAsked()).toHaveLength(0);
 });
 
 test("what is not a file (a link, some text) is left to the browser", async () => {
@@ -133,4 +174,61 @@ test("the layer goes once the file has left the window", async () => {
   expect(view.container.querySelector(".drop-zone")).not.toBeNull();
   await drag("dragleave");
   expect(view.container.querySelector(".drop-zone")).toBeNull();
+});
+
+const PDF = () => new File(["%PDF"], "讲义.pdf", { type: "application/pdf" });
+const PACKAGE = () => new File(["PK"], "verbatim-extension.zip", { type: "application/zip" });
+const layer = (view: { container: HTMLElement }) =>
+  view.container.querySelector(".drop-zone")?.textContent ?? null;
+
+test("a file that is not sound or video is not uploaded: the layer says so before it is let go", async () => {
+  const view = await library();
+  await drag("dragenter", true, undefined, "application/pdf");
+  expect(layer(view)).toContain("只能上传视频或音频");
+  // The box does not light up for it either.
+  expect(view.container.querySelector(".composer-field")?.getAttribute("data-dragging")).toBe(
+    "false",
+  );
+  // Let go: not opened by the browser in place of the page, not uploaded, and told why.
+  const dropped = await drag("drop", true, PDF(), "application/pdf");
+  expect(dropped.defaultPrevented).toBe(true);
+  await page.wait(50);
+  expect(uploadsAsked()).toHaveLength(0);
+  expect(refused).toEqual(["讲义.pdf not-media"]);
+});
+
+test("on another page such a file is not offered to the library", async () => {
+  await otherPage();
+  await drag("dragenter", true, undefined, "application/pdf");
+  await drag("drop", true, PDF(), "application/pdf");
+  // Nor is the extension's install package, away from its guide.
+  await drag("dragenter", true, undefined, "application/zip");
+  await drag("drop", true, PACKAGE(), "application/zip");
+  expect(elsewhere).toEqual([]);
+  expect(refused).toEqual(["讲义.pdf not-media", "verbatim-extension.zip not-media"]);
+});
+
+test("the install package dropped on its guide is told it goes onto the extensions page", async () => {
+  const Guide = () => {
+    drop.useInstallGuideDrops();
+    return createElement("div", null, createElement("p", null, "把安装包拖进去"));
+  };
+  const view = await page.show(
+    createElement("div", null, createElement(Guide), createElement(drop.FileDropZone)),
+  );
+  await drag("dragenter", true, undefined, "application/zip");
+  expect(layer(view)).toContain("安装包要拖到扩展管理页上");
+  await drag("drop", true, PACKAGE(), "application/zip");
+  expect(refused).toEqual(["verbatim-extension.zip install"]);
+  expect(elsewhere).toEqual([]);
+});
+
+test("a video the browser gives no type for (an mkv) is taken by its name", async () => {
+  const view = await library();
+  await drag("dragenter", true, undefined, "");
+  expect(layer(view)).toContain("松开就上传");
+  await drag("drop", true, new File(["mkv"], "讲座.mkv", { type: "" }), "");
+  await page.wait(50);
+  expect(uploadsAsked()).toHaveLength(1);
+  expect(refused).toEqual([]);
 });

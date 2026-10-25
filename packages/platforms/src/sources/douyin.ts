@@ -200,7 +200,10 @@ async function requestDetail(
     if (!(error instanceof HttpFailure)) throw error;
     const refusal = douyinRefusal(error.problem);
     if (refusal !== null) throw new DouyinRefused(refusal);
-    throw new JobFailure("download_failed", "连接抖音失败，请稍后重试，或把视频保存到手机后上传");
+    throw new JobFailure(
+      "download_failed",
+      "连接抖音失败，请稍后重试，或在电脑上用浏览器扩展交给 Verbatim，或把视频保存下来后上传",
+    );
   }
   if (body.byteLength === 0) throw new DouyinRefused("empty");
   let payload: unknown;
