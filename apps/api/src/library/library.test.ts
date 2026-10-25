@@ -2,7 +2,14 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ImportRequest, Platform } from "@verbatim/contract";
-import { DomainError, type Library } from "@verbatim/core";
+import {
+  DomainError,
+  JobFailure,
+  type Library,
+  NO_LINK,
+  type Platforms,
+  UNSUPPORTED_LINK,
+} from "@verbatim/core";
 import {
   claimNextJob,
   enqueueJob,
@@ -232,6 +239,39 @@ test("a Douyin link is queued for the server to fetch; 小鹅通 and YouTube lin
     // The refusal no longer sends anyone with a Douyin link to the extension.
     expect(refused.message).not.toContain("抖音");
   }
+});
+
+test("a link that cannot be taken says why: the adapter's own words, else what links are taken", async () => {
+  const answering = (recognize: Platforms["recognize"]) =>
+    createLibrary({
+      db: server.db,
+      platforms: fakePlatforms({ recognize }),
+      paths: server.paths,
+      limits: server.config.limits,
+      downloads: server.downloads,
+    });
+  const said = async (lib: Library, url: string) =>
+    errorOf(() => lib.submit("alice", { kind: "url", url }));
+
+  const shortLink = answering(async () => {
+    throw new JobFailure("source_unavailable", "短链接解析失败，请稍后重试或粘贴完整链接");
+  });
+  expect(await said(shortLink, "https://b23.tv/abc")).toEqual({
+    code: "unsupported_source",
+    message: "短链接解析失败，请稍后重试或粘贴完整链接",
+  });
+  // Something that is not the adapter's word for anyone is not passed on.
+  const broken = answering(async () => {
+    throw new Error("at parse (recognize.ts:12) secret=abc");
+  });
+  expect((await said(broken, "https://b23.tv/abc")).message).not.toContain("secret");
+
+  const unknown = answering(async () => null);
+  expect(await said(unknown, "看看这个 https://www.xiaohongshu.com/explore/abc")).toEqual({
+    code: "unsupported_source",
+    message: UNSUPPORTED_LINK,
+  });
+  expect((await said(unknown, "这里没有链接")).message).toBe(NO_LINK);
 });
 
 test("a Douyin video the extension imported is the one a pasted link returns, and the other way round", async () => {
