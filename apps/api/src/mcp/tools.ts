@@ -344,7 +344,17 @@ export const toolHandlers: Handlers = {
     const own = ownVideoLink(ctx.publicOrigin, url);
     let response: CreateVideoResponse;
     if (own) {
-      response = { video: await ctx.library.getVideo(ctx.userId, own.id), reused: true };
+      const video = await ctx.library.getVideo(ctx.userId, own.id).catch((error: unknown) => {
+        // Someone else's video and one that is gone are told apart by nothing, as everywhere;
+        // looking for it with list_videos or search_videos would not find it either.
+        if (error instanceof DomainError && error.code === "not_found") {
+          throw new ToolFailure(
+            "这个视频不在当前的视频库里（可能不是这个账号的，或已删除），请发原视频的链接。",
+          );
+        }
+        throw error;
+      });
+      response = { video, reused: true };
     } else if (extensionOnly) {
       // 小鹅通 and YouTube arrive through the extension; the server cannot fetch them, but it may
       // already have one.

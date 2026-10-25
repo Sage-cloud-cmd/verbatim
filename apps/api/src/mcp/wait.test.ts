@@ -970,7 +970,7 @@ describe("a link to a video's page on Verbatim itself", () => {
     expect(submitted).toEqual([]);
   });
 
-  test("someone else's video, or one that is not there, fails like any missing id", async () => {
+  test("someone else's video, or one that is not there: the same one sentence, and no search that cannot find it", async () => {
     const handle = endpointOver(
       fakeLibrary([scripted([{ state: "ready" }], { owner: "bob", id: "b1" })]),
     );
@@ -982,7 +982,9 @@ describe("a link to a video's page on Verbatim itself", () => {
     });
     expect(others.json?.result.isError).toBe(true);
     expect(others.json?.result.content).toEqual(missing.json?.result.content ?? []);
-    expect(others.json?.result.content[0]?.text).toContain("找不到这个视频");
+    expect(others.json?.result.content[0]?.text).toBe(
+      "这个视频不在当前的视频库里（可能不是这个账号的，或已删除），请发原视频的链接。",
+    );
   });
 
   test("the same path on another site is just another link", async () => {
