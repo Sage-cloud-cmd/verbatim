@@ -6,6 +6,11 @@ import type { NotesState, VideoDetail, VideoSummary } from "@verbatim/contract";
 
 /** Notes being written: often enough that the draft appears as it is written, like the website. */
 export const DRAFT_MS = 1_500;
+/**
+ * A video transcribed for the first time: how often the text recognised so far is asked for, the
+ * website's own rhythm (`TEXT_SO_FAR_POLL_MS`).
+ */
+export const SO_FAR_MS = 2_000;
 /** Transcript or notes queued or running. */
 export const BUSY_MS = 3_000;
 /** Nothing running: failed, ready, no notes, not imported, not connected. */

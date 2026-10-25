@@ -7,6 +7,7 @@ import {
   Notes,
   routes,
   type Segment,
+  TextSoFar,
   TranscriptPage,
   VideoDetail,
   VideoSummary,
@@ -290,6 +291,17 @@ export function createApi(deps: ApiDeps) {
         signal,
       }),
     readTranscript,
+    /**
+     * What a running transcription has recognised so far, after the position `after` (the `next`
+     * of the previous answer, 0 to begin with). Empty, not an error, when there is none.
+     */
+    getTextSoFar: (id: string, after: number, signal?: AbortSignal) =>
+      call(
+        "GET",
+        `${path(routes.getTextSoFar.path, { id })}?${new URLSearchParams({ after: String(after) })}`,
+        TextSoFar,
+        { timeoutMs: READ_TIMEOUT_MS, signal },
+      ),
     getNotes: (id: string, signal?: AbortSignal) =>
       call("GET", path(routes.getNotes.path, { id }), Notes, {
         timeoutMs: READ_TIMEOUT_MS,

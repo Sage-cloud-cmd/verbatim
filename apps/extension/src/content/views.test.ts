@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { TranscriptState } from "@verbatim/contract";
-import { progressBlock, type TranscriptInput, transcriptTop, type ViewActions } from "./views";
+import {
+  progressBlock,
+  soFarFoot,
+  type TranscriptInput,
+  transcriptTop,
+  type ViewActions,
+} from "./views";
 
 // Just enough of a DOM for the panel's views: elements, text, attributes, styles and clicks. The
 // views never parse HTML, so a tree of plain objects shows exactly what the panel would draw.
@@ -79,6 +85,7 @@ const input = (over: Partial<TranscriptInput> = {}): TranscriptInput => ({
   readable: true,
   transcribeAgain: true,
   paragraphs: [],
+  partial: false,
   problem: null,
   speakersPending: false,
   busy: null,
@@ -192,5 +199,41 @@ describe("how the transcript came about", () => {
     );
     expect(text(running)).not.toContain("备用");
     expect(text(running)).not.toContain("没识别出");
+  });
+});
+
+describe("the text recognised so far", () => {
+  test("is introduced as such while the rest is recognised, instead of 「原文正在生成」", () => {
+    const transcribing: TranscriptState = { state: "transcribing", progress: 40 };
+    const reading = transcriptTop(
+      input({ state: transcribing, readable: false, paragraphs: null, partial: true }),
+      actions,
+    );
+    expect(text(reading)).toContain("已经识别出来的部分可以先读");
+    expect(text(reading)).not.toContain("原文正在生成");
+    const nothingYet = transcriptTop(
+      input({ state: transcribing, readable: false, paragraphs: null, partial: false }),
+      actions,
+    );
+    expect(text(nothingYet)).toContain("原文正在生成");
+  });
+
+  test("stays without a 「正在读取原文」 in front of it while the transcript is on its way", () => {
+    const swap = transcriptTop(input({ paragraphs: null, partial: true }), actions);
+    expect(text(swap)).not.toContain("正在读取原文");
+    // Without it, the wait is said as before.
+    expect(text(transcriptTop(input({ paragraphs: null }), actions))).toContain("正在读取原文");
+  });
+
+  test("ends with how far it reaches, then with the swap to come", () => {
+    const held = { coveredMs: 960_000, durationMs: 36 * 60_000, transcriptRevision: null };
+    expect(text(soFarFoot(held, false))).toBe("后面的还在识别…（已出到 16:00，共 36:00）");
+    expect(text(soFarFoot({ ...held, durationMs: null }, false))).toBe(
+      "后面的还在识别…（已出到 16:00）",
+    );
+    expect(text(soFarFoot(held, true))).toBe("识别完了，正在换成完整的转录…");
+    expect(text(soFarFoot({ ...held, transcriptRevision: 3 }, false))).toBe(
+      "识别完了，正在换成完整的转录…",
+    );
   });
 });

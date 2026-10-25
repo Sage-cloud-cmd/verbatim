@@ -251,6 +251,7 @@ button:disabled { cursor: default; }
 .para[data-active="true"] { background: var(--accent-soft); }
 .para > p { margin: 0; }
 .para[data-active="true"] .stamp { background: var(--accent); color: var(--on-accent); }
+.so-far-line { margin-top: 10px; }
 .speaker { margin-right: 6px; font-size: 12px; font-weight: 600; color: var(--accent); white-space: nowrap; }
 .speaker[data-speaker="1"] { color: var(--tab-off); }
 .stamp {
