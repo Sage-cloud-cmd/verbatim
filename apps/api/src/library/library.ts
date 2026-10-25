@@ -24,6 +24,7 @@ import {
   type RecognizedSource,
   snippet,
   titleFromFilename,
+  transcribePriority,
   youtubeThumbnail,
 } from "@verbatim/core";
 import {
@@ -141,11 +142,21 @@ export function createLibrary(deps: LibraryDeps): Library {
     );
   }
 
+  /** Transcribing again: a lesson of a course keeps its place behind what was asked for singly. */
   function queueTranscription(video: VideoRow): void {
     db.transaction(
       (tx) => {
         assertCanQueue(tx, video.userId);
-        enqueueJob(tx, { videoId: video.id, userId: video.userId, kind: "transcribe" }, now());
+        enqueueJob(
+          tx,
+          {
+            videoId: video.id,
+            userId: video.userId,
+            kind: "transcribe",
+            priority: transcribePriority(video.platform),
+          },
+          now(),
+        );
       },
       { behavior: "immediate" },
     );
@@ -220,7 +231,8 @@ export function createLibrary(deps: LibraryDeps): Library {
               durationMs: known.durationMs ?? null,
             }),
           );
-          enqueueJob(tx, { videoId: row.id, userId, kind: "transcribe" }, now());
+          const priority = transcribePriority(source.platform);
+          enqueueJob(tx, { videoId: row.id, userId, kind: "transcribe", priority }, now());
           return row;
         },
         { behavior: "immediate" },

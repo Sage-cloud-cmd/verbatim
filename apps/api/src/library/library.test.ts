@@ -7,6 +7,7 @@ import {
   claimNextJob,
   enqueueJob,
   finishJob,
+  jobs,
   openDatabase,
   providerSettings,
   recordTranscript,
@@ -284,6 +285,67 @@ test("a lesson link from the extension starts with the page's title and length; 
   expect(bare.video).toMatchObject({ title: "学丞课程视频", durationMs: null });
   // The server fetches these itself, so 「重新转录」 is offered.
   expect((await library.getVideo("alice", imported.video.id)).transcribeAgain).toBe(true);
+});
+
+/** A library on the test server's database with its own clock and room for a whole course. */
+function clockedLibrary() {
+  const clock = { now: 1_000 };
+  const clocked = createLibrary({
+    db: server.db,
+    platforms: fakePlatforms(),
+    paths: server.paths,
+    limits: { ...server.config.limits, maxActiveJobsPerUser: 10 },
+    downloads: server.downloads,
+    now: () => clock.now,
+  });
+  return { clock, clocked };
+}
+
+/** Every queued job, in the order workers take them. */
+function claimEverything(): string[] {
+  const order: string[] = [];
+  for (
+    let job = claimNextJob(server.db, "w", 60_000);
+    job;
+    job = claimNextJob(server.db, "w", 60_000)
+  )
+    order.push(job.videoId);
+  return order;
+}
+
+test("a course's lessons, retries included, wait behind the videos their owner sends one at a time", async () => {
+  const { clock, clocked } = clockedLibrary();
+  const lesson = async (stem: string) => {
+    const url = `https://img.ixuecheng.cn/upload/videos/2026/09/${stem.repeat(16)}.mp4`;
+    return (await clocked.importFromExtension("alice", { kind: "link", pageUrl: url })).video.id;
+  };
+  const one = async (who: string, bv: string) =>
+    (await clocked.submit(who, { kind: "url", url: `https://www.bilibili.com/video/${bv}` })).video
+      .id;
+  const first = await lesson("ab");
+  clock.now = 2_000;
+  const second = await lesson("cd");
+  clock.now = 3_000;
+  const bobs = await one("bob", "BV1ab411c7d1");
+  clock.now = 4_000;
+  const single = await one("alice", "BV1ab411c7d2");
+  expect(claimEverything()).toEqual([single, bobs, first, second]);
+
+  // The course ran out of balance; sent again later, its lessons are still lessons.
+  for (const job of server.db.select().from(jobs).all()) {
+    if (job.state === "running") {
+      finishJob(server.db, job.id, "w", {
+        state: "failed",
+        code: "asr_quota_exceeded",
+        detail: null,
+      });
+    }
+  }
+  clock.now = 5_000;
+  await clocked.retry("alice", first);
+  clock.now = 6_000;
+  const later = await one("alice", "BV1ab411c7d3");
+  expect(claimEverything()).toEqual([later, first]);
 });
 
 test("a link import of another platform keeps its address as the title until the worker knows better", async () => {
