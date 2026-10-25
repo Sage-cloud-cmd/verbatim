@@ -206,6 +206,14 @@ export const mcpTools = {
       ),
       total: z.number().int().nonnegative(),
       next_cursor: Cursor.nullable(),
+      /**
+       * Without `video_id`: every video with a match and how many matches it has, most first (at
+       * most 50), what the text opens with. A page gives a few matches of each video in turn, so
+       * this, not the page, says how far a topic reaches. Absent within one video.
+       */
+      videos: z
+        .array(z.object({ video_id: Id, title: z.string(), hits: z.number().int().positive() }))
+        .optional(),
     }),
   }),
 
