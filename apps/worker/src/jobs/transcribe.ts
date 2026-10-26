@@ -104,7 +104,7 @@ type Speech = {
 };
 
 /** Why a transcript has no speakers when the backup started over from nothing without them. */
-const BACKUP_WITHOUT_VOICES = "先用的那家没转成，这次全部是兜底那家从头转的，没有区分说话人";
+const BACKUP_WITHOUT_VOICES = "这次全部由兜底那家转写，没有区分说话人";
 /** Why a transcript has no speakers when the wait for them was called off by the worker stopping. */
 const VOICES_INTERRUPTED = "说话人分离被服务重启打断了，「重新转录」可以补上";
 
