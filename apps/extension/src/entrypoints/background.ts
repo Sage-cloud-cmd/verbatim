@@ -10,7 +10,8 @@ import { afterInstall } from "../background/install";
 import { readPrefs, writePrefs } from "../background/prefs";
 import { broadcast, sendToTab, tellTab } from "../background/tabs";
 import { checkForUpdate, ensureUpdateAlarm, readUpdate, UPDATE_ALARM } from "../background/update";
-import { recognizePage, unsupportedPage } from "../capture/pages";
+import { shopLookup } from "../background/xiaoe-shops";
+import { recognizePage, unsupportedPage, xiaoeCoursePage } from "../capture/pages";
 import { coursePage, isLessonVideo } from "../capture/xuecheng";
 import { CONNECT_PATH } from "../config";
 import type { Result } from "../lib/api";
@@ -49,12 +50,13 @@ function trackInflight(): void {
 async function tabState(tabId: number, signal?: AbortSignal): Promise<TabState> {
   const [settings, update] = await Promise.all([readSettings(), readUpdate()]);
   const tab = await browser.tabs.get(tabId).catch(() => null);
-  const page = recognizePage(tab?.url);
+  const shops = await shopLookup();
+  const page = recognizePage(tab?.url, shops);
   const state: TabState = {
     serverOrigin: settings.serverOrigin,
     paired: settings.token !== "",
     page,
-    unsupported: unsupportedPage(tab?.url),
+    unsupported: unsupportedPage(tab?.url, shops),
     importing: (page && inflight.get(page.pageUrl)?.progress) ?? null,
     video: null,
     problem: null,
@@ -76,7 +78,7 @@ async function tabState(tabId: number, signal?: AbortSignal): Promise<TabState> 
 
 async function importTab(tabId: number, fresh: boolean): Promise<Imported> {
   const tab = await browser.tabs.get(tabId).catch(() => null);
-  const page = recognizePage(tab?.url);
+  const page = recognizePage(tab?.url, await shopLookup());
   if (!page) return { ok: false, message: "这个页面不是支持的视频页面。" };
   const running = inflight.get(page.pageUrl);
   if (running) return running.job;
@@ -104,14 +106,17 @@ async function importTab(tabId: number, fresh: boolean): Promise<Imported> {
 /** The import already under way for the tab's page; null when there is none. Never starts one. */
 async function joinImport(tabId: number): Promise<Imported | null> {
   const tab = await browser.tabs.get(tabId).catch(() => null);
-  const page = recognizePage(tab?.url);
+  const page = recognizePage(tab?.url, await shopLookup());
   return (page && inflight.get(page.pageUrl)?.job) ?? null;
 }
 
 /** The popup's fallback on a video page: open the panel there and let the popup close. */
 async function openPanel(tabId: number): Promise<Result<null>> {
   const tab = await browser.tabs.get(tabId).catch(() => null);
-  if (!recognizePage(tab?.url)) return { ok: false, message: "这个页面不是支持的视频页面。" };
+  const shops = await shopLookup();
+  if (!recognizePage(tab?.url, shops) && !xiaoeCoursePage(tab?.url, shops)) {
+    return { ok: false, message: "这个页面不是支持的视频页面。" };
+  }
   const answer = await sendToTab<Result<null>>(tabId, { type: "open_panel" });
   // The page answers again: the toolbar button goes back to toggling its panel.
   if (answer?.ok && tab) await syncActionPopup(tab).catch(() => undefined);
