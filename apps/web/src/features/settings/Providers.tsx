@@ -274,10 +274,11 @@ function SlotEditor({
   const [showKey, setShowKey] = useState(false);
   const info = slotInfo[slot];
   /**
-   * The address and model left under each choice of the menu while this panel is open: looking at
-   * another vendor and coming back (to 「其他」 above all) finds them as they were typed.
+   * The address, model and key left under each choice of the catalog while this panel is open:
+   * looking at another vendor and coming back (to 「其他」 above all) finds them as they were typed.
+   * A key is one vendor's: it is never carried over to another.
    */
-  const leftUnder = useRef(new Map<string, Pick<Form, "baseUrl" | "model">>());
+  const leftUnder = useRef(new Map<string, Pick<Form, "baseUrl" | "model" | "apiKey">>());
   /**
    * What this editor is waiting for. 取消 aborts it, and so does the editor going away: an answer
    * that comes late must not save what the person walked away from, nor close the panel they
@@ -308,17 +309,18 @@ function SlotEditor({
   const promotes = slot === "asr_primary" && others.some((o) => o.slot === "asr_backup");
 
   /**
-   * Takes a vendor from the catalog. Another vendor starts from its own form, with the address and
-   * model left under it earlier in this panel; the key stays, it may have been pasted first.
+   * Takes a vendor from the catalog. Another vendor starts from its own form, with the address,
+   * model and key left under it earlier in this panel; a key typed for one vendor stays with it
+   * (the catalog comes before the form, so no key is typed before a vendor is chosen).
    */
   function pick(vendorId: string) {
     if (vendorId !== form.vendor) {
-      leftUnder.current.set(form.vendor, { baseUrl: form.baseUrl, model: form.model });
-      setForm({
-        ...formFor(slot, saved, vendorId),
-        ...leftUnder.current.get(vendorId),
+      leftUnder.current.set(form.vendor, {
+        baseUrl: form.baseUrl,
+        model: form.model,
         apiKey: form.apiKey,
       });
+      setForm({ ...formFor(slot, saved, vendorId), ...leftUnder.current.get(vendorId) });
       setModels([]);
       setMessage(null);
     }
