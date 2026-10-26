@@ -1554,6 +1554,33 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     expect(first?.endMs).toBe(second?.startMs as number);
   });
 
+  test("火山引擎: no more than 3 chunks out at a time, however many lanes the server has", async () => {
+    // Five tones of 100 s, a chunk each.
+    const long = await tones("volc-lanes", [100, 100, 100, 100, 100], 1);
+    let out = 0;
+    let most = 0;
+    const { fetch, seen } = fakeFetch(async () => {
+      most = Math.max(most, ++out);
+      await Bun.sleep(20);
+      out--;
+      return Response.json(
+        { result: { text: "", utterances: [] } },
+        { headers: { "X-Api-Status-Code": "20000000" } },
+      );
+    });
+    await transcribe(
+      { fetch, userAgent: "test", tools, concurrency: 8 },
+      long,
+      { provider: "volcengine_speech", baseUrl: null, model: "bigmodel-flash", apiKey: KEY },
+      new AbortController().signal,
+      () => {},
+      undefined,
+      { log: () => {} },
+    );
+    expect(seen).toHaveLength(5);
+    expect(most).toBe(3);
+  });
+
   test("火山引擎: MP3 inline, every word timed, sentences cut at its punctuation; no speakers to tell", async () => {
     const { fetch, seen } = fakeFetch(() =>
       Response.json(

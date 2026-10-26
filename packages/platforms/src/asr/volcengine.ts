@@ -20,6 +20,11 @@ export const VOLCENGINE_URL =
 export const VOLCENGINE_RESOURCE = "volc.bigasr.auc_turbo";
 /** The same two-minute chunks 百炼 gets: shorter chunks side by side finish sooner. */
 export const VOLCENGINE_MAX_CHUNK_MS = 120_000;
+/**
+ * Chunks recognised side by side at most: a trial account is allowed 3 requests at a time. Paid
+ * accounts are allowed more; raise this once that has been measured with a real key.
+ */
+export const VOLCENGINE_MAX_LANES = 3;
 
 export type VolcengineContext = { fetch: Fetch; userAgent: string };
 

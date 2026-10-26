@@ -41,7 +41,11 @@ import {
 import { withPatience } from "./patience";
 import { sentencesFromWords, type Word } from "./sentences";
 import { assignSpeakers, MAX_SPEAKERS, type Turn } from "./speakers";
-import { transcribeVolcengineChunk, VOLCENGINE_MAX_CHUNK_MS } from "./volcengine";
+import {
+  transcribeVolcengineChunk,
+  VOLCENGINE_MAX_CHUNK_MS,
+  VOLCENGINE_MAX_LANES,
+} from "./volcengine";
 
 export type TranscribeContext = {
   fetch: Fetch;
@@ -150,7 +154,7 @@ function engineFor(
     return {
       kind: "words",
       maxChunkMs: VOLCENGINE_MAX_CHUNK_MS,
-      lanes: ctx.concurrency,
+      lanes: Math.min(ctx.concurrency, VOLCENGINE_MAX_LANES),
       run: async (chunk, signal) => {
         const mp3 = await extractMp3(ctx.tools, audio.path, chunk, signal);
         return transcribeVolcengineChunk(http, credentials, mp3, chunk, policy, signal);
