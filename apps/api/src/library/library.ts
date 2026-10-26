@@ -351,7 +351,12 @@ export function createLibrary(deps: LibraryDeps): Library {
         },
         { behavior: "immediate" },
       );
-      downloads.start({ jobId, videoId: video.id, source, mediaUrl: request.mediaUrl });
+      downloads.start({
+        jobId,
+        videoId: video.id,
+        source,
+        mediaUrls: [request.mediaUrl, ...(request.backupMediaUrls ?? [])],
+      });
       return { video: summary(db, video), reused: existing !== undefined };
     });
   }

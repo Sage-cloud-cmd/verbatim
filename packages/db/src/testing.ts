@@ -113,8 +113,10 @@ export function fakePlatforms(overrides: Partial<Platforms> = {}): Platforms {
     async recognize(input) {
       return fakeRecognize(input);
     },
-    async downloadEphemeral(_source, mediaUrl, destDir) {
-      if (mediaUrl.includes("expired")) throw new JobFailure("source_unavailable", "link expired");
+    async downloadEphemeral(_source, mediaUrls, destDir) {
+      if (mediaUrls.every((url) => url.includes("expired"))) {
+        throw new JobFailure("source_unavailable", "link expired");
+      }
       const path = writeAudio(destDir, "download.mp3");
       return { path, bytes: 4_096 };
     },
