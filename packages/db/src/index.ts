@@ -15,6 +15,7 @@ export * from "./search";
 export * from "./secrets";
 export * from "./self-test";
 export * from "./series";
+export * from "./series-overview";
 export * from "./settings";
 export * from "./so-far";
 export * from "./tokens";
