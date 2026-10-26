@@ -37,18 +37,31 @@ const MONEY_WORDS =
   /欠费|余额|arrear|(?:insufficient|no|low|negative)[\s_-]*(?:account[\s_-]*)?(?:balance|quota|funds?|credits?)|balance[\s_-]*(?:is[\s_-]*)?(?:insufficient|not[\s_-]*enough|exhausted)/i;
 /**
  * `quota exceeded for types: <type>` (reported for its other speech APIs; not documented for this
- * one): too many requests side by side or per second, so about pace.
+ * one): too many requests side by side or per second, so about pace, unless the type is one that
+ * runs out for good (`USED_UP_TYPE`).
  */
 const LIMITED = "45000292";
+/** A limit on how much in all (`…_lifetime`, a duration), not on how fast. */
+const USED_UP_TYPE = /types?\s*:\s*[\w.,\s]*?(?:lifetime|duration)/i;
+
+/**
+ * Whether the answer says the account's balance or allowance is used up: by its words about money,
+ * or by `LIMITED` naming a type that runs out for good. Its own trouble (a 5xx, a 55xxxxxx code)
+ * says nothing about the account, whatever its message.
+ */
+function usedUp(status: number, code: string | null, message: string | null): boolean {
+  if (message === null || status >= 500 || code?.startsWith("5")) return false;
+  return MONEY_WORDS.test(message) || (code === LIMITED && USED_UP_TYPE.test(message));
+}
 
 /**
  * What an answer other than `OK` and `SILENCE` comes to, as any provider's failure: the HTTP
  * status it would have had, and its code as `volc.<digits>`. A wrong key is a 401 (`auth`); codes
  * 45xxxxxx are requests it will not take (a 400, not retried), 55xxxxxx its own trouble (a 503,
  * retried and waited out), but a 4xx keeps its own status. A limit on pace (`LIMITED`, or any
- * 429) is a 429, waited out with fewer requests at a time, unless its message speaks of money
- * (`MONEY_WORDS`): a 403 or 429 that does is an empty balance. A 2xx with a code it does not
- * document is a broken response.
+ * 429) is a 429, waited out with fewer requests at a time. An answer that says the balance or
+ * allowance is used up (`usedUp`) is an empty balance whatever its HTTP status (a 2xx counts as
+ * 402), and keeps its code. A 2xx with a code it does not document is a broken response.
  */
 export function volcengineProblem(
   status: number,
@@ -62,9 +75,8 @@ export function volcengineProblem(
     code: kept,
   });
   const http4xx = status >= 400 && status < 500;
-  if ((status === 403 || status === 429) && message !== null && MONEY_WORDS.test(message)) {
-    return { ...answer(status), exhausted: true };
-  }
+  if (usedUp(status, code, message))
+    return { ...answer(status >= 400 ? status : 402), exhausted: true };
   if (code === INVALID_KEY || status === 401) {
     return answer(status === 401 || status === 403 ? status : 401);
   }
