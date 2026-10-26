@@ -46,6 +46,7 @@ import {
   orderKey,
   partTitle,
   passwordWeakness,
+  seriesShortName,
   seriesTag,
   splitHashtags,
   vendorOf,
@@ -167,7 +168,8 @@ export const MOCK_UPLOAD_LINKS = {
  */
 export const MOCK_BILIBILI_SERIES = {
   bvid: "BV1mK4y1C7Pa",
-  title: "【完整版】Codex做AI漫剧，从入门到精通 #AI #漫剧",
+  title:
+    "AI agent + Codex：自动化生成视频全流程实战分享！用Codex智能体跑通精品AI短剧全流程（附免费skill技能） #AI #Codex #漫剧",
   parts: [
     "第一节：Agent 通识课",
     "第二节：装好 Codex",
@@ -193,7 +195,11 @@ export const MOCK_COURSE = {
 type MockSeries = {
   id: string;
   ownerId: string;
+  /** What it is called: the source title's short name, or the person's own name for it. */
   title: string;
+  /** The source's full title. */
+  sourceTitle: string;
+  titleEdited: boolean;
   platform: Platform;
   sourceUrl: string | null;
   partsTotal: number | null;
@@ -413,12 +419,14 @@ export function createMockApp(options: MockOptions = {}) {
 
   function newSeries(
     ownerId: string,
-    what: Pick<MockSeries, "title" | "platform" | "sourceUrl" | "partsTotal">,
+    what: Pick<MockSeries, "sourceTitle" | "platform" | "sourceUrl" | "partsTotal">,
   ): MockSeries {
     const s: MockSeries = {
       id: randomId("s"),
       ownerId,
       ...what,
+      title: seriesShortName(what.sourceTitle),
+      titleEdited: false,
       overview: {
         state: "none",
         markdown: null,
@@ -443,6 +451,8 @@ export function createMockApp(options: MockOptions = {}) {
     return {
       id: s.id,
       title: s.title,
+      sourceTitle: s.sourceTitle === s.title ? null : s.sourceTitle,
+      titleEdited: s.titleEdited,
       platform: s.platform,
       sourceUrl: s.sourceUrl,
       partsTotal: s.partsTotal,
@@ -543,7 +553,7 @@ export function createMockApp(options: MockOptions = {}) {
     return (
       seriesList.find((s) => s.ownerId === ownerId && s.sourceUrl === url) ??
       newSeries(ownerId, {
-        title: MOCK_BILIBILI_SERIES.title,
+        sourceTitle: MOCK_BILIBILI_SERIES.title,
         platform: "bilibili",
         sourceUrl: url,
         partsTotal: MOCK_BILIBILI_SERIES.parts.length,
@@ -1383,8 +1393,8 @@ export function createMockApp(options: MockOptions = {}) {
   for (const user of users) {
     const { bvid, seeded } = MOCK_BILIBILI_SERIES;
     const full = options.demoSeries === true && (user.id === "u_admin" || user.id === "u_member");
-    const shape: Record<number, "ready" | "notes" | "busy" | "queued" | "failed"> = full
-      ? { 1: "notes", 2: "notes", 3: "notes", 4: "ready", 5: "busy", 6: "queued", 7: "failed" }
+    const shape: Record<number, "ready" | "notes" | "noNotes" | "busy" | "queued" | "failed"> = full
+      ? { 1: "notes", 2: "notes", 3: "notes", 4: "noNotes", 5: "busy", 6: "queued", 7: "failed" }
       : { [seeded.ready]: "ready", [seeded.failed]: "failed" };
     if (full) Object.assign(shape, { 8: "queued", 9: "queued" });
     const ordered = Object.entries(shape).sort(([a], [b]) => Number(b) - Number(a));
@@ -1392,10 +1402,13 @@ export function createMockApp(options: MockOptions = {}) {
       const v = ownVideo(user, createFromSource(user, bilibiliPartUrl(bvid, Number(p))).video.id);
       // Added one after another, the first part longest ago.
       v.createdAt = new Date(Date.now() - (2 * 3_600_000 - Number(p) * 60_000)).toISOString();
-      if (state === "ready" || state === "notes") {
+      if (state === "ready" || state === "notes" || state === "noNotes") {
         v.durationMs = (9 + ((Number(p) * 5) % 9)) * 60_000;
         finishTranscript(v);
         if (state === "notes") v.notesJob = null;
+        // As the person's real fourth part: the notes stopped short and were judged failed.
+        if (state === "noNotes" && v.notesJob)
+          v.notesJob = { phase: "failed", error: "llm_failed", detail: "笔记没写到结尾" };
         v.cover = { label: `第 ${p} 节`, shade: Number(p) };
         if (state === "notes" && hasLlm(user.id)) v.notes = partNotes(v);
       } else if (state === "busy") {
@@ -1414,7 +1427,7 @@ export function createMockApp(options: MockOptions = {}) {
     const member = users.find((u) => u.id === "u_member");
     if (member && options.demoSeries) {
       const course = newSeries(member.id, {
-        title: MOCK_COURSE.title,
+        sourceTitle: MOCK_COURSE.title,
         platform: "xiaoe",
         sourceUrl: MOCK_COURSE.sourceUrl,
         partsTotal: MOCK_COURSE.lessons.length,
@@ -1516,6 +1529,14 @@ export function createMockApp(options: MockOptions = {}) {
       };
     },
     getSeries: ({ me, params }) => seriesDetail(ownSeries(me, params.id)),
+    renameSeries: ({ me, params, body }) => {
+      const s = ownSeries(me, params.id);
+      // Like the server: an empty name goes back to the one taken from the source.
+      const name = body.title.trim();
+      s.titleEdited = name !== "";
+      s.title = name || seriesShortName(s.sourceTitle);
+      return seriesSummaryOf(s) ?? fail("not_found", "没有这个合集");
+    },
     regenerateSeriesOverview: ({ me, params }) => {
       const s = ownSeries(me, params.id);
       if (!partsOf(s).some((v) => v.notes)) fail("conflict", "还没有一节有笔记");
