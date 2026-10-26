@@ -18,8 +18,6 @@ export type BrowserGuide = {
   label: string;
   /** Pages cannot open it: people paste it into the address bar themselves. */
   address: string;
-  /** The other way to the page, through the browser's own menu. */
-  menuPath: string;
   /** The extensions page's own title, as drawn in the schematics. */
   pageTitle: string;
   devMode: string;
@@ -39,31 +37,29 @@ export const browserGuides = {
     layout: "chrome",
     label: "Chrome",
     address: "chrome://extensions",
-    menuPath: "右上角的三个点按钮 →「扩展程序」→「管理扩展程序」",
     pageTitle: "扩展程序",
     devMode: "开发者模式",
-    devModeWhere: "扩展页面的右上角",
+    devModeWhere: "页面右上角",
     devModeHint: null,
     loadButton: "加载未打包的扩展程序",
-    loadButtonWhere: "开发者模式打开后出现的那排按钮里最左边",
-    pin: "点地址栏右边的拼图图标，在 Verbatim 旁边点图钉",
+    loadButtonWhere: "左上角",
+    pin: "点拼图图标，再点 Verbatim 旁的图钉",
     startupNotice: null,
   },
   edge: {
     layout: "edge",
     label: "Edge",
     address: "edge://extensions",
-    menuPath: "右上角的三个点按钮 →「扩展」→「管理扩展」",
     pageTitle: "扩展",
     devMode: "开发人员模式",
-    devModeWhere: "扩展页面左侧栏的最下面",
-    devModeHint: "窗口较窄时左侧栏会收起，先点左上角的三条横线按钮把它展开。",
+    devModeWhere: "左侧栏最下面",
+    devModeHint: "看不到左侧栏，先点左上角三条横线。",
     loadButton: "加载解压缩的扩展",
-    loadButtonWhere: "「已安装的扩展」标题那一行",
-    pin: "点地址栏右边的拼图图标，在 Verbatim 旁边点眼睛图标「在工具栏中显示」",
+    loadButtonWhere: "「已安装的扩展」那行",
+    pin: "点拼图图标，再点 Verbatim 旁的眼睛",
     startupNotice: {
-      problem: "Edge 每次启动都提示开发人员模式下的扩展",
-      fix: "不要选关闭或停用，直接关掉这个提示就行。",
+      problem: "Edge 启动时提示开发人员模式扩展",
+      fix: "直接关掉提示，别点停用。",
     },
   },
 } as const satisfies Record<"chrome" | "edge", BrowserGuide>;
@@ -76,33 +72,23 @@ export type OsGuide = {
   unzip: (zip: string) => string;
   keep: string;
   newTab: string;
-  /** The folder picker's confirm button. */
-  confirm: string;
-  /** The extension's shortcut (`Alt+Shift+V` in the manifest; Alt is Option on a Mac). */
-  shortcut: string;
 };
 
 export const osGuides: Record<OsKind, OsGuide> = {
   mac: {
-    unzip: (zip) => `在「下载」里双击 ${zip}，旁边会出现一个同名文件夹。`,
-    keep: "把这个文件夹拖到「文稿」这类不会删的地方。",
+    unzip: (zip) => `在「下载」里双击 ${zip} 解压。`,
+    keep: "把文件夹放到「文稿」里。",
     newTab: "⌘T",
-    confirm: "选择",
-    shortcut: "Option+Shift+V",
   },
   windows: {
-    unzip: (zip) => `在「下载」里右键 ${zip}，选「全部解压缩」，再点「提取」。`,
-    keep: "把解压出来的文件夹移到「文档」这类不会删的地方。",
+    unzip: (zip) => `右键 ${zip}，选「全部解压缩」→「提取」。`,
+    keep: "把文件夹放到「文档」里。",
     newTab: "Ctrl+T",
-    confirm: "选择文件夹",
-    shortcut: "Alt+Shift+V",
   },
   other: {
-    unzip: (zip) => `把 ${zip} 解压成一个文件夹。`,
-    keep: "把它放到一个不会被清理的地方。",
+    unzip: (zip) => `把 ${zip} 解压成文件夹。`,
+    keep: "把文件夹放到不会清理的地方。",
     newTab: "Ctrl+T",
-    confirm: "确定",
-    shortcut: "Alt+Shift+V",
   },
 };
 
@@ -110,38 +96,33 @@ export type StepKey = "download" | "open" | "devmode" | "remove" | "drop" | "wai
 export type GuideStep = {
   key: StepKey;
   title: string;
-  body: string;
+  /** Left out where the title and what is under it say it all. */
+  body?: string;
   hint?: string | null;
   /** Said as a warning, not a hint. */
   warn?: string | null;
 };
 type StepContext = { browser: BrowserGuide; os: OsGuide; zip: string; folder: string };
 
-const openStep = ({ browser, os }: StepContext): GuideStep => ({
+const openStep = ({ os }: StepContext): GuideStep => ({
   key: "open",
   title: "打开扩展管理页",
-  body: `按 ${os.newTab} 新开一个标签页，把下面的地址粘贴到地址栏，按回车。这个页面别关。`,
-  hint: `网页没法直接打开这个地址，要你自己粘贴；也可以从${browser.menuPath}进去。`,
+  body: `按 ${os.newTab} 新开标签页，粘贴下面的地址，回车。`,
 });
 
 export function installSteps(context: StepContext): GuideStep[] {
   const { browser, zip } = context;
   return [
-    { key: "download", title: "下载安装包", body: "一个 zip 文件，会存到「下载」文件夹里。" },
+    { key: "download", title: "下载安装包" },
     openStep(context),
     {
       key: "devmode",
       title: `打开「${browser.devMode}」`,
-      body: `在${browser.devModeWhere}，把「${browser.devMode}」的开关打开。以后也要一直开着：关掉它，扩展会马上停用。`,
+      body: `开关在${browser.devModeWhere}，以后一直开着。`,
       hint: browser.devModeHint,
     },
-    {
-      key: "drop",
-      title: "把安装包拖进去",
-      body: `把下载好的 ${zip} 直接拖到扩展管理页上松手，浏览器会自己解压、装好。`,
-      hint: "可以从「下载」文件夹里拖，也可以从浏览器的下载列表里拖。",
-    },
-    { key: "wait", title: "回到这个页面", body: "装好后这里会自动变化，不用刷新。" },
+    { key: "drop", title: "把安装包拖进去", body: `把 ${zip} 拖到扩展管理页上松手。` },
+    { key: "wait", title: "回到这个页面" },
   ];
 }
 
@@ -158,43 +139,22 @@ const hasFixedId = (version: string) => !isNewerVersion(FIRST_FIXED_ID, version)
  */
 export function updateSteps(context: StepContext, from: string): GuideStep[] {
   const { zip } = context;
-  const download: GuideStep = {
-    key: "download",
-    title: "下载新版安装包",
-    body: "一个 zip 文件，会存到「下载」文件夹里。",
-  };
-  const wait: GuideStep = {
-    key: "wait",
-    title: "回到这个页面",
-    body: "更新好后这里会自动变化，不用刷新。",
+  const download: GuideStep = { key: "download", title: "下载新版安装包" };
+  const wait: GuideStep = { key: "wait", title: "回到这个页面" };
+  const drop: GuideStep = {
+    key: "drop",
+    title: "把新的安装包拖进去",
+    body: `把 ${zip} 拖到扩展管理页上松手。`,
   };
   if (!hasFixedId(from))
     return [
       download,
       openStep(context),
-      {
-        key: "remove",
-        title: "先移除旧版",
-        body: "在扩展管理页的 Verbatim 卡片上点「移除」。只有这一次要这样：旧版不移除，新版会装成第二个扩展。",
-      },
-      {
-        key: "drop",
-        title: "把新的安装包拖进去",
-        body: `把 ${zip} 拖到扩展管理页上松手，装好后这个页面会自动重新连接。`,
-      },
+      { key: "remove", title: "先移除旧版", body: "在 Verbatim 卡片上点「移除」。" },
+      drop,
       wait,
     ];
-  return [
-    download,
-    openStep(context),
-    {
-      key: "drop",
-      title: "把新的安装包拖进去",
-      body: `把 ${zip} 拖到扩展管理页上松手。新版会原地替换旧版，连接保持不变。`,
-      warn: "不要先点「移除」：移除会清掉连接，要重新连接一次。",
-    },
-    wait,
-  ];
+  return [download, openStep(context), { ...drop, warn: "别点「移除」，会断开连接。" }, wait];
 }
 
 /** 「拖进去没反应？」 under the drop step: unzip and load the folder instead. */
@@ -206,59 +166,35 @@ export function folderFallback({ browser, os, zip }: StepContext): {
     steps: [
       os.unzip(zip),
       os.keep,
-      `在扩展管理页点${browser.loadButtonWhere}的「${browser.loadButton}」，选中这个文件夹，点「${os.confirm}」。`,
+      `点${browser.loadButtonWhere}的「${browser.loadButton}」，选这个文件夹。`,
     ],
-    hint: "要选能直接看到 manifest.json 的那一层文件夹。这样装的话，文件夹以后不能删，也不能挪。",
+    hint: "选有 manifest.json 的那层，之后别删。",
   };
 }
 
 /** The status line above the update steps. */
 export const updateIntro = (from: string) =>
-  hasFixedId(from)
-    ? `你装的是 ${from}。按下面几步更新，连接会保留。`
-    : `你装的是 ${from}。这次更新要先移除旧版，装好新版后会自动重新连接。`;
-
-/** After an update: a folder from the fallback install is no longer used. */
-export const oldFolderNote = (from: string) =>
-  `如果当初是选文件夹装的，旧的 verbatim-extension-${from} 文件夹现在可以删掉了。`;
+  hasFixedId(from) ? `当前是 ${from}。` : `当前是 ${from}，这次要先移除旧版。`;
 
 /** 「遇到问题」 */
 export function troubles(browser: BrowserGuide): { problem: string; fix: string }[] {
   return [
     {
       problem: "提示「清单文件缺失或不可读取」",
-      fix: "用文件夹方式装时选到了外层的文件夹。再点一次加载，往里点一层，选能直接看到 manifest.json 的那个文件夹。",
+      fix: "往里点一层，选有 manifest.json 的文件夹。",
     },
-    {
-      problem: `找不到「${browser.devMode}」`,
-      fix: "公司或学校管理的电脑可能禁用了它，换自己的电脑装。",
-    },
-    {
-      problem: "装好了，这个页面没反应",
-      fix: "在扩展页面确认 Verbatim 卡片上的开关是打开的，再刷新这个页面。",
-    },
-    {
-      problem: "扩展突然不能用，卡片上写着要开启开发者模式",
-      fix: `把「${browser.devMode}」重新打开就好，连接不会丢。`,
-    },
+    { problem: `找不到「${browser.devMode}」`, fix: "单位的电脑可能禁用了，换自己的电脑。" },
+    { problem: "装好了，这个页面没反应", fix: "打开 Verbatim 卡片上的开关，再刷新。" },
+    { problem: "扩展突然停用了", fix: `重新打开「${browser.devMode}」。` },
     ...(browser.startupNotice ? [browser.startupNotice] : []),
-    {
-      problem: "用的是 360、QQ 或搜狗浏览器",
-      fix: "按钮的名字和位置可能对不上，推荐换 Chrome 或 Edge。",
-    },
-    {
-      problem: "用文件夹装的扩展不见了",
-      fix: "多半是那个文件夹被删了或挪了地方。把安装包重新拖进扩展管理页装一次就行。",
-    },
+    { problem: "用的是 360、QQ 或搜狗浏览器", fix: "换 Chrome 或 Edge。" },
+    { problem: "用文件夹装的扩展不见了", fix: "把安装包重新拖进去装一次。" },
   ];
 }
 
 /** 「试一试」, once the extension is installed and connected. */
-export function tryIt(browser: BrowserGuide, os: OsGuide): string[] {
-  return [
-    "打开一个 B 站或 YouTube 视频页面，页面右侧会出现「转文字」按钮，点它就能导入。",
-    `把 Verbatim 固定到工具栏：${browser.pin}。之后在视频页面点这个图标，或按 ${os.shortcut}，也能打开面板。`,
-  ];
+export function tryIt(browser: BrowserGuide): string[] {
+  return ["打开 B 站或 YouTube 视频，点右侧「转文字」。", `固定到工具栏：${browser.pin}。`];
 }
 
 /** For browsers that cannot take the extension. Edge downloads directly in mainland China. */
@@ -267,14 +203,11 @@ export const browserDownloads = [
   { label: "下载 Chrome", url: "https://www.google.com/chrome/" },
 ] as const;
 
-const onPhone = "在手机上也能用 Verbatim：到视频库粘贴 B 站或公开音视频链接，或者上传文件。";
-
 /** What to tell someone whose browser cannot install the extension at all. */
 export function envNotice(env: BrowserEnv): {
   icon: IconName;
   title: string;
   body: string;
-  hint: string | null;
   /** On a phone or tablet: the button to the phone page (/mobile). */
   phoneGuide: string | null;
 } {
@@ -283,34 +216,29 @@ export function envNotice(env: BrowserEnv): {
       ? {
           icon: "computer",
           title: `在${env.name}里装不了扩展`,
-          body: "扩展要装在电脑的 Chrome 或 Edge 里。复制下面的链接，发到电脑上打开。",
-          hint: onPhone,
+          body: "复制链接，到电脑的 Chrome 或 Edge 打开。",
           phoneGuide: entries.connect,
         }
       : {
           icon: "open_in_new",
           title: `在${env.name}里装不了扩展`,
-          body: "请用电脑上的 Chrome 或 Edge 打开这个页面：复制下面的链接，粘贴到浏览器的地址栏。",
-          hint: null,
+          body: "复制链接，用 Chrome 或 Edge 打开。",
           phoneGuide: null,
         };
   if (env.kind === "mobile")
     return {
       icon: "computer",
       title: "扩展要在电脑上安装",
-      body: "手机和平板的浏览器装不了扩展。复制下面的链接，在电脑上用 Chrome 或 Edge 打开。",
-      hint: onPhone,
+      body: "复制链接，到电脑的 Chrome 或 Edge 打开。",
       phoneGuide: entries.connect,
     };
   return {
     icon: "extension_off",
     title: `${env.name} 装不了 Verbatim 扩展`,
-    body: "扩展只能装在 Chrome 或 Edge 里，Windows 和 Mac 都可以。装好其中一个，再用它打开这个页面。",
-    hint: "Edge 在国内可以直接下载。",
+    body: "装好 Chrome 或 Edge，再用它打开这个页面。",
     phoneGuide: null,
   };
 }
 
 /** A Chromium browser that is neither Chrome nor Edge: Chrome's words, with a caveat. */
-export const otherChromiumNote = (name: string) =>
-  `${name === "这个浏览器" ? "你用的不是 Chrome 或 Edge" : `你用的是${name}`}。下面按 Chrome 的叫法写，按钮的名字和位置可能略有不同；对不上的话，推荐换 Chrome 或 Edge。`;
+export const otherChromiumNote = "下面按 Chrome 写，按钮可能略有不同。";
