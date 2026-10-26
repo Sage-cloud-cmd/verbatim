@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { xiaoeLessonUrl } from "@verbatim/core";
+import { xiaoeLessonUrl, xiaoeLiveUrl } from "@verbatim/core";
 import { createRecognizer } from "./recognize";
 
 const never = (() => {
@@ -299,6 +299,27 @@ describe("小鹅通 lesson address from the extension", () => {
       platform: "xiaoe",
       sourceKey: "xiaoe:appezrn4igg1968.h5.xet.pomoho.com:v_698d9570e4b0694c5b88d452",
     });
+  });
+
+  // A live lesson, by `xiaoeLiveUrl`: its own video, never the same as a video lesson's, and the
+  // same one however the page's address was dressed.
+  test("a live lesson is its own video under the same shop", async () => {
+    const url = xiaoeLiveUrl("appezrn4igg1968", "l_692d35fee4b0694ca14f0eed");
+    expect(url).not.toBeNull();
+    const expected = {
+      platform: "xiaoe" as const,
+      canonicalUrl: url ?? "",
+      sourceKey: "xiaoe:appezrn4igg1968.h5.xet.pomoho.com:l_692d35fee4b0694ca14f0eed",
+    };
+    expect(await recognize(url ?? "", never)).toEqual(expected);
+    expect(await recognize(`${url}/?app_id=appezrn4igg1968&type=2#x`, never)).toEqual(expected);
+    for (const refused of [
+      "https://appezrn4igg1968.h5.xet.pomoho.com/p/course/alive/v_692d35fee4b0694ca14f0eed",
+      "https://appezrn4igg1968.h5.xet.pomoho.com/p/course/alive/l_692d35fee4b0694ca14f0eed/x",
+      "http://appezrn4igg1968.h5.xet.pomoho.com/p/course/alive/l_692d35fee4b0694ca14f0eed",
+    ]) {
+      expect(await recognize(refused, never)).toBeNull();
+    }
   });
 
   test.each([
