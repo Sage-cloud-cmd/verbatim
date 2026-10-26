@@ -4,6 +4,7 @@ import { JobFailure } from "@verbatim/core";
 import { transcribe } from "./asr/transcribe";
 import { type PlatformsConfig, resolveConfig } from "./config";
 import { writeNotes } from "./llm/notes";
+import { writeSeriesOverview } from "./llm/overview";
 import { coverFromMedia } from "./media/cover";
 import { prepareAudio } from "./media/prepare";
 import { steadyProgress } from "./progress";
@@ -132,6 +133,9 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
         steadyProgress(onProgress),
         live,
       ),
+
+    writeSeriesOverview: (input, credentials, signal) =>
+      writeSeriesOverview(providerHttp, input, credentials, signal),
 
     testProvider: (slot, credentials, signal) =>
       testProvider(providerHttp, slot, credentials, signal),
