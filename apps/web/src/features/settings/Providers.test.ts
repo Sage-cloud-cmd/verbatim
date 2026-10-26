@@ -243,6 +243,11 @@ async function openSettings() {
     /** The tags beside the chosen vendor on the form. */
     chosenTags: () =>
       [...(sheet()?.querySelectorAll(".vendor-chosen .tag") ?? [])].map((t) => text(t)),
+    /** What the catalog says about one vendor. */
+    catalogRow: (vendorId: string) => text(sheet()?.querySelector(`[data-vendor="${vendorId}"]`)),
+    /** The line under the chosen vendor when both speech places would be the same vendor. */
+    sameVendorNote: () =>
+      sheet()?.querySelector(".vendor-same") ? text(sheet()?.querySelector(".vendor-same")) : null,
     /** Whether the form shows a field for the API's address. */
     hasUrlField: () => sheet()?.querySelector('[id$="-url"]') != null,
     value: (name: "url" | "key" | "model") => field(name).value,
@@ -716,4 +721,19 @@ test("going between the catalog and the form takes the focus along", async () =>
   expect(focused?.getAttribute("data-vendor")).toBe("siliconflow");
   await settings.choose("openai");
   expect(text(focused)).toBe("换一家");
+});
+
+test("the catalog says which vendor the other speech place uses, and the form warns when both are one", async () => {
+  server([setting("asr_primary", {}), setting("llm", { provider: "siliconflow" })]);
+  const settings = await openSettings();
+  await settings.pagePress("再加一家");
+  expect(settings.catalogRow("dashscope")).toContain("已是先用");
+  // The notes model is not a speech place.
+  expect(settings.catalogRow("siliconflow")).not.toContain("已是");
+  await settings.choose("dashscope");
+  expect(settings.sameVendorNote()).toBe(
+    "先用和兜底是同一家，欠费或出故障时会一起失败，最好选另一家。",
+  );
+  await settings.choose("siliconflow");
+  expect(settings.sameVendorNote()).toBeNull();
 });

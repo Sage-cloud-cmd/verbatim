@@ -491,3 +491,11 @@ a.group-row:active {
 .vendor-chosen .catalog-tags .tag {
   background: var(--chip);
 }
+
+/* Both speech places on one vendor: allowed, said once under its name. */
+.vendor-same {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--warn);
+}
