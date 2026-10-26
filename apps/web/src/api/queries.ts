@@ -573,6 +573,46 @@ export function applySummary(client: QueryClient, summary: VideoSummary) {
 }
 
 /**
+ * After a series was renamed: its new name wherever the page holds it, at once — its page, its
+ * card in the lists, and the trail on its parts' pages (and their cards under 处理中 and 失败).
+ * Search results ask again.
+ */
+export function applySeriesSummary(client: QueryClient, summary: SeriesSummary) {
+  const named = <V extends Pick<VideoSummary, "series">>(video: V): V =>
+    video.series?.id === summary.id
+      ? { ...video, series: { ...video.series, title: summary.title } }
+      : video;
+  client.setQueryData<SeriesDetail>(keys.series(summary.id), (old) =>
+    old
+      ? {
+          ...old,
+          series: { ...old.series, ...summary },
+          parts: old.parts.map((part) => ({ ...part, video: named(part.video) })),
+        }
+      : old,
+  );
+  client.setQueriesData<InfiniteData<ListPage>>({ queryKey: keys.videoLists }, (old) =>
+    old
+      ? {
+          ...old,
+          pages: old.pages.map((page) => ({
+            ...page,
+            items: page.items.map((item) =>
+              item.kind === "series"
+                ? item.series.id === summary.id
+                  ? { kind: "series", series: summary }
+                  : item
+                : { kind: "video", video: named(item.video) },
+            ),
+          })),
+        }
+      : old,
+  );
+  client.setQueriesData<VideoDetail>({ queryKey: ["video"] }, (old) => (old ? named(old) : old));
+  void client.invalidateQueries({ queryKey: ["search"] });
+}
+
+/**
  * A series with its parts and their notes. Asked again while a part is worked on or its overview
  * is being written (see `seriesPollMs`). Its parts are folded into what the page holds of them,
  * like a video's own page; when one of them has finished, the lists and counts are refreshed.

@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { type InfiniteData, QueryClient, QueryObserver } from "@tanstack/react-query";
-import type { VideoSummary } from "@verbatim/contract";
+import type { SeriesDetail, SeriesSummary, VideoDetail, VideoSummary } from "@verbatim/contract";
 import type { EarlyStore } from "./earlyScript";
 import { videoItem } from "./items";
 import {
+  applySeriesSummary,
   fetchVideoAhead,
   keys,
   type ListPage,
@@ -343,4 +344,65 @@ test("the library's list, counts and limits are asked for together, and only wha
   loadLibrary(held, "active", "newest");
   await Bun.sleep(0);
   expect(seen).toEqual(["/api/library/items?limit=24&category=active&sort=newest"]);
+});
+
+// ---------------------------------------------------------------- renaming a series
+
+test("a series' new name shows at once on its page, its card, and its parts' trails", () => {
+  const before: SeriesSummary = {
+    id: "s1",
+    title: "AI agent + Codex",
+    sourceTitle: "AI agent + Codex：自动化生成视频全流程实战分享！",
+    titleEdited: false,
+    platform: "bilibili",
+    sourceUrl: null,
+    partsTotal: 2,
+    parts: { inLibrary: 2, ready: 1, active: 0, failed: 1 },
+    durationMs: null,
+    coverUrl: null,
+    createdAt: "2026-09-01T00:00:00.000Z",
+    updatedAt: "2026-09-01T00:00:00.000Z",
+  };
+  const ref = { id: "s1", title: before.title, index: 1, total: 2 };
+  const part: VideoSummary = { ...listed, id: "v2", series: ref };
+  const other: VideoSummary = { ...listed, id: "v3", series: { ...ref, id: "s2" } };
+  const client = newClient();
+  client.setQueryData<InfiniteData<ListPage>>(keys.videoList(undefined, "newest"), {
+    pages: [
+      {
+        items: [{ kind: "series", series: before }, videoItem(other)],
+        nextCursor: null,
+        total: 2,
+        sort: "newest",
+      },
+    ],
+    pageParams: [undefined],
+  });
+  client.setQueryData<InfiniteData<ListPage>>(keys.videoList("failed", "newest"), {
+    pages: [{ items: [videoItem(part)], nextCursor: null, total: 1, sort: "newest" }],
+    pageParams: [undefined],
+  });
+  client.setQueryData(keys.series("s1"), {
+    series: before,
+    parts: [{ index: 1, video: part, notes: null }],
+  } as unknown as SeriesDetail);
+  client.setQueryData(keys.video("v2"), { ...part } as VideoDetail);
+  client.setQueryData(keys.video("v3"), { ...other } as VideoDetail);
+
+  applySeriesSummary(client, { ...before, title: "我的 Codex 课", titleEdited: true });
+
+  const series = client.getQueryData<SeriesDetail>(keys.series("s1"));
+  expect(series?.series.title).toBe("我的 Codex 课");
+  expect(series?.parts[0]?.video.series?.title).toBe("我的 Codex 课");
+  const all = client.getQueryData<InfiniteData<ListPage>>(keys.videoList(undefined, "newest"));
+  const card = all?.pages[0]?.items[0];
+  expect(card?.kind === "series" && card.series.title).toBe("我的 Codex 课");
+  const failed = client.getQueryData<InfiniteData<ListPage>>(keys.videoList("failed", "newest"));
+  const single = failed?.pages[0]?.items[0];
+  expect(single?.kind === "video" && single.video.series?.title).toBe("我的 Codex 课");
+  expect(client.getQueryData<VideoDetail>(keys.video("v2"))?.series?.title).toBe("我的 Codex 课");
+  // Another series' part keeps its own.
+  expect(client.getQueryData<VideoDetail>(keys.video("v3"))?.series?.title).toBe(
+    "AI agent + Codex",
+  );
 });

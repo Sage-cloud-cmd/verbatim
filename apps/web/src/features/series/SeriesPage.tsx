@@ -6,7 +6,7 @@ import type { ExportFormat, SeriesDetail } from "@verbatim/contract";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, saveFile } from "../../api/client";
 import { describeError, isApiError } from "../../api/errors";
-import { keys, providersQuery, seriesQuery } from "../../api/queries";
+import { applySeriesSummary, keys, providersQuery, seriesQuery } from "../../api/queries";
 import { ErrorNote, Loading } from "../../components/common";
 import { Icon } from "../../components/Icon";
 import { Menu, MenuItem } from "../../components/Menu";
@@ -15,7 +15,7 @@ import { showToast, toast } from "../../components/toast";
 import { exportFilename, platformLabel, splitHashtags } from "../../lib/format";
 import { useReducedMotion } from "../../lib/useMediaQuery";
 import { useTitle } from "../../lib/useTitle";
-import { exportFormats } from "../detail/DetailHeader";
+import { exportFormats, TitleField } from "../detail/DetailHeader";
 import { Markdown } from "../detail/Markdown";
 import {
   currentPart,
@@ -67,7 +67,6 @@ export function SeriesPage({ id }: { id: string }) {
 
 function SeriesView({ detail, refreshError }: { detail: SeriesDetail; refreshError: unknown }) {
   const { series, parts } = detail;
-  const title = splitHashtags(series.title).text || series.title;
   const length = formatLength(series.durationMs);
   const reading = useReading(parts.map((p) => p.index));
   const current = parts.find((p) => p.index === reading.current) ?? parts[0];
@@ -83,7 +82,7 @@ function SeriesView({ detail, refreshError }: { detail: SeriesDetail; refreshErr
             <span>{partsCount(series)} 节</span>
             {length ? <span>{length}</span> : null}
           </div>
-          <h1 className="sp-title">{title || "（无标题）"}</h1>
+          <SeriesTitle series={series} />
         </header>
         {refreshError ? <ErrorNote message={`刷新失败：${describeError(refreshError)}`} /> : null}
         <Overview detail={detail} />
@@ -92,6 +91,62 @@ function SeriesView({ detail, refreshError }: { detail: SeriesDetail; refreshErr
         ))}
       </div>
     </main>
+  );
+}
+
+/**
+ * The series' name, renamed in place with a tap on it (emptied, it goes back to the name taken
+ * from the source), and the source's own title in a quiet line below when it says more.
+ */
+function SeriesTitle({ series }: { series: SeriesDetail["series"] }) {
+  const client = useQueryClient();
+  const [renaming, setRenaming] = useState(false);
+  const title = splitHashtags(series.title).text || series.title;
+  const source = series.sourceTitle ? splitHashtags(series.sourceTitle).text : "";
+  const rename = useMutation({
+    mutationFn: (next: string) =>
+      api("renameSeries", { params: { id: series.id }, body: { title: next } }),
+    onSuccess: (summary) => {
+      applySeriesSummary(client, summary);
+      setRenaming(false);
+    },
+    onError: (e) => toast.error(`改名失败：${describeError(e)}`),
+  });
+  return (
+    <>
+      {renaming ? (
+        <TitleField
+          initial={series.title}
+          maxLength={200}
+          pending={rename.isPending}
+          placeholder="留空则用原标题的简称"
+          onCancel={() => setRenaming(false)}
+          onSave={(next) => {
+            // Nothing changed: the same name, or emptied while it is the source's already.
+            if (next === series.title || (next === "" && !series.titleEdited)) setRenaming(false);
+            else rename.mutate(next);
+          }}
+        />
+      ) : (
+        <h1 className="sp-title">
+          <button
+            type="button"
+            className="sp-title-btn"
+            title="改名"
+            onClick={() => setRenaming(true)}
+          >
+            {title || "（无标题）"}
+            <Icon name="edit" className="sp-title-edit" />
+            <span className="sr-only">（改名）</span>
+          </button>
+        </h1>
+      )}
+      {source && source !== title ? (
+        <p className="sp-source" title={series.sourceTitle ?? undefined}>
+          {source}
+        </p>
+      ) : null}
+    </>
   );
 }
 
