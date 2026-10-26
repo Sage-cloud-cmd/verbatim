@@ -83,6 +83,12 @@ export type BackgroundRequest =
   | { type: "bilibili_part_count"; pageUrl: string }
   | { type: "bilibili_parts"; pageUrl: string; requestId?: string }
   | { type: "bilibili_parts_import"; pageUrl: string }
+  /**
+   * Clicked a part in the 选集 list: the page reloads at that part, and its panel is to open there
+   * (`bilibili_landed`, asked once as the page starts; a one-time note that runs out in 30 s).
+   */
+  | { type: "bilibili_jump"; pageUrl: string }
+  | { type: "bilibili_landed" }
   | {
       type: "course_import";
       request: Extract<ImportRequest, { kind: "link" }> | Extract<ImportRequest, { kind: "media" }>;
@@ -152,6 +158,8 @@ export type BackgroundResponse = {
   bilibili_part_count: { parts: number | null };
   bilibili_parts: Result<BilibiliParts>;
   bilibili_parts_import: Result<BilibiliPartsImport>;
+  bilibili_jump: null;
+  bilibili_landed: { open: boolean };
 };
 
 /**

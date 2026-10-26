@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { bilibiliPartsPage } from "./parts-gate";
+import { recognizePage } from "../capture/pages";
+import { bilibiliPartsPage, JUMP_MS, jumpLanded, jumpMark } from "./parts-gate";
 
 const TAB = "https://www.bilibili.com/video/BV1GJ411x7h7/?p=3&spm_id_from=a";
 
@@ -34,4 +35,21 @@ test("it cannot ask about another video, nor from a page that is not a Bilibili 
     ),
   ).toBeNull();
   expect(bilibiliPartsPage(undefined, "https://www.bilibili.com/video/BV1GJ411x7h7")).toBeNull();
+});
+
+test("a jump from the 选集 list opens the panel on the next page of the same video, once and soon", () => {
+  const from = bilibiliPartsPage(TAB, TAB);
+  if (!from) throw new Error("not a parts page");
+  const mark = jumpMark(from, 1_000);
+  const part = (url: string) => recognizePage(url);
+  expect(jumpLanded(mark, part("https://www.bilibili.com/video/BV1GJ411x7h7?p=5"), 1_000)).toBe(
+    true,
+  );
+  // Too late, another video, a page that is not a video, nothing marked.
+  expect(
+    jumpLanded(mark, part("https://www.bilibili.com/video/BV1GJ411x7h7?p=5"), 1_000 + JUMP_MS + 1),
+  ).toBe(false);
+  expect(jumpLanded(mark, part("https://www.bilibili.com/video/BV1xx411c7mD"), 1_000)).toBe(false);
+  expect(jumpLanded(mark, part("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), 1_000)).toBe(false);
+  expect(jumpLanded(undefined, part(TAB), 1_000)).toBe(false);
 });
