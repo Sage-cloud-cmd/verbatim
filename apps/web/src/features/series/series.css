@@ -40,7 +40,7 @@
 }
 .sp-toc-item {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) 8px;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
@@ -75,36 +75,20 @@
   overflow: hidden;
 }
 
-/* Where a part's transcript stands: done, being worked on, waiting, failed. */
+/* Only the parts that need a look are marked: a quiet word while one is worked on, a red dot
+   (its words on hover and for screen readers) when it is stuck. */
+.sp-flag {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mute);
+  white-space: nowrap;
+}
 .sp-dot {
   width: 8px;
   height: 8px;
+  margin: 0 3px;
   border-radius: 50%;
-  background: var(--mute-2);
-}
-.sp-dot[data-dot="done"] {
-  background: var(--success);
-}
-.sp-dot[data-dot="busy"] {
-  background: var(--accent);
-  animation: sp-pulse 1.6s ease-in-out infinite;
-}
-.sp-dot[data-dot="queued"] {
-  background: none;
-  box-shadow: inset 0 0 0 1.5px var(--mute-2);
-}
-.sp-dot[data-dot="failed"] {
   background: var(--error);
-}
-@keyframes sp-pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sp-dot[data-dot="busy"] {
-    animation: none;
-  }
 }
 
 /* ------------------------------------------------------------------ reading column */

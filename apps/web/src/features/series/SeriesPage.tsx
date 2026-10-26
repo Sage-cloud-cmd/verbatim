@@ -19,10 +19,9 @@ import { exportFormats } from "../detail/DetailHeader";
 import { Markdown } from "../detail/Markdown";
 import {
   currentPart,
-  dotLabel,
   formatLength,
   overviewView,
-  partDot,
+  partFlag,
   partName,
   partsCount,
   partWithoutNotes,
@@ -188,7 +187,7 @@ function Contents({
   const list = (
     <ol className="sp-toc-list" id={listId}>
       {parts.map((part) => {
-        const dot = partDot(part.video);
+        const flag = partFlag(part.video);
         return (
           <li key={part.video.id}>
             <a
@@ -204,9 +203,13 @@ function Contents({
             >
               <span className="sp-toc-no tabular">{part.index}</span>
               <span className="sp-toc-name">{partName(part.video.title)}</span>
-              <span className="sp-dot" data-dot={dot} title={dotLabel[dot]}>
-                <span className="sr-only">{dotLabel[dot]}</span>
-              </span>
+              {flag?.tone === "quiet" ? (
+                <span className="sp-flag">{flag.label}</span>
+              ) : flag ? (
+                <span className="sp-dot" title={flag.label}>
+                  <span className="sr-only">{flag.label}</span>
+                </span>
+              ) : null}
             </a>
           </li>
         );

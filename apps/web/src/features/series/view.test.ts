@@ -5,11 +5,12 @@ import {
   formatLength,
   neighbours,
   overviewView,
-  partDot,
+  partFlag,
   partName,
   partWithoutNotes,
   placeText,
   seriesProgress,
+  titleEdit,
 } from "./view";
 
 const counts = (inLibrary: number, ready: number, active: number, failed: number) => ({
@@ -47,19 +48,38 @@ test("a part is named without the series' tag at the end of its title", () => {
   expect(partName("第二节：装好 Codex #Codex做AI漫剧")).toBe("第二节：装好 Codex");
 });
 
+test("renaming a part edits its name alone and keeps the hashtags it had", () => {
+  const ref = { id: "s1", title: "Codex做AI漫剧", index: 2, total: 9 };
+  const edit = titleEdit({ title: "第二节：装好 Codex #Codex做AI漫剧 #AI", series: ref });
+  expect(edit.initial).toBe("第二节：装好 Codex");
+  expect(`装好 Codex${edit.suffix}`).toBe("装好 Codex #Codex做AI漫剧 #AI");
+  // A video on its own is edited whole, hashtags and all.
+  expect(titleEdit({ title: "北大学霸 #家庭教育", series: null })).toEqual({
+    initial: "北大学霸 #家庭教育",
+    suffix: "",
+  });
+});
+
 const part = (transcript: VideoSummary["transcript"], notes: VideoSummary["notes"]) => ({
   transcript,
   notes,
 });
 
-test("each part's dot and the line in place of its notes follow where it stands", () => {
+test("the contents mark only the parts that are not done, the stuck ones as alerts", () => {
   const waiting = { state: "waiting" } as const;
-  expect(partDot(part({ state: "ready" }, waiting))).toBe("done");
-  expect(partDot(part({ state: "transcribing", progress: 30 }, waiting))).toBe("busy");
-  expect(partDot(part({ state: "fetching" }, waiting))).toBe("busy");
-  expect(partDot(part({ state: "queued", position: 2 }, waiting))).toBe("queued");
+  const ready = { state: "ready" } as const;
+  const notes = { state: "ready", edited: false, stale: false } as const;
   const failed = { state: "failed", error: { code: "download_failed", detail: null } } as const;
-  expect(partDot(part(failed, waiting))).toBe("failed");
+  const notesFailed = { state: "failed", error: { code: "llm_failed", detail: null } } as const;
+  expect(partFlag(part(ready, notes))).toBeNull();
+  // Without a notes model, every part would be marked: the overview says it once instead.
+  expect(partFlag(part(ready, { state: "unconfigured" }))).toBeNull();
+  expect(partFlag(part({ state: "transcribing", progress: 30 }, waiting))?.tone).toBe("quiet");
+  expect(partFlag(part({ state: "queued", position: 2 }, waiting))?.label).toBe("排队中");
+  expect(partFlag(part(ready, { state: "generating", progress: 3 }))?.tone).toBe("quiet");
+  expect(partFlag(part(failed, waiting))).toEqual({ tone: "alert", label: "转录失败" });
+  expect(partFlag(part(ready, notesFailed))).toEqual({ tone: "alert", label: "笔记没写成" });
+  expect(partFlag(part(ready, { state: "none" }))).toEqual({ tone: "alert", label: "没有笔记" });
 
   expect(partWithoutNotes(part({ state: "queued", position: 1 }, waiting))).toBe("还在转录");
   expect(partWithoutNotes(part(failed, waiting))).toBe("转录失败");
