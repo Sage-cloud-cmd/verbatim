@@ -66,8 +66,7 @@ function set(patch: Partial<UploadsState>) {
   for (const listener of listeners) listener();
 }
 
-const limitMessage = (max: number | undefined) =>
-  `排队和转录中的视频最多 ${max ?? 60} 个，请等前面的转完再提交`;
+const limitMessage = (max: number | undefined) => `最多同时转 ${max ?? 60} 个，请等前面的转完`;
 
 async function send(item: Held, context: UploadContext, signal: AbortSignal) {
   const { name, body, from } = item;
@@ -119,13 +118,13 @@ async function send(item: Held, context: UploadContext, signal: AbortSignal) {
     const code: ErrorCode = e instanceof ApiError ? e.code : "internal";
     const reason = describeError(e, {
       limit_reached: limitMessage(max),
-      network: "网络断了。连上网后点「重试」，不用重新选文件",
-      restarting: "服务器正在重启。过几秒点「重试」，不用重新选文件",
+      network: "网络断了，连上后点「重试」",
+      restarting: "服务器在重启，过几秒点「重试」",
       payload_too_large: maxUpload
         ? `文件超过上传上限（${formatBytes(maxUpload)}）`
         : "文件超过上传上限",
       unsupported_source: "只支持常见的音频和视频文件",
-      validation_failed: "文件信息不符合要求（大小或格式）",
+      validation_failed: "文件大小或格式不对",
     });
     if (RETRYABLE_UPLOAD.has(code)) {
       held = item;
@@ -135,7 +134,7 @@ async function send(item: Held, context: UploadContext, signal: AbortSignal) {
       set({ progress: null, held: null, error: `上传失败：${reason}` });
     }
     // Nobody is looking at the composer (another page is open): say so where they are.
-    if (listeners.size === 0) toast.error(`「${truncate(name, 24)}」没传上去，回到视频库可以重试`);
+    if (listeners.size === 0) toast.error(`「${truncate(name, 24)}」没传上去，回视频库重试`);
   }
 }
 
@@ -180,7 +179,7 @@ export async function startUpload(file: File, context: UploadContext): Promise<v
     if (limits && body.size > limits.maxUploadBytes) {
       set({
         progress: null,
-        error: `文件太大：本地文件最大 ${formatBytes(limits.maxUploadBytes)}，「${truncate(name, 40)}」有 ${formatBytes(body.size)}。可以先压缩音轨，或者把视频传到 B 站后粘贴链接。`,
+        error: `文件太大：最大 ${formatBytes(limits.maxUploadBytes)}，「${truncate(name, 40)}」有 ${formatBytes(body.size)}`,
       });
       return;
     }

@@ -116,11 +116,11 @@ export function Composer({
     },
     onError: (e, url) => {
       const message = describeError(e, {
-        limit_reached: `排队和转录中的视频最多 ${limits?.maxActiveJobsPerUser ?? 60} 个，请等前面的转完再提交`,
+        limit_reached: `最多同时转 ${limits?.maxActiveJobsPerUser ?? 60} 个，请等前面的转完`,
         // A phone cannot run the extension: there the way is to record the screen, then upload.
         unsupported_source: window.matchMedia("(max-width: 719px)").matches
-          ? "服务器抓不了这个链接。小鹅通和 YouTube 要先录屏再上传，看看手机上怎么用。"
-          : "服务器抓不了这个链接。小鹅通和 YouTube 请打开视频页面，用 Verbatim 浏览器扩展导入。",
+          ? "抓不了这个链接，请先录屏再上传"
+          : "抓不了这个链接，请在视频页用浏览器扩展导入",
         validation_failed: "链接格式不对",
       });
       // Under the field while it still holds that link; otherwise it would blame the next one.
@@ -142,7 +142,7 @@ export function Composer({
     setError(null);
     const url = extractUrl(text);
     if (!url) {
-      setError("没找到链接。请粘贴视频链接，或包含链接的分享文字。");
+      setError("没找到链接，请粘贴视频链接或分享文字");
       return;
     }
     // The same link sent twice (Enter held, a double click) is one submission.
@@ -293,7 +293,7 @@ export function Composer({
           onClick={() => fileInput.current?.click()}
           disabled={busyUploading}
           aria-label="上传文件"
-          title="上传视频或音频（也可以拖进页面）"
+          title="上传视频或音频"
         >
           <Icon name="upload" />
           {phone ? <span>上传</span> : null}
@@ -311,11 +311,7 @@ export function Composer({
       </form>
       <p className="composer-hint">
         <ImportHint />
-        {maxUpload
-          ? phone
-            ? `本地文件最大 ${maxUpload}。`
-            : `本地文件最大 ${maxUpload}，也可以直接拖进页面。`
-          : null}
+        {maxUpload ? `文件最大 ${maxUpload}。` : null}
       </p>
 
       {(error ?? upload.error) ? (

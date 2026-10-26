@@ -42,7 +42,7 @@ export function useRetry(maxActive: number | undefined) {
       toast.error(
         describeError(e, {
           conflict: "转录还在进行，完成后才能重新转录",
-          limit_reached: `排队和转录中的视频最多 ${maxActive ?? 60} 个，请等前面的转完再重试`,
+          limit_reached: `最多同时转 ${maxActive ?? 60} 个，请等前面的转完`,
         }),
       );
       void queryClient.invalidateQueries({ queryKey: keys.videos });
@@ -59,7 +59,7 @@ function useGenerateNotes() {
       toast.error(
         describeError(e, {
           conflict: "现在不能生成笔记：转录还没完成，或笔记已在生成",
-          validation_failed: "还没有配置写笔记的模型，请先到设置里填写",
+          validation_failed: "请先在设置里配写笔记的模型",
           limit_reached: "操作太频繁，请稍后再试",
         }),
       );
@@ -335,9 +335,7 @@ export function VideoList({
           <div className="list-alert" role="status">
             <Icon name="cloud_off" />
             <span>
-              {offline
-                ? "刷新失败：连不上服务器。下面是上次加载的内容。"
-                : `刷新失败：${describeError(list.error)}`}
+              {offline ? "刷新失败，下面是上次的内容" : `刷新失败：${describeError(list.error)}`}
             </span>
             {offline ? null : (
               <button
