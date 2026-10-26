@@ -14,6 +14,7 @@ import {
   type OffsiteBackup,
   type Platform,
   type ProviderDraft,
+  type ProviderKind,
   type ProviderSlot,
   type ProviderTestFailure,
   type RouteDef,
@@ -46,6 +47,7 @@ import {
   audioBytesFor,
   chatModels,
   coverSvg,
+  fixedSpeechModels,
   interviewLines,
   isoAgo,
   LONG_PROVIDER_MESSAGE,
@@ -860,6 +862,12 @@ export function createMockApp(options: MockOptions = {}) {
     return new URL(base).pathname === "/" ? { baseUrl: `${base}/v1` } : {};
   }
 
+  /** What a provider lists for a slot; the speech-only vendors have their one fixed list. */
+  function modelsFor(slot: ProviderSlot, provider: ProviderKind): readonly string[] {
+    if (slot === "llm") return chatModels;
+    return fixedSpeechModels[provider] ?? speechModels;
+  }
+
   function throttleTests(userId: string) {
     const now = Date.now();
     const recent = (testCalls.get(userId) ?? []).filter((t) => now - t < 60_000);
@@ -1374,7 +1382,7 @@ export function createMockApp(options: MockOptions = {}) {
       await Bun.sleep(900);
       const refused = providerRefusal(body.baseUrl, key);
       if (refused) return refused;
-      const known = params.slot === "llm" ? chatModels : speechModels;
+      const known = modelsFor(params.slot, body.provider);
       return {
         ok: true,
         modelMissing: !known.includes(body.model),
@@ -1388,8 +1396,9 @@ export function createMockApp(options: MockOptions = {}) {
       await Bun.sleep(600);
       const refused = providerRefusal(body.baseUrl, key);
       if (refused) return refused;
-      const models = params.slot === "llm" ? chatModels : speechModels;
-      return { ok: true, models, filtered: true, ...apiBase(body) };
+      const fixed = params.slot !== "llm" && fixedSpeechModels[body.provider] !== undefined;
+      const models = [...modelsFor(params.slot, body.provider)];
+      return { ok: true, models, filtered: !fixed, ...apiBase(body) };
     },
 
     listTokens: ({ me }) => ({
