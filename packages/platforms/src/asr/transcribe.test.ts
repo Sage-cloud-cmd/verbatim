@@ -1596,6 +1596,31 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     expect(result.speakersMissing).toBe("这个语音识别服务不能区分说话人");
   });
 
+  test("ElevenLabs: the MP3 chunk, every word timed, sentences cut at its punctuation", async () => {
+    const { fetch, seen } = fakeFetch(() =>
+      Response.json({
+        text: "你好。再见。",
+        words: [
+          { text: "你好。", type: "word", start: 0.1, end: 0.9 },
+          { text: "", type: "spacing", start: 0.9, end: 3.2 },
+          { text: "再见。", type: "word", start: 3.2, end: 4.8 },
+        ],
+      }),
+    );
+    const result = await transcribe(
+      { fetch, userAgent: "test", tools, concurrency: 4 },
+      audio,
+      { provider: "elevenlabs", baseUrl: null, model: "scribe_v2", apiKey: KEY },
+      new AbortController().signal,
+      () => {},
+    );
+    expect(seen.map((s) => s.url)).toEqual(["https://api.elevenlabs.io/v1/speech-to-text"]);
+    const file = (seen[0]?.body as FormData | undefined)?.get("file") as File;
+    expect(new TextDecoder().decode((await file.bytes()).slice(0, 3))).toBe("ID3");
+    expect(result.segments).toEqual(plain);
+    expect(result.engine).toBe("elevenlabs/scribe_v2");
+  });
+
   describe("whisper that times its own sentences", () => {
     const groq = (model: string): Credentials => ({
       provider: "openai_compatible",

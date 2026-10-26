@@ -93,11 +93,15 @@ export function providerSentence(raw: unknown, secret = ""): string | null {
 
 export type FailureClass = "quota" | "auth" | "transient" | "invalid";
 
-/** `insufficient_user_quota`: one-api / new-api gateways (403) when the balance is gone. */
+/**
+ * `insufficient_user_quota`: one-api / new-api gateways (403) when the balance is gone.
+ * `quota_exceeded`: ElevenLabs (401, `{detail:{status}}`) when the plan's credits are used up.
+ */
 const QUOTA_CODES = new Set([
   "Arrearage",
   "AllocationQuota.FreeTierOnly",
   "insufficient_user_quota",
+  "quota_exceeded",
 ]);
 const AUTH_CODES = new Set(["InvalidApiKey", "invalid_api_key"]);
 
@@ -156,6 +160,7 @@ const ACCOUNT_ADVICE: Record<string, (label: string) => string> = {
     `${label}这个模型的免费额度用完了，而且开着「免费额度用完即停」：到${label}控制台关掉这个开关（之后按量收费），或换一个还有免费额度的模型`,
   insufficient_user_quota: (label) => `${label}余额不足：充值后再重新转录`,
   insufficient_quota: (label) => `${label}额度用完了：充值或等额度恢复后再重新转录`,
+  quota_exceeded: (label) => `${label}额度用完了：充值或等额度恢复后再重新转录`,
   InvalidApiKey: (label) => `${label}说 Key 无效或已过期：到设置里换一个有效的 Key`,
   invalid_api_key: (label) => `${label}说 Key 无效或已过期：到设置里换一个有效的 Key`,
 };

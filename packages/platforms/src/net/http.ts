@@ -283,9 +283,9 @@ function xmlCode(bytes: Uint8Array, secret: string): string | null {
 }
 
 /**
- * From an error body: the provider's machine code (`{code}` or `{error:{code|type}}`, or OSS's
- * XML `<Code>`) and its own sentence (`{error:{message}}`, `{message}` or `{error:"…"}`), each
- * when there is one.
+ * From an error body: the provider's machine code (`{code}`, `{error:{code|type}}` or
+ * `{detail:{status}}`, or OSS's XML `<Code>`) and its own sentence (`{error:{message}}`,
+ * `{message}`, `{error:"…"}` or `{detail:{message}}`), each when there is one.
  */
 async function errorBody(exchange: Exchange, secret: string): Promise<ErrorBody> {
   try {
@@ -298,8 +298,13 @@ async function errorBody(exchange: Exchange, secret: string): Promise<ErrorBody>
     }
     if (!isRecord(payload)) return { code: null, message: null };
     const nested = isRecord(payload.error) ? payload.error : {};
-    const message = providerSentence(nested.message ?? payload.message ?? payload.error, secret);
-    for (const candidate of [nested.code, payload.code, nested.type]) {
+    // ElevenLabs: `{detail:{status,message}}`.
+    const detail = isRecord(payload.detail) ? payload.detail : {};
+    const message = providerSentence(
+      nested.message ?? payload.message ?? payload.error ?? detail.message,
+      secret,
+    );
+    for (const candidate of [nested.code, payload.code, nested.type, detail.status]) {
       const code = safeCode(candidate, secret);
       if (code !== null) return { code, message };
     }
