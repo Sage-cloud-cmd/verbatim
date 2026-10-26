@@ -570,7 +570,7 @@ describe("speakers that do not come", () => {
     await worker.idle();
     expect(findTranscript(db, "v")).toMatchObject({
       engine: "siliconflow/asr_backup-model",
-      speakersMissing: "先用的那家没转成，这次全部是兜底那家从头转的，没有区分说话人",
+      speakersMissing: "这次全部由兜底那家转写，没有区分说话人",
     });
   });
 
