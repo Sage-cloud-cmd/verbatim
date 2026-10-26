@@ -7,7 +7,13 @@ export const SILICONFLOW_BASE = "https://api.siliconflow.cn/v1";
 /** 百炼's OpenAI-compatible endpoint, used when 百炼 is chosen as the LLM. */
 export const DASHSCOPE_COMPATIBLE_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1";
 
-const LABELS = { dashscope: "百炼", siliconflow: "硅基流动", openai_compatible: "接口" } as const;
+const LABELS = {
+  dashscope: "百炼",
+  siliconflow: "硅基流动",
+  openai_compatible: "接口",
+  volcengine_speech: "火山引擎",
+  elevenlabs: "ElevenLabs",
+} as const;
 
 /**
  * How failures name the provider, e.g. "百炼返回 HTTP 401". An address that is a listed vendor's,

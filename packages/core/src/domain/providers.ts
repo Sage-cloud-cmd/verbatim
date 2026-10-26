@@ -81,15 +81,39 @@ export type Vendor = {
    * found right; the person may change it, and 「测试」 still checks what is there.
    */
   model?: Partial<Record<VendorUse, string>>;
+  /** What the speech catalog says about it; present on every vendor offered for speech. */
+  speech?: SpeechTraits;
 };
 
-const openAiStyle = (id: string, name: string, baseUrl: string, uses: readonly VendorUse[]) =>
-  ({ id, name, provider: "openai_compatible", baseUrl, uses }) satisfies Vendor;
+/**
+ * How a speech vendor's transcript comes out, as the catalog's tags say it. `timing`: what the
+ * time next to each sentence rests on with the starting model — every word timed by the vendor,
+ * each sentence timed by the vendor, or spread evenly over the piece of audio by this site.
+ * `tested`: this site has transcribed with it using a real key; until then the catalog says
+ * 未实测. `region`: which group of the catalog it is listed under.
+ */
+export type SpeechTraits = {
+  timing: "word" | "sentence" | "estimated";
+  speakers: boolean;
+  tested: boolean;
+  region: "cn" | "intl";
+  /** One or two short plain words more (快、便宜), at most a few characters each. */
+  notes?: readonly string[];
+};
+
+const openAiStyle = (
+  id: string,
+  name: string,
+  baseUrl: string,
+  uses: readonly VendorUse[],
+  extra: Pick<Vendor, "model" | "speech"> = {},
+) => ({ id, name, provider: "openai_compatible", baseUrl, uses, ...extra }) satisfies Vendor;
 
 /**
  * In menu order. Every address was asked for its model list without a key on 2026-10-10 and
- * answered as an API (401 JSON, or the list itself). Speech is offered only where the vendor has
- * `/audio/transcriptions`.
+ * answered as an API (401 JSON, or the list itself). Speech is offered where the vendor has
+ * `/audio/transcriptions`, and for the two speech-only vendors with their own APIs (both
+ * answered from the server as APIs, without a key, on 2026-10-26).
  */
 export const VENDORS: readonly Vendor[] = [
   {
@@ -101,6 +125,7 @@ export const VENDORS: readonly Vendor[] = [
     // Speech: the one model 百炼's speech API takes. Notes: what the site's owner writes them with
     // (2026-10: as good as 3.8-flash thinking, in 20 to 35 seconds instead of minutes).
     model: { asr: "qwen-audio-3.1-asr-flash", llm: "qwen3.8-max" },
+    speech: { timing: "word", speakers: true, tested: true, region: "cn", notes: ["推荐"] },
   },
   {
     id: "siliconflow",
@@ -110,6 +135,25 @@ export const VENDORS: readonly Vendor[] = [
     uses: ["asr", "llm"],
     // The fastest speech model measured there, and accurate enough to stand in for 百炼.
     model: { asr: "Qwen/Qwen3-ASR-1.7B" },
+    // Its transcription API returns text only (no format or timestamp options, docs 2026-10).
+    speech: {
+      timing: "estimated",
+      speakers: false,
+      tested: true,
+      region: "cn",
+      notes: ["快、便宜"],
+    },
+  },
+  {
+    id: "volcengine_speech",
+    name: "火山引擎豆包语音",
+    provider: "volcengine_speech",
+    baseUrl: null,
+    uses: ["asr"],
+    // 大模型录音文件识别极速版: one request per piece, every character timed. No model to choose:
+    // the resource is fixed, so this name is what the setting stores.
+    model: { asr: "bigmodel-flash" },
+    speech: { timing: "word", speakers: false, tested: false, region: "cn" },
   },
   openAiStyle("deepseek", "DeepSeek", "https://api.deepseek.com/v1", ["llm"]),
   openAiStyle("volcengine", "火山方舟（豆包）", "https://ark.cn-beijing.volces.com/api/v3", [
@@ -118,11 +162,39 @@ export const VENDORS: readonly Vendor[] = [
   openAiStyle("zhipu", "智谱", "https://open.bigmodel.cn/api/paas/v4", ["llm"]),
   openAiStyle("moonshot", "月之暗面 Kimi", "https://api.moonshot.cn/v1", ["llm"]),
   openAiStyle("hunyuan", "腾讯混元", "https://api.hunyuan.cloud.tencent.com/v1", ["llm"]),
-  openAiStyle("openai", "OpenAI", "https://api.openai.com/v1", ["asr", "llm"]),
+  // Speech: whisper-1 is the one OpenAI model that times its sentences (verbose_json); the newer
+  // gpt-4o transcribers return text only.
+  openAiStyle("openai", "OpenAI", "https://api.openai.com/v1", ["asr", "llm"], {
+    model: { asr: "whisper-1" },
+    speech: { timing: "sentence", speakers: false, tested: false, region: "intl" },
+  }),
   openAiStyle("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", ["llm"]),
-  openAiStyle("groq", "Groq", "https://api.groq.com/openai/v1", ["asr", "llm"]),
+  openAiStyle("groq", "Groq", "https://api.groq.com/openai/v1", ["asr", "llm"], {
+    model: { asr: "whisper-large-v3-turbo" },
+    speech: { timing: "sentence", speakers: false, tested: false, region: "intl", notes: ["很快"] },
+  }),
+  {
+    id: "elevenlabs",
+    name: "ElevenLabs",
+    provider: "elevenlabs",
+    baseUrl: null,
+    uses: ["asr"],
+    model: { asr: "scribe_v2" },
+    speech: { timing: "word", speakers: false, tested: false, region: "intl" },
+  },
   openAiStyle("xai", "xAI", "https://api.x.ai/v1", ["llm"]),
 ];
+
+/**
+ * What the catalog says about a typed OpenAI-style address: the text it returns is spread over
+ * each piece of audio, unless its model turns out to be one that times its sentences.
+ */
+export const TYPED_SPEECH: SpeechTraits = {
+  timing: "estimated",
+  speakers: false,
+  tested: false,
+  region: "intl",
+};
 
 /** The vendors a slot of that use chooses from, in menu order. */
 export function vendorsFor(use: VendorUse): Vendor[] {

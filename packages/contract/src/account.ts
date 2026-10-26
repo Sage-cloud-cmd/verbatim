@@ -9,12 +9,24 @@ export type Me = z.infer<typeof Me>;
 
 // ---------------------------------------------------------------- provider keys (each person pays for their own usage)
 
-/** `asr_backup` runs only when `asr_primary` fails. Notes need `llm`; without it notes stay `unconfigured`. */
+/**
+ * `asr_backup` runs only when `asr_primary` fails. Notes need `llm`; without it notes stay
+ * `unconfigured`. The settings page shows the two speech slots as one ordered list (先用, 兜底).
+ */
 export const ProviderSlot = z.enum(["asr_primary", "asr_backup", "llm"]);
 export type ProviderSlot = z.infer<typeof ProviderSlot>;
 
-/** `dashscope` = 阿里云百炼, `siliconflow` = 硅基流动, `openai_compatible` = any OpenAI-style endpoint. */
-export const ProviderKind = z.enum(["dashscope", "siliconflow", "openai_compatible"]);
+/**
+ * `dashscope` = 阿里云百炼, `siliconflow` = 硅基流动, `openai_compatible` = any OpenAI-style endpoint,
+ * `volcengine_speech` = 火山引擎豆包语音 (speech only), `elevenlabs` = ElevenLabs (speech only).
+ */
+export const ProviderKind = z.enum([
+  "dashscope",
+  "siliconflow",
+  "openai_compatible",
+  "volcengine_speech",
+  "elevenlabs",
+]);
 export type ProviderKind = z.infer<typeof ProviderKind>;
 
 export const ModelId = z.string().regex(/^[\x20-\x7e]{1,100}$/);

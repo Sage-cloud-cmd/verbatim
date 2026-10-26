@@ -22,6 +22,8 @@ const DEFAULT_ASR_MODEL: Record<ProviderKind, string | undefined> = {
   dashscope: "qwen-audio-3.1-asr-flash",
   siliconflow: "FunAudioLLM/SenseVoiceSmall",
   openai_compatible: undefined,
+  volcengine_speech: "bigmodel-flash",
+  elevenlabs: "scribe_v2",
 };
 
 function credentials(prefix: "SMOKE_ASR" | "SMOKE_LLM"): Credentials | null {
