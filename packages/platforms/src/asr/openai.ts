@@ -1,5 +1,5 @@
 import type { SegmentInput } from "@verbatim/contract";
-import type { Credentials } from "@verbatim/core";
+import { type Credentials, timesSentences } from "@verbatim/core";
 import { invalidResponse } from "../failures";
 import { type CallPolicy, callProvider, type Fetch, isRecord, parseJson } from "../net/http";
 import { splitTimedText } from "./sentences";
@@ -22,22 +22,6 @@ export const TIMED_WHISPER_MAX_CHUNK_MS = 120_000;
 export const OPENAI_MAX_LANES = 4;
 
 export type OpenAiAsrContext = { fetch: Fetch; userAgent: string };
-
-/**
- * The vendors and models documented (2026-10) to answer `response_format=verbose_json` with
- * `timestamp_granularities[]=segment`: OpenAI's whisper-1 (its gpt-4o transcribers take `json`
- * only) and Groq's whisper-large-v3 and -turbo. Exactly these: anyone else may answer extra
- * fields with a 400, so they are sent nothing but `model` and `file`.
- */
-const TIMED_WHISPER: Readonly<Record<string, readonly string[]>> = {
-  "https://api.openai.com/v1": ["whisper-1"],
-  "https://api.groq.com/openai/v1": ["whisper-large-v3", "whisper-large-v3-turbo"],
-};
-
-/** Whether this base and model time their own sentences (see `TIMED_WHISPER`). */
-export function timesSentences(base: string, model: string): boolean {
-  return Object.hasOwn(TIMED_WHISPER, base) && (TIMED_WHISPER[base]?.includes(model) ?? false);
-}
 
 /** A sentence as the recognizer timed it, in seconds from the start of the chunk. */
 export type TimedSegment = { start: number; end: number; text: string };

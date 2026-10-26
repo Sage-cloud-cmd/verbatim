@@ -8,6 +8,7 @@ import {
   type Progress,
   type Recognized,
   type SpeakersLater,
+  timesSentences,
   type Unfinished,
   UnfinishedRecognition,
 } from "@verbatim/core";
@@ -35,7 +36,6 @@ import {
   OPENAI_MAX_CHUNK_MS,
   OPENAI_MAX_LANES,
   TIMED_WHISPER_MAX_CHUNK_MS,
-  timesSentences,
   transcribeWav,
 } from "./openai";
 import { withPatience } from "./patience";

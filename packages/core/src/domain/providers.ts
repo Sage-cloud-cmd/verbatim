@@ -239,3 +239,36 @@ export function hostOwner(baseUrl: string | null): string | null {
   }
   return HOST_OWNERS.find(([pattern]) => pattern.test(host))?.[1] ?? null;
 }
+
+/**
+ * The OpenAI-style addresses and models documented (2026-10) to answer
+ * `response_format=verbose_json` with `timestamp_granularities[]=segment`: OpenAI's whisper-1 (its
+ * gpt-4o transcribers take `json` only) and Groq's whisper-large-v3 and -turbo. Exactly these:
+ * anyone else may answer extra fields with a 400, so they are sent nothing but `model` and `file`.
+ */
+const TIMED_WHISPER: Readonly<Record<string, readonly string[]>> = {
+  "https://api.openai.com/v1": ["whisper-1"],
+  "https://api.groq.com/openai/v1": ["whisper-large-v3", "whisper-large-v3-turbo"],
+};
+
+/** Whether this OpenAI-style base (no trailing slash) and model time their own sentences. */
+export function timesSentences(base: string, model: string): boolean {
+  return Object.hasOwn(TIMED_WHISPER, base) && (TIMED_WHISPER[base]?.includes(model) ?? false);
+}
+
+/**
+ * What the time next to each sentence will rest on for this speech setting, model included: a
+ * listed vendor's own timing, except that an OpenAI-style one times sentences only with the
+ * models in `TIMED_WHISPER` and is spread evenly with any other.
+ */
+export function speechTiming(setting: {
+  provider: ProviderKind;
+  baseUrl: string | null;
+  model: string;
+}): SpeechTraits["timing"] {
+  if (setting.provider === "openai_compatible") {
+    const base = setting.baseUrl?.replace(/\/+$/, "") ?? "";
+    return timesSentences(base, setting.model.trim()) ? "sentence" : "estimated";
+  }
+  return vendorOf(setting)?.speech?.timing ?? "estimated";
+}
