@@ -253,12 +253,63 @@ describe("a refusal", () => {
     }
   });
 
-  test("a 403 or 429 that speaks of money is an empty balance; another 429 is about pace", () => {
-    const quota = volcengineProblem(403, "45000030", "quota exceeded for this account");
-    expect(classifyProblem(quota)).toBe("quota");
-    expect(classifyProblem(volcengineProblem(429, null, "账户欠费"))).toBe("quota");
-    expect(classifyProblem(volcengineProblem(429, null, "too many requests"))).toBe("transient");
-    expect(classifyProblem(volcengineProblem(429, "45000292", "qps exceeded"))).toBe("transient");
+  test("an answer that speaks of money is an empty balance, whatever its HTTP status", () => {
+    for (const message of ["账户欠费", "余额不足", "insufficient balance", "account in arrears"]) {
+      for (const http of [200, 400, 403, 429]) {
+        expect(classifyProblem(volcengineProblem(http, "45000030", message))).toBe("quota");
+      }
+      expect(classifyProblem(volcengineProblem(429, null, message))).toBe("quota");
+    }
+  });
+
+  test("a limit on how much in all (a lifetime or duration type) is used up, not a matter of pace", () => {
+    for (const http of [200, 400, 429]) {
+      for (const type of ["text_words_lifetime", "audio_duration"]) {
+        const problem = volcengineProblem(http, "45000292", `quota exceeded for types: ${type}`);
+        expect(classifyProblem(problem)).toBe("quota");
+        expect(problem).toMatchObject({ code: "volc.45000292" });
+      }
+    }
+  });
+
+  test("its own trouble says nothing about the balance, whatever the message", () => {
+    expect(classifyProblem(volcengineProblem(200, "55000031", "余额服务繁忙"))).toBe("transient");
+    expect(classifyProblem(volcengineProblem(503, null, "balance service down"))).toBe("transient");
+  });
+
+  // Its limits on pace also say "quota exceeded": waited out with fewer at a time, never billing.
+  test.each([
+    [429, null, "too many requests"],
+    [429, null, "quota exceeded"],
+    [429, "45000292", "quota exceeded for types: concurrency"],
+    [403, "45000292", "quota exceeded for types: qps"],
+    [400, "45000292", "quota exceeded for types: concurrency"],
+    [200, "45000292", "quota exceeded for types: qps"],
+  ] as const)("%i %s %s is about pace", (http, volcCode, message) => {
+    const problem = volcengineProblem(http, volcCode, message);
+    expect(classifyProblem(problem)).toBe("transient");
+    expect(problem).toMatchObject({ status: 429 });
+  });
+
+  test("a limit on pace is waited out, not failed at once", async () => {
+    const { requests } = await failing(() =>
+      status("45000292", 403, "quota exceeded for types: concurrency"),
+    );
+    expect(requests).toBe(3);
+  });
+
+  test("an empty balance keeps 火山引擎's own code in what the person reads, never the key", async () => {
+    const { error } = await failing(() =>
+      status("45000030", 403, Buffer.from(`账户欠费 ${KEY}`).toString("latin1")),
+    );
+    const failure = providerFailure("asr", "火山引擎", error) as Error & {
+      code: string;
+      detail: string;
+    };
+    expect(failure.code).toBe("asr_quota_exceeded");
+    expect(failure.detail).toContain("volc.45000030");
+    expect(failure.detail).toContain("充值");
+    expect(failure.detail).not.toContain(KEY);
   });
 
   test("a 2xx with a code it does not document is a broken answer", async () => {
@@ -313,7 +364,7 @@ describe("the settings test", () => {
 
 test("a message in Chinese, in the header or else in the body, is read as it was written", async () => {
   const header = await run(
-    volc(() => status("55000031", 403, Buffer.from("账户欠费").toString("latin1"))).ctx,
+    volc(() => status("45000030", 403, Buffer.from("账户欠费").toString("latin1"))).ctx,
   ).catch((e: HttpFailure) => e);
   expect((header as HttpFailure).providerMessage).toBe("账户欠费");
   expect(classifyProblem((header as HttpFailure).problem)).toBe("quota");
