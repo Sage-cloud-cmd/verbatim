@@ -26,6 +26,11 @@ import {
   speakersFailedBecause,
 } from "./diarize";
 import {
+  ELEVENLABS_MAX_CHUNK_MS,
+  ELEVENLABS_MAX_LANES,
+  transcribeElevenlabsChunk,
+} from "./elevenlabs";
+import {
   chunkSentences,
   OPENAI_MAX_CHUNK_MS,
   OPENAI_MAX_LANES,
@@ -149,6 +154,19 @@ function engineFor(
       run: async (chunk, signal) => {
         const mp3 = await extractMp3(ctx.tools, audio.path, chunk, signal);
         return transcribeVolcengineChunk(http, credentials, mp3, chunk, policy, signal);
+      },
+      tellsVoices: false,
+      diarize: null,
+    };
+  }
+  if (credentials.provider === "elevenlabs") {
+    return {
+      kind: "words",
+      maxChunkMs: ELEVENLABS_MAX_CHUNK_MS,
+      lanes: Math.min(ctx.concurrency, ELEVENLABS_MAX_LANES),
+      run: async (chunk, signal) => {
+        const mp3 = await extractMp3(ctx.tools, audio.path, chunk, signal);
+        return transcribeElevenlabsChunk(http, credentials, mp3, chunk, policy, signal);
       },
       tellsVoices: false,
       diarize: null,
