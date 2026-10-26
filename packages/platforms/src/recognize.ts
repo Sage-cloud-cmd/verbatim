@@ -178,11 +178,24 @@ function douyinSharePage(url: URL): Classified {
 function xiaoe(url: URL, host: string): Classified {
   if (url.protocol !== "https:") return null;
   const id = /^\/p\/course\/video\/(v_[0-9A-Za-z_-]{6,80})\/?$/.exec(url.pathname)?.[1];
-  if (!id) return null;
-  // The lesson page keeps its query: the player needs it, and it becomes the audio Referer.
+  if (id) {
+    // The lesson page keeps its query: the player needs it, and it becomes the audio Referer.
+    return {
+      kind: "source",
+      source: { platform: "xiaoe", canonicalUrl: url.toString(), sourceKey: `xiaoe:${host}:${id}` },
+    };
+  }
+  // A live lesson (core's `xiaoeLiveUrl`): identity only. Its replay arrives through the
+  // extension and is fetched without a Referer, so the query has no use and is dropped.
+  const alive = /^\/p\/course\/alive\/(l_[0-9A-Za-z_-]{6,80})\/?$/.exec(url.pathname)?.[1];
+  if (!alive) return null;
   return {
     kind: "source",
-    source: { platform: "xiaoe", canonicalUrl: url.toString(), sourceKey: `xiaoe:${host}:${id}` },
+    source: {
+      platform: "xiaoe",
+      canonicalUrl: `https://${host}/p/course/alive/${alive}`,
+      sourceKey: `xiaoe:${host}:${alive}`,
+    },
   };
 }
 
