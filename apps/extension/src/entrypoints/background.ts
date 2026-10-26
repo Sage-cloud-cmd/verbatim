@@ -8,7 +8,7 @@ import { bilibiliPartCount, captureTab } from "../background/capture";
 import { type CourseTab, courseLesson, courseRequest } from "../background/course-gate";
 import { runImport } from "../background/import";
 import { afterInstall } from "../background/install";
-import { bilibiliPartsPage } from "../background/parts-gate";
+import { bilibiliPartsPage, jumpLanded, jumpMark } from "../background/parts-gate";
 import { readPrefs, writePrefs } from "../background/prefs";
 import { broadcast, sendToTab, tellTab } from "../background/tabs";
 import { checkForUpdate, ensureUpdateAlarm, readUpdate, UPDATE_ALARM } from "../background/update";
@@ -32,6 +32,19 @@ import { readSettings } from "../lib/settings";
 /** Imports in flight, by page: a second click joins the first instead of submitting twice. */
 const inflight = new Map<string, { job: Promise<Imported>; progress: ImportProgress }>();
 let keepAlive: ReturnType<typeof setInterval> | undefined;
+
+/** Where a tab's one-time 「open the panel after this jump」 note is kept (`bilibili_jump`). */
+const jumpKey = (tabId: number) => `partsJump:${tabId}`;
+
+/** Takes the tab's jump note, if any: whether the page now on the tab is the one it was for. */
+async function landed(tabId: number, url: string | undefined): Promise<{ open: boolean }> {
+  const key = jumpKey(tabId);
+  const stored = await browser.storage.session.get(key).catch(() => ({}));
+  const mark = (stored as Record<string, unknown>)[key];
+  if (mark === undefined) return { open: false };
+  await browser.storage.session.remove(key).catch(() => undefined);
+  return { open: jumpLanded(mark, recognizePage(url), Date.now()) };
+}
 
 /** Reads on their way to the server that the page may still drop, by tab and request. */
 const droppable = new Map<string, AbortController>();
@@ -328,6 +341,17 @@ async function handle(
         api.listBilibiliParts(video.pageUrl, signal),
       );
     }
+    case "bilibili_jump": {
+      const video =
+        tabId !== undefined ? bilibiliPartsPage(sender.tab?.url, message.pageUrl) : null;
+      if (tabId === undefined || !video) return undefined;
+      await browser.storage.session
+        .set({ [jumpKey(tabId)]: jumpMark(video, Date.now()) })
+        .catch(() => undefined);
+      return null;
+    }
+    case "bilibili_landed":
+      return tabId !== undefined ? landed(tabId, sender.tab?.url) : undefined;
     case "bilibili_parts_import": {
       const video =
         tabId !== undefined ? bilibiliPartsPage(sender.tab?.url, message.pageUrl) : null;
@@ -390,6 +414,9 @@ export default defineBackground(() => {
     // its own a second later. The page reads its address itself; this only says "look now".
     if (change.url !== undefined) tellTab(tabId, { type: "url_changed" });
   });
+  browser.tabs.onRemoved.addListener(
+    (tabId) => void browser.storage.session.remove(jumpKey(tabId)).catch(() => undefined),
+  );
   browser.tabs.onActivated.addListener(({ tabId }) => {
     void browser.tabs
       .get(tabId)

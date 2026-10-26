@@ -638,7 +638,12 @@ export function createPageUi(xiaoeShop?: XiaoeShopLookup) {
           return;
         }
         // Only ever to a Bilibili video page: the address comes from the server.
-        if (recognizePage(part.pageUrl)?.platform === "bilibili") location.href = part.pageUrl;
+        if (recognizePage(part.pageUrl)?.platform !== "bilibili") return;
+        // The page reloads there; its panel opens on that part (`bilibili_landed`).
+        const leave = () => {
+          location.href = part.pageUrl;
+        };
+        call({ type: "bilibili_jump", pageUrl: part.pageUrl }).then(leave, leave);
       },
       { class: "part", title: current ? "正在看这一节" : "跳到这一节" },
     );
@@ -831,6 +836,15 @@ export function createPageUi(xiaoeShop?: XiaoeShopLookup) {
 
   session.start();
   render();
+  // Arrived from the 选集 list of this video's previous page: open on this part at once.
+  if (s.page?.platform === "bilibili") {
+    call({ type: "bilibili_landed" }).then(
+      (answer) => {
+        if (answer.open) session.setOpen(true);
+      },
+      () => undefined,
+    );
+  }
 
   return {
     toggle(): Result<null> {
