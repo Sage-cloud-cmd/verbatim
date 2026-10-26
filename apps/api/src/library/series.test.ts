@@ -256,6 +256,7 @@ test("old Bilibili parts are grouped under a guessed title, then Bilibili's own;
 test("old lessons sharing a tag become one series in the order added; the course handed over later takes it over", async () => {
   for (const n of [1, 2]) {
     await server.library.importFromExtension("alice", lesson(n, null));
+    await Bun.sleep(3);
   }
   // One lesson of another course has its tag alone, and stays on its own.
   await server.library.importFromExtension("alice", {
@@ -477,4 +478,33 @@ test("search results say which series each match is in", async () => {
       ["梯度下降入门", null],
     ].sort(),
   );
+});
+
+test("the series routes answer within the contract, for their owner only", async () => {
+  const me = await server.signedIn();
+  const other = await server.signedIn();
+  for (const p of [1, 2]) {
+    await server.library.importFromExtension(me.id, subtitlesOf(`${BV}?p=${p}`, `第${p}节 #AI`));
+  }
+  await server.library.settled();
+  const items = await server.request("/api/library/items?limit=10", { cookie: me.cookie });
+  expect(items.status).toBe(200);
+  const listed = (await items.json()) as { items: LibraryItem[] };
+  const folded = listed.items[0];
+  const id = folded?.kind === "series" ? folded.series.id : "";
+  expect(listed.items).toHaveLength(1);
+  const answers = await Promise.all(
+    [`/api/series/${id}`, `/api/series/${id}/export?format=md`].map((path) =>
+      server.request(path, { cookie: me.cookie }),
+    ),
+  );
+  expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+  const overview = await server.request(`/api/series/${id}/overview`, {
+    method: "POST",
+    cookie: me.cookie,
+  });
+  // No part has notes yet.
+  expect(overview.status).toBe(409);
+  const theirs = await server.request(`/api/series/${id}`, { cookie: other.cookie });
+  expect(theirs.status).toBe(404);
 });
