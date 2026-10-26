@@ -1,6 +1,7 @@
 import type { Segment, TranscriptPage, VideoDetail } from "@verbatim/contract";
 import { DomainError, findTimeMarks, formatTimestamp } from "@verbatim/core";
 import { ToolFailure } from "./errors";
+import { seriesPlaceText } from "./series";
 import {
   detailLink,
   failedAdvice,
@@ -172,10 +173,12 @@ export async function videoContext(
     next_actions: nextActions,
   };
   const missing = video.transcriptInfo?.speakersMissing;
+  const place = seriesPlaceText(video);
   const lines = [
     `# ${oneLine(video.title)}`,
     `video_id: ${video.id} · ${transcriptLabel(video.transcript)} · ${notesLabel(video.notes)}`,
     `详情：${structured.detail_url}`,
+    ...(place ? [`属于${place}；整套课的概览和各节目录用 get_series 看。`] : []),
     `原文来源：${video.transcriptInfo?.origin ?? "尚无转录"}；版本：${video.transcriptInfo?.revision ?? "无"}；语言：${video.language ?? "未知"}${video.transcriptInfo?.speakersPending ? "；说话人还在区分，一两分钟内补上，届时版本会变" : ""}`,
     ...(missing ? [`没有分出说话人：${oneLine(missing)}。`] : []),
     ...howMade(video).filter((line) => !line.startsWith("最近一次重新转录")),

@@ -484,6 +484,14 @@ export function toMcpVideo(video: VideoSummary): McpVideo {
     transcribed_at: video.transcribedAt ?? null,
     transcript: video.transcript,
     notes: video.notes,
+    series: video.series
+      ? {
+          series_id: video.series.id,
+          title: video.series.title,
+          index: video.series.index,
+          total: video.series.total,
+        }
+      : null,
   };
 }
 
