@@ -97,6 +97,45 @@ describe("the answer", () => {
     ]);
   });
 
+  test("spacing is kept only where the text has it: Chinese words are not pulled apart", () => {
+    const chinese = {
+      text: "今天天气很好。",
+      words: [
+        word("今天", 0, 0.8),
+        spacing(0.8, 0.8),
+        word("天气", 0.8, 1.6),
+        spacing(1.6, 1.6),
+        word("很好。", 1.6, 3),
+      ],
+    };
+    const heard = elevenlabsWords(chinese, chunk);
+    expect(heard.map((w) => w.text + w.punctuation).join("")).toBe("今天天气很好。");
+    const english = {
+      text: "We  meet again.",
+      words: [
+        word("We", 0, 0.3),
+        // Two spacing items for the two spaces: each takes its own.
+        spacing(0.3, 0.35),
+        spacing(0.35, 0.4),
+        word("meet", 0.4, 0.7),
+        spacing(0.7, 0.8),
+        word("again.", 0.8, 1.2),
+      ],
+    };
+    const said = elevenlabsWords(english, chunk);
+    expect(said.map((w) => w.text + w.punctuation).join("")).toBe("We  meet again.");
+    // Words that cannot be found in the text: its spacing is kept as given when the text has any.
+    const lost = {
+      text: "Hello world",
+      words: [word("Hallo", 0, 0.3), spacing(0.3, 0.4), word("world", 0.4, 0.8)],
+    };
+    expect(
+      elevenlabsWords(lost, chunk)
+        .map((w) => w.text + w.punctuation)
+        .join(""),
+    ).toBe("Hallo world");
+  });
+
   test("no words and no text is a chunk nobody speaks in", () => {
     expect(elevenlabsWords({ text: "", words: [] }, chunk)).toEqual([]);
     expect(elevenlabsWords({ text: " ", words: [spacing(0, 1)] }, chunk)).toEqual([]);
