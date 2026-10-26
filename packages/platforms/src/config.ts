@@ -14,12 +14,19 @@ export type PlatformsConfig = {
   /** Largest extension-captured audio file (douyin, xiaoe). Default 512 MiB, never above `maxDownloadBytes`. */
   maxEphemeralBytes?: number;
   /**
+   * Most bytes read for one 小鹅通 replay line, its segments together (they carry the video too:
+   * a 2-hour 1080p replay was 1.41 GB). Default 3 GiB, never above `maxDownloadBytes`.
+   */
+  maxReplayBytes?: number;
+  /** Replay segments downloaded at once. Default 6, at most 16. */
+  replayConcurrency?: number;
+  /**
    * Sent to bilibili, b23.tv, v.douyin.com and public media hosts. Bilibili answers 412 to
    * browser-like agents, so this one names itself. Default `"Verbatim/1.0"`.
    */
   platformUserAgent?: string;
   /**
-   * Sent to ASR/LLM providers and to the douyin/xiaoe audio CDNs. Relays behind Cloudflare block
+   * Sent to ASR/LLM providers and to the douyin/xiaoe audio and replay CDNs. Relays behind Cloudflare block
    * library-default agents, so this one looks like a browser. Default `"Mozilla/5.0 (compatible; Verbatim/1.0)"`.
    */
   providerUserAgent?: string;
@@ -58,6 +65,8 @@ export function resolveConfig(config: PlatformsConfig = {}): ResolvedConfig {
     maxDurationMs: config.maxDurationMs ?? 3 * 60 * 60 * 1000,
     maxDownloadBytes,
     maxEphemeralBytes: Math.min(config.maxEphemeralBytes ?? 512 * 1024 ** 2, maxDownloadBytes),
+    maxReplayBytes: Math.min(config.maxReplayBytes ?? 3 * 1024 ** 3, maxDownloadBytes),
+    replayConcurrency: clampInt(config.replayConcurrency ?? 6, 1, 16),
     platformUserAgent: config.platformUserAgent ?? "Verbatim/1.0",
     providerUserAgent: config.providerUserAgent ?? "Mozilla/5.0 (compatible; Verbatim/1.0)",
     douyinUserAgent: config.douyinUserAgent?.trim() || null,

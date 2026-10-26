@@ -75,6 +75,115 @@ async function run(
   }
 }
 
+/** The tool stopped reading its standard input (it exited, or was killed). */
+class InputClosed extends Error {}
+
+/** Hands one piece to the tool's standard input once it has taken the one before. */
+export type Feed = (write: (chunk: Uint8Array) => Promise<void>) => Promise<void>;
+
+/**
+ * `run`, with `feed` writing the tool's standard input. Each write waits until the pipe has taken
+ * the piece (its backpressure), so what is held here is the piece being written. Should `feed`
+ * fail, the tool is killed and `feed`'s error is what this throws; should the tool exit while
+ * `feed` is still writing, its exit is what counts (a clean exit before the end of the input
+ * counts as a failure too).
+ */
+async function runFed(
+  cmd: string[],
+  feed: Feed,
+  { timeoutMs, signal }: { timeoutMs: number; signal: AbortSignal },
+): Promise<void> {
+  throwIfAborted(signal);
+  let proc: ReturnType<typeof Bun.spawn<"pipe", "pipe", "pipe">>;
+  try {
+    proc = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  } catch {
+    throw new JobFailure("internal", `服务器缺少 ${cmd[0]?.split("/").at(-1) ?? "媒体工具"}`);
+  }
+  let failure: string | null = null;
+  let exited = false;
+  const kill = (why: string) => {
+    failure ??= why;
+    proc.kill("SIGKILL");
+  };
+  const exit = proc.exited.then((code) => {
+    exited = true;
+    return code;
+  });
+  const timer = setTimeout(() => kill("timeout"), timeoutMs);
+  const onAbort = () => kill("aborted");
+  signal.addEventListener("abort", onAbort, { once: true });
+  const outputs = Promise.all([
+    readCapped(proc.stdout, 64 * 1024, () => {}),
+    readCapped(proc.stderr, 1024 * 1024, () => {}),
+  ]);
+  const write = async (chunk: Uint8Array) => {
+    if (exited || failure !== null) throw new InputClosed();
+    await proc.stdin.write(chunk);
+    await proc.stdin.flush();
+    if (exited) throw new InputClosed();
+  };
+  try {
+    let cutShort = false;
+    try {
+      await feed(write);
+      await proc.stdin.end();
+    } catch (error) {
+      if (!(error instanceof InputClosed)) {
+        kill("feed");
+        await Promise.all([exit, outputs]);
+        throw error;
+      }
+      cutShort = true;
+    }
+    await outputs;
+    const code = await exit;
+    if (signal.aborted) throw abortFailure(signal);
+    if (failure !== null) throw new ToolError(failure);
+    if (code !== 0) throw new ToolError(`exit ${code}`);
+    if (cutShort) throw new ToolError("stopped reading");
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+/**
+ * The sound of an MPEG-TS stream fed through standard input (a replay's segments, in order),
+ * kept as it is (AAC, no re-encoding) in an M4A at `output`; `normalizeAudio` makes it the MP3
+ * every recognizer reads afterwards. ffmpeg reads nothing but its standard input: the only input
+ * protocol allowed is `pipe`. Written beside the target and renamed when complete. A stream with
+ * no sound, or one ffmpeg cannot read, is `source_unsupported`; `feed`'s own failure passes
+ * through as it is.
+ */
+export async function extractStreamAudio(
+  tools: MediaTools,
+  feed: Feed,
+  output: string,
+  { timeoutMs, signal }: { timeoutMs: number; signal: AbortSignal },
+): Promise<void> {
+  const partial = `${output}.part`;
+  try {
+    await runFed(
+      [
+        tools.ffmpeg,
+        ...["-nostdin", "-hide_banner", "-v", "error", "-y"],
+        ...["-protocol_whitelist", "pipe", "-f", "mpegts", "-i", "pipe:0"],
+        ...["-map", "0:a:0", "-vn", "-sn", "-dn", "-c:a", "copy", "-f", "mp4", partial],
+      ],
+      feed,
+      { timeoutMs, signal },
+    );
+    await rename(partial, output);
+  } catch (error) {
+    await rm(partial, { force: true });
+    if (error instanceof ToolError) {
+      throw new JobFailure("source_unsupported", "回放里没有可用的音轨，或音频无法解码");
+    }
+    throw error;
+  }
+}
+
 /**
  * What ffprobe makes of a file: its duration from the container and whether it already is what
  * `normalizeAudio` writes, going by its contents, never its name: an MP3 file holding nothing but
