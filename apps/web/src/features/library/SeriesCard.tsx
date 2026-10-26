@@ -32,14 +32,17 @@ export function SeriesCard({ series }: { series: SeriesSummary }) {
           {platformLabel[series.platform]}
           {length ? ` · ${length}` : ""}
         </span>
-        <div className="series-progress" data-failed={series.parts.failed > 0}>
+        <div className="series-progress">
           {progress.bar !== null ? (
             <span
               className="series-bar"
-              style={{ "--share": `${Math.round(progress.bar * 100)}%` } as CSSProperties}
+              style={{ "--series-share": `${Math.round(progress.bar * 100)}%` } as CSSProperties}
             />
           ) : null}
-          <span className="series-progress-text">{progress.text}</span>
+          <span className="series-progress-text">
+            {progress.text}
+            {progress.failed ? <span className="series-failed"> · {progress.failed}</span> : null}
+          </span>
         </div>
       </div>
     </article>

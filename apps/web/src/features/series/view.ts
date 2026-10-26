@@ -31,14 +31,19 @@ export const partsCount = (s: Pick<SeriesSummary, "partsTotal" | "parts">): numb
  */
 export function seriesProgress(s: Pick<SeriesSummary, "partsTotal" | "parts">): {
   text: string;
+  /** 「1 节失败」, said after the text in the colour of failure; null when none failed. */
+  failed: string | null;
   /** The share transcribed, 0 to 1; null once all are. */
   bar: number | null;
 } {
   const total = partsCount(s);
   const { ready, failed } = s.parts;
-  if (ready >= total) return { text: `${total} 节`, bar: null };
-  const failures = failed > 0 ? ` · ${failed} 节失败` : "";
-  return { text: `已转 ${ready} / ${total} 节${failures}`, bar: total === 0 ? 0 : ready / total };
+  if (ready >= total) return { text: `${total} 节`, failed: null, bar: null };
+  return {
+    text: `已转 ${ready} / ${total} 节`,
+    failed: failed > 0 ? `${failed} 节失败` : null,
+    bar: total === 0 ? 0 : ready / total,
+  };
 }
 
 /** A part's name: its title without the hashtags at its end (the series' own tag among them). */
