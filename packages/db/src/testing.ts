@@ -175,6 +175,14 @@ export function fakePlatforms(overrides: Partial<Platforms> = {}): Platforms {
         engine: `${credentials.provider}/${credentials.model}`,
       };
     },
+    async writeSeriesOverview(input, credentials) {
+      assertKey(credentials.apiKey, "llm_auth_failed");
+      const lines = input.parts.map((part) => `${part.index}. **${part.title}**：要点`).join("\n");
+      return {
+        markdown: `《${input.title}》的概览。\n\n## 各节要点\n\n${lines}\n`,
+        model: credentials.model,
+      };
+    },
     async writeNotes(input, credentials, _signal, onProgress) {
       assertKey(credentials.apiKey, "llm_auth_failed");
       onProgress(100);
