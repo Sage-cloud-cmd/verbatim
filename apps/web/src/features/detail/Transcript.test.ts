@@ -113,7 +113,7 @@ const REFUSED = { code: "asr_quota_exceeded", detail: "百炼返回 HTTP 400（A
 test("a transcription again that failed says so above the earlier text, which stays to read", async () => {
   const shown = await pane(video({ state: "ready", retryFailed: REFUSED }));
   expect(shown.text()).toContain(
-    "重新转录没成功：语音识别的余额或免费额度不够了。下面是上一次的原文，照常可看。",
+    "重新转录没成功：语音识别的余额或免费额度不够了。下面是上次的原文。",
   );
   expect(shown.text()).toContain("百炼返回 HTTP 400（Arrearage）");
   expect(shown.text()).toContain("两分钟时的一句。");
@@ -177,8 +177,8 @@ test("the backup having done a few stretches is not told as having done it all",
   const partly = "百炼响应超时（只有 02:05–04:00 由兜底那家转写，其余是先用的那家转的）";
   const both = "dashscope/qwen-audio-3.1-asr-flash + siliconflow/FunAudioLLM/SenseVoiceSmall";
   const mixed = await pane(video({ state: "ready" }, { engine: both, backupBecause: partly }));
-  expect(mixed.text()).toContain(`有几段先用的那家没转成，由兜底那家补上：${partly}`);
-  expect(mixed.text()).not.toContain("这次全部是兜底那家转的");
+  expect(mixed.text()).toContain(`有几段由兜底那家补上：${partly}`);
+  expect(mixed.text()).not.toContain("这次全部由兜底那家转写");
 
   // The backup made all of it: as before.
   const whole = await pane(
@@ -187,7 +187,7 @@ test("the backup having done a few stretches is not told as having done it all",
       { engine: "siliconflow/FunAudioLLM/SenseVoiceSmall", backupBecause: "百炼欠费" },
     ),
   );
-  expect(whole.text()).toContain("这次全部是兜底那家转的（先用的那家没转成）：百炼欠费");
+  expect(whole.text()).toContain("这次全部由兜底那家转写：百炼欠费");
 });
 
 test("fetching shows how much of the audio has arrived, when that is known", async () => {

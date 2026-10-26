@@ -332,11 +332,7 @@ function OriginSurface({
   return (
     <div className="player-card">
       <Icon name="open_in_new" />
-      <p>
-        {carriesTime
-          ? "这里不能直接播放。点时间戳会高亮对应的文字，下面的链接也跟着换到那个时间。"
-          : "这里不能直接播放。点时间戳会高亮对应的文字。"}
-      </p>
+      <p>这里不能播放，点时间戳会高亮文字</p>
       <a
         className="btn btn-card"
         href={carriesTime && at !== undefined ? linkAt(at) : url}
@@ -361,11 +357,7 @@ function NoneSurface({ onControl, ready }: SurfaceProps & { ready: boolean }) {
   return (
     <div className="player-card">
       <Icon name="headphones" />
-      <p>
-        {ready
-          ? "这个视频的音频已经删除（超过保留期或被手动清理），文字和笔记会一直保留。"
-          : "暂时没有可以播放的音频。"}
-      </p>
+      <p>{ready ? "音频已删除，文字和笔记都在" : "暂时没有音频"}</p>
     </div>
   );
 }
@@ -403,8 +395,8 @@ function DeleteAudio({ video }: { video: VideoDetail }) {
         icon="delete"
         body={
           lastCopy
-            ? "删除后不能再用音频播放和精确跳转，这个视频也不能再重新转录（服务器上没有别的音频了）。文字、笔记和封面都会保留。"
-            : "删除后不能再用音频播放和精确跳转；需要时仍可以重新转录（服务器会重新下载）。文字、笔记和封面都会保留。"
+            ? "删除后不能播放，也不能重新转录；文字和笔记保留。"
+            : "删除后不能播放；文字和笔记保留。"
         }
         confirmLabel="删除音频"
         severe={lastCopy}
@@ -577,7 +569,7 @@ export function Player({
             className="btn btn-tinted btn-sm"
             onClick={() => switchTo(true, true)}
           >
-            改用音频，跳转不用重新加载
+            改用音频
           </button>
           <button
             type="button"
@@ -597,14 +589,14 @@ export function Player({
         {playback.kind === "bilibili" && !jumpHint ? (
           <span>B 站播放器跳转时会重新加载。</span>
         ) : null}
-        {playback.kind === "douyin" ? <span>抖音播放器不支持跳转，请手动拖动进度条。</span> : null}
+        {playback.kind === "douyin" ? <span>抖音播放器不能跳转，请手动拖进度条</span> : null}
         {canSwitchToAudio(video) ? (
           <button
             type="button"
             className="player-switch"
             onClick={() => switchTo(!preferAudio, false)}
           >
-            {preferAudio ? "改用原站播放器" : "改用音频播放（可精确跳转）"}
+            {preferAudio ? "改用原站播放器" : "改用音频播放"}
           </button>
         ) : null}
         {video.media.available && video.media.expiresAt ? (
