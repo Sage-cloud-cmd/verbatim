@@ -186,8 +186,8 @@ export const VENDORS: readonly Vendor[] = [
 ];
 
 /**
- * What the catalog says about a typed OpenAI-style address: the text it returns is spread over
- * each piece of audio, unless its model turns out to be one that times its sentences.
+ * What the catalog says about a typed OpenAI-style address: only text comes back, and this site
+ * spreads it over each piece of audio.
  */
 export const TYPED_SPEECH: SpeechTraits = {
   timing: "estimated",
