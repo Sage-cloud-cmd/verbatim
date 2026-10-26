@@ -25,7 +25,13 @@ import { Field, Sheet, Switch, useSheetGuard } from "../../components/Sheet";
 import { markSessionExpired } from "../../components/status";
 import { toast } from "../../components/toast";
 import { formatRelative } from "../../lib/format";
-import { type CatalogTag, nextSpeechSlot, speechTags, typedSpeechTags } from "./speechCatalog";
+import {
+  type CatalogTag,
+  chosenSpeechTags,
+  nextSpeechSlot,
+  speechTags,
+  typedSpeechTags,
+} from "./speechCatalog";
 
 /** The speech services in the order transcription uses them. */
 const speechSlots = ["asr_primary", "asr_backup"] as const satisfies readonly ProviderSlot[];
@@ -587,7 +593,13 @@ function SlotEditor({
           <div className="vendor-chosen">
             <span className="vendor-chosen-text">
               <b>{vendor?.name ?? otherName(slot)}</b>
-              <Tags tags={tagsOf(slot, vendor)} />
+              <Tags
+                tags={
+                  slot === "llm"
+                    ? []
+                    : chosenSpeechTags(vendor, { provider, baseUrl, model: form.model })
+                }
+              />
             </span>
             <button type="button" className="text-btn" onClick={() => setStep("catalog")}>
               换一家
