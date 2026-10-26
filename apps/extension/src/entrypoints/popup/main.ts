@@ -43,11 +43,7 @@ function notConnected(state: TabState): void {
   });
   const row = el("div", undefined, "row");
   row.append(connect, manual);
-  app.replaceChildren(
-    el("h1", "还没连接 Verbatim"),
-    el("p", "在 Verbatim 网站上点「连接扩展」，扩展会自动拿到令牌。", "muted"),
-    row,
-  );
+  app.replaceChildren(el("h1", "还没连接 Verbatim"), row);
 }
 
 function notVideoPage(state: TabState): void {
@@ -60,13 +56,7 @@ function notVideoPage(state: TabState): void {
   const site = state.unsupported;
   app.replaceChildren(
     el("h1", site ? "这种页面还不支持" : "打开一个视频页面，再点这里"),
-    el(
-      "p",
-      site
-        ? unsupportedHint(site)
-        : "支持 B 站、YouTube、抖音和小鹅通的单个视频页面，以及学丞的课程页面。",
-      "muted",
-    ),
+    el("p", site ? unsupportedHint(site) : "支持 B 站、YouTube、抖音、小鹅通和学丞。", "muted"),
     row,
   );
 }
@@ -97,7 +87,7 @@ function videoPage(state: TabState, tabId: number): void {
   } else if (state.problem) {
     nodes.push(el("p", state.problem, "error"));
   } else {
-    nodes.push(el("p", "还不在 Verbatim 里，可以在页面上交给 Verbatim。", "muted"));
+    nodes.push(el("p", "还不在 Verbatim 里。", "muted"));
   }
   app.replaceChildren(...nodes, row, problem);
 }
@@ -106,10 +96,7 @@ function videoPage(state: TabState, tabId: number): void {
 function newVersion(state: TabState, version: string): void {
   const go = el("button", "去更新", "link");
   go.addEventListener("click", () => openTab(`${state.serverOrigin}${CONNECT_PATH}`));
-  update.replaceChildren(
-    el("span", `有新版本 ${version}（当前 ${browser.runtime.getManifest().version}）`),
-    go,
-  );
+  update.replaceChildren(el("span", `有新版本 ${version}`), go);
   update.hidden = false;
 }
 
@@ -129,7 +116,5 @@ async function start(): Promise<void> {
 }
 
 start().catch(() => {
-  app.replaceChildren(
-    el("p", "扩展出错了：请在 chrome://extensions 重新加载扩展后再试。", "error"),
-  );
+  app.replaceChildren(el("p", "扩展出错了，请在 chrome://extensions 重新加载。", "error"));
 });

@@ -35,7 +35,7 @@ async function checkConnection(): Promise<Result<null> | null> {
   const settings = await readSettings();
   const host = settings.serverOrigin.replace(/^https?:\/\//, "");
   if (!settings.token) {
-    showConnection(`还没有连接（服务器 ${host}）`, "plain");
+    showConnection(`还没连接 ${host}`, "plain");
     return null;
   }
   showConnection("正在检查连接…", "plain");
@@ -56,12 +56,12 @@ form.addEventListener("submit", (event) => {
   event.preventDefault();
   const origin = normalizeServerOrigin(serverInput.value);
   if (!origin) {
-    say("服务器地址要以 https:// 开头（本机可以用 http://localhost）。", true);
+    say("服务器地址要以 https:// 开头。", true);
     return;
   }
   const token = tokenInput.value.trim();
   if (token && !plausibleToken(token)) {
-    say("这看起来不像令牌：请从 Verbatim 设置页完整复制。", true);
+    say("这不像令牌，请完整复制。", true);
     return;
   }
   // The permission prompt must open inside the click itself, before anything is awaited.
@@ -70,7 +70,7 @@ form.addEventListener("submit", (event) => {
     : browser.permissions.request({ origins: [originMatchPattern(origin)] });
   void (async () => {
     if (!(await granted)) {
-      say("没有得到访问这个服务器的权限，设置没有保存。", true);
+      say("没有访问这个服务器的权限，没保存。", true);
       return;
     }
     const current = await readSettings();
@@ -86,7 +86,7 @@ form.addEventListener("submit", (event) => {
 document.getElementById("verify")?.addEventListener("click", async () => {
   say("正在测试…");
   const result = await checkConnection();
-  if (!result) say("还没有令牌，没法测试。", true);
+  if (!result) say("还没有令牌。", true);
   else say(result.ok ? "连接正常，令牌有效。" : result.message, !result.ok);
 });
 
@@ -94,7 +94,7 @@ document.getElementById("disconnect")?.addEventListener("click", async () => {
   const current = await readSettings();
   await writeSettings({ serverOrigin: current.serverOrigin, token: "" });
   await load();
-  say("已断开：令牌已从扩展里删除。");
+  say("已断开。");
   await checkConnection();
 });
 
@@ -106,20 +106,11 @@ launcher.addEventListener("change", async () => {
 
 // ---------------------------------------------------------------- version
 
-function when(iso: string): string {
-  return new Date(iso).toLocaleString("zh-CN", {
-    month: "numeric",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 function releaseLine(status: UpdateStatus): [string, "new" | "error" | "plain"] {
   if (status.available && status.latest) return [`最新版本 ${status.latest}，可以更新了`, "new"];
   if (status.checkedAt === null) return ["还没检查过", "plain"];
-  if (status.failed) return [`检查失败（${when(status.checkedAt)}），过一会儿再试`, "error"];
-  return [`已是最新（${when(status.checkedAt)} 检查）`, "plain"];
+  if (status.failed) return ["检查失败，过一会儿再试", "error"];
+  return ["已是最新", "plain"];
 }
 
 function showRelease(status: UpdateStatus): void {

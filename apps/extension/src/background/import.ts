@@ -44,7 +44,7 @@ export async function runImport(
   if (!captured.ok) return captured;
   const parsed = ImportRequest.safeParse(captured.value);
   if (!parsed.success || parsed.data.pageUrl !== page.pageUrl) {
-    return { ok: false, message: "从页面读到的内容不完整，没法提交。请刷新页面后再试。" };
+    return { ok: false, message: "页面内容不完整，请刷新页面再试。" };
   }
   const request = parsed.data;
   deps.stage("sent");

@@ -216,7 +216,7 @@ export function listenToPage(relay: { receive: (data: unknown) => void }): void 
  * reloading have been tried, so the likely reasons, and the way that does not need the address.
  */
 export const XIAOE_STILL_NO_AUDIO =
-  "还是没读到这节课的音频地址。常见的原因：没登录小鹅通、没买这节课，或者小鹅通改了页面、扩展认不出来了。如果视频在页面上能正常播放，可以把这节课录屏或下载下来，到 Verbatim 网站上传文件。";
+  "还是读不到音频：可能没登录或没买这节课。可以录屏后到网站上传。";
 
 /**
  * Said instead when the page's video has not played at all (`videoHasPlayed`): 小鹅通 loads a
@@ -224,7 +224,7 @@ export const XIAOE_STILL_NO_AUDIO =
  * address for that reason alone. Playing it comes first, then the other reasons and the way out.
  */
 export const XIAOE_PLAY_FIRST =
-  "还是没读到这节课的音频地址：先让视频在页面上播放几秒，再点一次。播放过还是不行的话，常见的原因是没登录小鹅通、没买这节课，或者小鹅通改了页面、扩展认不出来了；可以把这节课录屏或下载下来，到 Verbatim 网站上传文件。";
+  "先让视频播放几秒再点一次。还不行可能是没登录或没买，可以录屏后到网站上传。";
 
 /**
  * The import a Douyin or 小鹅通 page can offer, from what its relay found. Douyin always has
@@ -263,20 +263,19 @@ export function mediaImport(
     case "unusable":
       return {
         ok: false,
-        message:
-          "这节课没有单独的音频地址，Verbatim 转不了。可以把这节课录屏或下载下来，到 Verbatim 网站上传文件。",
+        message: "这节课没有单独的音频，可以录屏后到网站上传。",
       };
     case "spent":
-      return { ok: false, message: "这个页面读到的音频地址已经失效：刷新页面后再点一次。" };
+      return { ok: false, message: "音频地址已失效，请刷新页面再点一次。" };
     case "nohook":
       return {
         ok: false,
-        message: "这个页面是在扩展安装或更新之前打开的，读不到音频地址：刷新页面后再点一次。",
+        message: "请刷新页面再点一次。",
       };
     case "unseen":
       return {
         ok: false,
-        message: "还没有从页面读到这节课的音频地址：等视频开始播放后再点一次，还不行就刷新页面。",
+        message: "等视频开始播放后再点一次，不行就刷新页面。",
       };
   }
 }
