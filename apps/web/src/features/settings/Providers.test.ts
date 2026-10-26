@@ -69,11 +69,14 @@ type Call = {
  */
 function server(stored: ProviderSetting[] = [], { deaf = false } = {}) {
   const calls: Call[] = [];
+  let reads = 0;
   globalThis.fetch = ((input: string, init: RequestInit = {}) => {
     const path = new URL(String(input), "http://verbatim.test").pathname;
     const method = init.method ?? "GET";
-    if (method === "GET" && path === "/api/settings/providers")
+    if (method === "GET" && path === "/api/settings/providers") {
+      reads += 1;
       return Promise.resolve(Response.json({ slots: stored }));
+    }
     return new Promise<Response>((resolve, reject) => {
       const signal = init.signal ?? undefined;
       if (!deaf)
@@ -92,6 +95,12 @@ function server(stored: ProviderSetting[] = [], { deaf = false } = {}) {
   }) as unknown as typeof fetch;
   return {
     calls,
+    /** How many times the page has asked for the stored settings. */
+    reads: () => reads,
+    /** What the stored settings are from now on, as another tab may have changed them. */
+    store(next: ProviderSetting[]) {
+      stored = next;
+    },
     /** The requests of one kind, oldest first: `"POST …/asr_primary/test"`. */
     sent: (method: string, tail: string) =>
       calls.filter((call) => call.method === method && call.path.endsWith(tail)),
@@ -646,4 +655,24 @@ test("the time tag on the form follows the model typed", async () => {
   expect(settings.chosenTags()).toEqual(["分句时间", "未实测"]);
   await settings.type("model", "gpt-4o-transcribe");
   expect(settings.chosenTags()).toEqual(["大致时间", "未实测"]);
+});
+
+test("a swap that fails asks for the list again, which may have changed in another tab", async () => {
+  const primary = setting("asr_primary", {});
+  const api = server([primary, setting("asr_backup", { provider: "siliconflow" })]);
+  const settings = await openSettings();
+  const before = api.reads();
+  // 兜底 was deleted in another tab meanwhile.
+  api.store([primary]);
+  await settings.pagePress("调换先后");
+  await api
+    .sent("POST", "/api/settings/providers/swap-speech")[0]
+    ?.answer(
+      { error: { code: "validation_failed", message: "要先配好两家语音识别，才能调换先后" } },
+      400,
+    );
+  await moment();
+  expect(api.reads()).toBe(before + 1);
+  expect(settings.speechRows()).toEqual(["阿里云百炼qwen-audio-3.1-asr-flash · ····7Q2k先用"]);
+  expect(settings.pageHas("再加一家")).toBe(true);
 });

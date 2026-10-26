@@ -841,7 +841,11 @@ export function ProvidersSection() {
       toast.success("已调换先后");
     } catch (e) {
       if (isApiError(e, "unauthorized")) markSessionExpired();
-      else toast.error(errorText(e));
+      else {
+        toast.error(errorText(e));
+        // The list may be out of date (兜底 deleted in another tab): it is asked for again.
+        void queryClient.invalidateQueries({ queryKey: keys.providers });
+      }
     } finally {
       setSwapping(false);
     }
