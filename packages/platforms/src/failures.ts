@@ -6,7 +6,17 @@ import { JobFailure } from "@verbatim/core";
  * a key or a provider message. `code` is the provider's machine code when it looked like one.
  */
 export type HttpProblem =
-  | { kind: "status"; status: number; code: string | null }
+  | {
+      kind: "status";
+      status: number;
+      code: string | null;
+      /**
+       * The provider said the account's balance or quota is used up where its code alone does not
+       * tell (火山引擎 uses one code for that and for rate limits): an empty balance, whatever the
+       * status, with the provider's own code kept for whoever reads it.
+       */
+      exhausted?: true;
+    }
   /** DNS, connect, TLS or reset. */
   | { kind: "network" }
   /** No response headers, or no body bytes, within the idle limit. */
@@ -111,7 +121,13 @@ export function classifyProblem(problem: HttpProblem): FailureClass {
     case "status": {
       const { status, code } = problem;
       const quotaCode = code !== null && QUOTA_CODES.has(code);
-      if (status === 402 || quotaCode || (status === 429 && code === "insufficient_quota")) {
+      const said = problem.exhausted === true;
+      if (
+        status === 402 ||
+        quotaCode ||
+        said ||
+        (status === 429 && code === "insufficient_quota")
+      ) {
         return "quota";
       }
       if (status === 401 || status === 403 || (code !== null && AUTH_CODES.has(code))) {
@@ -161,6 +177,9 @@ const ACCOUNT_ADVICE: Record<string, (label: string) => string> = {
   insufficient_user_quota: (label) => `${label}余额不足：充值后再重新转录`,
   insufficient_quota: (label) => `${label}额度用完了：充值或等额度恢复后再重新转录`,
   quota_exceeded: (label) => `${label}额度用完了：充值或等额度恢复后再重新转录`,
+  // ElevenLabs (401): its free tier is refused from data-centre addresses, which this server has.
+  detected_unusual_activity: (label) =>
+    `${label}免费档不能从服务器调用，需要付费档：到${label}升级后再重新转录，或换一家语音识别服务`,
   InvalidApiKey: (label) => `${label}说 Key 无效或已过期：到设置里换一个有效的 Key`,
   invalid_api_key: (label) => `${label}说 Key 无效或已过期：到设置里换一个有效的 Key`,
 };
@@ -169,6 +188,7 @@ const ACCOUNT_ADVICE: Record<string, (label: string) => string> = {
 function accountAdvice(problem: HttpProblem & { kind: "status" }, label: string): string | null {
   const known = problem.code === null ? undefined : ACCOUNT_ADVICE[problem.code];
   if (known) return known(label);
+  if (problem.exhausted === true) return `${label}余额或额度用完了：充值后再重新转录`;
   if (problem.status === 402) return `${label}余额不足：充值后再重新转录`;
   if (problem.status === 401) return `${label}说 Key 无效或已过期：到设置里换一个有效的 Key`;
   if (problem.status === 403) {
