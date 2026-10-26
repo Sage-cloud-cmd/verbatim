@@ -159,7 +159,7 @@ describe("how the transcript came about", () => {
   test("made by the backup recognizer: why the primary was left, and the way to settings", () => {
     clicked.length = 0;
     const nodes = transcriptTop(input({ info: info({ backupBecause: "百炼账户欠费" }) }), actions);
-    expect(text(nodes)).toContain("这次是备用服务识别的，主服务没用上：百炼账户欠费");
+    expect(text(nodes)).toContain("这次全部是兜底那家转的（先用的那家没转成）：百炼账户欠费");
     buttons(nodes)
       .find((node) => node.textContent === "去设置")
       ?.click();
@@ -170,7 +170,7 @@ describe("how the transcript came about", () => {
     // It may have recognised nothing there either: then the reason says so itself.
     for (const reason of [
       "百炼响应超时（只有 02:05–04:00 由备用服务识别，其余是主服务识别的）",
-      "百炼响应超时（02:05–04:00 备用服务也没识别出文字）",
+      "百炼响应超时（02:05–04:00 兜底那家也没听出文字）",
     ]) {
       const said = text(
         transcriptTop(
@@ -178,7 +178,7 @@ describe("how the transcript came about", () => {
           actions,
         ),
       );
-      expect(said).toContain(`部分片段用了备用服务：${reason}`);
+      expect(said).toContain(`有几段先用的那家没转成，由兜底那家补上：${reason}`);
       expect(said).not.toContain("由备用服务识别：");
       expect(said).not.toContain("这次是备用服务识别的");
       expect(said).toContain("去设置");

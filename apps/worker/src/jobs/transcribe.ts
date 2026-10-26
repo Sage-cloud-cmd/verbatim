@@ -104,7 +104,7 @@ type Speech = {
 };
 
 /** Why a transcript has no speakers when the backup started over from nothing without them. */
-const BACKUP_WITHOUT_VOICES = "主服务没用上，这次由备用服务从头识别，没有区分说话人";
+const BACKUP_WITHOUT_VOICES = "先用的那家没转成，这次全部是兜底那家从头转的，没有区分说话人";
 /** Why a transcript has no speakers when the wait for them was called off by the worker stopping. */
 const VOICES_INTERRUPTED = "说话人分离被服务重启打断了，「重新转录」可以补上";
 
@@ -358,12 +358,12 @@ function asSpeech(
     }
     // Where the backup was asked and came back without text too: it was used there all the same.
     if (tookOver.emptied?.length) {
-      parts.push(`${stretches(tookOver.emptied)} 备用服务也没识别出文字`);
+      parts.push(`${stretches(tookOver.emptied)} 兜底那家也没听出文字`);
     }
     // What is still missing beyond that, when the backup stopped short itself (欠费, say).
     const unfilled = outside(rest.gaps ?? [], tookOver.emptied ?? []);
     if (unfilled.length > 0 && reasons.length > 1) {
-      parts.push(`${stretches(unfilled)} 备用服务没补上：${reasons[1]}`);
+      parts.push(`${stretches(unfilled)} 兜底那家没补上：${reasons[1]}`);
     }
     backupBecause = tookOver.all && parts.length === 0 ? reasons.join("；") : parts.join("；");
   }

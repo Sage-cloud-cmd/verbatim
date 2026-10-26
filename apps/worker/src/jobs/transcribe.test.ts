@@ -295,7 +295,7 @@ describe("a primary that stops short", () => {
     const stored = findTranscript(db, "v");
     expect(stored).toMatchObject({
       engine: BOTH,
-      backupBecause: "百炼返回 HTTP 400（InvalidParameter）；02:00–04:00 备用服务也没识别出文字",
+      backupBecause: "百炼返回 HTTP 400（InvalidParameter）；02:00–04:00 兜底那家也没听出文字",
     });
     expect(stored && transcriptGaps(stored)).toEqual([LEFT]);
   });
@@ -325,7 +325,7 @@ describe("a primary that stops short", () => {
     const { worker } = startWorker(platforms);
     await worker.idle();
     expect(findTranscript(db, "v")?.backupBecause).toBe(
-      "02:00–03:00（百炼响应超时）；03:00–04:00 备用服务没补上：硅基流动余额不足",
+      "02:00–03:00（百炼响应超时）；03:00–04:00 兜底那家没补上：硅基流动余额不足",
     );
   });
 
@@ -570,7 +570,7 @@ describe("speakers that do not come", () => {
     await worker.idle();
     expect(findTranscript(db, "v")).toMatchObject({
       engine: "siliconflow/asr_backup-model",
-      speakersMissing: "主服务没用上，这次由备用服务从头识别，没有区分说话人",
+      speakersMissing: "先用的那家没转成，这次全部是兜底那家从头转的，没有区分说话人",
     });
   });
 

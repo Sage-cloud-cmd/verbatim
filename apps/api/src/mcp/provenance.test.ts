@@ -167,14 +167,14 @@ describe("how a transcript was made", () => {
       speakersMissing: "音频超过 2 小时，没有区分",
     });
     const page = (await made.page()).text;
-    expect(page).toContain("这次是备用服务识别的，主服务没用上：主识别欠费。");
+    expect(page).toContain("这次全部是兜底那家转的（先用的那家没转成）：主识别欠费。");
     expect(page).toContain(
       "这几段没识别出来：12:00–13:30、45:10–46:00，原文里没有这些时间的内容，不要当成没讲话。",
     );
     expect(page).toContain("语音识别原文：没有分出说话人（音频超过 2 小时，没有区分）");
     expect(page).not.toContain("没有标注说话人");
     const context = (await made.context()).text;
-    expect(context).toContain("这次是备用服务识别的，主服务没用上：主识别欠费。");
+    expect(context).toContain("这次全部是兜底那家转的（先用的那家没转成）：主识别欠费。");
     expect(context).toContain("这几段没识别出来：12:00–13:30、45:10–46:00");
     expect(context).toContain("没有分出说话人：音频超过 2 小时，没有区分。");
   });
@@ -184,11 +184,11 @@ describe("how a transcript was made", () => {
     const page = (
       await reading({
         engine: "dashscope/qwen-audio-3.1-asr-flash + siliconflow/Qwen/Qwen3-ASR-1.7B",
-        backupBecause: "02:05–04:00（百炼响应超时，备用服务也没识别出文字）",
+        backupBecause: "02:05–04:00（百炼响应超时，兜底那家也没听出文字）",
       }).page()
     ).text;
     expect(page).toContain(
-      "部分片段用了备用服务：02:05–04:00（百炼响应超时，备用服务也没识别出文字）。",
+      "有几段先用的那家没转成，由兜底那家补上：02:05–04:00（百炼响应超时，兜底那家也没听出文字）。",
     );
     expect(page).not.toContain("这次是备用服务识别的");
     expect(page).not.toContain("由备用服务识别：");
