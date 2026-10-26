@@ -1554,6 +1554,48 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     expect(first?.endMs).toBe(second?.startMs as number);
   });
 
+  test("火山引擎: MP3 inline, every word timed, sentences cut at its punctuation; no speakers to tell", async () => {
+    const { fetch, seen } = fakeFetch(() =>
+      Response.json(
+        {
+          result: {
+            text: "你好。再见。",
+            utterances: [
+              {
+                start_time: 100,
+                end_time: 4_800,
+                text: "你好。再见。",
+                words: [
+                  { text: "你好", start_time: 100, end_time: 900 },
+                  { text: "再见", start_time: 3_200, end_time: 4_800 },
+                ],
+              },
+            ],
+          },
+        },
+        { headers: { "X-Api-Status-Code": "20000000" } },
+      ),
+    );
+    const result = await transcribe(
+      { fetch, userAgent: "test", tools, concurrency: 4 },
+      { ...audio, speakers: true },
+      { provider: "volcengine_speech", baseUrl: null, model: "bigmodel-flash", apiKey: KEY },
+      new AbortController().signal,
+      () => {},
+    );
+    expect(seen.map((s) => s.url)).toEqual([
+      "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash",
+    ]);
+    const sent = JSON.parse(String(seen[0]?.body)) as { audio: { data: string } };
+    // The chunk's MP3 (its ID3 tag first), not some other encoding of it.
+    const mp3 = Buffer.from(sent.audio.data, "base64");
+    expect(mp3.subarray(0, 3).toString("latin1")).toBe("ID3");
+    expect(mp3.byteLength).toBeGreaterThan(10_000);
+    expect(result.segments).toEqual(plain);
+    expect(result.engine).toBe("volcengine_speech/bigmodel-flash");
+    expect(result.speakersMissing).toBe("这个语音识别服务不能区分说话人");
+  });
+
   describe("whisper that times its own sentences", () => {
     const groq = (model: string): Credentials => ({
       provider: "openai_compatible",
