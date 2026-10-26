@@ -330,6 +330,10 @@
    - 扩展因 core 改动升 0.8.2（内容无功能变化）。
    - 已验证：`bun run check` 1946 条全绿；网站在模拟后端深色、桌面和 375 宽走通（截图会话临时目录 `polish-*`）。没验证：线上启动迁移后的短名、浅色模式、线上改名。
 
+32. **小鹅通圈子页的课程面板**（2026-10-26。用户：在 `quanzi.xiaoe-tech.com` 圈子页上「插件并不会自动识别到里面有多少个视频…希望能自己选择转入哪一个，也可以选择转入整个」。**分支 `xiaoe-community`，已快进合并进 main，未发布**；扩展 0.8.3）：
+   - 圈子页（`quanzi.xiaoe-tech.com/c_…/…?app_id=…`）用现有课程面板：课程列表 `GET /xe.community.course/pc/list`（头 `app_id`、`login_app_id`、`agent-type: pc`），目录和课节详情走店铺同一接口加前缀 `/xe.community.community/…`，`POST` JSON `{bizData:{…, app_id, community_id}}`，头 `app_id`、`agent_type: pc`（错了回 `code 5`）。只认 `course_…`；直播 `l_…` 在圈子页标「请到店铺的直播页转」。课节身份和合集 key 同店铺课程页，所以两边转的去重、同一合集。
+   - 已验证：`bun run check` 1957 条全绿；我在用户的圈子页上按同样的请求写法走通：1 门课、262 节（各章节数与页面一致）、第一节取到明文 MP3（`v-vod-k.xiaoeknow.com`）。没验证：装上 0.8.3 后真实面板外观和点「转录」的整条路（扩展代码本身没在真实页面里跑过，只核对了请求写法）。
+
 ## 契约变更请求
 
 - 无待处理请求。本轮已在 `mcpTools.list_videos` 和 `cursor` 字段说明中补齐第一页省略、后续复用返回游标的规则；用户明确批准本轮跨线修改。
