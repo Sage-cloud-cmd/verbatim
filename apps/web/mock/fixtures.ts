@@ -97,6 +97,8 @@ export type MockVideo = {
   gaps?: { startMs: number; endMs: number }[];
   /** Voices were to be told apart and are not: why, in plain words. */
   speakersMissing?: string;
+  /** The series it is part of (`MockSeries` in app.ts), and its place there. */
+  series?: { id: string; index: number };
 };
 
 export type MockCover = { label: string; shade: number };
