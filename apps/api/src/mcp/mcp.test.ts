@@ -409,7 +409,7 @@ test("the tool a conversation about a new video starts with is listed first", as
   );
   const { result } = (await response.json()) as { result: { tools: { name: string }[] } };
   expect(result.tools[0]?.name).toBe("transcribe_video");
-  expect(result.tools).toHaveLength(11);
+  expect(result.tools).toHaveLength(12);
 });
 
 describe("what a client keeps from the tool list cannot turn a later release into failures", () => {
@@ -423,7 +423,7 @@ describe("what a client keeps from the tool list cannot turn a later release int
     const { result } = (await response.json()) as {
       result: { tools: { name: string; outputSchema?: Record<string, unknown> }[] };
     };
-    expect(result.tools).toHaveLength(11);
+    expect(result.tools).toHaveLength(12);
     for (const { name, outputSchema = {} } of result.tools) {
       // Each of these is what a client that checks answers against its kept copy (the Python
       // SDK does) would refuse a new field, a new value or a dropped field with.

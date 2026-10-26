@@ -21,6 +21,7 @@ import { seriesNote, within } from "./parts";
 import { factsReader, type Pipeline } from "./pipeline";
 import { firstPage, pageInfo, readTranscript, soFarPage, soFarReading } from "./reading";
 import { searchVideos } from "./search";
+import { getSeries, seriesPlaceText, seriesVideoPage } from "./series";
 import {
   activeLimitText,
   cannotFetchHint,
@@ -303,42 +304,46 @@ async function heldAnswer(ctx: ToolContext, held: Held, head: string[]) {
 
 export const toolHandlers: Handlers = {
   async list_videos(ctx, input) {
-    const page = await ctx.library
-      .listVideos(ctx.userId, {
-        cursor: input.cursor,
-        limit: input.limit,
-        category: input.category,
-        platform: input.platform,
-        transcriptState: input.transcript_state,
-        sort: input.sort,
-        dateField: input.date_field,
-        after: input.after,
-        before: input.before,
-      })
-      .catch((error: unknown) => {
-        if (
-          input.cursor !== undefined &&
-          error instanceof DomainError &&
-          error.code === "validation_failed"
-        ) {
-          throw new ToolFailure(
-            "cursor 无效：第一页请省略 cursor；翻页时只能原样使用上次返回的 next_cursor，不要自行填写或猜测。" +
-              "请立即用下面的参数重新调用 list_videos：\n\n```json\n" +
-              JSON.stringify(
-                Object.fromEntries(
-                  Object.entries(input).filter(
-                    ([key]) =>
-                      key !== "cursor" &&
-                      !(key === "sort" && input.sort === "newest") &&
-                      !(key === "date_field" && input.date_field === "added"),
-                  ),
-                ),
-              ) +
-              "\n```",
-          );
-        }
-        throw error;
-      });
+    const { series_id } = input;
+    const page =
+      series_id !== undefined
+        ? await seriesVideoPage(ctx, { ...input, series_id })
+        : await ctx.library
+            .listVideos(ctx.userId, {
+              cursor: input.cursor,
+              limit: input.limit,
+              category: input.category,
+              platform: input.platform,
+              transcriptState: input.transcript_state,
+              sort: input.sort,
+              dateField: input.date_field,
+              after: input.after,
+              before: input.before,
+            })
+            .catch((error: unknown) => {
+              if (
+                input.cursor !== undefined &&
+                error instanceof DomainError &&
+                error.code === "validation_failed"
+              ) {
+                throw new ToolFailure(
+                  "cursor 无效：第一页请省略 cursor；翻页时只能原样使用上次返回的 next_cursor，不要自行填写或猜测。" +
+                    "请立即用下面的参数重新调用 list_videos：\n\n```json\n" +
+                    JSON.stringify(
+                      Object.fromEntries(
+                        Object.entries(input).filter(
+                          ([key]) =>
+                            key !== "cursor" &&
+                            !(key === "sort" && input.sort === "newest") &&
+                            !(key === "date_field" && input.date_field === "added"),
+                        ),
+                      ),
+                    ) +
+                    "\n```",
+                );
+              }
+              throw error;
+            });
     const structured = {
       videos: page.items.map(toMcpVideo),
       next_cursor: page.nextCursor,
@@ -351,7 +356,7 @@ export const toolHandlers: Handlers = {
       return { text, structured };
     }
     const lines = [
-      `匹配共 ${page.total} 个；本页 ${page.items.length} 个（排序：${input.sort}）：`,
+      `匹配共 ${page.total} 个；本页 ${page.items.length} 个（排序：${series_id === undefined ? input.sort : "合集里的顺序"}）：`,
       "",
     ];
     page.items.forEach((video, index) => {
@@ -359,6 +364,8 @@ export const toolHandlers: Handlers = {
       if (video.transcribedAt) facts.push(`转录完成：${video.transcribedAt}`);
       if (video.durationMs !== null) facts.push(`时长 ${formatTimestamp(video.durationMs)}`);
       facts.push(video.notes.state === "ready" ? "有 AI 笔记" : "暂无 AI 笔记");
+      const place = seriesPlaceText(video);
+      if (place) facts.push(place);
       facts.push(`video_id: \`${video.id}\``, `详情：${detailLink(ctx.publicOrigin, video.id)}`);
       lines.push(`${index + 1}. **${oneLine(video.title)}** — ${facts.join(" · ")}`);
     });
@@ -580,6 +587,7 @@ export const toolHandlers: Handlers = {
     return readTranscript(ctx, video, { fromMs, toMs, maxChars: input.max_chars });
   },
   get_video_context: videoContext,
+  get_series: getSeries,
   async retry_transcription(ctx, input) {
     const detail = await ctx.library.getVideo(ctx.userId, input.video_id);
     // What is asked for now is waited for with a turn's whole budget.

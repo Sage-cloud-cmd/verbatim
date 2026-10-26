@@ -129,7 +129,7 @@ test("every part handed over at once is in the video's series, at its part, unde
     sourceUrl: BV,
   });
   expect(handed.parts.map((part) => part.video?.series)).toEqual(
-    [1, 2, 3].map((index) => ({ id: row?.id, title: "Codex 课 #AI", index, total: 3 })),
+    [1, 2, 3].map((index) => ({ id: row?.id ?? "", title: "Codex 课 #AI", index, total: 3 })),
   );
 });
 

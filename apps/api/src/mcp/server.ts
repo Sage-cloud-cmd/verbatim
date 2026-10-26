@@ -17,6 +17,7 @@ const readOnly: Record<McpToolName, boolean> = {
   get_video_notes: true,
   get_transcript: true,
   get_video_context: true,
+  get_series: true,
   retry_transcription: false,
   generate_video_notes: false,
   create_upload_link: false,
