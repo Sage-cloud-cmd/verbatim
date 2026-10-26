@@ -4,9 +4,17 @@
 // the bar never re-renders a page and a page's buttons keep their own state.
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import type { Me } from "@verbatim/contract";
-import { createContext, type ReactNode, use, useId, useRef, useState } from "react";
+import {
+  createContext,
+  type MouseEvent,
+  type ReactNode,
+  use,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
-import { backFrom, lastUsedLibrary } from "../features/library/returnTo";
+import { type BackTarget, backFrom, lastUsedLibrary } from "../features/library/returnTo";
 import { Icon } from "./Icon";
 import { Logo } from "./Logo";
 import { Menu, MenuItem } from "./Menu";
@@ -124,6 +132,18 @@ export function TopBar({
   );
 }
 
+/** Goes where a back target leads (see `backFrom`). */
+export function goBack(
+  router: ReturnType<typeof useRouter>,
+  target: BackTarget,
+  options: { ignoreBlocker?: boolean } = {},
+): void {
+  if (target.kind === "history") router.history.back(options);
+  else if (target.kind === "series")
+    void router.navigate({ to: "/series/$id", params: { id: target.id }, ...options });
+  else void router.navigate({ to: "/", search: target.search, ...options });
+}
+
 /**
  * Leaves for the library the way the back arrow does: back in history when the library is the
  * page before this one (same category, order, search and scroll), else to the library in the
@@ -133,35 +153,52 @@ export function useLeaveForLibrary(): () => void {
   const router = useRouter();
   return () => {
     const target = backFrom(router.state.location.state.__TSR_index);
-    if (target.kind === "history") router.history.back();
-    else void router.navigate({ to: "/", search: target.search });
+    goBack(router, target);
   };
 }
 
-/** Replaces the wordmark with a back button to the library. */
-export function TopBarBack({ label }: { label: string }) {
+/**
+ * Replaces the wordmark with a back button to the library, or, on the page of a part of a series
+ * (`series`), to that series' page.
+ */
+export function TopBarBack({ label, series }: { label: string; series?: string | null }) {
   const { left } = use(SlotsContext);
   const router = useRouter();
   const index = useRouterState({ select: (s) => s.location.state.__TSR_index });
   if (!left) return null;
-  const target = backFrom(index);
+  const target = backFrom(index, series);
+  // A link, so it can still be opened in a new tab; a plain click goes back when it can.
+  const onClick = (event: MouseEvent) => {
+    if (target.kind !== "history") return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    router.history.back();
+  };
+  const arrow = <Icon name="chevron_left" />;
   return createPortal(
-    // A link, so it can still be opened in a new tab; a plain click goes back when it can.
-    <Link
-      to="/"
-      search={target.kind === "library" ? target.search : {}}
-      className="tb-back"
-      aria-label={label}
-      title={label}
-      onClick={(event) => {
-        if (target.kind !== "history") return;
-        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
-        event.preventDefault();
-        router.history.back();
-      }}
-    >
-      <Icon name="chevron_left" />
-    </Link>,
+    series ? (
+      <Link
+        to="/series/$id"
+        params={{ id: series }}
+        className="tb-back"
+        aria-label={label}
+        title={label}
+        onClick={onClick}
+      >
+        {arrow}
+      </Link>
+    ) : (
+      <Link
+        to="/"
+        search={target.kind === "library" ? target.search : {}}
+        className="tb-back"
+        aria-label={label}
+        title={label}
+        onClick={onClick}
+      >
+        {arrow}
+      </Link>
+    ),
     left,
   );
 }

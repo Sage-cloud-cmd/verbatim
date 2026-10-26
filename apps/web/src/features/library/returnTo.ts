@@ -1,22 +1,32 @@
 // Where "back to the library" leads. When the library is the page this tab showed just before,
 // the arrow goes back in history: the same category, order, search and scroll position, and no
 // new history entry. When the page was opened some other way (its address, a reload, a toast),
-// it goes to the library in the category and order last used.
+// it goes to the library in the category and order last used. A part of a series leads back to
+// its series' page instead, by the same rule.
 import { type LibrarySearch, parseLibrarySearch } from "./shelf";
 
-export type BackTarget = { kind: "history" } | { kind: "library"; search: LibrarySearch };
+export type BackTarget =
+  | { kind: "history" }
+  | { kind: "library"; search: LibrarySearch }
+  | { kind: "series"; id: string };
 
 const LIBRARY = "/";
+const seriesPath = (id: string) => `/series/${id}`;
 
-/** `trail`: the path this tab showed at each place in its history, as far as this page saw. */
+/**
+ * `trail`: the path this tab showed at each place in its history, as far as this page saw.
+ * `seriesId`: the series the page's video is part of, whose page the arrow leads to.
+ */
 export function backTarget(
   trail: ReadonlyMap<number, string>,
   index: number,
   lastUsed: LibrarySearch,
+  seriesId?: string | null,
 ): BackTarget {
-  return trail.get(index - 1) === LIBRARY
-    ? { kind: "history" }
-    : { kind: "library", search: lastUsed };
+  const before = trail.get(index - 1);
+  if (seriesId)
+    return before === seriesPath(seriesId) ? { kind: "history" } : { kind: "series", id: seriesId };
+  return before === LIBRARY ? { kind: "history" } : { kind: "library", search: lastUsed };
 }
 
 const KEY = "verbatim:library";
@@ -47,8 +57,9 @@ export function noteLocation(index: number, pathname: string, search: Record<str
   }
 }
 
-/** Where the back arrow of the page at `index` leads. */
-export const backFrom = (index: number): BackTarget => backTarget(trail, index, lastUsed);
+/** Where the back arrow of the page at `index` leads (of a part of the series `seriesId`). */
+export const backFrom = (index: number, seriesId?: string | null): BackTarget =>
+  backTarget(trail, index, lastUsed, seriesId);
 
 /** The category and order the library was last shown in: where its tab leads from elsewhere. */
 export const lastUsedLibrary = (): LibrarySearch => lastUsed;

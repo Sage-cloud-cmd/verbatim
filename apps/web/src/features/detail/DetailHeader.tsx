@@ -9,7 +9,13 @@ import { TitleTags } from "../../components/common";
 import { ConfirmDialog } from "../../components/Dialog";
 import { Icon } from "../../components/Icon";
 import { Menu, MenuItem } from "../../components/Menu";
-import { TopBarActions, TopBarBack, TopBarMenu, useLeaveForLibrary } from "../../components/TopBar";
+import {
+  goBack,
+  TopBarActions,
+  TopBarBack,
+  TopBarMenu,
+  useLeaveForLibrary,
+} from "../../components/TopBar";
 import { showToast, toast } from "../../components/toast";
 import {
   exportFilename,
@@ -86,9 +92,7 @@ export function DetailBar({ video }: { video: VideoDetail }) {
   function removeAfterAsking() {
     setAsking(false);
     scheduleDelete(queryClient, video.id, video.title);
-    const target = backFrom(router.state.location.state.__TSR_index);
-    if (target.kind === "history") router.history.back({ ignoreBlocker: true });
-    else void router.navigate({ to: "/", search: target.search, ignoreBlocker: true });
+    goBack(router, backFrom(router.state.location.state.__TSR_index), { ignoreBlocker: true });
   }
 
   const exportItems = (
@@ -108,7 +112,10 @@ export function DetailBar({ video }: { video: VideoDetail }) {
 
   return (
     <>
-      <TopBarBack label="返回视频库" />
+      <TopBarBack
+        label={video.series ? "返回合集" : "返回视频库"}
+        series={video.series?.id ?? null}
+      />
       <TopBarActions>
         <button
           ref={exportRef}
