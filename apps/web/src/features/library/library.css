@@ -155,6 +155,44 @@
   margin-top: 2px;
   padding: 11px 14px;
 }
+/* The rest of a Bilibili video's parts, offered under the field. Buttons go under the words when
+   the row is narrow. */
+.series-note {
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 6px;
+  background: var(--accent-soft);
+  color: var(--ink-2);
+}
+.series-note > .icon {
+  margin-top: 0;
+  color: var(--accent);
+}
+.series-note > .note-text {
+  flex: 1 1 14em;
+}
+.series-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.series-note .btn {
+  text-decoration: none;
+}
+.series-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mute);
+  font-size: 16px;
+}
+.series-close:hover {
+  background: var(--hover);
+}
 
 /* ------------------------------------------------------------------ search (title row; phones: under the composer) */
 

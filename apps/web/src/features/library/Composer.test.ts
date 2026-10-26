@@ -305,3 +305,61 @@ test("on a phone a paste on the page is not taken: 粘贴 is the way there", asy
     restore();
   }
 });
+
+test("one part of a Bilibili video of several in: the rest are offered, and what adding them did is said", async () => {
+  const BV = "https://www.bilibili.com/video/BV1mK4y1C7Pa";
+  const summary = (id: string, transcript: unknown) => ({
+    id,
+    title: `${id} #Codex做AI漫剧`,
+    platform: "bilibili",
+    sourceUrl: `${BV}?p=${id.slice(1)}`,
+    durationMs: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    transcript,
+    notes: { state: "waiting" },
+    coverUrl: null,
+  });
+  const queued = { state: "queued", position: 1 };
+  const parts = (has: (p: number) => boolean) =>
+    Array.from({ length: 3 }, (_, i) => ({
+      p: i + 1,
+      title: `第 ${i + 1} 节 #Codex做AI漫剧`,
+      durationMs: null,
+      pageUrl: `${BV}?p=${i + 1}`,
+      video: has(i + 1) ? summary(`v${i + 1}`, queued) : null,
+    }));
+  page.api.answer("POST /api/videos", { json: { video: summary("v2", queued), reused: false } });
+  page.api.answer("GET /api/bilibili/parts", {
+    json: { title: "Codex做AI漫剧", tag: "Codex做AI漫剧", parts: parts((p) => p === 2) },
+  });
+  page.api.answer("POST /api/bilibili/parts", {
+    json: {
+      title: "Codex做AI漫剧",
+      tag: "Codex做AI漫剧",
+      parts: parts(() => true),
+      queued: 2,
+      existing: 1,
+      limitReached: false,
+    },
+  });
+  const composer = await openComposer();
+  await composer.submit(`${BV}?p=2`);
+  await page.wait(100);
+
+  const row = () => composer.container.querySelector(".series-note");
+  expect(row()?.textContent).toContain("已加入第 2 节。这个视频共 3 节");
+  const add = [...(row()?.querySelectorAll("button") ?? [])].find((b) =>
+    b.textContent?.includes("也加上"),
+  );
+  expect(add?.textContent).toBe("其余 2 节也加上");
+  await page.fire(add as Element, "click");
+  await page.wait(100);
+  expect(page.api.calls.find((c) => c.route === "POST /api/bilibili/parts")?.body).toEqual({
+    pageUrl: `${BV}?p=2`,
+  });
+  expect(row()?.textContent).toContain("已加入 2 节");
+  expect(row()?.textContent).not.toContain("原来就有");
+  const view = row()?.querySelector("a");
+  expect(view?.textContent).toBe("查看");
+  expect(decodeURIComponent(view?.getAttribute("href") ?? "")).toContain("category=#Codex做AI漫剧");
+});
