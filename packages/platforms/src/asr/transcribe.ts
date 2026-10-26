@@ -36,6 +36,7 @@ import {
 import { withPatience } from "./patience";
 import { sentencesFromWords, type Word } from "./sentences";
 import { assignSpeakers, MAX_SPEAKERS, type Turn } from "./speakers";
+import { transcribeVolcengineChunk, VOLCENGINE_MAX_CHUNK_MS } from "./volcengine";
 
 export type TranscribeContext = {
   fetch: Fetch;
@@ -102,6 +103,8 @@ type Engine =
       maxChunkMs: number;
       lanes: number;
       run: (chunk: PlannedChunk, signal: AbortSignal) => Promise<ChunkWords>;
+      /** Whether this recognizer has a pass that tells voices apart, whether or not it runs. */
+      tellsVoices: boolean;
       diarize: ((signal: AbortSignal) => Promise<Turn[]>) | null;
     }
   | {
@@ -134,7 +137,21 @@ function engineFor(
         const mp3 = await extractMp3(ctx.tools, audio.path, chunk, signal);
         return transcribeDashscopeChunk(http, credentials, mp3, chunk, policy, signal);
       },
+      tellsVoices: true,
       diarize: audio.speakers !== false && audio.durationMs <= DIARIZE_MAX_MS ? diarize : null,
+    };
+  }
+  if (credentials.provider === "volcengine_speech") {
+    return {
+      kind: "words",
+      maxChunkMs: VOLCENGINE_MAX_CHUNK_MS,
+      lanes: ctx.concurrency,
+      run: async (chunk, signal) => {
+        const mp3 = await extractMp3(ctx.tools, audio.path, chunk, signal);
+        return transcribeVolcengineChunk(http, credentials, mp3, chunk, policy, signal);
+      },
+      tellsVoices: false,
+      diarize: null,
     };
   }
   const base = openAiBase(credentials, "asr");
@@ -248,7 +265,7 @@ function noVoicesBecause(
   engine: Engine,
   audio: { durationMs: number; speakers?: boolean },
 ): string | null {
-  if (engine.kind === "words") {
+  if (engine.kind === "words" && engine.tellsVoices) {
     return audio.speakers !== false && audio.durationMs > DIARIZE_MAX_MS
       ? TOO_LONG_FOR_VOICES
       : null;
