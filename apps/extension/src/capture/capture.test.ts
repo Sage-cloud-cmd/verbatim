@@ -114,11 +114,12 @@ describe("Bilibili without captions: the link the server fetches", () => {
         { cid: 2, part: "第二讲", duration: 1_800 },
       ],
     };
-    // Part 2 of a video in parts: its own name and its own length.
+    // Part 2 of a video in parts: its own name, tagged with the video's as the server names it,
+    // and its own length.
     expect(bilibiliLink(PAGE, view, 2)).toEqual({
       kind: "link",
       pageUrl: PAGE,
-      title: "线性代数 · 第二讲",
+      title: "第二讲 #线性代数",
       durationMs: 1_800_000,
     });
     // A single video: the video's own title and length.

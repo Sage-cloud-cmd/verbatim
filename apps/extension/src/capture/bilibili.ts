@@ -1,4 +1,5 @@
 import type { ImportRequest } from "@verbatim/contract";
+import { partTitle } from "@verbatim/core";
 import { cleanTitle, collapse, finishSegments, positiveMs, type RawCue } from "./segments";
 
 // Bilibili API results come from the page and are untrusted: keep only bounded, typed fields.
@@ -102,12 +103,17 @@ function partOf(view: BilibiliView, p: number): { duration?: unknown; part?: unk
   return part && typeof part === "object" ? part : undefined;
 }
 
-/** The title of the part on this page: the video's, with the part's name when there are several. */
+/**
+ * The title of the part on this page: the video's; when it has several parts, the part's own name
+ * tagged with the video's (core's `partTitle`, as the server names the parts it fetches), so every
+ * part lands in one category however it came in.
+ */
 export function bilibiliTitle(view: BilibiliView, p: number): string {
   const several = Array.isArray(view.pages) && view.pages.length > 1;
   const part = several ? partOf(view, p)?.part : undefined;
   const base = cleanTitle(view.title, "B 站视频");
-  return cleanTitle(typeof part === "string" && part ? `${base} · ${part}` : base, base);
+  const name = typeof part === "string" ? collapse(part.slice(0, 1_000)) : "";
+  return name ? cleanTitle(partTitle(base, name), base) : base;
 }
 
 /** How long the part on this page is, when the view says so sanely. */
