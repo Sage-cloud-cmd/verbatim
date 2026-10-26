@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import {
   ApiError,
+  BilibiliParts,
+  BilibiliPartsImport,
   CreateTokenResponse,
   CreateUploadResponse,
   CreateVideoResponse,
@@ -299,6 +301,50 @@ test("an extension token may transcribe again and regenerate notes, only on its 
     bearer: aliceExt,
   });
   expect(removed.status).toBe(401);
+});
+
+test("a Bilibili video's parts are read and handed over with an extension token too, not an MCP one", async () => {
+  server = testServer({
+    platforms: fakePlatforms({
+      bilibiliParts: async () => ({
+        title: "合集",
+        parts: [
+          { p: 1, name: "一", durationMs: 1_000 },
+          { p: 2, name: "二", durationMs: 2_000 },
+        ],
+      }),
+    }),
+  });
+  const person = await server.signedIn();
+  const token = async (kind: "mcp" | "extension") => {
+    const response = await server?.request("/api/tokens", {
+      method: "POST",
+      cookie: person.cookie,
+      json: { name: kind, kind },
+    });
+    return CreateTokenResponse.parse(await response?.json()).token;
+  };
+  const extension = await token("extension");
+  const mcp = await token("mcp");
+  const pageUrl = "https://www.bilibili.com/video/BV1ab411c7de?p=2";
+  const list = `/api/bilibili/parts?pageUrl=${encodeURIComponent(pageUrl)}`;
+  const handOver = (bearer: string) =>
+    server?.request("/api/bilibili/parts", {
+      method: "POST",
+      bearer,
+      json: { pageUrl },
+    }) as Promise<Response>;
+
+  expect((await server.request(list, { bearer: mcp })).status).toBe(401);
+  expect((await handOver(mcp)).status).toBe(401);
+  const listed = await server.request(list, { bearer: extension });
+  expect(listed.status).toBe(200);
+  expect(BilibiliParts.parse(await listed.json()).parts).toHaveLength(2);
+  const handed = await handOver(extension);
+  expect(handed.status).toBe(200);
+  expect(BilibiliPartsImport.parse(await handed.json())).toMatchObject({ queued: 2, existing: 0 });
+  const bySession = await server.request(list, { cookie: person.cookie });
+  expect(BilibiliParts.parse(await bySession.json()).parts.every((p) => p.video)).toBe(true);
 });
 
 test("a provider key never appears in any response, error or the database file", async () => {

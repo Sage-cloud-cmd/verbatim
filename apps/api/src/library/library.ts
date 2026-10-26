@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type {
+  BilibiliPart,
+  BilibiliParts,
+  BilibiliPartsImport,
   CreateVideoResponse,
   ImportRequest,
   LibrarySort,
@@ -25,7 +28,9 @@ import {
   type OrderKey,
   orderKey,
   type Platforms,
+  partTitle,
   type RecognizedSource,
+  seriesTag,
   snippet,
   titleFromFilename,
   transcribePriority,
@@ -93,6 +98,19 @@ const XUECHENG_PLACEHOLDER = "学丞课程视频";
 const RECOGNIZE_TIMEOUT_MS = 15_000;
 // Only a short link is followed over the network to be recognised: that is what took too long.
 const RECOGNIZE_TIMED_OUT = "解析链接用的时间太长，请稍后再试，或粘贴完整的视频链接";
+
+const PARTS_TIMEOUT_MS = 30_000;
+/** The most parts a video is listed with (the contract's bound). */
+const MAX_PARTS = 1000;
+
+/** Why Bilibili's list of a video's parts could not be had, in the adapter's words where it has some. */
+function partsFailure(error: unknown): string {
+  if (error instanceof JobFailure) {
+    if (error.code === "timed_out") return "B 站回答得太慢，请稍后再试";
+    return error.detail ?? describeJobError(error.code);
+  }
+  return "暂时读不到这个视频的分 P，请稍后再试";
+}
 
 /**
  * Why following a link failed, for the person who sent it. An adapter's `JobFailure` says it in
@@ -168,8 +186,14 @@ export function createLibrary(deps: LibraryDeps): Library {
     );
   }
 
-  /** Transcribing again: a lesson of a course keeps its place behind what was asked for singly. */
-  function queueTranscription(video: VideoRow): void {
+  /**
+   * Transcribing again: a lesson of a course keeps its place behind what was asked for singly, as
+   * does a part handed over with all the others (`priority`).
+   */
+  function queueTranscription(
+    video: VideoRow,
+    priority = transcribePriority(video.platform),
+  ): void {
     db.transaction(
       (tx) => {
         assertCanQueue(tx, video.userId);
@@ -179,7 +203,7 @@ export function createLibrary(deps: LibraryDeps): Library {
             videoId: video.id,
             userId: video.userId,
             kind: "transcribe",
-            priority: transcribePriority(video.platform),
+            priority,
           },
           now(),
         );
@@ -242,29 +266,157 @@ export function createLibrary(deps: LibraryDeps): Library {
       if (!SERVER_FETCHED.has(source.platform)) {
         throw new DomainError("unsupported_source", EXTENSION_ONLY);
       }
-      const video = db.transaction(
-        (tx) => {
-          assertCanQueue(tx, userId);
-          const row = insertVideo(
-            tx,
-            newVideo(userId, {
-              platform: source.platform,
-              sourceUrl: source.canonicalUrl,
-              sourceKey: source.sourceKey,
-              title:
-                known.title ??
-                (source.platform === "xuecheng" ? XUECHENG_PLACEHOLDER : source.canonicalUrl),
-              durationMs: known.durationMs ?? null,
-            }),
-          );
-          const priority = transcribePriority(source.platform);
-          enqueueJob(tx, { videoId: row.id, userId, kind: "transcribe", priority }, now());
-          return row;
-        },
-        { behavior: "immediate" },
-      );
+      const video = addFetched(userId, source, {
+        title:
+          known.title ??
+          (source.platform === "xuecheng" ? XUECHENG_PLACEHOLDER : source.canonicalUrl),
+        durationMs: known.durationMs ?? null,
+      });
       return { video: summary(db, video), reused: false };
     });
+  }
+
+  /**
+   * A new video for a source the server fetches, queued to be transcribed. Call holding the
+   * source's lock, having found no video for it.
+   */
+  function addFetched(
+    userId: string,
+    source: RecognizedSource,
+    known: { title: string; durationMs: number | null },
+    priority = transcribePriority(source.platform),
+  ): VideoRow {
+    return db.transaction(
+      (tx) => {
+        assertCanQueue(tx, userId);
+        const row = insertVideo(
+          tx,
+          newVideo(userId, {
+            platform: source.platform,
+            sourceUrl: source.canonicalUrl,
+            sourceKey: source.sourceKey,
+            title: known.title,
+            durationMs: known.durationMs,
+          }),
+        );
+        enqueueJob(tx, { videoId: row.id, userId, kind: "transcribe", priority }, now());
+        return row;
+      },
+      { behavior: "immediate" },
+    );
+  }
+
+  type ListedPart = Omit<BilibiliPart, "video"> & { source: RecognizedSource };
+
+  /**
+   * The Bilibili video a link names, as Bilibili lists its parts, each with the source it is
+   * known by: the address of that part, recognised like any link (`?p=N`), so a part handed over
+   * here and the same part pasted on its own are one video. `named` is the part the link is to.
+   */
+  async function listParts(
+    pageUrl: string,
+  ): Promise<{ title: string; tag: string | null; parts: ListedPart[]; named: string }> {
+    const source = await recognize(pageUrl);
+    if (source.platform !== "bilibili") {
+      throw new DomainError("unsupported_source", "这不是 B 站视频的链接");
+    }
+    let listed: Awaited<ReturnType<Platforms["bilibiliParts"]>>;
+    try {
+      listed = await platforms.bilibiliParts(source, AbortSignal.timeout(PARTS_TIMEOUT_MS));
+    } catch (error) {
+      throw new DomainError("unsupported_source", partsFailure(error));
+    }
+    const several = listed.parts.length > 1;
+    const parts: ListedPart[] = [];
+    for (const part of listed.parts.slice(0, MAX_PARTS)) {
+      const address = new URL(source.canonicalUrl);
+      address.search = "";
+      if (part.p > 1) address.searchParams.set("p", String(part.p));
+      const own = await platforms.recognize(
+        address.toString(),
+        AbortSignal.timeout(RECOGNIZE_TIMEOUT_MS),
+      );
+      if (!own) throw new DomainError("unsupported_source", "无法识别这个视频的分 P 地址");
+      parts.push({
+        p: part.p,
+        title: partTitle(listed.title, several ? part.name : ""),
+        durationMs: part.durationMs,
+        pageUrl: own.canonicalUrl,
+        source: own,
+      });
+    }
+    return {
+      title: partTitle(listed.title, ""),
+      tag: several ? seriesTag(listed.title) : null,
+      parts,
+      named: source.sourceKey,
+    };
+  }
+
+  /** The listed parts with the person's video for each, as they stand now. */
+  function withVideos(
+    userId: string,
+    listed: { title: string; tag: string | null; parts: ListedPart[] },
+  ): BilibiliParts {
+    const rows = listed.parts.map((part) => findVideoBySource(db, userId, part.source.sourceKey));
+    const found = summaries(
+      db,
+      userId,
+      rows.filter((row): row is VideoRow => row !== undefined),
+    );
+    const byId = new Map(found.map((video) => [video.id, video]));
+    return {
+      title: listed.title,
+      tag: listed.tag,
+      parts: listed.parts.map(({ source: _source, ...part }, index) => ({
+        ...part,
+        video: byId.get(rows[index]?.id ?? "") ?? null,
+      })),
+    };
+  }
+
+  /**
+   * Every part of a Bilibili video handed over (`BilibiliPartsImport`): the part the link names
+   * first, into the person's queue as anything asked for singly; then the others in order, which
+   * wait behind it and behind what the person asks for meanwhile, as a course's lessons do.
+   */
+  async function importParts(userId: string, pageUrl: string): Promise<BilibiliPartsImport> {
+    const listed = await listParts(pageUrl);
+    let queued = 0;
+    let existing = 0;
+    let limitReached = false;
+    // The part the link names first, so that a full queue still takes it; then the rest in order.
+    const isNamed = (part: ListedPart) => part.source.sourceKey === listed.named;
+    const ordered = [...listed.parts.filter(isNamed), ...listed.parts.filter((p) => !isNamed(p))];
+    for (const part of ordered) {
+      const { source } = part;
+      const priority = source.sourceKey === listed.named ? transcribePriority(source.platform) : 1;
+      const outcome = await locks.run(`${userId}:${source.sourceKey}`, async () => {
+        const row = findVideoBySource(db, userId, source.sourceKey);
+        const again = row !== undefined && failed(row) && canRefetch(row);
+        if (row && !again) return "existing";
+        // The queue is full: what is already there is still told apart from what is not.
+        if (limitReached) return "skipped";
+        try {
+          if (row) queueTranscription(row, priority);
+          else
+            addFetched(
+              userId,
+              source,
+              { title: part.title, durationMs: part.durationMs },
+              priority,
+            );
+          return "queued";
+        } catch (error) {
+          if (!(error instanceof DomainError) || error.code !== "limit_reached") throw error;
+          limitReached = true;
+          return "skipped";
+        }
+      });
+      if (outcome === "queued") queued++;
+      if (outcome === "existing") existing++;
+    }
+    return { ...withVideos(userId, listed), queued, existing, limitReached };
   }
 
   function submitUpload(userId: string, uploadId: string, title?: string): CreateVideoResponse {
@@ -504,6 +656,12 @@ export function createLibrary(deps: LibraryDeps): Library {
           return importSubtitles(userId, request);
       }
     },
+
+    async bilibiliParts(userId, pageUrl) {
+      return withVideos(userId, await listParts(pageUrl));
+    },
+
+    importBilibiliParts: importParts,
 
     async lookup(userId, pageUrl) {
       let source: RecognizedSource | null;
