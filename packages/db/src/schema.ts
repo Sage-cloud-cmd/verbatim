@@ -48,7 +48,12 @@ export const series = sqliteTable(
     sourceKey: text("source_key").notNull(),
     /** The series' own page (the course page, the video's first part), when there is one. */
     sourceUrl: text("source_url"),
+    /** What it is called (`seriesShortName` of `sourceTitle`, or the person's own name). */
     title: text("title").notNull(),
+    /** The source's full title, as last seen; null when not known. */
+    sourceTitle: text("source_title"),
+    /** The person renamed it: `sourceTitle` changing leaves `title` alone. */
+    titleEdited: integer("title_edited", { mode: "boolean" }).notNull().default(false),
     /** How many parts the source has, as last seen; null when not known. */
     partsTotal: integer("parts_total"),
     /**

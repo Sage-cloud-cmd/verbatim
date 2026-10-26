@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { partTitle, seriesTag, splitHashtags } from "./titles";
+import { partTitle, seriesShortName, seriesTag, splitHashtags } from "./titles";
 
 const BILIBILI =
   "北大学霸：小时候不理解妈妈，给我安排各种学习，长大了才发现，妈妈让我学的东西最终都反哺到我成长当中#家庭教育 #育儿经验分享 #智慧父母 #家长必看 #教育规划";
@@ -71,4 +71,17 @@ describe("seriesTag and partTitle", () => {
   test("the tag is at most 30 characters", () => {
     expect(seriesTag("课".repeat(50))).toBe("课".repeat(30));
   });
+});
+
+test("a series is called by the head of its title, unless that leaves too little", () => {
+  expect(
+    seriesShortName(
+      "AI agent + Codex：自动化生成视频全流程实战分享！用Codex智能体跑通精品AI短剧全流程（附免费skill技能）",
+    ),
+  ).toBe("AI agent + Codex");
+  expect(seriesShortName("【完整版】Codex做AI漫剧，从入门到精通 #AI")).toBe(
+    "Codex做AI漫剧，从入门到精通",
+  );
+  expect(seriesShortName("PS：从零开始")).toBe("PS：从零开始");
+  expect(seriesShortName("卡咔英语-无忧班「6合1」")).toBe("卡咔英语-无忧班「6合1」");
 });

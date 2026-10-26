@@ -247,6 +247,9 @@ export const CreateUploadResponse = z.object({
 
 export const PatchVideoRequest = z.object({ title: Title });
 
+/** Renaming a series; an empty name goes back to the one taken from the source. */
+export const PatchSeriesRequest = z.object({ title: z.string().trim().max(200) });
+
 // ---------------------------------------------------------------- upload links
 
 /**
@@ -451,7 +454,12 @@ export type SearchResult = z.infer<typeof SearchResult>;
 /** A series as one thing in the library: what it is and how far its parts are. */
 export const SeriesSummary = z.object({
   id: Id,
+  /** What it is called: the head of the source's title (core's `seriesShortName`), or the person's own name for it. */
   title: z.string(),
+  /** The source's full title (the course or video page's), when known and not the same as `title`. */
+  sourceTitle: z.string().nullable().optional(),
+  /** The person renamed it; the source's title no longer changes `title`. */
+  titleEdited: z.boolean().optional(),
   platform: Platform,
   sourceUrl: z.url().nullable(),
   /** How many parts the source has, as last seen; null when not known. */
