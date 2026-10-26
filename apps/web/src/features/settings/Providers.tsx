@@ -104,12 +104,15 @@ function VendorCatalog({
   onPick: (vendorId: string) => void;
 }) {
   const vendors = vendorsFor(purposeOf(slot));
+  // Where the keyboard starts in the list: on the vendor chosen, else on the first one.
+  const start = current ?? vendors[0]?.id ?? OTHER;
   const row = (vendorId: string, name: string, tags: CatalogTag[]) => (
     <button
       key={vendorId}
       type="button"
       className="group-row catalog-row"
       data-vendor={vendorId}
+      data-autofocus={vendorId === start ? "" : undefined}
       aria-current={vendorId === current ? "true" : undefined}
       onClick={() => onPick(vendorId)}
     >
@@ -293,6 +296,29 @@ function SlotEditor({
   const inFlight = useRef<AbortController | null>(null);
   useEffect(() => () => inFlight.current?.abort(), []);
 
+  /**
+   * Going between the catalog and the form replaces what holds the focus: it is taken to where
+   * the person goes on (the vendor chosen in the catalog; the key on the form, or 换一家 on a
+   * touch screen, where focusing a field would bring the keyboard up over the panel).
+   */
+  const moveFocus = useRef(false);
+  const stepRoot = useRef<HTMLElement>(null);
+  function go(next: "catalog" | "form") {
+    moveFocus.current = true;
+    setStep(next);
+  }
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    const root = stepRoot.current;
+    const fine = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+    const target =
+      step === "catalog"
+        ? root?.querySelector<HTMLElement>("[data-autofocus]")
+        : root?.querySelector<HTMLElement>(fine ? `[id="${id}-key"]` : "[data-change-vendor]");
+    target?.focus();
+  }, [step, id]);
+
   const vendors = vendorsFor(purposeOf(slot));
   const vendor = vendors.find((v) => v.id === form.vendor) ?? null;
   const provider = vendor?.provider ?? "openai_compatible";
@@ -331,7 +357,7 @@ function SlotEditor({
       setMessage(null);
     }
     setChosen(true);
-    setStep("form");
+    go("form");
   }
 
   /**
@@ -562,12 +588,17 @@ function SlotEditor({
 
   if (step === "catalog") {
     return (
-      <div className="sheet-form">
+      <div
+        className="sheet-form"
+        ref={(node) => {
+          stepRoot.current = node;
+        }}
+      >
         <VendorCatalog slot={slot} current={chosen ? form.vendor : null} onPick={pick} />
         {chosen ? (
           <div className="sheet-actions">
             <span className="spacer" />
-            <button type="button" className="btn btn-gray" onClick={() => setStep("form")}>
+            <button type="button" className="btn btn-gray" onClick={() => go("form")}>
               返回
             </button>
           </div>
@@ -578,7 +609,14 @@ function SlotEditor({
 
   return (
     // noValidate: what is wrong is said by this form, in one way, not by the browser's own bubble.
-    <form className="sheet-form" noValidate onSubmit={save}>
+    <form
+      className="sheet-form"
+      noValidate
+      onSubmit={save}
+      ref={(node) => {
+        stepRoot.current = node;
+      }}
+    >
       <fieldset disabled={busy !== null}>
         {saved?.refused ? (
           <p className="note note-error" role="status">
@@ -601,7 +639,12 @@ function SlotEditor({
                 }
               />
             </span>
-            <button type="button" className="text-btn" onClick={() => setStep("catalog")}>
+            <button
+              type="button"
+              className="text-btn"
+              data-change-vendor
+              onClick={() => go("catalog")}
+            >
               换一家
             </button>
           </div>
