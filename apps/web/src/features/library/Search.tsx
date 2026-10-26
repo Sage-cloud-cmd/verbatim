@@ -307,6 +307,17 @@ function HitRow({
         <Link {...video} className="hit-head">
           <HitTitle title={group.title} term={q} />
         </Link>
+        {group.series ? (
+          <Link
+            to="/series/$id"
+            params={{ id: group.series.id }}
+            className="hit-series"
+            title={group.series.title}
+          >
+            {splitHashtags(group.series.title).text || group.series.title} · 第 {group.series.index}{" "}
+            节
+          </Link>
+        ) : null}
         <span className="hit-meta">
           <span>{platformLabel[group.platform]}</span>
           <span>{group.count} 处</span>

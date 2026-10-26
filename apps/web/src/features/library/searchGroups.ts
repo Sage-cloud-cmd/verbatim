@@ -2,7 +2,7 @@
 // (each video's first few lines, then the next video's, then each one's next few); the page shows
 // one row per video, with the lines that matched under it, each opening the video at its moment.
 // Pure, so the rules can be tested.
-import type { SearchHit, SearchResult } from "@verbatim/contract";
+import type { SearchHit, SearchResult, SeriesRef } from "@verbatim/contract";
 
 /**
  * How many of a video's lines its row shows before 「展开」: one video with many matches must not
@@ -19,6 +19,8 @@ export type HitGroup = {
   title: string;
   platform: SearchHit["platform"];
   coverUrl: SearchHit["coverUrl"];
+  /** The series the video is part of; null for a video on its own. */
+  series: SeriesRef | null;
   /** The title itself matched. */
   titleMatch: boolean;
   /** The lines that matched, as loaded so far, in the order they are spoken. */
@@ -51,6 +53,7 @@ export function groupHits(
         title: hit.title,
         platform: hit.platform,
         coverUrl: hit.coverUrl,
+        series: hit.series ?? null,
         titleMatch: false,
         lines: [],
         firstLines: [],

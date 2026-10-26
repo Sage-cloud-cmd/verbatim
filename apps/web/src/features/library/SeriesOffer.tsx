@@ -110,7 +110,9 @@ export function SeriesOffer({ series }: { series: Series }) {
   if (!held) return null;
   const { offer, outcome } = held;
   const rest = outcome ? outcome.rest : offer.rest;
-  const category = outcome ? seriesCategory(held.tag) : null;
+  // Once added, 查看 opens the series' page (from a server that does not say, its category).
+  const seriesId = held.parts.find((part) => part.video?.series)?.video?.series?.id ?? null;
+  const category = outcome && seriesId === null ? seriesCategory(held.tag) : null;
   return (
     <div className="note series-note" role="status">
       <Icon name="list" />
@@ -126,7 +128,11 @@ export function SeriesOffer({ series }: { series: Series }) {
             {adding ? "正在加入…" : restLabel(rest)}
           </button>
         ) : null}
-        {category ? (
+        {outcome && seriesId ? (
+          <Link to="/series/$id" params={{ id: seriesId }} className="btn btn-card btn-sm">
+            查看
+          </Link>
+        ) : category ? (
           <Link to="/" search={{ category }} replace className="btn btn-card btn-sm">
             查看
           </Link>

@@ -35,6 +35,7 @@ import { type ScrollRequest, Transcript } from "../../../features/detail/Transcr
 import { paneScrollTarget, playerKnown, videoView } from "../../../features/detail/view";
 import { undoDelete, usePendingDeletes } from "../../../features/library/deleteQueue";
 import { useRetry } from "../../../features/library/VideoList";
+import { SeriesSteps } from "../../../features/series/SeriesNav";
 import { shortTitle } from "../../../lib/format";
 import { useMediaQuery } from "../../../lib/useMediaQuery";
 import { useTitle } from "../../../lib/useTitle";
@@ -264,7 +265,18 @@ function VideoPage({ id, t }: { id: string; t: number | undefined }) {
           <VideoHeading video={v} />
         </div>
         <Notes video={v} onSeek={seekFromNotes} />
+        {v.series ? (
+          <div className="detail-steps-wide">
+            <SeriesSteps videoId={v.id} series={v.series} />
+          </div>
+        ) : null}
       </div>
+
+      {v.series ? (
+        <div className="detail-steps-narrow">
+          <SeriesSteps videoId={v.id} series={v.series} />
+        </div>
+      ) : null}
     </main>
   );
 }

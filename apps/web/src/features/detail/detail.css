@@ -801,6 +801,87 @@
   transform: scale(0.94);
 }
 
+/* ------------------------------------------------------------------ part of a series */
+
+/* Above the title: the series, which leads to its page, and this part's place in it. */
+.series-trail {
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--mute);
+}
+.series-trail-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--accent);
+}
+.series-trail > .icon {
+  flex: none;
+  font-size: 16px;
+}
+.series-trail-at {
+  flex: none;
+  white-space: nowrap;
+}
+/* Below the text: the parts before and after this one. */
+.series-steps {
+  margin-top: 36px;
+  padding-top: 18px;
+  border-top: 1px solid var(--sep);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.series-step {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  color: var(--ink);
+  transition: background-color 0.2s;
+}
+.series-step:hover {
+  background: var(--hover);
+  text-decoration: none;
+}
+.series-step[data-dir="next"] {
+  grid-column: 2;
+  justify-content: flex-end;
+  text-align: right;
+}
+.series-step > .icon {
+  flex: none;
+  font-size: 20px;
+  color: var(--accent);
+}
+.series-step-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.series-step-at {
+  font-size: 12px;
+  color: var(--mute);
+}
+.series-step-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.detail-steps-narrow .series-steps {
+  margin-top: 20px;
+}
+
 /* ------------------------------------------------------------------ wide: workspace */
 
 @media (min-width: 1080px) {
@@ -817,7 +898,8 @@
     gap: 12px 16px;
   }
   .detail-top,
-  .detail-switch {
+  .detail-switch,
+  .detail-steps-narrow {
     display: none;
   }
   .detail-player {
@@ -857,7 +939,8 @@
     margin: 0 auto;
     padding: 8px 24px 40px;
   }
-  .detail-notes-head {
+  .detail-notes-head,
+  .detail-steps-wide {
     display: none;
   }
   .detail-top > .note {
