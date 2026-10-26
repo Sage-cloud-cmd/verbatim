@@ -396,3 +396,98 @@ a.group-row:active {
 .group-status[data-refused="true"] {
   color: var(--error);
 }
+
+/* ------------------------------------------------------------------ services (服务商) */
+
+/* Under the speech list: 再加一家, or 调换先后 once both places are taken. */
+.settings-block-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 0;
+}
+/* A quiet action in words (调换先后, 换一家): the accent, no fill until hovered. */
+.text-btn {
+  flex: none;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-size: 13.5px;
+  font-weight: 600;
+  transition:
+    background-color 0.2s,
+    transform 0.45s var(--spring-press);
+}
+.text-btn .icon {
+  font-size: 18px;
+}
+.text-btn:hover:not(:disabled) {
+  background: var(--accent-tint);
+}
+.text-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.text-btn:disabled {
+  opacity: 0.45;
+}
+
+/* The catalog in an editor: 国内 and 海外, each a grouped list of vendors with what they give. */
+.catalog {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.catalog .group,
+.sheet-form > .group {
+  background: var(--chip);
+}
+.catalog-row .group-text {
+  gap: 6px;
+}
+.catalog-row[aria-current="true"] .group-chevron {
+  color: var(--accent);
+}
+/* Tags wrap on phones rather than end in "…"; they are what people choose by. */
+.group-text span.catalog-tags,
+.vendor-chosen span.catalog-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  white-space: normal;
+  overflow: visible;
+}
+.catalog-tags .tag {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 11px;
+  font-size: 12px;
+  background: var(--card);
+}
+.catalog-tags .tag[data-tone="warn"] {
+  background: var(--warn-bg);
+}
+
+/* The chosen vendor at the top of the form, with 换一家 beside it. */
+.vendor-chosen {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.vendor-chosen-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vendor-chosen-text b {
+  font-size: 15.5px;
+  font-weight: 600;
+}
+.vendor-chosen .catalog-tags .tag {
+  background: var(--chip);
+}

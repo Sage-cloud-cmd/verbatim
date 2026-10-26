@@ -942,6 +942,14 @@ export function seedProviders(now = Date.now()): Map<string, MockProvider[]> {
           updatedAt: isoAgo(10 * DAY, now),
         },
         {
+          slot: "asr_backup",
+          provider: "siliconflow",
+          baseUrl: null,
+          model: "Qwen/Qwen3-ASR-1.7B",
+          apiKey: "mock-siliconflow-key-3xQe",
+          updatedAt: isoAgo(6 * DAY, now),
+        },
+        {
           slot: "llm",
           provider: "openai_compatible",
           // Long-text stress: a gateway address and a model name near the contract's limits.
@@ -953,7 +961,21 @@ export function seedProviders(now = Date.now()): Map<string, MockProvider[]> {
         },
       ],
     ],
+    // The three ways the speech list looks: the admin has both, 小林 none, the long name one.
     ["u_member", []],
+    [
+      "u_longname",
+      [
+        {
+          slot: "asr_primary",
+          provider: "siliconflow",
+          baseUrl: null,
+          model: "Qwen/Qwen3-ASR-1.7B",
+          apiKey: "mock-siliconflow-key-Lm8d",
+          updatedAt: isoAgo(3 * DAY, now),
+        },
+      ],
+    ],
   ]);
 }
 
@@ -996,6 +1018,11 @@ export const speechModels = [
   "FunAudioLLM/SenseVoiceSmall",
   "Qwen/Qwen3-ASR-1.7B",
 ];
+/** Speech-only vendors whose models are fixed: the server answers with these and nothing else. */
+export const fixedSpeechModels: Partial<Record<ProviderKind, readonly string[]>> = {
+  volcengine_speech: ["bigmodel-flash"],
+  elevenlabs: ["scribe_v2"],
+};
 export const chatModels = [
   "deepseek-chat",
   "deepseek-reasoner",
