@@ -97,13 +97,18 @@ function Tags({ tags }: { tags: CatalogTag[] }) {
 function VendorCatalog({
   slot,
   current,
+  taken,
   onPick,
 }: {
   slot: ProviderSlot;
   current: string | null;
+  /** The listed vendor the other speech place already uses, and that place's name (先用, 兜底). */
+  taken?: { vendorId: string; label: string };
   onPick: (vendorId: string) => void;
 }) {
   const vendors = vendorsFor(purposeOf(slot));
+  const marked = (vendorId: string, tags: CatalogTag[]): CatalogTag[] =>
+    taken?.vendorId === vendorId ? [{ text: `已是${taken.label}` }, ...tags] : tags;
   // Where the keyboard starts in the list: on the vendor chosen, else on the first one.
   const start = current ?? vendors[0]?.id ?? OTHER;
   const row = (vendorId: string, name: string, tags: CatalogTag[]) => (
@@ -143,7 +148,7 @@ function VendorCatalog({
           <div className="group">
             {vendors
               .filter((v) => v.speech?.region === region)
-              .map((v) => row(v.id, v.name, tagsOf(slot, v)))}
+              .map((v) => row(v.id, v.name, marked(v.id, tagsOf(slot, v))))}
             {region === "intl" ? row(OTHER, otherName(slot), tagsOf(slot, null)) : null}
           </div>
         </div>
@@ -339,6 +344,17 @@ function SlotEditor({
   const forced = message?.forceFor !== undefined && sameForm(message.forceFor, form);
   // Deleting 先用 moves a stored 兜底 up (the server does it); the person is told beforehand.
   const promotes = slot === "asr_primary" && others.some((o) => o.slot === "asr_backup");
+  /**
+   * The other speech place, where it is stored. Both places with one vendor fail together (an
+   * unpaid bill, an outage): the catalog says which vendor is taken, the form says when it is.
+   */
+  const otherSpeech = slot === "llm" ? undefined : others.find((o) => o.slot !== "llm");
+  const takenVendor = otherSpeech ? listedVendor(slot, otherSpeech) : null;
+  const taken =
+    otherSpeech && takenVendor
+      ? { vendorId: takenVendor.id, label: slotInfo[otherSpeech.slot].label }
+      : undefined;
+  const sameAsOther = otherSpeech !== undefined && storedForThis(otherSpeech);
 
   /**
    * Takes a vendor from the catalog. Another vendor starts from its own form, with the address,
@@ -594,7 +610,12 @@ function SlotEditor({
           stepRoot.current = node;
         }}
       >
-        <VendorCatalog slot={slot} current={chosen ? form.vendor : null} onPick={pick} />
+        <VendorCatalog
+          slot={slot}
+          current={chosen ? form.vendor : null}
+          taken={taken}
+          onPick={pick}
+        />
         {chosen ? (
           <div className="sheet-actions">
             <span className="spacer" />
@@ -648,6 +669,11 @@ function SlotEditor({
               换一家
             </button>
           </div>
+          {sameAsOther ? (
+            <p className="vendor-same">
+              先用和兜底是同一家，欠费或出故障时会一起失败，最好选另一家。
+            </p>
+          ) : null}
         </Field>
         {needsBaseUrl ? (
           <Field label="接口地址（OpenAI 兼容）" htmlFor={`${id}-url`}>
