@@ -10,25 +10,46 @@ const timingTag: Record<SpeechTraits["timing"], string> = {
   estimated: "大致时间",
 };
 
+/** The most tags a vendor shows: past that they stop being read. */
+const MAX_TAGS = 3;
+
+/** A tag and how much it matters: the lower `rank`, the later it is dropped. */
+type Ranked = CatalogTag & { rank: number };
+
 /**
- * What the catalog says a speech vendor gives, in the words people choose by: the vendor's own
- * notes (推荐, 快、便宜) first, then how the times next to each sentence come about, whether it
- * tells speakers apart, and 未实测 while this site has not transcribed with it.
+ * At most `MAX_TAGS` of `tags`, in the order given, dropping the least needed first: a mark from
+ * the caller (已是先用) and the timing stay, then 未实测 (it is only honest) and 自己填地址, then
+ * 能分说话人, and the vendor's own notes (推荐) go first.
  */
-export function speechTags(traits: SpeechTraits): CatalogTag[] {
+function fewest(tags: Ranked[]): CatalogTag[] {
+  const kept = new Set([...tags].sort((a, b) => a.rank - b.rank).slice(0, MAX_TAGS));
+  return tags.filter((tag) => kept.has(tag)).map(({ rank: _rank, ...tag }) => tag);
+}
+
+function ranked(traits: SpeechTraits, lead?: CatalogTag, typed = false): Ranked[] {
   return [
-    ...(traits.notes ?? []).map((text) => ({ text })),
-    { text: timingTag[traits.timing] },
-    ...(traits.speakers ? [{ text: "能分说话人" }] : []),
-    ...(traits.tested ? [] : [{ text: "未实测", tone: "warn" as const }]),
+    ...(lead ? [{ ...lead, rank: 0 }] : []),
+    ...(traits.notes ?? []).map((text) => ({ text, rank: 5 })),
+    { text: timingTag[traits.timing], rank: 1 },
+    ...(traits.speakers ? [{ text: "能分说话人", rank: 4 }] : []),
+    ...(traits.tested ? [] : [{ text: "未实测", tone: "warn" as const, rank: 2 }]),
+    ...(typed ? [{ text: "自己填地址", rank: 3 }] : []),
   ];
 }
 
+/**
+ * What the catalog says a speech vendor gives, in the words people choose by: the vendor's own
+ * notes (推荐, 快、便宜) first, then how the times next to each sentence come about, whether it
+ * tells speakers apart, and 未实测 while this site has not transcribed with it; `lead` before
+ * them all. Three at most (`fewest`).
+ */
+export function speechTags(traits: SpeechTraits, lead?: CatalogTag): CatalogTag[] {
+  return fewest(ranked(traits, lead));
+}
+
 /** The catalog's last row for speech: any OpenAI-style address, typed by the person. */
-export const typedSpeechTags = (): CatalogTag[] => [
-  ...speechTags(TYPED_SPEECH),
-  { text: "自己填地址" },
-];
+export const typedSpeechTags = (lead?: CatalogTag): CatalogTag[] =>
+  fewest(ranked(TYPED_SPEECH, lead, true));
 
 /**
  * The tags on the form, for the vendor chosen and the model typed there: the time next to each
@@ -40,8 +61,8 @@ export function chosenSpeechTags(
   vendor: Vendor | null,
   setting: { provider: ProviderKind; baseUrl: string | null; model: string },
 ): CatalogTag[] {
-  const tags = speechTags({ ...(vendor?.speech ?? TYPED_SPEECH), timing: speechTiming(setting) });
-  return vendor ? tags : [...tags, { text: "自己填地址" }];
+  const traits = { ...(vendor?.speech ?? TYPED_SPEECH), timing: speechTiming(setting) };
+  return fewest(ranked(traits, undefined, vendor === null));
 }
 
 type SpeechSlot = Extract<ProviderSlot, "asr_primary" | "asr_backup">;
