@@ -17,7 +17,8 @@ export type ElevenlabsContext = { fetch: Fetch; userAgent: string };
 /**
  * Words from one chunk's answer, moved to absolute time (`placeWords`). Its `words` are words,
  * the spacing between them and sound events, each typed: spacing goes with the word before it,
- * events are dropped (they are not asked for anyway). No words and no text is a chunk nobody
+ * as much of it as the text has at that point (so Chinese words are not pulled apart), and events
+ * are dropped (they are not asked for anyway). No words and no text is a chunk nobody
  * speaks in; text without words is a broken response.
  */
 export function elevenlabsWords(
@@ -28,14 +29,26 @@ export function elevenlabsWords(
   if (!isRecord(payload) || typeof payload.text !== "string" || !Array.isArray(items)) {
     throw invalidResponse("缺少文本或词列表");
   }
+  const full = payload.text;
   const words: ChunkWord[] = [];
+  // How far into the text the words so far reach, while each one has been found there in turn.
+  let at: number | null = 0;
   for (const item of items) {
     if (!isRecord(item)) throw invalidResponse("词不是对象");
     const { type, text, start, end } = item;
     if (typeof text !== "string") throw invalidResponse("词缺少文字");
     if (type === "spacing") {
       const last = words.at(-1);
-      if (last) last.punctuation += text;
+      if (!last) continue;
+      if (at === null) {
+        // Lost track of the text: its spacing is trusted only if the text has any at all.
+        if (/\s/.test(full)) last.punctuation += text;
+        continue;
+      }
+      // Only the space the text really has there: none between Chinese words.
+      const gap = /^\s+/.exec(full.slice(at))?.[0] ?? "";
+      last.punctuation += gap;
+      at += gap.length;
       continue;
     }
     if (type !== "word" || text.trim() === "") continue;
@@ -43,6 +56,10 @@ export function elevenlabsWords(
       throw invalidResponse("词时间不是数字");
     }
     words.push({ startMs: start * 1000, endMs: end * 1000, text, punctuation: "" });
+    if (at !== null) {
+      const found = full.indexOf(text, at);
+      at = found === -1 ? null : found + text.length;
+    }
   }
   if (words.length === 0 && payload.text.trim() !== "") throw invalidResponse("有文本却没有词");
   return placeWords(words, chunk);
