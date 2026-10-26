@@ -17,6 +17,7 @@ import {
 import type { z } from "zod";
 import { ToolFailure } from "./errors";
 import { revisionChanged, videoContext } from "./materials";
+import { seriesNote, within } from "./parts";
 import { factsReader, type Pipeline } from "./pipeline";
 import { firstPage, pageInfo, readTranscript, soFarPage, soFarReading } from "./reading";
 import { searchVideos } from "./search";
@@ -179,6 +180,8 @@ function inProgress(video: VideoSummary): boolean {
  * (the call's own and the database's).
  */
 const RESUBMIT_SLACK_MS = 1_000;
+/** How long an answer may still wait for what is known about a video's other parts. */
+const SERIES_GRACE_MS = 1_000;
 
 /**
  * The person's transcriptions that hold the places of the per-person limit, for telling them
@@ -435,6 +438,14 @@ export const toolHandlers: Handlers = {
     // turn going on (a model calling this instead of get_video_status): it does not get a fresh
     // budget. A new video, one queued again by this call, or a request after a pause does.
     const continuing = reused && !resubmitted && inProgress(response.video);
+    // Meanwhile, the other parts of a Bilibili video: handed over when asked for, else counted.
+    const series = seriesNote(
+      ctx.library,
+      ctx.userId,
+      response.video,
+      input.all_parts === true,
+      !reused || resubmitted,
+    );
     const held = await holdOn(
       ctx,
       response.video.id,
@@ -442,6 +453,12 @@ export const toolHandlers: Handlers = {
       call,
       report,
       { fresh: !continuing },
+    );
+    const leftMs = waitBudget(ctx, input.wait_seconds) * 1000 - (clock.now() - started);
+    const parts = await within(
+      series,
+      Math.max(SERIES_GRACE_MS, leftMs),
+      input.all_parts ? "其他分 P 还在提交，稍后可用 list_videos 查看。" : null,
     );
     const { video, next } = held;
     const done = next === "read";
@@ -467,6 +484,7 @@ export const toolHandlers: Handlers = {
       `${outcome}：**${oneLine(video.title)}**`,
       `video_id: \`${video.id}\` · 状态：${transcriptLabel(video.transcript)}`,
       `详情页：${detailLink(ctx.publicOrigin, video.id)}`,
+      ...(parts ? [parts] : []),
       ...pointed,
       ...(done ? [`笔记：${notesAdvice(ctx.publicOrigin, video.notes)}`] : []),
     ]);
