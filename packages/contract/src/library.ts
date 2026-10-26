@@ -411,6 +411,8 @@ export const SearchHit = z.object({
   sourceUrl: z.url().nullable(),
   /** As on `VideoSummary`. */
   coverUrl: CoverPath.nullable(),
+  /** As on `VideoSummary`: the series the video is a part of; null (or absent) for one on its own. */
+  series: SeriesRef.nullable().optional(),
   match: z.enum(["title", "transcript"]),
   /** Revision that the search evidence was read from; null for title matches. */
   transcriptRevision: z.number().int().positive().nullable().optional(),
