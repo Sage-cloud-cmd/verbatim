@@ -111,6 +111,44 @@
   letter-spacing: -0.03em;
   text-wrap: pretty;
 }
+/* The name is the way to rename it: a pencil says so, quiet until pointed at (always on touch). */
+.sp-title-btn {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-align: left;
+  text-wrap: pretty;
+  cursor: text;
+  border-radius: 10px;
+}
+.sp-title-edit {
+  margin-left: 8px;
+  font-size: 22px;
+  vertical-align: 2px;
+  color: var(--mute);
+  opacity: 0.45;
+  transition: opacity 0.2s;
+}
+.sp-title-btn:hover .sp-title-edit,
+.sp-title-btn:focus-visible .sp-title-edit {
+  opacity: 1;
+}
+@media (hover: none) {
+  .sp-title-edit {
+    opacity: 0.8;
+  }
+}
+/* The source's own title, which the name was taken from. */
+.sp-source {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--mute);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 
 .sp-overview,
 .sp-part {
