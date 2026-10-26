@@ -42,7 +42,16 @@ function LibraryPage() {
   // Only what this list has loaded; the server has the last word on the limit.
   const activeJobs = (list.data?.pages ?? [])
     .flatMap((p) => p.items)
-    .filter((v) => ["queued", "fetching", "transcribing"].includes(v.transcript.state)).length;
+    .reduce(
+      (sum, item) =>
+        sum +
+        (item.kind === "series"
+          ? item.series.parts.active
+          : ["queued", "fetching", "transcribing"].includes(item.video.transcript.state)
+            ? 1
+            : 0),
+      0,
+    );
   const empty = counts?.total === 0;
   const searching = term !== "";
   useTitle(searching ? `搜索「${term}」` : "视频库");

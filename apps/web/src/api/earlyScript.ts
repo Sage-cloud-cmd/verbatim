@@ -33,7 +33,7 @@ export function startEarly(pageSize: number, transcriptLimit: number, at?: strin
     if (/^(active|failed|untagged|#[^\s#]{1,100})$/.test(category)) query.set("category", category);
     const sort = search.get("sort");
     query.set("sort", sort === "oldest" || sort === "longest" ? sort : "newest");
-    urls.push(`/api/videos?${query.toString()}`, "/api/library/categories", "/api/limits");
+    urls.push(`/api/library/items?${query.toString()}`, "/api/library/categories", "/api/limits");
   } else if (video) {
     let id = video[1] ?? "";
     try {

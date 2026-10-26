@@ -1,0 +1,352 @@
+/* A series' page: the contents on the left (sticky), the overview and every part's notes on the
+   right, read one after another. On a phone the contents fold into a button at the top. */
+
+.sp {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 8px 24px 80px;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  gap: 36px;
+  align-items: start;
+}
+
+/* ------------------------------------------------------------------ contents */
+
+.sp-toc {
+  position: sticky;
+  top: var(--content-top);
+  max-height: calc(100dvh - var(--content-top) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 12px;
+}
+.sp-toc-toggle {
+  display: none;
+}
+.sp-toc-head {
+  margin: 8px 10px 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--mute);
+}
+.sp-toc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sp-toc-item {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 8px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.4;
+  transition: background-color 0.2s;
+}
+.sp-toc-item:hover {
+  background: var(--hover);
+  text-decoration: none;
+}
+.sp-toc-item[aria-current="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.sp-toc-no {
+  font: 600 12px var(--mono);
+  color: var(--mute);
+  text-align: right;
+}
+.sp-toc-item[aria-current="true"] .sp-toc-no {
+  color: var(--accent);
+}
+.sp-toc-name {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+/* Where a part's transcript stands: done, being worked on, waiting, failed. */
+.sp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mute-2);
+}
+.sp-dot[data-dot="done"] {
+  background: var(--success);
+}
+.sp-dot[data-dot="busy"] {
+  background: var(--accent);
+  animation: sp-pulse 1.6s ease-in-out infinite;
+}
+.sp-dot[data-dot="queued"] {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--mute-2);
+}
+.sp-dot[data-dot="failed"] {
+  background: var(--error);
+}
+@keyframes sp-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sp-dot[data-dot="busy"] {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------------ reading column */
+
+.sp-main {
+  min-width: 0;
+  max-width: 760px;
+}
+.sp-main > .note {
+  margin-top: 14px;
+}
+.sp-head {
+  padding: 4px 4px 0;
+}
+.sp-title {
+  margin-top: 8px;
+  font-size: 32px;
+  line-height: 1.25;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  text-wrap: pretty;
+}
+
+.sp-overview,
+.sp-part {
+  margin-top: 16px;
+  padding: 26px 32px 30px;
+  border-radius: 18px;
+  background: var(--card);
+}
+.sp-overview {
+  margin-top: 22px;
+}
+.sp-overview-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sp-overview-head {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--mute);
+}
+.sp-rewrite {
+  padding: 0;
+  font-size: 13px;
+  color: var(--mute);
+  transition: color 0.2s;
+}
+.sp-rewrite:hover {
+  color: var(--accent);
+}
+.sp-rewrite:disabled {
+  opacity: 0.5;
+}
+.sp-stale {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 13px;
+  color: var(--warn);
+}
+.sp-stale .sp-rewrite {
+  color: var(--accent);
+  font-weight: 600;
+}
+.sp-problem {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 10px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.sp-problem > .icon {
+  margin-top: 0.2em;
+  color: var(--error);
+}
+.sp-problem > span {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.sp-problem .sp-rewrite,
+.sp-link {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.sp-part {
+  scroll-margin-top: calc(var(--content-top) + 12px);
+}
+.sp-part-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.sp-part-title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 22px;
+  line-height: 1.35;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-wrap: pretty;
+}
+.sp-part-no {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--accent);
+}
+.sp-open {
+  flex: none;
+  margin-top: 2px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.sp-open .icon {
+  font-size: 18px;
+  margin-right: -4px;
+}
+.sp-quiet {
+  margin-top: 12px;
+  font-size: 15px;
+  color: var(--mute);
+}
+
+/* The notes sit under the part's own <h2>: their `#` is an <h3> here, drawn as the notes' title. */
+.sp .markdown {
+  max-width: none;
+}
+.sp .markdown h3 {
+  margin: 30px 0 8px;
+  font-size: 19px;
+  line-height: 1.35;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+.sp .markdown :is(h4, h5, h6) {
+  font-size: 17px;
+}
+
+/* ------------------------------------------------------------------ narrow: one column */
+
+@media (max-width: 899px) {
+  .sp {
+    max-width: 760px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding: 0 24px 60px;
+  }
+  /* Sticks just under the floating top bar, on a strip of page color; the list drops below. */
+  .sp-toc {
+    top: calc(var(--content-top) - 10px);
+    z-index: 5;
+    max-height: none;
+    overflow: visible;
+    padding: 10px 0;
+    background: var(--bg);
+  }
+  .sp-toc-head {
+    display: none;
+  }
+  .sp-toc-toggle {
+    width: 100%;
+    height: 42px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-radius: 12px;
+    background: var(--card);
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .sp-toc-toggle-at {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+    font-weight: 400;
+    color: var(--mute);
+  }
+  .sp-toc-caret {
+    transition: transform 0.3s var(--spring-press);
+  }
+  .sp-toc[data-open="true"] .sp-toc-caret {
+    transform: rotate(180deg);
+  }
+  .sp-toc-list {
+    display: none;
+  }
+  .sp-toc[data-open="true"] .sp-toc-list {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% - 4px);
+    display: flex;
+    max-height: 60dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 6px;
+    border-radius: 14px;
+    background: var(--panel);
+    box-shadow: var(--pop-shadow);
+  }
+  .sp-part {
+    scroll-margin-top: calc(var(--content-top) + 54px);
+  }
+}
+
+@media (max-width: 719px) {
+  .sp {
+    padding: 0 14px 48px;
+  }
+  .sp-title {
+    font-size: 25px;
+  }
+  .sp-overview,
+  .sp-part {
+    padding: 18px 18px 22px;
+  }
+  .sp-part-head {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .sp-part-title {
+    font-size: 20px;
+  }
+}

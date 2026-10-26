@@ -9,20 +9,31 @@ import {
 } from "@tanstack/react-query";
 import {
   type LibraryCategory,
+  type LibraryItemsPage,
   type LibrarySort,
   type Me,
   routes,
   type Segment,
+  type SeriesDetail,
+  type SeriesSummary,
   type TextSoFar,
   type VideoDetail,
-  type VideoPage,
   type VideoSummary,
 } from "@verbatim/contract";
 import { isInProgress } from "../lib/format";
 import { ApiError, api, routeUrl } from "./client";
 import { hasEarly } from "./early";
 import { isApiError } from "./errors";
-import { keepProgress, LIST_POLL_MS, openPollMs, settledIds, summaryOf } from "./progress";
+import { seriesOf, videosOf } from "./items";
+import {
+  keepProgress,
+  LIST_POLL_MS,
+  openPollMs,
+  seriesMoved,
+  seriesPollMs,
+  settledIds,
+  summaryOf,
+} from "./progress";
 import { PAGE_SIZE, TRANSCRIPT_LIMIT } from "./sizes";
 
 export { PAGE_SIZE };
@@ -39,6 +50,9 @@ export const keys = {
   videoList: (category: LibraryCategory | undefined, sort: LibrarySort) =>
     ["videos", "list", { category: category ?? null, sort }] as const,
   categories: ["videos", "categories"] as const,
+  /** Every series' page: what a change to any of its parts may change. */
+  allSeries: ["series"] as const,
+  series: (id: string) => ["series", id] as const,
   /** The videos being worked on, as last asked (not a list the page shows: see `followActive`). */
   activeVideos: ["active-videos"] as const,
   video: (id: string) => ["video", id] as const,
@@ -154,15 +168,18 @@ export function afterAudioChange(client: QueryClient) {
   }
 }
 
-/** A page of a list, marked with the order it is in (shown while the next order loads). */
-export type ListPage = VideoPage & { sort: LibrarySort };
+/**
+ * A page of a list, marked with the order it is in (shown while the next order loads). Its items
+ * are videos on their own and series standing for their parts (`listLibraryItems`).
+ */
+export type ListPage = LibraryItemsPage & { sort: LibrarySort };
 
 export const videosQuery = (category: LibraryCategory | undefined, sort: LibrarySort) =>
   infiniteQueryOptions({
     queryKey: keys.videoList(category, sort),
     queryFn: async ({ pageParam, signal }): Promise<ListPage> => ({
       ...(await api(
-        "listVideos",
+        "listLibraryItems",
         { query: { cursor: pageParam, limit: PAGE_SIZE, category, sort } },
         { signal },
       )),
@@ -207,26 +224,41 @@ export const videoQuery = (id: string) =>
     refetchInterval: (query) => openPollMs(query.state.data),
   });
 
-/** Every video the held lists show, once each. */
+/** Every video the held lists show on its own card, once each. */
 function listedVideos(client: QueryClient): Map<string, VideoSummary> {
   const listed = new Map<string, VideoSummary>();
   for (const [, data] of client.getQueriesData<InfiniteData<ListPage>>({
     queryKey: keys.videoLists,
   })) {
-    for (const page of data?.pages ?? []) for (const v of page.items) listed.set(v.id, v);
+    for (const page of data?.pages ?? []) for (const v of videosOf(page.items)) listed.set(v.id, v);
   }
   return listed;
 }
 
-/** A video as a loaded list has it. */
+/** Every series the held lists show as one card, once each. */
+function listedSeries(client: QueryClient): SeriesSummary[] {
+  const listed = new Map<string, SeriesSummary>();
+  for (const [, data] of client.getQueriesData<InfiniteData<ListPage>>({
+    queryKey: keys.videoLists,
+  })) {
+    for (const page of data?.pages ?? []) for (const s of seriesOf(page.items)) listed.set(s.id, s);
+  }
+  return [...listed.values()];
+}
+
+/** A video as a loaded list has it, or as the page of a series it is part of has it. */
 export function cachedSummary(client: QueryClient, id: string): VideoSummary | undefined {
   for (const [, data] of client.getQueriesData<InfiniteData<ListPage>>({
     queryKey: keys.videoLists,
   })) {
     for (const page of data?.pages ?? []) {
-      const found = page.items.find((v) => v.id === id);
+      const found = videosOf(page.items).find((v) => v.id === id);
       if (found) return found;
     }
+  }
+  for (const [, data] of client.getQueriesData<SeriesDetail>({ queryKey: keys.allSeries })) {
+    const found = data?.parts.find((part) => part.video.id === id);
+    if (found) return found.video;
   }
   return undefined;
 }
@@ -243,7 +275,11 @@ function patchLists(client: QueryClient, summary: VideoSummary) {
           ...old,
           pages: old.pages.map((page) => ({
             ...page,
-            items: page.items.map((v) => (v.id === summary.id ? summary : v)),
+            items: page.items.map((item) =>
+              item.kind === "video" && item.video.id === summary.id
+                ? { kind: "video", video: summary }
+                : item,
+            ),
           })),
         }
       : old,
@@ -256,8 +292,19 @@ function patchLists(client: QueryClient, summary: VideoSummary) {
  * the page shows as under way is no longer among them, one refresh of the lists and counts, and
  * of that video.
  */
-export function followActive(client: QueryClient, active: readonly VideoSummary[]): void {
+export function followActive(
+  client: QueryClient,
+  active: readonly VideoSummary[],
+  {
+    before,
+    complete = true,
+  }: { before?: readonly VideoSummary[] | undefined; complete?: boolean } = {},
+): void {
   const shown = listedVideos(client);
+  // A series card counts its parts under way: when one of them settles, or a new one starts,
+  // the lists are asked again for its counts.
+  if (seriesMoved(listedSeries(client), before, active, complete))
+    void client.invalidateQueries({ queryKey: keys.videos });
   for (const video of active) {
     const now = keepProgress(shown.get(video.id), video);
     client.setQueryData<VideoDetail>(keys.video(video.id), (old) =>
@@ -278,12 +325,14 @@ export function followActive(client: QueryClient, active: readonly VideoSummary[
 export const activeVideosQuery = queryOptions({
   queryKey: keys.activeVideos,
   queryFn: async ({ client, signal }) => {
-    const { items } = await api(
+    const limit = 100;
+    const before = client.getQueryData<VideoSummary[]>(keys.activeVideos);
+    const { items, nextCursor } = await api(
       "listVideos",
-      { query: { limit: 100, category: "active", sort: "newest" } },
+      { query: { limit, category: "active", sort: "newest" } },
       { signal },
     );
-    followActive(client, items);
+    followActive(client, items, { before, complete: nextCursor === null });
     return items;
   },
   refetchInterval: LIST_POLL_MS,
@@ -520,4 +569,36 @@ export function applySummary(client: QueryClient, summary: VideoSummary) {
   patchLists(client, summary);
   void client.invalidateQueries({ queryKey: keys.videos });
   void client.invalidateQueries({ queryKey: keys.video(summary.id) });
+  if (summary.series) void client.invalidateQueries({ queryKey: keys.series(summary.series.id) });
 }
+
+/**
+ * A series with its parts and their notes. Asked again while a part is worked on or its overview
+ * is being written (see `seriesPollMs`). Its parts are folded into what the page holds of them,
+ * like a video's own page; when one of them has finished, the lists and counts are refreshed.
+ */
+export const seriesQuery = (id: string) =>
+  queryOptions({
+    queryKey: keys.series(id),
+    queryFn: async ({ client, signal }) => {
+      const detail = await api("getSeries", { params: { id } }, { signal });
+      const before = client.getQueryData<SeriesDetail>(keys.series(id));
+      for (const { video } of detail.parts) {
+        client.setQueryData<VideoDetail>(keys.video(video.id), (old) =>
+          old ? { ...old, ...keepProgress(old, video) } : old,
+        );
+        patchLists(client, video);
+      }
+      const still = detail.parts.map((part) => part.video).filter(isInProgress);
+      if (
+        before &&
+        settledIds(
+          before.parts.map((part) => part.video),
+          still,
+        ).length > 0
+      )
+        void client.invalidateQueries({ queryKey: keys.videos });
+      return detail;
+    },
+    refetchInterval: (query) => seriesPollMs(query.state.data),
+  });

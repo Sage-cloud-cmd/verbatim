@@ -118,7 +118,7 @@ function inline(
   });
 }
 
-function blocks(tokens: Token[], onSeek: Seek, prefix: string): ReactNode[] {
+function blocks(tokens: Token[], onSeek: Seek, prefix: string, shift = 1): ReactNode[] {
   return tokens.map((token, i) => {
     const key = `${prefix}.${i}`;
     const t = token as Tokens.Generic;
@@ -128,8 +128,8 @@ function blocks(tokens: Token[], onSeek: Seek, prefix: string): ReactNode[] {
         return null;
       case "heading": {
         const heading = t as Tokens.Heading;
-        // The page title is the <h1>; notes headings start one level below it.
-        const level = Math.min(6, heading.depth + 1);
+        // The page title is the <h1>; notes headings start `shift` levels below it.
+        const level = Math.min(6, heading.depth + shift);
         const Tag = `h${level}` as "h2";
         return <Tag key={key}>{inline(heading.tokens, onSeek, key, "heading")}</Tag>;
       }
@@ -149,7 +149,7 @@ function blocks(tokens: Token[], onSeek: Seek, prefix: string): ReactNode[] {
         const list = t as Tokens.List;
         const items = list.items.map((item, j) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: list items are positional
-          <li key={`${key}.${j}`}>{blocks(item.tokens, onSeek, `${key}.${j}`)}</li>
+          <li key={`${key}.${j}`}>{blocks(item.tokens, onSeek, `${key}.${j}`, shift)}</li>
         ));
         return list.ordered ? (
           <ol key={key} start={list.start === "" ? undefined : list.start}>
@@ -161,7 +161,9 @@ function blocks(tokens: Token[], onSeek: Seek, prefix: string): ReactNode[] {
       }
       case "blockquote":
         return (
-          <blockquote key={key}>{blocks((t as Tokens.Blockquote).tokens, onSeek, key)}</blockquote>
+          <blockquote key={key}>
+            {blocks((t as Tokens.Blockquote).tokens, onSeek, key, shift)}
+          </blockquote>
         );
       case "code":
         return (
@@ -225,7 +227,23 @@ function blocks(tokens: Token[], onSeek: Seek, prefix: string): ReactNode[] {
   });
 }
 
-export function Markdown({ source, onSeek }: { source: string; onSeek: Seek }) {
+/**
+ * `shift`: how many levels below the page's headings the notes' own start (`#` becomes an `<h2>`
+ * by default, under the page's `<h1>`; a page with its own `<h2>` above the notes passes 2).
+ */
+export function Markdown({
+  source,
+  onSeek,
+  shift = 1,
+}: {
+  source: string;
+  onSeek: Seek;
+  shift?: number;
+}) {
   const tokens = useMemo(() => Lexer.lex(source, { gfm: true }), [source]);
-  return <div className="markdown">{blocks(tokens, onSeek, "m")}</div>;
+  return (
+    <div className="markdown" data-shift={shift}>
+      {blocks(tokens, onSeek, "m", shift)}
+    </div>
+  );
 }

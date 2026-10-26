@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { type InfiniteData, QueryClient, QueryObserver } from "@tanstack/react-query";
 import type { VideoSummary } from "@verbatim/contract";
 import type { EarlyStore } from "./earlyScript";
+import { videoItem } from "./items";
 import {
   fetchVideoAhead,
   keys,
@@ -110,7 +111,7 @@ const listed: VideoSummary = {
 function clientHolding(video: VideoSummary) {
   const client = newClient();
   client.setQueryData<InfiniteData<ListPage>>(keys.videoList(undefined, "newest"), {
-    pages: [{ items: [video], nextCursor: null, total: 1, sort: "newest" }],
+    pages: [{ items: [videoItem(video)], nextCursor: null, total: 1, sort: "newest" }],
     pageParams: [undefined],
   });
   return client;
@@ -263,7 +264,12 @@ function libraryOf(...ids: string[]) {
   const client = newClient();
   client.setQueryData<InfiniteData<ListPage>>(keys.videoList(undefined, "newest"), {
     pages: [
-      { items: ids.map((id) => ({ ...listed, id })), nextCursor: null, total: 1, sort: "newest" },
+      {
+        items: ids.map((id) => videoItem({ ...listed, id })),
+        nextCursor: null,
+        total: 1,
+        sort: "newest",
+      },
     ],
     pageParams: [undefined],
   });
@@ -318,8 +324,8 @@ test("the library's list, counts and limits are asked for together, and only wha
   await Bun.sleep(0);
   expect(seen.toSorted()).toEqual([
     "/api/library/categories",
+    "/api/library/items?limit=24&category=failed&sort=oldest",
     "/api/limits",
-    "/api/videos?limit=24&category=failed&sort=oldest",
   ]);
 
   // Coming back to a library that is held: nothing is fetched ahead of the page itself.
@@ -336,5 +342,5 @@ test("the library's list, counts and limits are asked for together, and only wha
   // Another category of the same library: only its list is missing.
   loadLibrary(held, "active", "newest");
   await Bun.sleep(0);
-  expect(seen).toEqual(["/api/videos?limit=24&category=active&sort=newest"]);
+  expect(seen).toEqual(["/api/library/items?limit=24&category=active&sort=newest"]);
 });

@@ -1,7 +1,7 @@
 // How the page follows work that is under way: it asks again only about what is being worked on
 // (never every loaded page of every list), often enough to read as movement, and refreshes the
 // lists once when something finishes. The rules, without the cache, so they can be tested.
-import type { VideoDetail, VideoSummary } from "@verbatim/contract";
+import type { SeriesDetail, SeriesSummary, VideoDetail, VideoSummary } from "@verbatim/contract";
 import { isInProgress } from "../lib/format";
 
 /** How often a list asks which of its videos are still being worked on (one request for all). */
@@ -33,6 +33,41 @@ export function settledIds(
 ): string[] {
   const still = new Set(active.map((v) => v.id));
   return [...new Set(shown.filter((v) => isInProgress(v) && !still.has(v.id)).map((v) => v.id))];
+}
+
+/**
+ * Whether what the server says is under way has moved past a series card the page shows: a part
+ * that was under way no longer is, or one that was not now is (new parts queued, from here or
+ * elsewhere), or the card counts parts under way and none is. `before`: the last answer, unknown
+ * on the first. `complete`: the answer lists everything under way (not cut at its limit); only
+ * then does "none of its parts" mean none.
+ */
+export function seriesMoved(
+  shown: readonly Pick<SeriesSummary, "id" | "parts">[],
+  before: readonly Pick<VideoSummary, "id" | "series">[] | undefined,
+  now: readonly Pick<VideoSummary, "id" | "series">[],
+  complete: boolean,
+): boolean {
+  const ids = new Set(shown.map((s) => s.id));
+  const ofShown = (v: Pick<VideoSummary, "series">) => Boolean(v.series && ids.has(v.series.id));
+  if (before) {
+    const was = new Set(before.filter(ofShown).map((v) => v.id));
+    const is = new Set(now.filter(ofShown).map((v) => v.id));
+    if ([...was].some((id) => !is.has(id)) || [...is].some((id) => !was.has(id))) return true;
+  }
+  if (!complete) return false;
+  const busy = new Set(now.flatMap((v) => (v.series ? [v.series.id] : [])));
+  return shown.some((s) => s.parts.active > 0 && !busy.has(s.id));
+}
+
+/**
+ * How often a series' page is asked again: as often as a list, while a part is worked on or the
+ * overview is on its way; not at all otherwise.
+ */
+export function seriesPollMs(series: Pick<SeriesDetail, "parts" | "overview"> | undefined) {
+  if (!series) return false;
+  const writing = series.overview.state === "waiting" || series.overview.state === "writing";
+  return writing || series.parts.some((part) => isInProgress(part.video)) ? LIST_POLL_MS : false;
 }
 
 /**
@@ -74,5 +109,6 @@ export function summaryOf(video: VideoSummary): VideoSummary {
     transcript: video.transcript,
     notes: video.notes,
     coverUrl: video.coverUrl,
+    ...(video.series === undefined ? {} : { series: video.series }),
   };
 }

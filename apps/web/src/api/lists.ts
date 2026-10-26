@@ -4,37 +4,50 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import type {
   LibraryCategories,
   LibraryCategory,
+  LibraryItem,
   LibrarySort,
   VideoSummary,
 } from "@verbatim/contract";
-import {
-  compareOrder,
-  hasFailed,
-  inCategory,
-  isProcessing,
-  orderKey,
-  splitHashtags,
-} from "@verbatim/core";
+import { compareOrder, hasFailed, inCategory, isProcessing, splitHashtags } from "@verbatim/core";
+import { foldsSeries, isPart, itemOrderKey, seriesFromPart, videoItem, withPart } from "./items";
 import { keys, type ListPage } from "./queries";
 
 /**
  * The loaded pages of a list in `sort`, with a video new to it put where that order has it. When
  * its place is past what is loaded (more pages to come), only the total grows: it will be on a
- * later page. A video already listed is replaced where it stands.
+ * later page. A video already listed is replaced where it stands. In a list that folds series
+ * (`folds`), a part of a series already listed goes into that series' card instead, and a part of
+ * one not listed yet comes in as a card of its own series.
  */
 export function withVideo(
   pages: readonly ListPage[],
   video: VideoSummary,
   sort: LibrarySort,
+  folds = true,
 ): ListPage[] {
-  if (pages.some((page) => page.items.some((v) => v.id === video.id))) {
+  const listed = (item: LibraryItem) => item.kind === "video" && item.video.id === video.id;
+  if (pages.some((page) => page.items.some(listed))) {
     return pages.map((page) => ({
       ...page,
-      items: page.items.map((v) => (v.id === video.id ? video : v)),
+      items: page.items.map((item) => (listed(item) ? videoItem(video) : item)),
     }));
   }
-  const key = orderKey(video, sort);
-  const comesBefore = (v: VideoSummary) => compareOrder(key, orderKey(v, sort), sort) < 0;
+  const series = folds && isPart(video) ? video.series.id : null;
+  const holds = (item: LibraryItem) => item.kind === "series" && item.series.id === series;
+  if (series !== null && pages.some((page) => page.items.some(holds))) {
+    return pages.map((page) => ({
+      ...page,
+      items: page.items.map((item) =>
+        item.kind === "series" && holds(item)
+          ? { kind: "series", series: withPart(item.series, video) }
+          : item,
+      ),
+    }));
+  }
+  const added: LibraryItem =
+    folds && isPart(video) ? { kind: "series", series: seriesFromPart(video) } : videoItem(video);
+  const key = itemOrderKey(added, sort);
+  const comesBefore = (item: LibraryItem) => compareOrder(key, itemOrderKey(item, sort), sort) < 0;
   let placed = false;
   const next = pages.map((page, index) => {
     const grown = { ...page, total: page.total + 1 };
@@ -45,7 +58,7 @@ export function withVideo(
     if (at < 0 && !(last && page.nextCursor === null)) return grown;
     placed = true;
     const items = [...page.items];
-    items.splice(at < 0 ? items.length : at, 0, video);
+    items.splice(at < 0 ? items.length : at, 0, added);
     return { ...grown, items };
   });
   return next;
@@ -86,7 +99,8 @@ export function addVideos(client: QueryClient, videos: readonly VideoSummary[]):
     if (!data) continue;
     let pages = data.pages;
     for (const video of videos) {
-      if (inCategory(video, category ?? undefined)) pages = withVideo(pages, video, sort);
+      if (inCategory(video, category ?? undefined))
+        pages = withVideo(pages, video, sort, foldsSeries(category));
     }
     if (pages !== data.pages)
       client.setQueryData<InfiniteData<ListPage>>(queryKey, { ...data, pages });
@@ -96,4 +110,5 @@ export function addVideos(client: QueryClient, videos: readonly VideoSummary[]):
     (old) => old && videos.reduce(withAdded, old),
   );
   void client.invalidateQueries({ queryKey: keys.videos });
+  void client.invalidateQueries({ queryKey: keys.allSeries });
 }

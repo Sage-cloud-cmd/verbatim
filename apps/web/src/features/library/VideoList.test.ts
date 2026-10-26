@@ -58,7 +58,7 @@ const { VideoList } = (await import(untyped("./VideoList.tsx"))) as {
 
 /** A library page listing `category`, with nothing in it. */
 async function emptyShelf(category: string) {
-  page.api.answer("GET /api/videos", { json: { items: [], total: 0, nextCursor: null } });
+  page.api.answer("GET /api/library/items", { json: { items: [], total: 0, nextCursor: null } });
   let shownAll = 0;
   const view = await page.show(
     createElement(VideoList, {
@@ -92,20 +92,79 @@ test("a failed or in-progress shelf that has emptied says it is done, and leads 
 });
 
 const video = (id: string, transcript: unknown, notes: unknown) => ({
-  id,
-  title: `视频 ${id}`,
-  platform: "upload",
-  sourceUrl: null,
-  durationMs: 60_000,
-  createdAt: "2026-10-01T00:00:00.000Z",
-  transcript,
-  notes,
-  coverUrl: null,
+  kind: "video",
+  video: {
+    id,
+    title: `视频 ${id}`,
+    platform: "upload",
+    sourceUrl: null,
+    durationMs: 60_000,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    transcript,
+    notes,
+    coverUrl: null,
+  },
+});
+
+const series = (
+  id: string,
+  parts: { inLibrary: number; ready: number; active: number; failed: number },
+) => ({
+  kind: "series",
+  series: {
+    id,
+    title: `合集 ${id} #课程`,
+    platform: "bilibili",
+    sourceUrl: null,
+    partsTotal: 9,
+    parts,
+    durationMs: 83 * 60_000,
+    coverUrl: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-02T00:00:00.000Z",
+  },
+});
+
+test("a series is one card that leads to its page and says how far its parts are", async () => {
+  page.api.answer("GET /api/library/items", {
+    json: {
+      items: [
+        series("s1", { inLibrary: 9, ready: 2, active: 6, failed: 1 }),
+        video("a", { state: "ready" }, { state: "none" }),
+        series("s2", { inLibrary: 9, ready: 9, active: 0, failed: 0 }),
+      ],
+      total: 3,
+      nextCursor: null,
+    },
+  });
+  const view = await page.show(
+    createElement(VideoList, {
+      maxActive: 3,
+      category: undefined,
+      sort: "newest",
+      onPickTag: () => {},
+      onShowAll: () => {},
+    }),
+  );
+  const cards = [...view.container.querySelectorAll(".card")];
+  expect(cards).toHaveLength(3);
+  const [first, , last] = cards;
+  expect(first?.querySelector(".cover-platform")?.textContent).toBe("合集 · 9 节");
+  expect(first?.querySelector(".card-title")?.textContent).toBe("合集 s1");
+  expect(first?.querySelector(".card-title")?.getAttribute("href")).toBe("/series/s1");
+  expect(first?.querySelector(".card-when")?.textContent).toBe("B 站 · 1 小时 23 分");
+  expect(first?.querySelector(".series-progress-text")?.textContent).toBe(
+    "已转 2 / 9 节 · 1 节失败",
+  );
+  expect(first?.querySelector(".series-bar")).not.toBeNull();
+  // All transcribed: no bar, only how many parts.
+  expect(last?.querySelector(".series-progress-text")?.textContent).toBe("9 节");
+  expect(last?.querySelector(".series-bar")).toBeNull();
 });
 
 test("a card says what its button does in the words of the video's own page", async () => {
   const failed = (code: string) => ({ state: "failed", error: { code, detail: null } });
-  page.api.answer("GET /api/videos", {
+  page.api.answer("GET /api/library/items", {
     json: {
       items: [
         video("a", failed("download_failed"), { state: "waiting" }),
@@ -159,7 +218,7 @@ async function twoPages(second: () => { status?: number; json: unknown }) {
     },
   });
   const replies = [first];
-  page.api.answer("GET /api/videos", () => (replies.shift() ?? second)());
+  page.api.answer("GET /api/library/items", () => (replies.shift() ?? second)());
   const view = await page.show(
     createElement(VideoList, {
       maxActive: 3,
@@ -175,7 +234,7 @@ async function twoPages(second: () => { status?: number; json: unknown }) {
       [...view.container.querySelectorAll("button")].find((b) =>
         b.textContent?.includes("加载更多"),
       ),
-    asked: () => requested.filter((url) => url.includes("/api/videos?")),
+    asked: () => requested.filter((url) => url.includes("/api/library/items?")),
   };
 }
 
