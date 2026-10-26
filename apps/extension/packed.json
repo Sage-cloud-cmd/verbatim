@@ -1,20 +1,20 @@
 {
-  "version": "0.8.1",
+  "version": "0.8.2",
   "files": {
     "assets/runtime-DrtS5B22.css": "b2b0d924e14e865fceb56b82e1d2ffcd668342220a7bbfa18747b8810f2c059f",
-    "background.js": "4bcef406d2d96041e30d897313377f44a888b3816bdd844ba195eb7c250256bd",
+    "background.js": "a3714ff4fa06148d56a5c5ab6f50d07de45bd9b0c6ece5517947c822a2475cf5",
     "chunks/options-CmKpNo3n.js": "a8babac727b443175baa29b7409a13a2c7afaf722e002178ed72089302b7fea9",
-    "chunks/popup-QTEjym4C.js": "2bdd04e7413dfbd7adc9ddb313c459921b13e2518d542771151377fa23deda81",
+    "chunks/popup-DdTUQ_92.js": "bb198ad5b962ed0c6eb48d46fa582c8da0421ad67a814c360716473ab24df1d4",
     "chunks/runtime-YyCBqrj9.js": "6478f79e3200081c99fa8648ef45740aba74f8aaa2e42cd1eead8fdab01c357a",
     "content-scripts/douyin-hook.js": "50c4ce7b3b58fdb714f4e3c5170c1b3feef43c9cedbbc0cd39f9ce91848d6e9f",
-    "content-scripts/platform.js": "2218538e17d57ee883e2b279c9374caf2b01137d87ba4e5daa88e55c7fee70c7",
-    "content-scripts/verbatim.js": "f27319ef29547a1ecee7141485bb47ad1b44eba5b78f781ee6ec3f938fea1854",
+    "content-scripts/platform.js": "0f7d54b608911b592a38482c4cb3fcb9c72e194c8660567b498129568afc27bf",
+    "content-scripts/verbatim.js": "94264e0c8f49151c4f8687d9d6fbd8fde750b9398fc9ed2d129b31f7d09b4911",
     "icon/128.png": "6b43848a06cec7b45676cd5034a3d4f10d2b89b6d5da1f89fe172064abb8a02c",
     "icon/16.png": "a09b95f0c3b9200f47ac5e60f10b42f0062f019620f46d5a1849c011b560e533",
     "icon/32.png": "caf90d26b7e07619d98a3058411031c893342bc7300a110ea4ae867e747e7aee",
     "icon/48.png": "ee3ba0d2f211aed4eabbcb064c663bd608396a1b235948a0ce1354df78d6fd6d",
-    "manifest.json": "268739e94be0714bb8ac635428a61eebe049c5a6282ff118ef82fa935043083c",
+    "manifest.json": "70bb6622414df7c4f4e2e0fad98600f0fef5da3427b61b94732c56a3e0c62c52",
     "options.html": "098db362adf4bedcd707ce78054e3de04d922b1b7313059a0b35998fcd8f8c30",
-    "popup.html": "e0fb7f3c4838fc510f02092268762ac00eac99a772ffcd1a38b20d364a96c2be"
+    "popup.html": "ce062cf5d0d2f7de2f1dcd01d10ace66dcdffa095715aac4f674153ebbc37795"
   }
 }
