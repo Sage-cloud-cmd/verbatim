@@ -24,6 +24,7 @@ import { type AsrRefusals, type JobContext, LeaseLost } from "./context";
 import { saveCover } from "./covers";
 import { runNotes } from "./jobs/notes";
 import { runTranscribe } from "./jobs/transcribe";
+import { createOverviewWriter, OVERVIEW_EVERY_MS } from "./overviews";
 import { latestEvery } from "./throttle";
 
 export type WorkerDeps = {
@@ -313,6 +314,16 @@ export function createWorker(deps: WorkerDeps) {
     return filling;
   }
 
+  /** Series overviews, one at a time beside the queue (see overviews.ts). */
+  const overviews = createOverviewWriter({
+    db,
+    platforms: deps.platforms,
+    box: deps.box,
+    settings,
+    now,
+    log,
+  });
+
   function housekeep(): void {
     try {
       cleanUp(db, deps.paths, { now: now() });
@@ -327,6 +338,7 @@ export function createWorker(deps: WorkerDeps) {
     for (const timer of timers) clearInterval(timer);
     coversController.abort(new Error("worker stopping"));
     await filling;
+    await overviews.stop();
     if (drainMs > 0 && running.size > 0) {
       log(`stopping: up to ${seconds(drainMs)} for ${running.size} running job(s) to finish`);
       let timeUp: ReturnType<typeof setTimeout> | undefined;
@@ -354,6 +366,7 @@ export function createWorker(deps: WorkerDeps) {
     beat,
     housekeep,
     fillCovers,
+    writeOverviews: overviews.round,
 
     start(): void {
       started = true;
@@ -366,6 +379,8 @@ export function createWorker(deps: WorkerDeps) {
       timers.push(setInterval(housekeep, settings.cleanupEveryMs));
       void fillCovers();
       timers.push(setInterval(() => void fillCovers(), settings.coverEveryMs));
+      void overviews.round();
+      timers.push(setInterval(() => void overviews.round(), OVERVIEW_EVERY_MS));
     },
 
     /**

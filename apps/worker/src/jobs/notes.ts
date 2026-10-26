@@ -4,6 +4,7 @@ import {
   findTranscript,
   finishJob,
   loadCredentials,
+  markSeriesOverviewWanted,
   reportLive,
   videoById,
   writeGeneratedNotes,
@@ -108,7 +109,7 @@ export async function runNotes(ctx: JobContext): Promise<string> {
           if (mayRestart && current && current.revision !== transcript.revision) return false;
           if (!finishJob(tx, job.id, settings.workerId, { state: "succeeded" }, at))
             throw new LeaseLost();
-          writeGeneratedNotes(
+          const outcome = writeGeneratedNotes(
             tx,
             {
               videoId: video.id,
@@ -119,6 +120,8 @@ export async function runNotes(ctx: JobContext): Promise<string> {
             },
             at,
           );
+          // The series' overview is written again once the series is quiet (see series.ts).
+          if (outcome === "written") markSeriesOverviewWanted(tx, [video.id], at);
           return true;
         },
         { behavior: "immediate" },
