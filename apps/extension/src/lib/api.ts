@@ -1,6 +1,8 @@
 import {
   ApiError,
   type ApiErrorCode,
+  BilibiliParts,
+  BilibiliPartsImport,
   CreateVideoResponse,
   type ImportRequest,
   LookupResponse,
@@ -305,6 +307,20 @@ export function createApi(deps: ApiDeps) {
       call("GET", path(routes.getNotes.path, { id }), Notes, {
         timeoutMs: READ_TIMEOUT_MS,
         signal,
+      }),
+    /** A Bilibili video's parts (分 P), as the server reads them, and which the person has. */
+    listBilibiliParts: (pageUrl: string, signal?: AbortSignal) =>
+      call(
+        "GET",
+        `${routes.listBilibiliParts.path}?${new URLSearchParams({ pageUrl })}`,
+        BilibiliParts,
+        { timeoutMs: READ_TIMEOUT_MS, signal },
+      ),
+    /** Hands every part of a Bilibili video over at once; the server fetches each one itself. */
+    importBilibiliParts: (pageUrl: string) =>
+      call("POST", routes.importBilibiliParts.path, BilibiliPartsImport, {
+        body: { pageUrl },
+        timeoutMs: ACTION_TIMEOUT_MS,
       }),
     /** Transcribe again: after a failure, or over a finished transcript. */
     retryVideo: (id: string) =>

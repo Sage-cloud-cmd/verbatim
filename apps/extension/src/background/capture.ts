@@ -99,6 +99,33 @@ async function captureBilibili(
   return link;
 }
 
+/**
+ * How many parts (分 P) the video on a Bilibili tab has, from the page's own video record (the same
+ * `view` the captions start from); null when it cannot be read in time.
+ */
+export async function bilibiliPartCount(
+  tabId: number,
+  page: Extract<VideoPage, { platform: "bilibili" }>,
+): Promise<number | null> {
+  try {
+    const results = await withTimeout(
+      browser.scripting.executeScript({
+        target: { tabId },
+        world: "MAIN",
+        func: bilibiliPageStep,
+        args: ["view", { bvid: page.bvid, aid: page.aid, p: page.p }, {}],
+      }),
+      8_000,
+      [],
+    );
+    const view = results.length === 1 ? (results[0]?.result as { pages?: unknown } | null) : null;
+    const pages = view?.pages;
+    return Array.isArray(pages) && pages.length > 0 ? pages.length : null;
+  } catch {
+    return null;
+  }
+}
+
 async function youtubePlayer(tabId: number, videoId: string): Promise<YoutubePlayer | null> {
   try {
     const [result] = await browser.scripting.executeScript({
