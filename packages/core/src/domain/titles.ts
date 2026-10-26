@@ -49,7 +49,7 @@ export function seriesTag(title: string): string | null {
  * What one part of a series is called in the library: the part's own name and the series' tag
  * (`第一节：Agent 通识课 #Codex做AI漫剧`), so all its parts share a category however each one came
  * in. Without a usable tag, `系列标题 · 分 P 名`; without a part name, the series title. At most
- * 200 characters, the tag kept whole.
+ * 200 UTF-16 units, as the contract's `Title`, the tag kept whole.
  */
 export function partTitle(seriesTitle: string, partName: string): string {
   const series = seriesTitle.replace(/\s+/g, " ").trim();
@@ -61,7 +61,13 @@ export function partTitle(seriesTitle: string, partName: string): string {
   return `${clip(part, PART_TITLE_MAX - suffix.length)}${suffix}`;
 }
 
+/** At most `max` UTF-16 units (the contract's `Title` counts those), never splitting a character. */
 function clip(text: string, max: number): string {
-  const chars = Array.from(text);
-  return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
+  if (text.length <= max) return text;
+  let out = "";
+  for (const char of text) {
+    if (out.length + char.length > max - 1) break;
+    out += char;
+  }
+  return `${out}…`;
 }

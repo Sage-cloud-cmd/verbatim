@@ -62,6 +62,12 @@ describe("seriesTag and partTitle", () => {
     expect(title.endsWith("… #Codex课")).toBe(true);
   });
 
+  test("emoji count as the contract counts them, and are never cut in half", () => {
+    const title = partTitle("Codex课", "😀".repeat(150));
+    expect(title.length).toBeLessThanOrEqual(200);
+    expect(title).toMatch(/^(😀)+… #Codex课$/u);
+  });
+
   test("the tag is at most 30 characters", () => {
     expect(seriesTag("课".repeat(50))).toBe("课".repeat(30));
   });
