@@ -177,6 +177,9 @@ const ACCOUNT_ADVICE: Record<string, (label: string) => string> = {
   insufficient_user_quota: (label) => `${label}余额不足：充值后再重新转录`,
   insufficient_quota: (label) => `${label}额度用完了：充值或等额度恢复后再重新转录`,
   quota_exceeded: (label) => `${label}额度用完了：充值或等额度恢复后再重新转录`,
+  // ElevenLabs (401): its free tier is refused from data-centre addresses, which this server has.
+  detected_unusual_activity: (label) =>
+    `${label}免费档不能从服务器调用，需要付费档：到${label}升级后再重新转录，或换一家语音识别服务`,
   InvalidApiKey: (label) => `${label}说 Key 无效或已过期：到设置里换一个有效的 Key`,
   invalid_api_key: (label) => `${label}说 Key 无效或已过期：到设置里换一个有效的 Key`,
 };
