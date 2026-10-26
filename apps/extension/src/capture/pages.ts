@@ -1,6 +1,12 @@
+import { XIAOE_APP_ID, xiaoeLessonUrl } from "@verbatim/core";
+
 /**
  * Which supported video page a tab shows, and its canonical address — the `pageUrl` the server
  * derives platform and dedupe key from. Anything that is not a single video's page is null.
+ *
+ * 小鹅通: a lesson is known by its shop's 手机版 page (core's `xiaoeLessonUrl`), whichever of the
+ * shop's domains it is watched on, so the shop id must be known: the first label of an official
+ * 小鹅通 domain, or — for a shop on its own domain — what `XiaoeShopLookup` says.
  *
  * Bilibili: `bvid` / `aid` name an ordinary video, whose subtitles the extension can read. Both
  * are null on a bangumi page (anime, films, series: `/bangumi/play/ep…`), which goes to the server
@@ -26,7 +32,40 @@ function parse(value: string | undefined | null): URL | null {
 const YOUTUBE_HOSTS = ["www.youtube.com", "m.youtube.com", "youtube.com"];
 const BILIBILI_HOSTS = ["www.bilibili.com", "m.bilibili.com", "bilibili.com"];
 const DOUYIN_HOSTS = ["www.douyin.com", "m.douyin.com", "douyin.com"];
-const XIAOE_HOST = /^[a-z0-9-]+\.h5\.xet\.pomoho\.com$/;
+
+/**
+ * A shop on its own domain (`study.caomaoweilai.com`): that domain's shop id, which the extension
+ * learned when the person turned Verbatim on for the site; null for any other domain.
+ */
+export type XiaoeShopLookup = (host: string) => string | null;
+
+/** 小鹅通's own domains, under which each shop has subdomains named by its id (`app…`). */
+const XIAOE_SUFFIXES = [
+  ".xiaoe-tech.com",
+  ".xiaoeknow.com",
+  ".xiaoecloud.com",
+  ".xet.pomoho.com",
+  ".xet.citv.cn",
+  ".xet-pc.citv.cn",
+];
+
+/**
+ * The shop a page on `host` belongs to: the first label of an official domain when it is a shop
+ * id (`appezrn4igg1968.pc.xiaoe-tech.com`; not `study.xiaoe-tech.com`), else what `shop` knows.
+ */
+function xiaoeAppId(host: string, shop: XiaoeShopLookup | undefined): string | null {
+  if (XIAOE_SUFFIXES.some((suffix) => host.endsWith(suffix))) {
+    const first = host.split(".")[0] ?? "";
+    return XIAOE_APP_ID.test(first) ? first : null;
+  }
+  const id = shop?.(host) ?? null;
+  return id !== null && XIAOE_APP_ID.test(id) ? id : null;
+}
+
+/** A lesson: `/p/t_pc/course_pc_detail/video/<id>` (电脑版) or `/p/course/video/<id>` (手机版). */
+const XIAOE_LESSON = /^\/p\/(?:t_pc\/course_pc_detail|course)\/video\/([^/]+)\/?$/;
+/** A course: a 专栏 (`p_…`) or a 课程 (`course_…`, shown as `camp_pro` or `course`). */
+const XIAOE_COURSE = /^\/p\/t_pc\/course_pc_detail\/(column|camp_pro|course)\/([^/]+)\/?$/;
 
 /** Bilibili pages that play a video named in the query (`bvid=`): watch later, favourites, events. */
 const BILIBILI_PLAYLIST = /^\/(?:list|festival)\//;
@@ -63,7 +102,10 @@ function bilibiliPage(url: URL): VideoPage | null {
   };
 }
 
-export function recognizePage(value: string | undefined | null): VideoPage | null {
+export function recognizePage(
+  value: string | undefined | null,
+  xiaoeShop?: XiaoeShopLookup,
+): VideoPage | null {
   const url = parse(value);
   if (!url) return null;
   const host = url.hostname.toLowerCase();
@@ -89,13 +131,44 @@ export function recognizePage(value: string | undefined | null): VideoPage | nul
     return { platform: "douyin", videoId: id, pageUrl: `https://www.douyin.com/video/${id}` };
   }
 
-  if (XIAOE_HOST.test(host)) {
-    const id = /^\/p\/course\/video\/(v_[0-9A-Za-z_-]{6,80})\/?$/.exec(url.pathname)?.[1];
-    if (!id) return null;
-    return { platform: "xiaoe", videoId: id, pageUrl: `https://${host}/p/course/video/${id}` };
+  const appId = xiaoeAppId(host, xiaoeShop);
+  if (appId !== null) {
+    const id = XIAOE_LESSON.exec(url.pathname)?.[1] ?? "";
+    // Null unless `id` is a video lesson's (core checks both ids).
+    const pageUrl = xiaoeLessonUrl(appId, id);
+    return pageUrl === null ? null : { platform: "xiaoe", videoId: id, pageUrl };
   }
 
   return null;
+}
+
+/** A 小鹅通 course page: what its lessons are listed by, and the shop it belongs to. */
+export type XiaoeCoursePage = {
+  /** `column`: a 专栏 (`p_…`); `course`: a 课程 with chapters (`course_…`). */
+  kind: "column" | "course";
+  courseId: string;
+  appId: string;
+  host: string;
+};
+
+/** The 小鹅通 course page a tab shows (电脑版), on an official domain or a known shop's own. */
+export function xiaoeCoursePage(
+  value: string | undefined | null,
+  xiaoeShop?: XiaoeShopLookup,
+): XiaoeCoursePage | null {
+  const url = parse(value);
+  if (!url) return null;
+  const host = url.hostname.toLowerCase();
+  const appId = xiaoeAppId(host, xiaoeShop);
+  const match = XIAOE_COURSE.exec(url.pathname);
+  if (appId === null || !match?.[1] || !match[2]) return null;
+  const kind = match[1] === "column" ? "column" : "course";
+  const id = match[2];
+  const valid =
+    kind === "column"
+      ? /^p_[0-9A-Za-z_-]{6,80}$/.test(id)
+      : /^course_[0-9A-Za-z_-]{6,80}$/.test(id);
+  return valid ? { kind, courseId: id, appId, host } : null;
 }
 
 /**
@@ -103,7 +176,11 @@ export function recognizePage(value: string | undefined | null): VideoPage | nul
  * Bilibili courses, a Douyin image post or its recommendation feed, a 小鹅通 audio lesson… The
  * person is looking at a video there, so "open a video page" would be the wrong thing to say.
  */
-const PLAYS_A_VIDEO: [VideoPage["platform"], (host: string) => boolean, RegExp][] = [
+const PLAYS_A_VIDEO: [
+  VideoPage["platform"],
+  (host: string, xiaoeShop: XiaoeShopLookup | undefined) => boolean,
+  RegExp,
+][] = [
   [
     "bilibili",
     (host) => BILIBILI_HOSTS.includes(host),
@@ -115,16 +192,23 @@ const PLAYS_A_VIDEO: [VideoPage["platform"], (host: string) => boolean, RegExp][
     /^\/(?:watch$|shorts\/|live\/|embed\/|clip\/)/,
   ],
   ["douyin", (host) => DOUYIN_HOSTS.includes(host), /^\/(?:$|(?:video|note|lvdetail|vsdetail)\/)/],
-  ["xiaoe", (host) => XIAOE_HOST.test(host), /^\/(?:p|v1)\/course\/(?:video|audio|alive)\//],
+  [
+    "xiaoe",
+    (host, xiaoeShop) => xiaoeAppId(host, xiaoeShop) !== null,
+    /^\/(?:(?:p|v1)\/course\/(?:video|audio|alive)\/|p\/t_pc\/course_pc_detail\/(?:video|audio|alive|image_text)\/)/,
+  ],
 ];
 
 /** The site of a page that plays a video Verbatim cannot take yet; null for every other page. */
-export function unsupportedPage(value: string | undefined | null): VideoPage["platform"] | null {
+export function unsupportedPage(
+  value: string | undefined | null,
+  xiaoeShop?: XiaoeShopLookup,
+): VideoPage["platform"] | null {
   const url = parse(value);
-  if (!url || recognizePage(value)) return null;
+  if (!url || recognizePage(value, xiaoeShop)) return null;
   const host = url.hostname.toLowerCase();
   for (const [platform, onSite, path] of PLAYS_A_VIDEO) {
-    if (onSite(host) && path.test(url.pathname)) return platform;
+    if (onSite(host, xiaoeShop) && path.test(url.pathname)) return platform;
   }
   return null;
 }

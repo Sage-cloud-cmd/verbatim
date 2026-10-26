@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { bilibiliBodyToSegments, bilibiliLink, chooseSubtitleTrack } from "./bilibili";
 import { douyinSighting, isDouyinAudioUrl, trustedCapture, xiaoeSighting } from "./media";
-import { recognizePage, unsupportedPage } from "./pages";
+import { recognizePage, unsupportedPage, type XiaoeShopLookup, xiaoeCoursePage } from "./pages";
 import { MAX_SEGMENTS } from "./segments";
 import { captionProblem, cuesFitVideo, json3ToSegments, rankCaptionTracks } from "./youtube";
 
@@ -239,8 +239,8 @@ describe("page addresses", () => {
       "https://www.douyin.com/video/7400000000000000001",
     );
     expect(
-      pageUrl("https://shop1.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5?pro_id=p_1"),
-    ).toBe("https://shop1.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5");
+      pageUrl("https://appabc123xyz.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5?pro_id=p_1"),
+    ).toBe("https://appabc123xyz.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5");
     expect(pageUrl("https://www.youtube.com/feed/subscriptions")).toBeNull();
     expect(pageUrl("http://www.bilibili.com/video/BV1GJ411x7h7")).toBeNull();
   });
@@ -294,8 +294,8 @@ describe("page addresses", () => {
       ["https://www.youtube.com/embed/dQw4w9WgXcQ", "youtube"],
       ["https://www.douyin.com/note/7400000000000000001", "douyin"],
       ["https://www.douyin.com/?recommend=1", "douyin"],
-      ["https://shop1.h5.xet.pomoho.com/p/course/audio/a_64f0a1b2c3d4e5", "xiaoe"],
-      ["https://shop1.h5.xet.pomoho.com/v1/course/video/v_64f0a1b2c3d4e5", "xiaoe"],
+      ["https://appabc123xyz.h5.xet.pomoho.com/p/course/audio/a_64f0a1b2c3d4e5", "xiaoe"],
+      ["https://appabc123xyz.h5.xet.pomoho.com/v1/course/video/v_64f0a1b2c3d4e5", "xiaoe"],
     ] as const) {
       expect(recognizePage(url)).toBeNull();
       expect(unsupportedPage(url)).toBe(site);
@@ -305,12 +305,122 @@ describe("page addresses", () => {
       "https://www.bilibili.com/",
       "https://www.youtube.com/feed/subscriptions",
       "https://www.douyin.com/user/MS4wLjABAAAA",
-      "https://shop1.h5.xet.pomoho.com/p/decorate/homepage",
+      "https://appabc123xyz.h5.xet.pomoho.com/p/decorate/homepage",
       "https://example.com/video/1",
       "https://www.bilibili.com/video/BV1GJ411x7h7",
       "https://www.youtube.com/shorts/dQw4w9WgXcQ",
     ]) {
       expect(unsupportedPage(url)).toBeNull();
     }
+  });
+});
+
+describe("小鹅通 pages", () => {
+  const LESSON = "v_698d9570e4b0694c5b88d452";
+  const CANONICAL = `https://appezrn4igg1968.h5.xet.pomoho.com/p/course/video/${LESSON}`;
+  /** A shop on its own domain, as the extension learns it when the person turns it on. */
+  const shops: XiaoeShopLookup = (host) =>
+    host === "study.caomaoweilai.com" ? "apphxnsyo2v3845" : null;
+
+  test("a lesson is the same video on the 电脑版, the 手机版 and every official domain", () => {
+    for (const url of [
+      `https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/course_pc_detail/video/${LESSON}?product_id=course_1&type=6`,
+      `https://appezrn4igg1968.h5.xet.pomoho.com/p/course/video/${LESSON}`,
+      `https://appezrn4igg1968.h5.xiaoeknow.com/p/course/video/${LESSON}/`,
+      `https://appezrn4igg1968.xet-pc.citv.cn/p/t_pc/course_pc_detail/video/${LESSON}`,
+    ]) {
+      expect(recognizePage(url)).toEqual({
+        platform: "xiaoe",
+        videoId: LESSON,
+        pageUrl: CANONICAL,
+      });
+    }
+  });
+
+  test("a shop on its own domain is recognised only through the lookup", () => {
+    const url = `https://study.caomaoweilai.com/p/t_pc/course_pc_detail/video/${LESSON}?type=6`;
+    expect(recognizePage(url, shops)?.pageUrl).toBe(
+      `https://apphxnsyo2v3845.h5.xet.pomoho.com/p/course/video/${LESSON}`,
+    );
+    expect(recognizePage(url)).toBeNull();
+    expect(recognizePage(`https://other.example.com/p/course/video/${LESSON}`, shops)).toBeNull();
+  });
+
+  test("without a shop id there is no lesson", () => {
+    // 学员中心 and the audio CDN are 小鹅通 domains, but no shop's.
+    expect(recognizePage(`https://study.xiaoe-tech.com/p/course/video/${LESSON}`)).toBeNull();
+    expect(recognizePage(`https://v-vod-k.xiaoeknow.com/p/course/video/${LESSON}`)).toBeNull();
+    // Not a video lesson, or not on a 小鹅通 domain at all.
+    expect(
+      recognizePage("https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/course_pc_detail/video/a_1"),
+    ).toBeNull();
+    expect(recognizePage(`https://appezrn4igg1968.evil.com/p/course/video/${LESSON}`)).toBeNull();
+    expect(
+      recognizePage(`https://appezrn4igg1968.xiaoe-tech.com.evil.com/p/course/video/${LESSON}`),
+    ).toBeNull();
+  });
+
+  test("course pages: a 专栏 and a 课程, on an official domain or a known shop's own", () => {
+    expect(
+      xiaoeCoursePage(
+        "https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/course_pc_detail/camp_pro/course_39WEKNdE47BQgPKkkDBtAoIejU5?l_program=xe_know_pc",
+      ),
+    ).toEqual({
+      kind: "course",
+      courseId: "course_39WEKNdE47BQgPKkkDBtAoIejU5",
+      appId: "appezrn4igg1968",
+      host: "appezrn4igg1968.pc.xiaoe-tech.com",
+    });
+    const column =
+      "https://study.caomaoweilai.com/p/t_pc/course_pc_detail/column/p_6602765ae4b0694cfcd84192";
+    expect(xiaoeCoursePage(column, shops)).toEqual({
+      kind: "column",
+      courseId: "p_6602765ae4b0694cfcd84192",
+      appId: "apphxnsyo2v3845",
+      host: "study.caomaoweilai.com",
+    });
+    expect(xiaoeCoursePage(column)).toBeNull();
+    // 学员中心 lists every shop's courses but is no shop.
+    expect(
+      xiaoeCoursePage(
+        "https://study.xiaoe-tech.com/p/t_pc/course_pc_detail/camp_pro/course_39WEKNdE47BQgPKkkDBtAoIejU5",
+      ),
+    ).toBeNull();
+    // A 专栏 id under the 课程 path, and the other way round, are not courses.
+    expect(
+      xiaoeCoursePage(
+        "https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/course_pc_detail/column/course_39WEKNdE47BQ",
+      ),
+    ).toBeNull();
+    expect(
+      xiaoeCoursePage(
+        "https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/course_pc_detail/camp_pro/p_6602765ae4b06",
+      ),
+    ).toBeNull();
+    expect(
+      xiaoeCoursePage(
+        `https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/course_pc_detail/video/${LESSON}`,
+      ),
+    ).toBeNull();
+  });
+
+  test("an audio lesson or a live class plays something Verbatim cannot take yet", () => {
+    for (const url of [
+      "https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/course_pc_detail/audio/a_698d9570e4b0694c5b",
+      "https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/course_pc_detail/alive/l_698d9570e4b0694c5b",
+      "https://appezrn4igg1968.h5.xet.pomoho.com/p/course/audio/a_698d9570e4b0694c5b",
+    ]) {
+      expect(unsupportedPage(url)).toBe("xiaoe");
+    }
+    const ownDomain = "https://study.caomaoweilai.com/p/t_pc/course_pc_detail/audio/a_6602765ae4b0";
+    expect(unsupportedPage(ownDomain, shops)).toBe("xiaoe");
+    expect(unsupportedPage(ownDomain)).toBeNull();
+    // A lesson the extension takes is not "unsupported", on a shop's own domain either.
+    expect(
+      unsupportedPage(
+        `https://study.caomaoweilai.com/p/t_pc/course_pc_detail/video/${LESSON}`,
+        shops,
+      ),
+    ).toBeNull();
   });
 });
