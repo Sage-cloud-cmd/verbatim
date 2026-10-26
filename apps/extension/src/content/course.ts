@@ -48,7 +48,11 @@ export type CourseSite<L extends CourseLesson> = {
  * lesson with 「转录这节」. The course logic lives in `course-session.ts` and the site's
  * `CourseSource`; this file draws and takes clicks.
  */
-export function createCourseUi<L extends CourseLesson>(site: CourseSite<L>) {
+export function createCourseUi<L extends CourseLesson>(
+  site: CourseSite<L>,
+  /** The way to the background; tests pass their own. */
+  link: { call: typeof call; readPrefs: typeof readPrefs } = { call, readPrefs },
+) {
   for (const old of document.querySelectorAll(`${HOST_TAG}, verbatim-panel`)) old.remove();
 
   const host = document.createElement(HOST_TAG);
@@ -107,7 +111,8 @@ export function createCourseUi<L extends CourseLesson>(site: CourseSite<L>) {
   let newVersion: string | null = null;
   /** Asking the background whether the extension is connected failed: why. */
   let connectionProblem: string | null = null;
-  let session: CourseSession<L> | null = courseKey ? newSession(courseKey) : null;
+  // Made once `ask` and `newSession` below exist: the session's source talks through `ask`.
+  let session: CourseSession<L> | null = null;
 
   function lost(): void {
     stale = true;
@@ -118,7 +123,7 @@ export function createCourseUi<L extends CourseLesson>(site: CourseSite<L>) {
   /** A request to the background, its failures as a `Result` the course logic understands. */
   const ask: Ask = async (message) => {
     try {
-      return await call(message);
+      return await link.call(message);
     } catch (error) {
       if (error instanceof StaleExtension) {
         lost();
@@ -134,6 +139,7 @@ export function createCourseUi<L extends CourseLesson>(site: CourseSite<L>) {
   function newSession(key: string): CourseSession<L> {
     return createCourseSession<L>({ source: site.source(key, ask), changed: () => render() });
   }
+  session = courseKey ? newSession(courseKey) : null;
 
   async function refreshConnection(): Promise<void> {
     const state = await ask({ type: "page_state" });
@@ -161,7 +167,7 @@ export function createCourseUi<L extends CourseLesson>(site: CourseSite<L>) {
       category === undefined
         ? { type: "open_page", target }
         : { type: "open_page", target, category };
-    call(message).catch((error: unknown) => {
+    link.call(message).catch((error: unknown) => {
       if (error instanceof StaleExtension) lost();
     });
   }
@@ -526,7 +532,7 @@ export function createCourseUi<L extends CourseLesson>(site: CourseSite<L>) {
   const watcher = setInterval(navigated, 1_000);
 
   // No answer: the defaults will do. Waiting for them for good would never show the launcher.
-  readPrefs().then((stored) => {
+  link.readPrefs().then((stored) => {
     prefs = stored;
     prefsKnown = true;
     render();
