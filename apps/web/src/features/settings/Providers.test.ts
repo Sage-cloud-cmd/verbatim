@@ -210,6 +210,9 @@ async function openSettings() {
       [...(sheet()?.querySelectorAll("[data-vendor]") ?? [])].map((b) =>
         b.getAttribute("data-vendor"),
       ),
+    /** The tags beside the chosen vendor on the form. */
+    chosenTags: () =>
+      [...(sheet()?.querySelectorAll(".vendor-chosen .tag") ?? [])].map((t) => text(t)),
     /** Whether the form shows a field for the API's address. */
     hasUrlField: () => sheet()?.querySelector('[id$="-url"]') != null,
     value: (name: "url" | "key" | "model") => field(name).value,
@@ -633,4 +636,14 @@ test("the speech-only vendors keep their fixed address and are sent without one"
   expect(settings.value("key")).toBe("volc-key-0123456789abcd");
   await settings.choose("elevenlabs");
   expect(settings.value("key")).toBe("eleven-key-0123456789ab");
+});
+
+test("the time tag on the form follows the model typed", async () => {
+  server();
+  const settings = await openSettings();
+  await settings.pagePress("添加语音识别服务");
+  await settings.choose("openai");
+  expect(settings.chosenTags()).toEqual(["分句时间", "未实测"]);
+  await settings.type("model", "gpt-4o-transcribe");
+  expect(settings.chosenTags()).toEqual(["大致时间", "未实测"]);
 });
