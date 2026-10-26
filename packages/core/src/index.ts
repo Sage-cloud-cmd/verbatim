@@ -15,5 +15,6 @@ export * from "./domain/subtitles";
 export * from "./domain/timeline";
 export * from "./domain/titles";
 export * from "./domain/versions";
+export * from "./domain/xiaoe";
 export * from "./ports/library";
 export * from "./ports/platforms";
