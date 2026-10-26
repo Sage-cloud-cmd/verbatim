@@ -163,9 +163,9 @@ export interface Platforms {
    * inside this call: they are never written to the database, logs, errors or job details.
    * Expired links fail with `source_unavailable`.
    *
-   * `mediaUrls` is the import's `mediaUrl` followed by its `backupMediaUrls`: each is tried in
-   * turn, from scratch, when the one before could not be downloaded. A 小鹅通 replay playlist
-   * (core's `isXiaoeReplayPlaylist`) is read segment by segment and only its sound is kept: the
+   * `mediaUrls` is the request's `mediaUrl` followed by its `backupMediaUrls`: each is tried in
+   * turn, starting over, when the one before could not be downloaded. A 小鹅通 replay playlist
+   * (see `isXiaoeReplayPlaylist` in core) is read segment by segment and only its sound is kept: the
    * returned file is audio, never the video.
    */
   downloadEphemeral(
