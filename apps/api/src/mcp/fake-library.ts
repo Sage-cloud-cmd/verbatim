@@ -1,4 +1,10 @@
-import type { Notes, Segment, TranscriptState, VideoDetail } from "@verbatim/contract";
+import type {
+  Notes,
+  Segment,
+  SeriesOverview,
+  TranscriptState,
+  VideoDetail,
+} from "@verbatim/contract";
 import {
   countCategories,
   DomainError,
@@ -72,7 +78,11 @@ export function fakeSegments(
   return segments;
 }
 
-export function fakeLibrary(videos: FakeVideo[]): Library {
+/** A series' overview as the fake's `getSeries` gives it, by series id (none when absent). */
+export function fakeLibrary(
+  videos: FakeVideo[],
+  seriesOverviews: ReadonlyMap<string, SeriesOverview> = new Map(),
+): Library {
   const own = (userId: string, id: string) => {
     const video = videos.find((v) => v.detail.id === id && v.owner === userId);
     if (!video) throw new DomainError("not_found");
@@ -111,6 +121,56 @@ export function fakeLibrary(videos: FakeVideo[]): Library {
       videos.push(video);
       return { video: video.detail, reused: false };
     },
+    async listLibraryItems() {
+      return unsupported();
+    },
+    async getSeries(userId, id) {
+      const parts = videos
+        .filter((v) => v.owner === userId && v.detail.series?.id === id)
+        .map((v) => v.detail)
+        .sort((a, b) => (a.series?.index ?? 0) - (b.series?.index ?? 0));
+      const first = parts[0];
+      if (!first?.series) throw new DomainError("not_found");
+      const own = videos.filter((v) => v.owner === userId);
+      return {
+        series: {
+          id,
+          title: first.series.title,
+          platform: first.platform,
+          sourceUrl: null,
+          partsTotal: first.series.total,
+          parts: { inLibrary: parts.length, ready: parts.length, active: 0, failed: 0 },
+          durationMs: null,
+          coverUrl: null,
+          createdAt: first.createdAt,
+          updatedAt: first.createdAt,
+        },
+        overview: seriesOverviews.get(id) ?? {
+          state: "none",
+          markdown: null,
+          stale: false,
+          updatedAt: null,
+          model: null,
+          error: null,
+        },
+        parts: parts.map((video) => {
+          const notes = own.find((v) => v.detail.id === video.id)?.notes ?? null;
+          return {
+            index: video.series?.index ?? 1,
+            video,
+            notes: notes
+              ? {
+                  markdown: notes.markdown,
+                  revision: notes.revision,
+                  edited: notes.edited,
+                  stale: notes.stale,
+                }
+              : null,
+          };
+        }),
+      };
+    },
+    regenerateSeriesOverview: unsupported,
     importFromExtension: unsupported,
     bilibiliParts: unsupported,
     importBilibiliParts: unsupported,

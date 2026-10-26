@@ -38,6 +38,7 @@ import {
   mediaRetentionMs,
   noteSlotRefusal,
   type ProviderRow,
+  placeInSeries,
   providerRow,
   recordTranscript,
   saveMediaFile,
@@ -680,6 +681,22 @@ async function transcribeFetched(
     ...(fetched.title && !video.titleEdited ? { title: fetched.title.slice(0, 200) } : {}),
     updatedAt: new Date(ctx.now()),
   });
+  // The source said which series it is a part of (a Bilibili video's parts): it goes there now,
+  // so the library keeps it with the others even if recognition fails afterwards.
+  if (fetched.series) {
+    const { key, title, index, total, url } = fetched.series;
+    placeInSeries(db, {
+      userId: video.userId,
+      platform: video.platform,
+      key,
+      title,
+      index,
+      total,
+      url,
+      videoId: video.id,
+      at: ctx.now(),
+    });
+  }
   const fetchedAt = performance.now();
   const cover = keepCover(ctx, video, fetched);
   // Awaited below on every path; this only keeps an early rejection from going unhandled.
