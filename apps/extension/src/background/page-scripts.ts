@@ -138,3 +138,55 @@ export function readYoutubePlayer(videoId: string): unknown {
     lengthSeconds: Number(response.videoDetails?.lengthSeconds) || 0,
   };
 }
+
+/**
+ * Whether the tab shows a 小鹅通 shop's page on the shop's own domain, and which shop: the person
+ * is about to turn Verbatim on for the site from the popup. 小鹅通 pages live under `/p/` and load
+ * 小鹅通's own scripts and styles (`*.xiaoeknow.com`) or say 「小鹅通提供技术支持」. The shop id is
+ * in the query of the page's own stylesheet and script addresses (`?app_id=app…`), else in its
+ * inline data. Only these two fields leave the page.
+ */
+export function probeXiaoeShop(): { xiaoe: boolean; appId: string | null } {
+  const SHOP = /^app[a-z0-9]{6,30}$/;
+  try {
+    const path = location.pathname;
+    if (!path.startsWith("/p/t_pc/course_pc_detail/") && !path.startsWith("/p/course/")) {
+      return { xiaoe: false, appId: null };
+    }
+    const addresses: string[] = [];
+    for (const node of Array.from(document.querySelectorAll("script[src], link[href]")).slice(
+      0,
+      500,
+    )) {
+      const value = node.getAttribute("src") ?? node.getAttribute("href") ?? "";
+      if (value.length < 2_000) addresses.push(value);
+    }
+    const urls: URL[] = [];
+    for (const value of addresses) {
+      try {
+        urls.push(new URL(value, location.href));
+      } catch {
+        // Not an address.
+      }
+    }
+    const assets = urls.some(
+      (url) => url.hostname === "xiaoeknow.com" || url.hostname.endsWith(".xiaoeknow.com"),
+    );
+    const credit = (document.body?.innerText ?? "").includes("小鹅通提供技术支持");
+    if (!assets && !credit) return { xiaoe: false, appId: null };
+
+    const named = new Set<string>();
+    for (const url of urls) {
+      const id = url.searchParams.get("app_id") ?? "";
+      if (SHOP.test(id)) named.add(id);
+    }
+    if (named.size === 1) return { xiaoe: true, appId: [...named][0] ?? null };
+    if (named.size > 1) return { xiaoe: true, appId: null };
+    const inline = /"app_id"\s*:\s*"(app[a-z0-9]{6,30})"/.exec(
+      document.documentElement.innerHTML.slice(0, 2_000_000),
+    );
+    return { xiaoe: true, appId: inline?.[1] ?? null };
+  } catch {
+    return { xiaoe: false, appId: null };
+  }
+}

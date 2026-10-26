@@ -1,6 +1,7 @@
 import { browser } from "wxt/browser";
 import { ALL_PLATFORM_MATCHES, PLATFORM_SCRIPT } from "../config";
 import type { ContentRequest } from "../lib/messages";
+import { shopPatterns } from "./xiaoe-shops";
 
 /**
  * Sends to the platform content script in a tab. A tab opened before the extension was installed
@@ -34,11 +35,14 @@ export function tellTab(tabId: number, message: ContentRequest): void {
 }
 
 /**
- * Tells every video-site tab that already runs the content script. Tabs without one are left
- * alone: they read the current state when the script first starts.
+ * Tells every video-site tab that already runs the content script — the 小鹅通 shops on their own
+ * domains that the person turned on included. Tabs without one are left alone: they read the
+ * current state when the script first starts.
  */
 export async function broadcast(message: ContentRequest): Promise<void> {
-  const tabs = await browser.tabs.query({ url: ALL_PLATFORM_MATCHES });
+  const tabs = await browser.tabs.query({
+    url: [...ALL_PLATFORM_MATCHES, ...(await shopPatterns())],
+  });
   await Promise.all(
     tabs.map((tab) =>
       tab.id === undefined

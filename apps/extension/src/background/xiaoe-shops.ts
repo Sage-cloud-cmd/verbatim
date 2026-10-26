@@ -35,20 +35,13 @@ export function shopPattern(host: string): string {
   return `https://${host}/*`;
 }
 
-/** The table as last read or written; the service worker starts over without it. */
-let cache: Shops | null = null;
-
 export async function readShops(): Promise<Shops> {
-  if (cache === null) {
-    const stored = await browser.storage.local.get(SHOPS_KEY);
-    cache = parseShops(stored[SHOPS_KEY]);
-  }
-  return { ...cache };
+  const stored = await browser.storage.local.get(SHOPS_KEY);
+  return parseShops(stored[SHOPS_KEY]);
 }
 
 async function writeShops(shops: Shops): Promise<void> {
-  cache = parseShops(shops);
-  await browser.storage.local.set({ [SHOPS_KEY]: cache });
+  await browser.storage.local.set({ [SHOPS_KEY]: parseShops(shops) });
 }
 
 /** A lookup for `recognizePage` and friends over the table as stored now. */

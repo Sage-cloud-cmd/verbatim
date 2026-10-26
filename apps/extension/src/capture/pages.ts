@@ -49,12 +49,17 @@ const XIAOE_SUFFIXES = [
   ".xet-pc.citv.cn",
 ];
 
+/** One of 小鹅通's own domains, where the manifest already runs the platform script. */
+export function isXiaoeOfficialHost(host: string): boolean {
+  return XIAOE_SUFFIXES.some((suffix) => host.endsWith(suffix));
+}
+
 /**
  * The shop a page on `host` belongs to: the first label of an official domain when it is a shop
  * id (`appezrn4igg1968.pc.xiaoe-tech.com`; not `study.xiaoe-tech.com`), else what `shop` knows.
  */
 function xiaoeAppId(host: string, shop: XiaoeShopLookup | undefined): string | null {
-  if (XIAOE_SUFFIXES.some((suffix) => host.endsWith(suffix))) {
+  if (isXiaoeOfficialHost(host)) {
     const first = host.split(".")[0] ?? "";
     return XIAOE_APP_ID.test(first) ? first : null;
   }
