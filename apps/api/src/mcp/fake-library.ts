@@ -112,6 +112,8 @@ export function fakeLibrary(videos: FakeVideo[]): Library {
       return { video: video.detail, reused: false };
     },
     importFromExtension: unsupported,
+    bilibiliParts: unsupported,
+    importBilibiliParts: unsupported,
     async lookup(userId, pageUrl) {
       return (
         videos.find((v) => v.owner === userId && v.detail.sourceUrl === pageUrl)?.detail ?? null
