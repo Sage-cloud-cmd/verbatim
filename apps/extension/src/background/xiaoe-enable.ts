@@ -1,5 +1,10 @@
 import { type Browser, browser } from "wxt/browser";
-import { isXiaoeOfficialHost, recognizePage, xiaoeCoursePage } from "../capture/pages";
+import {
+  isXiaoeOfficialHost,
+  recognizePage,
+  xiaoeCommunityPage,
+  xiaoeCoursePage,
+} from "../capture/pages";
 import type { Result } from "../lib/api";
 import { syncActionPopup } from "./action";
 import { probeXiaoeShop } from "./page-scripts";
@@ -87,7 +92,11 @@ async function openHere(tab: Browser.tabs.Tab | null): Promise<Result<{ panel: b
   if (tab?.id === undefined) return { ok: true, value: { panel: false } };
   await syncActionPopup(tab).catch(() => undefined);
   const shops = await shopLookup();
-  if (!recognizePage(tab.url, shops) && !xiaoeCoursePage(tab.url, shops)) {
+  if (
+    !recognizePage(tab.url, shops) &&
+    !xiaoeCoursePage(tab.url, shops) &&
+    !xiaoeCommunityPage(tab.url)
+  ) {
     return { ok: true, value: { panel: false } };
   }
   const answer = await sendToTab<Result<null>>(tab.id, { type: "open_panel" });

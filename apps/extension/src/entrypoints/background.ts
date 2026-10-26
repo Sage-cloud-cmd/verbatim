@@ -19,7 +19,12 @@ import { broadcast, sendToTab, tellTab } from "../background/tabs";
 import { checkForUpdate, ensureUpdateAlarm, readUpdate, UPDATE_ALARM } from "../background/update";
 import { enableXiaoeSite, xiaoeSiteOf } from "../background/xiaoe-enable";
 import { shopLookup, syncShopScripts } from "../background/xiaoe-shops";
-import { recognizePage, unsupportedPage, xiaoeCoursePage } from "../capture/pages";
+import {
+  recognizePage,
+  unsupportedPage,
+  xiaoeCommunityPage,
+  xiaoeCoursePage,
+} from "../capture/pages";
 import { CONNECT_PATH } from "../config";
 import type { Result } from "../lib/api";
 import type {
@@ -139,7 +144,11 @@ async function joinImport(tabId: number): Promise<Imported | null> {
 async function openPanel(tabId: number): Promise<Result<null>> {
   const tab = await browser.tabs.get(tabId).catch(() => null);
   const shops = await shopLookup();
-  if (!recognizePage(tab?.url, shops) && !xiaoeCoursePage(tab?.url, shops)) {
+  if (
+    !recognizePage(tab?.url, shops) &&
+    !xiaoeCoursePage(tab?.url, shops) &&
+    !xiaoeCommunityPage(tab?.url)
+  ) {
     return { ok: false, message: "这个页面不是支持的视频页面。" };
   }
   const answer = await sendToTab<Result<null>>(tabId, { type: "open_panel" });
