@@ -1,21 +1,20 @@
 {
-  "version": "0.6.0",
+  "version": "0.7.0",
   "files": {
     "assets/runtime-DrtS5B22.css": "b2b0d924e14e865fceb56b82e1d2ffcd668342220a7bbfa18747b8810f2c059f",
-    "background.js": "b22b0df7e2e02e805a3b361e36850d889918e29bcfd1346e50038183028a720c",
-    "chunks/options-BErfncwz.js": "39a1963b0c189004369f7cf199c27595f69170731b68db667b425fb1720d885a",
-    "chunks/popup-DIiBRTqC.js": "e9959c7234c016c87a1492bda1eaac1b4fc8493ffc8096ce0489c8c927e78040",
-    "chunks/runtime-B2kiigXK.js": "2451ba57d4548344fbfc954cfe6bd46f3f6788dbb8c778b43a953892cca77d9d",
-    "content-scripts/douyin-hook.js": "11e38c401b867541b80a6ae95223ceabfb5bec996fc93d51d3ae53947d49150f",
-    "content-scripts/platform.js": "9dbbd138504924b98a2bb4c64b6cd6ea9f59ddeacdfe9099608b75d0c833dede",
-    "content-scripts/verbatim.js": "1092fc8c03f364d801dfd96876dee733c8e3e60628e40a76eff4a623a5499c84",
-    "content-scripts/xiaoe-hook.js": "acee6ec92064d6d83432811ef2baded78a3c4691ed1468d5f7f7aebf9882c647",
+    "background.js": "2859f5eb1354dfab6d2c29a890a6c5e933da122e1df2643f461117dd51779248",
+    "chunks/options-CmKpNo3n.js": "a8babac727b443175baa29b7409a13a2c7afaf722e002178ed72089302b7fea9",
+    "chunks/popup-BKKSQfMp.js": "5f9207e5fbe7ba2f60fc4ac163b8e29205536788993383ebadedf16a91792607",
+    "chunks/runtime-YyCBqrj9.js": "6478f79e3200081c99fa8648ef45740aba74f8aaa2e42cd1eead8fdab01c357a",
+    "content-scripts/douyin-hook.js": "50c4ce7b3b58fdb714f4e3c5170c1b3feef43c9cedbbc0cd39f9ce91848d6e9f",
+    "content-scripts/platform.js": "dcf66c3912b35531407a8fae92a0599499c1a4bdf15f744ee90ffb14d86c6e08",
+    "content-scripts/verbatim.js": "b04e37cded865a976ddbc5f44562234c01b781f2ceeaf34f039029e630c5d080",
     "icon/128.png": "6b43848a06cec7b45676cd5034a3d4f10d2b89b6d5da1f89fe172064abb8a02c",
     "icon/16.png": "a09b95f0c3b9200f47ac5e60f10b42f0062f019620f46d5a1849c011b560e533",
     "icon/32.png": "caf90d26b7e07619d98a3058411031c893342bc7300a110ea4ae867e747e7aee",
     "icon/48.png": "ee3ba0d2f211aed4eabbcb064c663bd608396a1b235948a0ce1354df78d6fd6d",
-    "manifest.json": "837b2cfeb1e6c0a1220a2924b32d20cfe7fa9ca5a0a88cc7bf6b450857f76954",
-    "options.html": "b391a909b6e89aa6b8f1e63d82f0d03a84cfe7b1c61325e3ad53f4098a4d5e67",
-    "popup.html": "5b55cba60a08f70f212b90cfeef8434e552736995b51072c43558602e959274f"
+    "manifest.json": "501fb0ec8d3beafe7a6a66b6f7fa26ab03b24207744d43763ceadbdcad2f80ec",
+    "options.html": "098db362adf4bedcd707ce78054e3de04d922b1b7313059a0b35998fcd8f8c30",
+    "popup.html": "34e1502d603c43e8e3f4d832f680c653f01334f3ce5b8d1480f7d3077c05fd9a"
   }
 }
