@@ -401,6 +401,8 @@ test("a failed test names the listed vendor, and the address only under 「其�
   await settings.choose("other");
   await settings.type("url", "https://api.example.com/v1");
   await settings.type("model", "gpt-x");
+  // DeepSeek's key stays with DeepSeek: another address gets its own.
+  await settings.type("key", "sk-gateway-0123456789abcd");
   await settings.press("测试");
   await api.sent("POST", "/llm/test")[1]?.answer({ ok: false, reason: "unreachable" });
   expect(settings.note()).toBe("测试失败：连不上接口地址");
@@ -612,15 +614,23 @@ test("the speech-only vendors keep their fixed address and are sent without one"
   });
   await api.sent("POST", "/asr_primary/test")[0]?.answer(passed);
 
-  // 换一家 keeps the pasted key and starts from the next vendor's own model.
+  // 换一家: the key typed for 火山 is not sent to ElevenLabs; the next vendor starts from its own
+  // model and an empty key, and coming back finds 火山's key as it was typed.
   await settings.choose("elevenlabs");
-  expect(settings.value("key")).toBe("volc-key-0123456789abcd");
+  expect(settings.value("key")).toBe("");
+  expect(settings.keyField().placeholder).toBe("API Key");
   expect(settings.hasUrlField()).toBe(false);
+  await settings.type("key", "eleven-key-0123456789ab");
   await settings.press("测试");
   expect(api.sent("POST", "/asr_primary/test")[1]?.body).toEqual({
     provider: "elevenlabs",
     baseUrl: null,
     model: "scribe_v2",
-    apiKey: "volc-key-0123456789abcd",
+    apiKey: "eleven-key-0123456789ab",
   });
+  await api.sent("POST", "/asr_primary/test")[1]?.answer(passed);
+  await settings.choose("volcengine_speech");
+  expect(settings.value("key")).toBe("volc-key-0123456789abcd");
+  await settings.choose("elevenlabs");
+  expect(settings.value("key")).toBe("eleven-key-0123456789ab");
 });
