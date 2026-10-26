@@ -16,6 +16,7 @@ gh api 'repos/Sage-cloud-cmd/video-transcriber/contents/videotranscriber/integra
 
 - **URL 安全不做 DNS 解析判断。** 开发机跑 Clash Fake-IP，所有域名都解析到 `198.18.0.0/15`，按解析结果拦截会误杀一切。做法：平台域名白名单；IP 字面量（含整数、八进制、十六进制、短写形式）非公网就拦；`localhost`、`*.local` 拦；手动跟随重定向，每一跳重新校验，最多 6 跳。服务商 `baseUrl` 同样校验，且不跟随重定向。
 - **User-Agent 有讲究。** B 站对像浏览器的 UA 返回 412，用 `Verbatim/1.0` 这类自报身份的 UA；服务商调用走 `Mozilla/5.0 (compatible; Verbatim/1.0)`，因为 Cloudflare 拦默认 UA。
+- **B 站分 P 只读 `view` 那一条公开请求。** `bilibiliParts` 和取音频共用 `videoInfo`（游客 cookie），按 `pages` 的顺序给出第几 P（从 1 起，同 `?p=`）、分 P 名和时长，不另调接口、不登录；番剧（`bilibili:ep`/`ss`）没有分 P，抛 `source_unsupported`，不发请求。多 P 视频的标题一律用 core 的 `partTitle`（`分 P 名 #系列标签`，各节归进同一分类），单 P 用视频标题；每节的地址和来源键由调用方拿 `?p=N` 的地址再走一遍识别得出，这里不另写规则。
 - **每个外部调用都有期限和上限**：总时长、单次超时、响应字节上限，并响应 `AbortSignal`。
 - **失败统一抛 `JobFailure`**，错误码按含义归类（凭证、额度、临时故障、其他），`detail` 里不放 Key、签名地址或服务商原始响应。
 - **真实服务商调用不进 `bun run check`。** 需要真 Key 的冒烟脚本放在 `scripts/`，从环境变量读 Key，由人手动运行。
