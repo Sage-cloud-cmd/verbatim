@@ -88,7 +88,8 @@ export type BilibiliPart = z.infer<typeof BilibiliPart>;
 
 /**
  * A Bilibili video's parts, in order, read from Bilibili by the server (no one's login). A video
- * of one part lists that one. `tag` is the category its parts share (core's `seriesTag`).
+ * of one part lists that one. `tag` is the category its parts share (core's `seriesTag`), without
+ * its `#`: the library's category for it is `#` + `tag`.
  */
 export const BilibiliParts = z.object({
   title: Title,
