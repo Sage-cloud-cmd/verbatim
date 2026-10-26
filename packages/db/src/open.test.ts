@@ -115,7 +115,8 @@ test("0010 signs everyone out once: sessions go, everything else stays, later se
       "VALUES ('v', 'u', 'upload', 'T', 0, 0)",
   );
   const kept = ["user", "account", "access_tokens", "videos"];
-  const rows = (db: Database, table: string) => db.query(`SELECT * FROM ${table}`).all();
+  const rows = (db: Database, table: string) =>
+    db.query(`SELECT * FROM ${table}`).all() as Record<string, unknown>[];
   const before = kept.map((table) => rows(old, table));
   old.close();
 
