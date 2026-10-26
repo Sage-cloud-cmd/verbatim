@@ -68,7 +68,8 @@ export type BackgroundRequest =
   /**
    * From the content script on a course page, for one lesson: is it in Verbatim, and hand it
    * over. 学丞: the lesson's video address (`capture/xuecheng.ts` `LESSON_VIDEO`), as a link.
-   * 小鹅通: the lesson's stable address (core's `xiaoeLessonUrl`), with its signed MP3 (`media`).
+   * 小鹅通: the lesson's stable address (core's `xiaoeLessonUrl`), with its signed MP3 (`media`);
+   * a live lesson's (`xiaoeLiveUrl`), with its replay playlists (`mediaUrl`, `backupMediaUrls`).
    */
   | { type: "course_lookup"; pageUrl: string }
   | {
