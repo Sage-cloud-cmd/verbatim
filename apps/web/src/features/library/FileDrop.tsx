@@ -189,11 +189,11 @@ export function installFileDrops({
 function sayingOf(kind: Kind, receiving: boolean, guiding: boolean): [IconName, string, string] {
   if (kind === "media")
     return receiving
-      ? ["upload", "松开就上传", "视频或音频文件，传完自动开始转录"]
-      : ["upload", "要到视频库上传", "松开后点「去上传」，文件会带过去"];
+      ? ["upload", "松开就上传", "传完自动转录"]
+      : ["upload", "要到视频库上传", "松开后点「去上传」"];
   if (kind === "zip" && guiding)
-    return ["extension", "安装包要拖到扩展管理页上", "在这个页面松开不会安装"];
-  return ["block", "只能上传视频或音频", "这个文件松开也不会上传"];
+    return ["extension", "安装包要拖到扩展管理页上", "这里松开不会安装"];
+  return ["block", "只能上传视频或音频", ""];
 }
 
 /** Over the whole page while files are dragged across it: what letting go will do. */
@@ -208,7 +208,7 @@ export function FileDropZone() {
       <div className="drop-zone-card">
         <Icon name={sign} />
         <b>{heading}</b>
-        <span>{line}</span>
+        {line ? <span>{line}</span> : null}
       </div>
     </div>
   );
