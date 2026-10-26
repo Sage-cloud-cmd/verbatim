@@ -23,7 +23,19 @@ export const PLATFORM_MATCHES = {
   youtube: ["https://www.youtube.com/*", "https://m.youtube.com/*"],
   bilibili: ["https://www.bilibili.com/*", "https://m.bilibili.com/*"],
   douyin: ["https://www.douyin.com/*", "https://m.douyin.com/*"],
-  xiaoe: ["https://*.h5.xet.pomoho.com/*"],
+  /**
+   * 小鹅通's own domains, under which each shop has subdomains named by its id (电脑版
+   * `*.pc.xiaoe-tech.com`, 手机版 `*.h5.xet.pomoho.com`…). A shop on its own domain is turned on
+   * from the popup and registered at runtime (`background/xiaoe-shops.ts`).
+   */
+  xiaoe: [
+    "https://*.xiaoe-tech.com/*",
+    "https://*.xiaoeknow.com/*",
+    "https://*.xiaoecloud.com/*",
+    "https://*.xet.pomoho.com/*",
+    "https://*.xet.citv.cn/*",
+    "https://*.xet-pc.citv.cn/*",
+  ],
   /** 学丞教育: course pages, whose panel hands lessons over (`content/course.ts`). */
   xuecheng: ["https://ixuecheng.cn/*"],
 };
