@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobFailure } from "@verbatim/core";
-import { bilibiliCover, fetchBilibili, GuestCookie } from "./bilibili";
+import { bilibiliCover, bilibiliParts, fetchBilibili, GuestCookie } from "./bilibili";
 
 test("a cover is kept only as https on Bilibili's image host", () => {
   const cover = "https://i0.hdslb.com/bfs/archive/a.jpg";
@@ -130,13 +130,35 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchBilibili", () => {
       "https://good.example.com:4483/a.m4s": tone,
     });
     const media = await fetched;
-    expect(media.title).toBe("合集标题 · 第二集");
+    expect(media.title).toBe("第二集 #合集标题");
     expect(Math.abs(media.durationMs - 2_000)).toBeLessThan(150);
     expect(media.subtitles).toBeNull();
     expect(media.coverUrl).toBe("https://i0.hdslb.com/bfs/archive/cover.jpg");
     expect(requested).toContain("https://junk.example.com/a.m4s");
     expect(requested).not.toContain("https://hifi.example.com/a.m4s");
     expect((await readdir(work)).filter((name) => name !== ".keep")).toEqual(["audio.mp3"]);
+  });
+
+  test("a video of one part keeps its own title, whatever its part is called", async () => {
+    const { media } = run("https://www.bilibili.com/video/BV1GJ411x7h7", {
+      "https://api.bilibili.com/x/web-interface/view?bvid=BV1GJ411x7h7": () =>
+        Response.json({
+          code: 0,
+          data: {
+            aid: 170001,
+            title: "单集标题",
+            duration: 2,
+            pages: [{ cid: 11, part: "录屏1", duration: 2 }],
+          },
+        }),
+      "https://api.bilibili.com/x/player/playurl?avid=170001&cid=11&fnval=16": () =>
+        Response.json({
+          code: 0,
+          data: { dash: { audio: [{ bandwidth: 1, baseUrl: "https://good.example.com/a.m4s" }] } },
+        }),
+      "https://good.example.com/a.m4s": tone,
+    });
+    expect((await media).title).toBe("单集标题");
   });
 
   test("a bangumi episode, here a trailer among the extras, is fetched through its own request", async () => {
@@ -213,5 +235,74 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchBilibili", () => {
     expect(failure).toBeInstanceOf(JobFailure);
     expect(failure.code).toBe("source_unsupported");
     expect(several.requested.some((url) => url.includes("playurl"))).toBe(false);
+  });
+});
+
+describe("bilibiliParts", () => {
+  function list(canonicalUrl: string, view: () => Response) {
+    const requested: string[] = [];
+    const fetch = (async (input: string | URL) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.endsWith("/x/frontend/finger/spi")) {
+        return Response.json({ code: 0, data: { b_3: "guest3", b_4: "guest4" } });
+      }
+      if (url.includes("/x/web-interface/view?")) return view();
+      return new Response("missing", { status: 404 });
+    }) as unknown as typeof globalThis.fetch;
+    const parts = bilibiliParts(
+      { fetch, userAgent: "Verbatim/test" },
+      new GuestCookie(),
+      { platform: "bilibili", canonicalUrl, sourceKey: "bilibili:test" },
+      new AbortController().signal,
+    );
+    return { parts, requested };
+  }
+
+  test("lists every part in order with its own name and length, whichever part the link names", async () => {
+    const { parts, requested } = list("https://www.bilibili.com/video/BV1GJ411x7h7?p=3", () =>
+      Response.json({
+        code: 0,
+        data: {
+          aid: 170001,
+          title: " 合集标题 ",
+          duration: 300,
+          pages: [
+            { cid: 11, page: 1, part: " 第一集 ", duration: 100 },
+            { cid: 22, page: 2, part: "", duration: 0 },
+            { cid: 33, page: 3, part: "第三集", duration: 200.4 },
+          ],
+        },
+      }),
+    );
+    expect(await parts).toEqual({
+      title: "合集标题",
+      parts: [
+        { p: 1, name: "第一集", durationMs: 100_000 },
+        { p: 2, name: "", durationMs: null },
+        { p: 3, name: "第三集", durationMs: 200_400 },
+      ],
+    });
+    expect(requested).toContain("https://api.bilibili.com/x/web-interface/view?bvid=BV1GJ411x7h7");
+  });
+
+  test("a video Bilibili hides or a bangumi link fails with the reason, the latter asking nothing", async () => {
+    const hidden = await list("https://www.bilibili.com/video/BV1GJ411x7h7", () =>
+      Response.json({ code: 62012 }),
+    ).parts.catch((error) => error);
+    expect(hidden).toBeInstanceOf(JobFailure);
+    expect(hidden.code).toBe("source_unavailable");
+    expect(hidden.detail).toBe("视频仅 UP 主自己可见");
+
+    for (const link of [
+      "https://www.bilibili.com/bangumi/play/ep4292440",
+      "https://www.bilibili.com/bangumi/play/ss12548",
+    ]) {
+      const { parts, requested } = list(link, () => Response.json({ code: 0, data: { aid: 1 } }));
+      const failure = await parts.catch((error) => error);
+      expect(failure).toBeInstanceOf(JobFailure);
+      expect(failure.code).toBe("source_unsupported");
+      expect(requested).toEqual([]);
+    }
   });
 });

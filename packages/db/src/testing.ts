@@ -13,6 +13,8 @@ import {
  * locally without provider keys (`VERBATIM_FAKE_PLATFORMS=1`). Never touches the network.
  *   - Keys containing "bad" are rejected (auth failure); models are fixed lists.
  *   - Source URLs containing "fail" fail to download; media URLs containing "expired" are expired.
+ *   - A Bilibili video has one part unless a test says otherwise (`bilibiliParts` override); a
+ *     bangumi link has none.
  *   - Bilibili videos have a cover at `https://i0.hdslb.com/fake/<sourceKey>.jpg`; YouTube ones at
  *     YouTube's thumbnail; cover URLs containing "fail" cannot be fetched.
  */
@@ -151,6 +153,18 @@ export function fakePlatforms(overrides: Partial<Platforms> = {}): Platforms {
       if (video.platform !== "bilibili" || video.sourceUrl === null) return null;
       const source = fakeRecognize(video.sourceUrl);
       return source ? `https://i0.hdslb.com/fake/${source.sourceKey}.jpg` : null;
+    },
+    async bilibiliParts(source) {
+      if (source.platform !== "bilibili" || !source.canonicalUrl.includes("/video/")) {
+        throw new JobFailure("source_unsupported", "只有 B 站普通视频有分 P");
+      }
+      if (source.canonicalUrl.includes("fail")) {
+        throw new JobFailure("source_unavailable", "视频不存在或已被删除");
+      }
+      return {
+        title: `Fake video ${source.sourceKey}`,
+        parts: [{ p: 1, name: "", durationMs: 21_000 }],
+      };
     },
     async transcribe(_audio, credentials, _signal, onProgress) {
       assertKey(credentials.apiKey, "asr_auth_failed");
