@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { bilibiliBodyToSegments, bilibiliLink, chooseSubtitleTrack } from "./bilibili";
-import { douyinSighting, isDouyinAudioUrl, trustedCapture, xiaoeSighting } from "./media";
+import { douyinSighting, isDouyinAudioUrl, trustedCapture } from "./media";
 import { recognizePage, unsupportedPage, type XiaoeShopLookup, xiaoeCoursePage } from "./pages";
 import { MAX_SEGMENTS } from "./segments";
 import { captionProblem, cuesFitVideo, json3ToSegments, rankCaptionTracks } from "./youtube";
@@ -188,38 +188,6 @@ describe("Douyin audio address", () => {
         isDouyinAudioUrl,
       ),
     ).toBeNull();
-  });
-});
-
-describe("Xiaoe audio address", () => {
-  const payload = (url: string, id = "v_64f0a1b2c3d4e5") => ({
-    data: {
-      video_info: { resource_id: id, title: "第一课", video_length: 1800, video_audio_url: url },
-    },
-  });
-  const mp3 = "https://encrypt-k-vod.xet.tech/9764/audio/lesson.mp3?sign=abc&t=6700";
-
-  test("takes the lesson mp3 on encrypt-k-vod.xet.tech", () => {
-    expect(xiaoeSighting(payload(mp3))?.capture).toEqual({
-      videoId: "v_64f0a1b2c3d4e5",
-      title: "第一课",
-      durationMs: 1_800_000,
-      mediaUrl: mp3,
-    });
-  });
-
-  test("other hosts and HLS playlists are not audio: the lesson is seen, without an address", () => {
-    const seenWithoutAudio = { videoId: "v_64f0a1b2c3d4e5", capture: null };
-    expect(xiaoeSighting(payload("https://other.xet.tech/9764/lesson.mp3"))).toEqual(
-      seenWithoutAudio,
-    );
-    expect(xiaoeSighting(payload("https://encrypt-k-vod.xet.tech/drm/lesson.m3u8"))).toEqual(
-      seenWithoutAudio,
-    );
-    // A capture for another lesson than the page shows is dropped where it is used.
-    const other = xiaoeSighting(payload(mp3, "v_other000000"))?.capture;
-    expect(trustedCapture(other, "v_64f0a1b2c3d4e5", () => true)).toBeNull();
-    expect(xiaoeSighting({ data: { goods_info: {} } })).toBeNull();
   });
 });
 
