@@ -31,8 +31,8 @@ export function StorageSection() {
     data === undefined
       ? "…"
       : data.mediaRetentionDays === null
-        ? "音频永久保留，由管理员设置"
-        : `音频保留 ${data.mediaRetentionDays} 天，由管理员设置`;
+        ? "音频永久保留"
+        : `音频保留 ${data.mediaRetentionDays} 天`;
   const empty = data !== undefined && data.audioFiles === 0;
 
   return (
@@ -61,7 +61,7 @@ export function StorageSection() {
           </span>
           <span className="group-text">
             <b>{retention}</b>
-            <span>到期的音频会自动删除；文字、笔记和封面一直保留。</span>
+            <span>到期只删音频，文字和笔记一直在</span>
           </span>
         </div>
         <button
@@ -90,7 +90,7 @@ export function StorageSection() {
                 {data.audioFiles} 个音频 · {formatBytes(data.audioBytes)}
               </span>
             ) : null}
-            删除后不能恢复：不能再用音频播放和精确跳转；本地上传、小鹅通的视频不能再重新转录。文字、笔记、封面都保留。正在转录的视频会跳过。
+            删除后不能恢复，也不能重新转录；文字和笔记保留。
           </>
         }
         confirmLabel="全部删除"

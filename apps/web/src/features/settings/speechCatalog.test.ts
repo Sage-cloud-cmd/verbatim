@@ -74,3 +74,34 @@ test("on the form the time tag follows the model typed, not the vendor's startin
   ]);
   expect(typed(null, "whisper-1")).toEqual(["大致时间", "未实测", "自己填地址"]);
 });
+
+test("a vendor shows three tags at most: the mark, timing and 未实测 stay, notes go first", () => {
+  const lead = { text: "已是先用" };
+  expect(
+    words(
+      speechTags(
+        { timing: "word", speakers: true, tested: true, region: "cn", notes: ["推荐"] },
+        lead,
+      ),
+    ),
+  ).toEqual(["已是先用", "逐字时间", "能分说话人"]);
+  expect(
+    words(
+      speechTags(
+        { timing: "sentence", speakers: false, tested: false, region: "intl", notes: ["很快"] },
+        lead,
+      ),
+    ),
+  ).toEqual(["已是先用", "分句时间", "未实测"]);
+  // With four of its own, the vendor's note is the one left out.
+  expect(
+    words(
+      speechTags({ timing: "word", speakers: true, tested: false, region: "cn", notes: ["推荐"] }),
+    ),
+  ).toEqual(["逐字时间", "能分说话人", "未实测"]);
+  expect(words(typedSpeechTags(lead))).toEqual(["已是先用", "大致时间", "未实测"]);
+  // 未实测 is only honest: it outlasts 能分说话人.
+  expect(
+    words(speechTags({ timing: "word", speakers: true, tested: false, region: "cn" }, lead)),
+  ).toEqual(["已是先用", "逐字时间", "未实测"]);
+});

@@ -24,7 +24,7 @@ function extensionView(
   release: ExtensionRelease | null | undefined,
 ): {
   title: string;
-  sub: string;
+  sub: string | null;
   icon: IconName;
   tone: "mute" | "warn" | "on";
   action: { label: string; primary: boolean } | null;
@@ -32,7 +32,7 @@ function extensionView(
   if (presence === undefined)
     return {
       title: "正在检测扩展…",
-      sub: "稍等一下。",
+      sub: null,
       icon: "progress_activity",
       tone: "mute",
       action: null,
@@ -40,7 +40,7 @@ function extensionView(
   if (presence === null)
     return {
       title: "没装 Verbatim 扩展",
-      sub: "在电脑的 Chrome 或 Edge 里装，跟着步骤走大约 2 分钟。",
+      sub: "在电脑的 Chrome 或 Edge 里装",
       icon: "extension_off",
       tone: "mute",
       action: { label: "安装扩展", primary: true },
@@ -57,7 +57,7 @@ function extensionView(
   if (latest)
     return {
       title: `有新版本 ${latest.version}（当前 ${presence.version}）`,
-      sub: "更新只要 1 分钟，连接会保留。",
+      sub: null,
       icon: "downloading",
       tone: "warn",
       action: { label: "更新", primary: true },
@@ -123,7 +123,7 @@ function ExtensionBlock() {
           </span>
           <span className="group-text">
             <b>{view.title}</b>
-            <span>{view.sub}</span>
+            {view.sub ? <span>{view.sub}</span> : null}
           </span>
           {view.action ? (
             <Link
@@ -135,9 +135,7 @@ function ExtensionBlock() {
           ) : null}
         </div>
       </div>
-      <p className="settings-foot">
-        小鹅通、YouTube 的视频需要在浏览器里用扩展导入；B 站和抖音的链接可以直接提交。
-      </p>
+      <p className="settings-foot">小鹅通、YouTube 要用扩展导入</p>
     </div>
   );
 }
@@ -174,7 +172,7 @@ function PasswordForm({
     if (!current) return setError("请输入当前密码");
     if (next.length < 10) return setError("新密码至少 10 个字符");
     const weak = passwordWeakness(next, { email, name });
-    if (weak) return setError(`新密码${weak}。换一个更长、没有规律的，比如几个不相关的词连起来。`);
+    if (weak) return setError(`新密码${weak}，换一个更长、没规律的`);
     if (next !== repeat) return setError("两次输入的新密码不一样");
     setBusy(true);
     try {
@@ -191,7 +189,7 @@ function PasswordForm({
       // Answered after the sheet was closed: whatever is open by now is not this form's to close.
       if (stillOpen()) onClose();
     } catch {
-      setError("网络连接失败，请检查网络后重试");
+      setError("网络连不上，请稍后再试");
     } finally {
       setBusy(false);
     }
@@ -215,7 +213,7 @@ function PasswordForm({
             }}
           />
         </Field>
-        <Field label="新密码（至少 10 个字符）" htmlFor={`${id}-next`}>
+        <Field label="新密码" htmlFor={`${id}-next`}>
           <input
             id={`${id}-next`}
             className="input"
@@ -331,7 +329,6 @@ export function AccountSection() {
       <div className="group">
         <ThemeRow />
       </div>
-      <p className="settings-foot">外观只记在这个浏览器里，换设备或浏览器要再选一次。</p>
 
       <Sheet open={editing} title="修改密码" subtitle={me?.email} onClose={() => setEditing(false)}>
         <PasswordForm
@@ -339,7 +336,7 @@ export function AccountSection() {
           name={me?.name ?? ""}
           onChanged={(revoked) => {
             setChanged(true);
-            toast.success(revoked ? "密码已修改，其他设备已退出登录。" : "密码已修改。");
+            toast.success(revoked ? "密码已修改，其他设备已退出" : "密码已修改。");
           }}
           onClose={() => setEditing(false)}
         />

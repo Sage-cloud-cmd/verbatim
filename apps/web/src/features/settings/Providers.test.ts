@@ -472,7 +472,7 @@ test("a vendor's key already stored in another slot is offered instead of asked 
   await settings.open("写笔记的模型");
   // The 兜底 slot has 百炼's key.
   await settings.choose("dashscope");
-  expect(settings.keyField().placeholder).toBe("留空则沿用 ····9fA1（语音识别 · 兜底）");
+  expect(settings.keyField().placeholder).toBe("留空沿用 ····9fA1（兜底）");
   await settings.type("model", "qwen-plus");
   await settings.press("测试");
   expect(api.sent("POST", "/llm/test")[0]?.body).toEqual({
@@ -511,7 +511,7 @@ test("a slot that still has its own key for the vendor keeps it and names no oth
   ]);
   const settings = await openSettings();
   await settings.open("先用");
-  expect(settings.keyField().placeholder).toBe("已保存 ····7Q2k，留空则沿用");
+  expect(settings.keyField().placeholder).toBe("已保存 ····7Q2k，留空沿用");
   await settings.press("测试");
   expect(api.sent("POST", "/asr_primary/test")[0]?.body).toEqual({
     provider: "dashscope",
@@ -583,7 +583,7 @@ test("a speech slot refused the last time it was used says so in the list and in
   expect(primary).not.toContain("HTTP 400");
   expect(backup).not.toContain("被拒");
   await settings.open("先用");
-  expect(settings.note()).toContain("转录时被拒：百炼账户欠费");
+  expect(settings.note()).toContain("被拒：百炼账户欠费");
 });
 
 test("the speech list is in the order transcription uses it, and 调换先后 is there only with two", async () => {
@@ -731,9 +731,7 @@ test("the catalog says which vendor the other speech place uses, and the form wa
   // The notes model is not a speech place.
   expect(settings.catalogRow("siliconflow")).not.toContain("已是");
   await settings.choose("dashscope");
-  expect(settings.sameVendorNote()).toBe(
-    "先用和兜底是同一家，欠费或出故障时会一起失败，最好选另一家。",
-  );
+  expect(settings.sameVendorNote()).toBe("和先用是同一家，欠费会一起停");
   await settings.choose("siliconflow");
   expect(settings.sameVendorNote()).toBeNull();
 });
