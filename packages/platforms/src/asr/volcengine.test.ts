@@ -261,6 +261,20 @@ describe("a refusal", () => {
     expect(classifyProblem(volcengineProblem(429, "45000292", "qps exceeded"))).toBe("transient");
   });
 
+  test("an empty balance keeps 火山引擎's own code in what the person reads, never the key", async () => {
+    const { error } = await failing(() =>
+      status("45000030", 403, Buffer.from(`账户欠费 ${KEY}`).toString("latin1")),
+    );
+    const failure = providerFailure("asr", "火山引擎", error) as Error & {
+      code: string;
+      detail: string;
+    };
+    expect(failure.code).toBe("asr_quota_exceeded");
+    expect(failure.detail).toContain("volc.45000030");
+    expect(failure.detail).toContain("充值");
+    expect(failure.detail).not.toContain(KEY);
+  });
+
   test("a 2xx with a code it does not document is a broken answer", async () => {
     const { error, requests } = await failing(() => status("12345678", 200));
     expect(error.problem.kind).toBe("invalid");
