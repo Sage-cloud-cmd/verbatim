@@ -1,17 +1,44 @@
-import { ImportRequest } from "@verbatim/contract";
+import { ImportRequest, SeriesInput } from "@verbatim/contract";
 import {
   isXiaoeAudioAddress,
   isXiaoeReplayPlaylist,
   xiaoeLessonUrl,
   xiaoeLiveUrl,
 } from "@verbatim/core";
-import { isLessonVideo } from "../capture/xuecheng";
+import { type XiaoeShopLookup, xiaoeCoursePage } from "../capture/pages";
+import { coursePage, isLessonVideo } from "../capture/xuecheng";
 
 // What a course page's content script may ask the background about and hand over. The page is
 // untrusted: whatever it sends is checked against the course its tab shows.
 
-/** The course a tab shows: a 学丞 course page, or a 小鹅通 专栏 / 课程 of shop `appId`. */
-export type CourseTab = { site: "xuecheng" } | { site: "xiaoe"; appId: string };
+/**
+ * The course a tab shows: a 学丞 book, or a 小鹅通 专栏 / 课程 `courseId` of shop `appId`; `courseUrl`
+ * is the course page's own address, without query (学丞's keeps the two that name the book).
+ */
+export type CourseTab =
+  | { site: "xuecheng"; bookId: string; courseUrl: string }
+  | { site: "xiaoe"; appId: string; courseId: string; courseUrl: string };
+
+/** The course a tab's address shows (`shops`: the 小鹅通 shops on their own domains); null off one. */
+export function courseTabOf(tabUrl: string | undefined, shops?: XiaoeShopLookup): CourseTab | null {
+  const book = coursePage(tabUrl);
+  if (book !== null) {
+    const query = new URLSearchParams({ id: book.bookId, type: "2" });
+    return {
+      site: "xuecheng",
+      bookId: book.bookId,
+      courseUrl: `https://ixuecheng.cn/detail?${query}`,
+    };
+  }
+  const course = xiaoeCoursePage(tabUrl, shops);
+  if (course === null || tabUrl === undefined) return null;
+  return {
+    site: "xiaoe",
+    appId: course.appId,
+    courseId: course.courseId,
+    courseUrl: `https://${course.host}${new URL(tabUrl).pathname}`,
+  };
+}
 
 type XiaoeLessonKind = "video" | "live";
 
@@ -68,13 +95,38 @@ export function courseLesson(tab: CourseTab, pageUrl: unknown): pageUrl is strin
 }
 
 /**
+ * The course a lesson says it comes from, if it is the tab's own: a 小鹅通 key must name this shop
+ * and this course, a 学丞 key this book (the sub-course is the page's to say). The address is set
+ * from the tab, whatever the page sent. Null for anything else, and for a place past the total.
+ */
+export function courseSeries(tab: CourseTab, value: unknown): SeriesInput | null {
+  const parsed = SeriesInput.safeParse(value);
+  if (!parsed.success) return null;
+  const { key, title, index, total } = parsed.data;
+  if (total !== undefined && index > total) return null;
+  const fits =
+    tab.site === "xiaoe"
+      ? key === `xiaoe:${tab.appId}:${tab.courseId}`
+      : key.startsWith(`xuecheng:${tab.bookId}:`);
+  if (!fits) return null;
+  return { key, title, index, ...(total === undefined ? {} : { total }), url: tab.courseUrl };
+}
+
+/**
  * The import such a tab may hand over, or null: 学丞's lesson as a link the server fetches;
- * 小鹅通's as freshly signed addresses that fit the lesson (`xiaoeMediaFits`).
+ * 小鹅通's as freshly signed addresses that fit the lesson (`xiaoeMediaFits`). A `series` that is
+ * not this tab's course (`courseSeries`) is dropped and the lesson goes without one: the lesson
+ * itself was checked, only its grouping is in doubt.
  */
 export function courseRequest(tab: CourseTab, request: unknown): ImportRequest | null {
-  const parsed = ImportRequest.safeParse(request);
+  if (!request || typeof request !== "object") return null;
+  const { series, ...rest } = request as Record<string, unknown>;
+  const parsed = ImportRequest.safeParse(rest);
   if (!parsed.success || !courseLesson(tab, parsed.data.pageUrl)) return null;
   const data = parsed.data;
-  if (tab.site === "xuecheng") return data.kind === "link" ? data : null;
-  return xiaoeMediaFits(data) ? data : null;
+  const fits =
+    tab.site === "xuecheng" ? data.kind === "link" : xiaoeMediaFits(data) && data.kind === "media";
+  if (!fits || data.kind === "subtitles") return null;
+  const place = series === undefined ? null : courseSeries(tab, series);
+  return place === null ? data : { ...data, series: place };
 }

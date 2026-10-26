@@ -1,5 +1,6 @@
-import type { ImportRequest, VideoSummary } from "@verbatim/contract";
+import type { ImportRequest, SeriesInput, VideoSummary } from "@verbatim/contract";
 import type { Result } from "../lib/api";
+import { placeInSeries, seriesCourse } from "./series";
 
 // 学丞教育 (ixuecheng.cn) courses. A course page lists sub-courses (四级单词, 四级专项…) whose lessons
 // open in a modal player, so a lesson has no address of its own: what Verbatim gets is the lesson
@@ -311,6 +312,8 @@ export type Lesson = LessonPlace & {
   /** What the video is called in Verbatim: trail, name and the course's hashtag. */
   title: string;
   durationMs?: number;
+  /** The sub-course it belongs to and its place there (`xuecheng:<bookId>:<courseId>`). */
+  series?: SeriesInput;
 };
 
 /**
@@ -367,7 +370,14 @@ export async function listLessons(
   const end = await walk(course.videos, [], 0);
   if (end === "stop") return "stopped";
   if (end !== null) return { ok: false, failure: end };
-  return { ok: true, value: lessons };
+  // Its place among every lesson the sub-course lists, named as its tag is (alias first).
+  const series = seriesCourse(
+    "xuecheng",
+    bookId,
+    course.courseId,
+    course.alias || course.courseName,
+  );
+  return { ok: true, value: placeInSeries(lessons, series) };
 }
 
 // ---------------------------------------------------------------- handing lessons over
@@ -489,6 +499,7 @@ export async function runLessons(
       pageUrl: video,
       title: lesson.title,
       ...(lesson.durationMs === undefined ? {} : { durationMs: lesson.durationMs }),
+      ...(lesson.series === undefined ? {} : { series: lesson.series }),
     });
     if (!sent.ok) return finish(verbatimEnd(sent));
     deps.memory.set(lesson.id, { video, state: "sent" });
