@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { RecognizedSource } from "@verbatim/core";
-import { JobFailure } from "@verbatim/core";
+import { isXiaoeAudioAddress, JobFailure } from "@verbatim/core";
 import { download } from "../net/download";
 import type { Fetch } from "../net/http";
 
@@ -12,7 +12,7 @@ const MAX_URL_LENGTH = 12_000;
 /**
  * The short-lived signed audio address the extension captured, if it points where that
  * platform really serves audio: douyin's audio-only objects on `douyinvod.com`, or xiaoe's MP3
- * on exactly `encrypt-k-vod.xet.tech`. Always https, no credentials, default port.
+ * on one of core's `XIAOE_AUDIO_HOSTS`. Always https, no credentials, default port.
  */
 export function checkEphemeralUrl(
   platform: RecognizedSource["platform"],
@@ -35,7 +35,7 @@ export function checkEphemeralUrl(
     return trusted && path.includes("audio") ? url : null;
   }
   if (platform === "xiaoe") {
-    return host === "encrypt-k-vod.xet.tech" && path.endsWith(".mp3") ? url : null;
+    return isXiaoeAudioAddress(url) ? url : null;
   }
   return null;
 }

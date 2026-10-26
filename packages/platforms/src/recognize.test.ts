@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { xiaoeLessonUrl } from "@verbatim/core";
 import { createRecognizer } from "./recognize";
 
 const never = (() => {
@@ -284,5 +285,27 @@ describe("recognize", () => {
       });
     }
     expect(await recognize("https://v.douyin.com/person/", fetch)).toBeNull();
+  });
+});
+
+describe("小鹅通 lesson address from the extension", () => {
+  // The extension names a lesson by `xiaoeLessonUrl` whatever domain it was watched on; the
+  // server must take it as the same video it has always stored for that lesson's 手机版 page.
+  test("is the 手机版 page the server already knows", async () => {
+    const url = xiaoeLessonUrl("appezrn4igg1968", "v_698d9570e4b0694c5b88d452");
+    expect(url).not.toBeNull();
+    const source = await recognize(url ?? "", never);
+    expect(source).toMatchObject({
+      platform: "xiaoe",
+      sourceKey: "xiaoe:appezrn4igg1968.h5.xet.pomoho.com:v_698d9570e4b0694c5b88d452",
+    });
+  });
+
+  test.each([
+    ["not a shop id", "study", "v_698d9570e4b0694c5b88d452"],
+    ["not a video lesson", "appezrn4igg1968", "a_698d9570e4b0694c5b88d452"],
+    ["a path in the id", "appezrn4igg1968", "v_698d9570e4b/../x"],
+  ])("refuses %s", (_name, appId, videoId) => {
+    expect(xiaoeLessonUrl(appId, videoId)).toBeNull();
   });
 });

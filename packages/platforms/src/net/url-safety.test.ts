@@ -102,6 +102,7 @@ describe("checkEphemeralUrl", () => {
   test.each([
     ["douyin", "https://v26-web.douyinvod.com/abc/media-audio-und-mp4a/?sig=1"],
     ["xiaoe", "https://encrypt-k-vod.xet.tech/9a/abc.mp3?sign=1&t=2"],
+    ["xiaoe", "https://v-vod-k.xiaoeknow.com/9a/b/main.mp3?sign=1&t=2"],
   ] as const)("accepts %s audio", (platform, url) => {
     expect(checkEphemeralUrl(platform, url)).not.toBeNull();
   });
@@ -114,6 +115,9 @@ describe("checkEphemeralUrl", () => {
     ["douyin", `https://v26-web.douyinvod.com/audio?${"x".repeat(12_001)}`],
     ["xiaoe", "https://other.xet.tech/abc.mp3"],
     ["xiaoe", "https://encrypt-k-vod.xet.tech/abc.m3u8"],
+    ["xiaoe", "https://v-vod-k.xiaoeknow.com/drm/main.m3u8"],
+    ["xiaoe", "https://v-vod-k.xiaoeknow.com.evil.com/main.mp3"],
+    ["xiaoe", "http://v-vod-k.xiaoeknow.com/main.mp3"],
     ["bilibili", "https://encrypt-k-vod.xet.tech/abc.mp3"],
   ] as const)("rejects %s %s", (platform, url) => {
     expect(checkEphemeralUrl(platform, url)).toBeNull();

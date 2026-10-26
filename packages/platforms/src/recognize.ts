@@ -46,6 +46,9 @@ const PLATFORM_FAMILIES = [
   "douyinvod.com",
   "pomoho.com",
   "xet.tech",
+  "xiaoe-tech.com",
+  "xiaoeknow.com",
+  "xiaoecloud.com",
   // 学丞: only the plain MP4 addresses of `xuecheng()` are sources; the site, its API and its
   // encrypted HLS stream are not "public media" either.
   "ixuecheng.cn",
