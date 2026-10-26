@@ -187,7 +187,7 @@ test("the backup having done a few stretches is not told as having done it all",
       { engine: "siliconflow/FunAudioLLM/SenseVoiceSmall", backupBecause: "百炼欠费" },
     ),
   );
-  expect(whole.text()).toContain("这次全部是兜底那家转的，先用的那家没转成：百炼欠费");
+  expect(whole.text()).toContain("这次全部是兜底那家转的（先用的那家没转成）：百炼欠费");
 });
 
 test("fetching shows how much of the audio has arrived, when that is known", async () => {

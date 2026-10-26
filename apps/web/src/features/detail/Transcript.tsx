@@ -233,7 +233,7 @@ export function Transcript({
               by the extension and DeepTutor. */}
           {info.engine?.includes(" + ")
             ? "有几段先用的那家没转成，由兜底那家补上："
-            : "这次全部是兜底那家转的，先用的那家没转成："}
+            : "这次全部是兜底那家转的（先用的那家没转成）："}
           {info.backupBecause}
         </p>
       ) : null}
