@@ -374,7 +374,7 @@ test("a write that ends after its panel was closed shows in the list and leaves 
     model: "FunAudioLLM/SenseVoiceSmall",
   });
   await api.sent("PUT", "/asr_primary")[0]?.answer({ slots: [saved, stored] });
-  expect(settings.speechRows()).toEqual(["硅基流动FunAudioLLM/SenseVoiceSmall · ····7Q2k先用"]);
+  expect(settings.speechRows()).toEqual(["硅基流动····7Q2k · FunAudioLLM/SenseVoiceSmall先用"]);
   expect(settings.panel()).toBe("写笔记的模型");
 
   // The same for a delete.
@@ -587,8 +587,8 @@ test("the speech list is in the order transcription uses it, and 调换先后 is
   const api = server([primary, backup]);
   const settings = await openSettings();
   expect(settings.speechRows()).toEqual([
-    "阿里云百炼qwen-audio-3.1-asr-flash · ····7Q2k先用",
-    "硅基流动Qwen/Qwen3-ASR-1.7B · ····7Q2k兜底",
+    "阿里云百炼····7Q2k · qwen-audio-3.1-asr-flash先用",
+    "硅基流动····7Q2k · Qwen/Qwen3-ASR-1.7B兜底",
   ]);
   expect(settings.pageHas("再加一家")).toBe(false);
 
@@ -604,8 +604,8 @@ test("the speech list is in the order transcription uses it, and 调换先后 is
     ],
   });
   expect(settings.speechRows()).toEqual([
-    "硅基流动Qwen/Qwen3-ASR-1.7B · ····7Q2k先用",
-    "阿里云百炼qwen-audio-3.1-asr-flash · ····7Q2k兜底",
+    "硅基流动····7Q2k · Qwen/Qwen3-ASR-1.7B先用",
+    "阿里云百炼····7Q2k · qwen-audio-3.1-asr-flash兜底",
   ]);
 });
 
@@ -613,7 +613,7 @@ test("with one speech service there is nothing to swap, and 再加一家 fills t
   // Stored before deleting 先用 moved 兜底 up: shown as what it is, and 先用 is the one to add.
   server([setting("asr_backup", {})]);
   const settings = await openSettings();
-  expect(settings.speechRows()).toEqual(["阿里云百炼qwen-audio-3.1-asr-flash · ····7Q2k兜底"]);
+  expect(settings.speechRows()).toEqual(["阿里云百炼····7Q2k · qwen-audio-3.1-asr-flash兜底"]);
   expect(settings.pageHas("调换先后")).toBe(false);
   await settings.pagePress("再加一家");
   expect(settings.panel()).toBe("语音识别 · 先用");
@@ -694,7 +694,7 @@ test("a swap that fails asks for the list again, which may have changed in anoth
     );
   await moment();
   expect(api.reads()).toBe(before + 1);
-  expect(settings.speechRows()).toEqual(["阿里云百炼qwen-audio-3.1-asr-flash · ····7Q2k先用"]);
+  expect(settings.speechRows()).toEqual(["阿里云百炼····7Q2k · qwen-audio-3.1-asr-flash先用"]);
   expect(settings.pageHas("再加一家")).toBe(true);
 });
 

@@ -841,7 +841,9 @@ function StoredRow({
       <span className="group-text">
         <b>{settingName(setting)}</b>
         <span title={setting.baseUrl ? `${setting.model}\n${setting.baseUrl}` : setting.model}>
-          {`${setting.model}${setting.keyHint ? ` · ····${setting.keyHint}` : ""}`}
+          {/* The key first: on a phone the end of the line gives way, and the key is what tells
+              two settings of one vendor apart. */}
+          {`${setting.keyHint ? `····${setting.keyHint} · ` : ""}${setting.model}`}
         </span>
         {setting.refused ? (
           <span className="group-refused" title={setting.refused.detail}>
