@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ProviderSlot } from "@verbatim/contract";
-import { nextSpeechSlot, speechTags, typedSpeechTags } from "./speechCatalog";
+import { VENDORS } from "@verbatim/core";
+import { chosenSpeechTags, nextSpeechSlot, speechTags, typedSpeechTags } from "./speechCatalog";
 
 const words = (tags: { text: string }[]) => tags.map((t) => t.text);
 
@@ -38,4 +39,38 @@ test("再加一家 fills 先用 first, also when only an old 兜底 is stored, t
   expect(nextSpeechSlot(stored("asr_backup"))).toBe("asr_primary");
   expect(nextSpeechSlot(stored("asr_primary", "llm"))).toBe("asr_backup");
   expect(nextSpeechSlot(stored("asr_backup", "asr_primary"))).toBeNull();
+});
+
+test("on the form the time tag follows the model typed, not the vendor's starting one", () => {
+  const vendor = (id: string) => {
+    const found = VENDORS.find((v) => v.id === id);
+    if (!found) throw new Error(`no vendor ${id}`);
+    return found;
+  };
+  const tags = (id: string, model: string) => {
+    const v = vendor(id);
+    return words(chosenSpeechTags(v, { provider: v.provider, baseUrl: v.baseUrl, model }));
+  };
+  expect(tags("openai", "whisper-1")).toEqual(["分句时间", "未实测"]);
+  expect(tags("openai", "gpt-4o-transcribe")).toEqual(["大致时间", "未实测"]);
+  expect(tags("groq", "whisper-large-v3")).toEqual(["很快", "分句时间", "未实测"]);
+  expect(tags("groq", "distil-whisper-large-v3-en")).toEqual(["很快", "大致时间", "未实测"]);
+  // The vendors with their own APIs keep their own timing whatever the model is called.
+  expect(tags("dashscope", "paraformer-v2")).toEqual(["推荐", "逐字时间", "能分说话人"]);
+  expect(tags("elevenlabs", "scribe_v2")).toEqual(["逐字时间", "未实测"]);
+
+  // An address typed by hand is judged by that address.
+  const typed = (baseUrl: string | null, model: string) =>
+    words(chosenSpeechTags(null, { provider: "openai_compatible", baseUrl, model }));
+  expect(typed("https://api.openai.com/v1/", "whisper-1")).toEqual([
+    "分句时间",
+    "未实测",
+    "自己填地址",
+  ]);
+  expect(typed("https://gateway.example.com/v1", "whisper-1")).toEqual([
+    "大致时间",
+    "未实测",
+    "自己填地址",
+  ]);
+  expect(typed(null, "whisper-1")).toEqual(["大致时间", "未实测", "自己填地址"]);
 });

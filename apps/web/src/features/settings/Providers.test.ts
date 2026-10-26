@@ -38,6 +38,25 @@ const { SessionExpiredDialog, clearSessionExpired } = (await import(
   });
 }
 
+// Where the focus is, which linkedom does not keep; and what kind of pointer the person holds.
+let focused: Element | null = null;
+{
+  const element = (page.window as unknown as { HTMLElement: { prototype: { focus(): void } } })
+    .HTMLElement.prototype;
+  element.focus = function (this: Element) {
+    focused = this;
+  };
+}
+let finePointer = false;
+{
+  const scope = globalThis as unknown as { matchMedia: (query: string) => { matches: boolean } };
+  const matchMedia = scope.matchMedia;
+  scope.matchMedia = (query: string) =>
+    query.includes("pointer: fine")
+      ? { ...matchMedia(query), matches: finePointer }
+      : matchMedia(query);
+}
+
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   jest.useFakeTimers();
@@ -48,6 +67,8 @@ afterEach(async () => {
   await page.settle(clearSessionExpired);
   jest.useRealTimers();
   globalThis.fetch = realFetch;
+  focused = null;
+  finePointer = false;
 });
 /** A moment passing: the query cache tells the page about new data on a timer. */
 const moment = () => page.elapse(16, (step) => jest.advanceTimersByTime(step));
@@ -69,11 +90,14 @@ type Call = {
  */
 function server(stored: ProviderSetting[] = [], { deaf = false } = {}) {
   const calls: Call[] = [];
+  let reads = 0;
   globalThis.fetch = ((input: string, init: RequestInit = {}) => {
     const path = new URL(String(input), "http://verbatim.test").pathname;
     const method = init.method ?? "GET";
-    if (method === "GET" && path === "/api/settings/providers")
+    if (method === "GET" && path === "/api/settings/providers") {
+      reads += 1;
       return Promise.resolve(Response.json({ slots: stored }));
+    }
     return new Promise<Response>((resolve, reject) => {
       const signal = init.signal ?? undefined;
       if (!deaf)
@@ -92,6 +116,12 @@ function server(stored: ProviderSetting[] = [], { deaf = false } = {}) {
   }) as unknown as typeof fetch;
   return {
     calls,
+    /** How many times the page has asked for the stored settings. */
+    reads: () => reads,
+    /** What the stored settings are from now on, as another tab may have changed them. */
+    store(next: ProviderSetting[]) {
+      stored = next;
+    },
     /** The requests of one kind, oldest first: `"POST …/asr_primary/test"`. */
     sent: (method: string, tail: string) =>
       calls.filter((call) => call.method === method && call.path.endsWith(tail)),
@@ -210,6 +240,14 @@ async function openSettings() {
       [...(sheet()?.querySelectorAll("[data-vendor]") ?? [])].map((b) =>
         b.getAttribute("data-vendor"),
       ),
+    /** The tags beside the chosen vendor on the form. */
+    chosenTags: () =>
+      [...(sheet()?.querySelectorAll(".vendor-chosen .tag") ?? [])].map((t) => text(t)),
+    /** What the catalog says about one vendor. */
+    catalogRow: (vendorId: string) => text(sheet()?.querySelector(`[data-vendor="${vendorId}"]`)),
+    /** The line under the chosen vendor when both speech places would be the same vendor. */
+    sameVendorNote: () =>
+      sheet()?.querySelector(".vendor-same") ? text(sheet()?.querySelector(".vendor-same")) : null,
     /** Whether the form shows a field for the API's address. */
     hasUrlField: () => sheet()?.querySelector('[id$="-url"]') != null,
     value: (name: "url" | "key" | "model") => field(name).value,
@@ -341,7 +379,7 @@ test("a write that ends after its panel was closed shows in the list and leaves 
     model: "FunAudioLLM/SenseVoiceSmall",
   });
   await api.sent("PUT", "/asr_primary")[0]?.answer({ slots: [saved, stored] });
-  expect(settings.speechRows()).toEqual(["硅基流动FunAudioLLM/SenseVoiceSmall · ····7Q2k先用"]);
+  expect(settings.speechRows()).toEqual(["硅基流动····7Q2k · FunAudioLLM/SenseVoiceSmall先用"]);
   expect(settings.panel()).toBe("写笔记的模型");
 
   // The same for a delete.
@@ -401,6 +439,8 @@ test("a failed test names the listed vendor, and the address only under 「其�
   await settings.choose("other");
   await settings.type("url", "https://api.example.com/v1");
   await settings.type("model", "gpt-x");
+  // DeepSeek's key stays with DeepSeek: another address gets its own.
+  await settings.type("key", "sk-gateway-0123456789abcd");
   await settings.press("测试");
   await api.sent("POST", "/llm/test")[1]?.answer({ ok: false, reason: "unreachable" });
   expect(settings.note()).toBe("测试失败：连不上接口地址");
@@ -552,8 +592,8 @@ test("the speech list is in the order transcription uses it, and 调换先后 is
   const api = server([primary, backup]);
   const settings = await openSettings();
   expect(settings.speechRows()).toEqual([
-    "阿里云百炼qwen-audio-3.1-asr-flash · ····7Q2k先用",
-    "硅基流动Qwen/Qwen3-ASR-1.7B · ····7Q2k兜底",
+    "阿里云百炼····7Q2k · qwen-audio-3.1-asr-flash先用",
+    "硅基流动····7Q2k · Qwen/Qwen3-ASR-1.7B兜底",
   ]);
   expect(settings.pageHas("再加一家")).toBe(false);
 
@@ -569,8 +609,8 @@ test("the speech list is in the order transcription uses it, and 调换先后 is
     ],
   });
   expect(settings.speechRows()).toEqual([
-    "硅基流动Qwen/Qwen3-ASR-1.7B · ····7Q2k先用",
-    "阿里云百炼qwen-audio-3.1-asr-flash · ····7Q2k兜底",
+    "硅基流动····7Q2k · Qwen/Qwen3-ASR-1.7B先用",
+    "阿里云百炼····7Q2k · qwen-audio-3.1-asr-flash兜底",
   ]);
 });
 
@@ -578,7 +618,7 @@ test("with one speech service there is nothing to swap, and 再加一家 fills t
   // Stored before deleting 先用 moved 兜底 up: shown as what it is, and 先用 is the one to add.
   server([setting("asr_backup", {})]);
   const settings = await openSettings();
-  expect(settings.speechRows()).toEqual(["阿里云百炼qwen-audio-3.1-asr-flash · ····7Q2k兜底"]);
+  expect(settings.speechRows()).toEqual(["阿里云百炼····7Q2k · qwen-audio-3.1-asr-flash兜底"]);
   expect(settings.pageHas("调换先后")).toBe(false);
   await settings.pagePress("再加一家");
   expect(settings.panel()).toBe("语音识别 · 先用");
@@ -612,15 +652,88 @@ test("the speech-only vendors keep their fixed address and are sent without one"
   });
   await api.sent("POST", "/asr_primary/test")[0]?.answer(passed);
 
-  // 换一家 keeps the pasted key and starts from the next vendor's own model.
+  // 换一家: the key typed for 火山 is not sent to ElevenLabs; the next vendor starts from its own
+  // model and an empty key, and coming back finds 火山's key as it was typed.
   await settings.choose("elevenlabs");
-  expect(settings.value("key")).toBe("volc-key-0123456789abcd");
+  expect(settings.value("key")).toBe("");
+  expect(settings.keyField().placeholder).toBe("API Key");
   expect(settings.hasUrlField()).toBe(false);
+  await settings.type("key", "eleven-key-0123456789ab");
   await settings.press("测试");
   expect(api.sent("POST", "/asr_primary/test")[1]?.body).toEqual({
     provider: "elevenlabs",
     baseUrl: null,
     model: "scribe_v2",
-    apiKey: "volc-key-0123456789abcd",
+    apiKey: "eleven-key-0123456789ab",
   });
+  await api.sent("POST", "/asr_primary/test")[1]?.answer(passed);
+  await settings.choose("volcengine_speech");
+  expect(settings.value("key")).toBe("volc-key-0123456789abcd");
+  await settings.choose("elevenlabs");
+  expect(settings.value("key")).toBe("eleven-key-0123456789ab");
+});
+
+test("the time tag on the form follows the model typed", async () => {
+  server();
+  const settings = await openSettings();
+  await settings.pagePress("添加语音识别服务");
+  await settings.choose("openai");
+  expect(settings.chosenTags()).toEqual(["分句时间", "未实测"]);
+  await settings.type("model", "gpt-4o-transcribe");
+  expect(settings.chosenTags()).toEqual(["大致时间", "未实测"]);
+});
+
+test("a swap that fails asks for the list again, which may have changed in another tab", async () => {
+  const primary = setting("asr_primary", {});
+  const api = server([primary, setting("asr_backup", { provider: "siliconflow" })]);
+  const settings = await openSettings();
+  const before = api.reads();
+  // 兜底 was deleted in another tab meanwhile.
+  api.store([primary]);
+  await settings.pagePress("调换先后");
+  await api
+    .sent("POST", "/api/settings/providers/swap-speech")[0]
+    ?.answer(
+      { error: { code: "validation_failed", message: "要先配好两家语音识别，才能调换先后" } },
+      400,
+    );
+  await moment();
+  expect(api.reads()).toBe(before + 1);
+  expect(settings.speechRows()).toEqual(["阿里云百炼····7Q2k · qwen-audio-3.1-asr-flash先用"]);
+  expect(settings.pageHas("再加一家")).toBe(true);
+});
+
+test("going between the catalog and the form takes the focus along", async () => {
+  server([setting("asr_primary", {})]);
+  const settings = await openSettings();
+  await settings.open("先用");
+  finePointer = true;
+  await settings.press("换一家");
+  // In the catalog: on the vendor chosen.
+  expect(focused?.getAttribute("data-vendor")).toBe("dashscope");
+  await settings.choose("siliconflow");
+  // On the form, with a mouse: the key is what comes next.
+  expect(focused?.id.endsWith("-key")).toBe(true);
+
+  // With a finger, focusing a field brings the keyboard up over the panel: 换一家 instead.
+  finePointer = false;
+  await settings.press("换一家");
+  expect(focused?.getAttribute("data-vendor")).toBe("siliconflow");
+  await settings.choose("openai");
+  expect(text(focused)).toBe("换一家");
+});
+
+test("the catalog says which vendor the other speech place uses, and the form warns when both are one", async () => {
+  server([setting("asr_primary", {}), setting("llm", { provider: "siliconflow" })]);
+  const settings = await openSettings();
+  await settings.pagePress("再加一家");
+  expect(settings.catalogRow("dashscope")).toContain("已是先用");
+  // The notes model is not a speech place.
+  expect(settings.catalogRow("siliconflow")).not.toContain("已是");
+  await settings.choose("dashscope");
+  expect(settings.sameVendorNote()).toBe(
+    "先用和兜底是同一家，欠费或出故障时会一起失败，最好选另一家。",
+  );
+  await settings.choose("siliconflow");
+  expect(settings.sameVendorNote()).toBeNull();
 });

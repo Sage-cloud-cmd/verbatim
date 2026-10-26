@@ -1018,9 +1018,17 @@ export const speechModels = [
   "FunAudioLLM/SenseVoiceSmall",
   "Qwen/Qwen3-ASR-1.7B",
 ];
-/** Speech-only vendors whose models are fixed: the server answers with these and nothing else. */
-export const fixedSpeechModels: Partial<Record<ProviderKind, readonly string[]>> = {
+/**
+ * What each listed vendor's speech API lists, by vendor id (`VENDORS` in core): its starting model
+ * among them, so testing it as it comes does not say 「模型列表里没有」. 火山 and ElevenLabs have one
+ * fixed model each. A typed address that is no listed vendor's lists `speechModels`.
+ */
+export const vendorSpeechModels: Readonly<Record<string, readonly string[]>> = {
+  dashscope: ["qwen-audio-3.1-asr-flash", "paraformer-v2"],
+  siliconflow: ["FunAudioLLM/SenseVoiceSmall", "Qwen/Qwen3-ASR-1.7B", "TeleAI/TeleSpeechASR"],
   volcengine_speech: ["bigmodel-flash"],
+  openai: ["whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"],
+  groq: ["whisper-large-v3", "whisper-large-v3-turbo", "distil-whisper-large-v3-en"],
   elevenlabs: ["scribe_v2"],
 };
 export const chatModels = [

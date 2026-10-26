@@ -40,6 +40,7 @@ import {
   type OrderKey,
   orderKey,
   passwordWeakness,
+  vendorOf,
 } from "@verbatim/core";
 import type { z } from "zod";
 import { serveDownloads } from "./downloads";
@@ -47,7 +48,6 @@ import {
   audioBytesFor,
   chatModels,
   coverSvg,
-  fixedSpeechModels,
   interviewLines,
   isoAgo,
   LONG_PROVIDER_MESSAGE,
@@ -65,6 +65,7 @@ import {
   seedUsers,
   seedVideos,
   speechModels,
+  vendorSpeechModels,
   withoutSpeakers,
 } from "./fixtures";
 import { mockSystemStatus } from "./system";
@@ -862,10 +863,14 @@ export function createMockApp(options: MockOptions = {}) {
     return new URL(base).pathname === "/" ? { baseUrl: `${base}/v1` } : {};
   }
 
-  /** What a provider lists for a slot; the speech-only vendors have their one fixed list. */
-  function modelsFor(slot: ProviderSlot, provider: ProviderKind): readonly string[] {
+  /** What a provider lists for a slot: for speech, each listed vendor its own models. */
+  function modelsFor(
+    slot: ProviderSlot,
+    setting: { provider: ProviderKind; baseUrl: string | null },
+  ): readonly string[] {
     if (slot === "llm") return chatModels;
-    return fixedSpeechModels[provider] ?? speechModels;
+    const vendor = vendorOf(setting);
+    return (vendor && vendorSpeechModels[vendor.id]) || speechModels;
   }
 
   function throttleTests(userId: string) {
@@ -1382,7 +1387,7 @@ export function createMockApp(options: MockOptions = {}) {
       await Bun.sleep(900);
       const refused = providerRefusal(body.baseUrl, key);
       if (refused) return refused;
-      const known = modelsFor(params.slot, body.provider);
+      const known = modelsFor(params.slot, body);
       return {
         ok: true,
         modelMissing: !known.includes(body.model),
@@ -1396,9 +1401,8 @@ export function createMockApp(options: MockOptions = {}) {
       await Bun.sleep(600);
       const refused = providerRefusal(body.baseUrl, key);
       if (refused) return refused;
-      const fixed = params.slot !== "llm" && fixedSpeechModels[body.provider] !== undefined;
-      const models = [...modelsFor(params.slot, body.provider)];
-      return { ok: true, models, filtered: !fixed, ...apiBase(body) };
+      const models = [...modelsFor(params.slot, body)];
+      return { ok: true, models, filtered: true, ...apiBase(body) };
     },
 
     listTokens: ({ me }) => ({
