@@ -25,9 +25,16 @@ import {
   diarizeFailureReason,
   speakersFailedBecause,
 } from "./diarize";
-import { OPENAI_MAX_CHUNK_MS, OPENAI_MAX_LANES, transcribeWav } from "./openai";
+import {
+  chunkSentences,
+  OPENAI_MAX_CHUNK_MS,
+  OPENAI_MAX_LANES,
+  TIMED_WHISPER_MAX_CHUNK_MS,
+  timesSentences,
+  transcribeWav,
+} from "./openai";
 import { withPatience } from "./patience";
-import { sentencesFromWords, splitTimedText, type Word } from "./sentences";
+import { sentencesFromWords, type Word } from "./sentences";
 import { assignSpeakers, MAX_SPEAKERS, type Turn } from "./speakers";
 
 export type TranscribeContext = {
@@ -133,12 +140,15 @@ function engineFor(
   const base = openAiBase(credentials, "asr");
   return {
     kind: "text",
-    maxChunkMs: OPENAI_MAX_CHUNK_MS,
+    // Sentences the recognizer times itself do not get vaguer with longer chunks.
+    maxChunkMs: timesSentences(base, credentials.model)
+      ? TIMED_WHISPER_MAX_CHUNK_MS
+      : OPENAI_MAX_CHUNK_MS,
     lanes: Math.min(ctx.concurrency, OPENAI_MAX_LANES),
     run: async (chunk, signal) => {
       const pcm = await extractPcm(ctx.tools, audio.path, chunk, signal);
-      const text = await transcribeWav(http, base, credentials, wavFromPcm(pcm), policy, signal);
-      return splitTimedText(text, chunk.startMs, chunk.endMs);
+      const heard = await transcribeWav(http, base, credentials, wavFromPcm(pcm), policy, signal);
+      return chunkSentences(heard, chunk);
     },
   };
 }
