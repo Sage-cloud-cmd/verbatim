@@ -136,5 +136,5 @@ export async function captureTab(
   const message: ContentRequest = fresh ? { type: "capture", fresh } : { type: "capture" };
   if (page.platform === "youtube") message.youtube = await youtubePlayer(tabId, page.videoId);
   const response = await sendToTab<CaptureResponse>(tabId, message);
-  return response ?? { ok: false, message: "页面还没准备好：请刷新这个页面后再试。" };
+  return response ?? { ok: false, message: "页面还没准备好，请刷新再试。" };
 }

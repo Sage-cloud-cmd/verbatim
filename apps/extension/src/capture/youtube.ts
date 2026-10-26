@@ -158,12 +158,12 @@ export function tracksFromWatchHtml(html: string, videoId: string) {
  */
 export function captionProblem(tracks: readonly CaptionTrack[] | null): string {
   if (tracks === null) {
-    return "没读到这个视频的字幕信息：刷新页面后再点一次。";
+    return "没读到字幕信息，请刷新页面再点一次。";
   }
   if (tracks.length === 0) {
-    return "这个视频没有字幕（自动生成的也没有）。YouTube 视频目前只能通过字幕导入。";
+    return "这个视频没有字幕，YouTube 只能靠字幕导入。";
   }
-  return "这个视频有字幕，但 YouTube 没有把内容交给扩展（请求被拒绝，或者回来是空的）。点开视频下方的「显示文字记录」，等文字出现后再点一次；还不行就刷新页面。";
+  return "读不到字幕：点开视频下方的「显示文字记录」，再点一次。";
 }
 
 /**
