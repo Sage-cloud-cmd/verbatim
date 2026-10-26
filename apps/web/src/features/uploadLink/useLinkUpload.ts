@@ -12,7 +12,7 @@ import { contentTypeOf, isUploadable, NOT_UPLOADABLE } from "../../api/upload";
 import { putWithLink, type UploadLinkClient } from "../../api/uploadLink";
 import type { UploadProgress } from "../../components/UploadCard";
 import { prepareUpload, SILENT_VIDEO } from "../../lib/audio/prepare";
-import { formatBytes, truncate } from "../../lib/format";
+import { formatBytes } from "../../lib/format";
 
 /** A file ready to go up again: its bytes (maybe just the sound), and the upload once it is across. */
 type Pending = { name: string; body: File; from: number | null; uploadId: string | null };
@@ -109,11 +109,11 @@ export function useLinkUpload({
           kind: "failed",
           canRetry: retry,
           message: `没传上去：${describeError(e, {
-            network: "网络断了。连上网后点「重试」，不用重新选文件",
-            restarting: "服务器正在重启。过几秒点「重试」，不用重新选文件",
+            network: "网络断了，连上后点「重试」",
+            restarting: "服务器在重启，过几秒点「重试」",
             payload_too_large: "文件超过上传上限",
             unsupported_source: "只支持常见的音频和视频文件",
-            validation_failed: "文件信息不符合要求（大小或格式）",
+            validation_failed: "文件大小或格式不对",
           })}`,
         });
       }
@@ -125,7 +125,7 @@ export function useLinkUpload({
     async (file: File) => {
       if (controller.current) return;
       if (file.size === 0) {
-        setStage({ kind: "failed", message: "这是一个空文件，换一个试试", canRetry: false });
+        setStage({ kind: "failed", message: "空文件，换一个", canRetry: false });
         return;
       }
       if (!isUploadable(file)) {
@@ -151,9 +151,9 @@ export function useLinkUpload({
           setStage({
             kind: "failed",
             canRetry: false,
-            message: `文件太大：最大 ${formatBytes(max)}，「${truncate(name, 30)}」${
-              prepared.from === null ? "有" : "只留声音也有"
-            } ${formatBytes(prepared.file.size)}。`,
+            message: `文件太大：最大 ${formatBytes(max)}，这个${
+              prepared.from === null ? "" : "只留声音也"
+            }有 ${formatBytes(prepared.file.size)}。`,
           });
           return;
         }
