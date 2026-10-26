@@ -171,6 +171,7 @@ export function fakeLibrary(
       };
     },
     regenerateSeriesOverview: unsupported,
+    renameSeries: unsupported,
     importFromExtension: unsupported,
     bilibiliParts: unsupported,
     importBilibiliParts: unsupported,

@@ -7,6 +7,7 @@ import {
   lastSeriesIndex,
   placeInSeries,
   seriesVideoRows,
+  shortenSeriesTitles,
   updateSeriesSource,
   type VideoRow,
   videosOutsideSeries,
@@ -47,10 +48,12 @@ function groupBy<T>(items: readonly T[], keyOf: (item: T) => string | null): Map
  * - 小鹅通 and 学丞 lessons of one platform whose titles end in the same hashtag, two or more of
  *   them (or joining such a series already made): `legacy:<platform>:<tag>`, titled by the tag,
  *   in the order they were added. A course handed over again later renames it (`placeInSeries`).
+ * Series from before short names go by their short name first (`shortenSeriesTitles`).
  */
 export function groupLegacySeries(db: Db, at = Date.now()): void {
   db.transaction(
     (tx) => {
+      shortenSeriesTitles(tx);
       const outside = videosOutsideSeries(tx, ["bilibili", "xiaoe", "xuecheng"]);
       const parts = groupBy(
         outside.filter((video) => video.platform === "bilibili"),
@@ -168,7 +171,7 @@ export async function refreshBilibiliSeries(
       );
       if (signal.aborted) return;
       updateSeriesSource(db, row.id, {
-        title: partTitle(listed.title, ""),
+        sourceTitle: partTitle(listed.title, ""),
         partsTotal: Math.max(1, listed.parts.length),
         sourceUrl: canonicalUrl,
       });

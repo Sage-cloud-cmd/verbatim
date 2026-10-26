@@ -157,6 +157,7 @@ export async function getSeries(
       : `共 ${series.partsTotal} 节，库里有 ${series.parts.inLibrary} 节`;
   const lines = [
     `# ${oneLine(series.title)}`,
+    ...(series.sourceTitle ? [`原标题：${oneLine(series.sourceTitle)}`] : []),
     `series_id: ${series.id} · ${platformLabel[series.platform]} · ${size}（转好 ${series.parts.ready} 节${series.parts.active ? `，处理中 ${series.parts.active} 节` : ""}${series.parts.failed ? `，失败 ${series.parts.failed} 节` : ""}）`,
     `合集页：${structured.detail_url}`,
     "",

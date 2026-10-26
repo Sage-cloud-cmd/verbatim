@@ -124,12 +124,13 @@ test("every part handed over at once is in the video's series, at its part, unde
     userId: "alice",
     platform: "bilibili",
     sourceKey: "bilibili:bv1ab411c7de",
-    title: "Codex 课 #AI",
+    title: "Codex 课",
+    sourceTitle: "Codex 课 #AI",
     partsTotal: 3,
     sourceUrl: BV,
   });
   expect(handed.parts.map((part) => part.video?.series)).toEqual(
-    [1, 2, 3].map((index) => ({ id: row?.id ?? "", title: "Codex 课 #AI", index, total: 3 })),
+    [1, 2, 3].map((index) => ({ id: row?.id ?? "", title: "Codex 课", index, total: 3 })),
   );
 });
 
@@ -167,7 +168,7 @@ test("a lesson handed over with its course is in that course, and again in its n
   expect(again.reused).toBe(true);
   expect(again.video.series).toEqual({
     id: first.video.series?.id ?? "",
-    title: "大模型应用开发实战（新版）",
+    title: "大模型应用开发实战",
     index: 2,
     total: 4,
   });
@@ -248,7 +249,7 @@ test("old Bilibili parts are grouped under a guessed title, then Bilibili's own;
   expect(asked).toEqual([BV, BV]);
   // The one Bilibili answered for has its real title and size; the other keeps its guess.
   expect(seriesRows().map((row) => [row.userId, row.title, row.partsTotal])).toEqual([
-    ["alice", "Codex 课 #AI", 3],
+    ["alice", "Codex 课", 3],
     ["bob", "Codex课", null],
   ]);
 });
@@ -277,6 +278,74 @@ test("old lessons sharing a tag become one series in the order added; the course
   ]);
 });
 
+// ---------------------------------------------------------------- names
+
+test("a series goes by the head of the source's title until renamed; a rename outlasts the source; an empty name goes back", async () => {
+  let sourceTitle = "Codex 课：从入门到精通 #AI";
+  start(async (source, signal) => ({ ...(await PARTS(source, signal)), title: sourceTitle }));
+  await server.library.importBilibiliParts("alice", BV);
+  const id = seriesRows()[0]?.id ?? "";
+  expect((await server.library.getSeries("alice", id)).series).toMatchObject({
+    title: "Codex 课",
+    sourceTitle: "Codex 课：从入门到精通 #AI",
+    titleEdited: false,
+  });
+
+  const renamed = await server.library.renameSeries("alice", id, "  我的 Codex  ");
+  expect(renamed).toMatchObject({ id, title: "我的 Codex", titleEdited: true });
+  sourceTitle = "Codex 新课：全流程 #AI";
+  await server.library.importBilibiliParts("alice", BV);
+  expect(seriesRows()).toEqual([
+    expect.objectContaining({ title: "我的 Codex", sourceTitle, titleEdited: true }),
+  ]);
+  const listed = await server.library.listVideos("alice", { limit: 10, sort: "newest" });
+  expect(listed.items.map((video) => video.series?.title)).toEqual(Array(3).fill("我的 Codex"));
+
+  const back = await server.library.renameSeries("alice", id, "   ");
+  expect(back).toMatchObject({ title: "Codex 新课", sourceTitle, titleEdited: false });
+  sourceTitle = "Codex 第三版：更新 #AI";
+  await server.library.importBilibiliParts("alice", BV);
+  expect(seriesRows()[0]).toMatchObject({ title: "Codex 第三版", sourceTitle });
+});
+
+test("series from before short names go by the short name once the API starts, and only once", () => {
+  const at = new Date(0);
+  const old = "AI agent + Codex：自动化生成视频全流程实战分享！#AIagentCodex";
+  server.db
+    .insert(series)
+    .values([
+      {
+        id: "s1",
+        userId: "alice",
+        platform: "bilibili",
+        sourceKey: "bilibili:bv1",
+        title: old,
+        createdAt: at,
+        updatedAt: at,
+      },
+      {
+        id: "s2",
+        userId: "alice",
+        platform: "xiaoe",
+        sourceKey: "legacy:xiaoe:大模型",
+        title: "大模型",
+        createdAt: at,
+        updatedAt: at,
+      },
+    ])
+    .run();
+  groupLegacySeries(server.db);
+  const once = seriesRows().map((row) => [row.id, row.title, row.sourceTitle, row.titleEdited]);
+  expect(once).toEqual([
+    ["s1", "AI agent + Codex", old, false],
+    ["s2", "大模型", "大模型", false],
+  ]);
+  groupLegacySeries(server.db);
+  expect(seriesRows().map((row) => [row.id, row.title, row.sourceTitle, row.titleEdited])).toEqual(
+    once,
+  );
+});
+
 // ---------------------------------------------------------------- the library page's list
 
 async function threeParts() {
@@ -301,7 +370,7 @@ test("a series' parts fold into one item that sorts as its parts do; 处理中 l
   });
   expect(items.total).toBe(2);
   // The single video came last, so it is the newest; the series has three parts.
-  expect(kinds(items.items)).toEqual([alone.title, "series:Codex 课 #AI"]);
+  expect(kinds(items.items)).toEqual([alone.title, "series:Codex 课"]);
   const folded = items.items[1];
   expect(folded?.kind === "series" && folded.series.parts).toEqual({
     inLibrary: 3,
@@ -316,7 +385,7 @@ test("a series' parts fold into one item that sorts as its parts do; 处理中 l
     sort: "longest",
     dateField: "added",
   });
-  expect(kinds(longest.items)[0]).toBe("series:Codex 课 #AI");
+  expect(kinds(longest.items)[0]).toBe("series:Codex 课");
 
   const active = await server.library.listLibraryItems("alice", {
     limit: 10,
@@ -346,7 +415,7 @@ test("a filter shows a series when any part matches; pages go on from their curs
     seen.push(...kinds(page.items));
     cursor = page.nextCursor ?? undefined;
   } while (cursor);
-  expect(seen[0]).toBe("series:Codex 课 #AI");
+  expect(seen[0]).toBe("series:Codex 课");
   expect(new Set(seen).size).toBe(5);
 
   const videosCursor = (await server.library.listVideos("alice", query)).nextCursor ?? "";
@@ -357,7 +426,7 @@ test("a filter shows a series when any part matches; pages go on from their curs
   ).toBe("validation_failed");
 
   const tagged = await server.library.listLibraryItems("alice", { ...query, category: "#Codex课" });
-  expect(kinds(tagged.items)).toEqual(["series:Codex 课 #AI"]);
+  expect(kinds(tagged.items)).toEqual(["series:Codex 课"]);
 });
 
 // ---------------------------------------------------------------- a series
@@ -368,6 +437,7 @@ test("another person's series is exactly like a missing one", async () => {
   for (const work of [
     () => server.library.getSeries("bob", id),
     () => server.library.regenerateSeriesOverview("bob", id),
+    () => server.library.renameSeries("bob", id, "别人的名字"),
     async () => exportSeries(server.db, "bob", id, "md"),
   ]) {
     expect(await codeOf(work)).toBe("not_found");
@@ -448,7 +518,7 @@ test("a series exports its parts' transcripts in order, each under its own title
   await server.library.settled();
   const id = seriesRows()[0]?.id ?? "";
   const md = exportSeries(server.db, "alice", id, "md").body as string;
-  expect(md.startsWith("# Codex 课 #AI\n")).toBe(true);
+  expect(md.startsWith("# Codex 课\n")).toBe(true);
   expect(md.indexOf("## 第 1 节 · 第1节内容")).toBeGreaterThan(0);
   expect(md.indexOf("## 第 1 节")).toBeLessThan(md.indexOf("## 第 3 节 · 第3节内容"));
   const srt = exportSeries(server.db, "alice", id, "srt").body as string;

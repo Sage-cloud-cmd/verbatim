@@ -98,6 +98,9 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
     library.listLibraryItems(uid(caller), query),
   );
   mount(routes.getSeries, async ({ caller, params }) => library.getSeries(uid(caller), params.id));
+  mount(routes.renameSeries, async ({ caller, params, body }) =>
+    library.renameSeries(uid(caller), params.id, body.title),
+  );
   mount(routes.regenerateSeriesOverview, async ({ caller, params }) =>
     library.regenerateSeriesOverview(uid(caller), params.id),
   );

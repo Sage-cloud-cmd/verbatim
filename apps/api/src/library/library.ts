@@ -78,6 +78,7 @@ import {
   placeInSeries,
   readSegments,
   recordTranscript,
+  renameSeries,
   requestSeriesOverviewNow,
   type SeriesRow,
   searchPage,
@@ -887,6 +888,12 @@ export function createLibrary(deps: LibraryDeps): LibraryService {
       return overviewOf(ownedSeries(userId, id), revisions);
     },
 
+    async renameSeries(userId, id, title) {
+      const row = renameSeries(db, userId, id, title.trim(), now());
+      if (!row) throw new DomainError("not_found", "合集不存在");
+      return seriesSummary(row, summaries(db, userId, seriesVideoRows(db, userId, row.id)));
+    },
+
     async libraryCategories(userId) {
       return countCategories(everything(userId));
     },
@@ -1131,6 +1138,8 @@ function seriesSummary(row: SeriesRow, parts: readonly VideoSummary[]): SeriesSu
   return {
     id: row.id,
     title: row.title,
+    sourceTitle: row.sourceTitle === row.title ? null : row.sourceTitle,
+    titleEdited: row.titleEdited,
     platform: row.platform,
     sourceUrl: row.sourceUrl,
     partsTotal: row.partsTotal,
