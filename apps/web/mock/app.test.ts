@@ -1,6 +1,7 @@
 // The mock returns 500 whenever a response fails its contract schema, so "status 200" below
 // means "the seeded and simulated data still matches @verbatim/contract".
 import { expect, test } from "bun:test";
+import { vendorsFor } from "@verbatim/core";
 import { createMockApp } from "./app";
 import { seedUsers } from "./fixtures";
 
@@ -229,7 +230,7 @@ test("speakers arrive after the text, as a new revision that is read by its numb
 
 test("a vendor's key is lent between slots by the server's rule: the named slot, the same vendor", async () => {
   const { call } = await signedIn();
-  // The seeded admin has 百炼 in 语音识别（主）.
+  // The seeded admin has 百炼 in 语音识别 · 先用.
   const borrowing = {
     provider: "dashscope",
     baseUrl: null,
@@ -378,4 +379,40 @@ test("the other seeded accounts sign in as before, and have nothing to replace",
     const me = await app.fetch(new Request(`${base}/api/me`, { headers: { cookie } }));
     expect({ id: user.id, status: me.status }).toEqual({ id: user.id, status: 200 });
   }
+});
+
+test("every speech vendor lists its own models, its starting model among them", async () => {
+  const { call } = await signedIn();
+  // Testing a vendor's starting model as it comes: the list it is checked against has it. (At
+  // most 10 tests and model lists a minute, as the server allows.)
+  const answers = await Promise.all(
+    vendorsFor("asr").map(async (vendor) => {
+      const tested = await call("POST", "/api/settings/providers/asr_primary/test", {
+        provider: vendor.provider,
+        baseUrl: vendor.baseUrl,
+        model: vendor.model?.asr,
+        apiKey: "mock-key-0123",
+      });
+      return { vendor: vendor.id, tested: await tested.json() };
+    }),
+  );
+  for (const answer of answers) {
+    expect(answer).toEqual({
+      vendor: answer.vendor,
+      tested: expect.objectContaining({ ok: true, modelMissing: false }),
+    });
+  }
+  // Each its own: OpenAI's list is not Groq's.
+  const models = async (baseUrl: string) =>
+    (
+      (await (
+        await call("POST", "/api/settings/providers/asr_primary/models", {
+          provider: "openai_compatible",
+          baseUrl,
+          apiKey: "mock-key-0123",
+        })
+      ).json()) as { models: string[] }
+    ).models;
+  expect(await models("https://api.openai.com/v1")).toContain("gpt-4o-transcribe");
+  expect(await models("https://api.groq.com/openai/v1")).not.toContain("gpt-4o-transcribe");
 });

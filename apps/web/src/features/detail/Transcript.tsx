@@ -232,8 +232,8 @@ export function Transcript({
               left, and may have heard nothing there; the reason says which. Said the same way
               by the extension and DeepTutor. */}
           {info.engine?.includes(" + ")
-            ? "部分片段用了备用服务："
-            : "这次是备用服务识别的，主服务没用上："}
+            ? "有几段先用的那家没转成，由兜底那家补上："
+            : "这次全部是兜底那家转的，先用的那家没转成："}
           {info.backupBecause}
         </p>
       ) : null}

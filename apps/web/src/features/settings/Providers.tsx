@@ -25,7 +25,13 @@ import { Field, Sheet, Switch, useSheetGuard } from "../../components/Sheet";
 import { markSessionExpired } from "../../components/status";
 import { toast } from "../../components/toast";
 import { formatRelative } from "../../lib/format";
-import { type CatalogTag, nextSpeechSlot, speechTags, typedSpeechTags } from "./speechCatalog";
+import {
+  type CatalogTag,
+  chosenSpeechTags,
+  nextSpeechSlot,
+  speechTags,
+  typedSpeechTags,
+} from "./speechCatalog";
 
 /** The speech services in the order transcription uses them. */
 const speechSlots = ["asr_primary", "asr_backup"] as const satisfies readonly ProviderSlot[];
@@ -91,19 +97,27 @@ function Tags({ tags }: { tags: CatalogTag[] }) {
 function VendorCatalog({
   slot,
   current,
+  taken,
   onPick,
 }: {
   slot: ProviderSlot;
   current: string | null;
+  /** The listed vendor the other speech place already uses, and that place's name (先用, 兜底). */
+  taken?: { vendorId: string; label: string };
   onPick: (vendorId: string) => void;
 }) {
   const vendors = vendorsFor(purposeOf(slot));
+  const marked = (vendorId: string, tags: CatalogTag[]): CatalogTag[] =>
+    taken?.vendorId === vendorId ? [{ text: `已是${taken.label}` }, ...tags] : tags;
+  // Where the keyboard starts in the list: on the vendor chosen, else on the first one.
+  const start = current ?? vendors[0]?.id ?? OTHER;
   const row = (vendorId: string, name: string, tags: CatalogTag[]) => (
     <button
       key={vendorId}
       type="button"
       className="group-row catalog-row"
       data-vendor={vendorId}
+      data-autofocus={vendorId === start ? "" : undefined}
       aria-current={vendorId === current ? "true" : undefined}
       onClick={() => onPick(vendorId)}
     >
@@ -134,7 +148,7 @@ function VendorCatalog({
           <div className="group">
             {vendors
               .filter((v) => v.speech?.region === region)
-              .map((v) => row(v.id, v.name, tagsOf(slot, v)))}
+              .map((v) => row(v.id, v.name, marked(v.id, tagsOf(slot, v))))}
             {region === "intl" ? row(OTHER, otherName(slot), tagsOf(slot, null)) : null}
           </div>
         </div>
@@ -274,10 +288,11 @@ function SlotEditor({
   const [showKey, setShowKey] = useState(false);
   const info = slotInfo[slot];
   /**
-   * The address and model left under each choice of the menu while this panel is open: looking at
-   * another vendor and coming back (to 「其他」 above all) finds them as they were typed.
+   * The address, model and key left under each choice of the catalog while this panel is open:
+   * looking at another vendor and coming back (to 「其他」 above all) finds them as they were typed.
+   * A key is one vendor's: it is never carried over to another.
    */
-  const leftUnder = useRef(new Map<string, Pick<Form, "baseUrl" | "model">>());
+  const leftUnder = useRef(new Map<string, Pick<Form, "baseUrl" | "model" | "apiKey">>());
   /**
    * What this editor is waiting for. 取消 aborts it, and so does the editor going away: an answer
    * that comes late must not save what the person walked away from, nor close the panel they
@@ -285,6 +300,29 @@ function SlotEditor({
    */
   const inFlight = useRef<AbortController | null>(null);
   useEffect(() => () => inFlight.current?.abort(), []);
+
+  /**
+   * Going between the catalog and the form replaces what holds the focus: it is taken to where
+   * the person goes on (the vendor chosen in the catalog; the key on the form, or 换一家 on a
+   * touch screen, where focusing a field would bring the keyboard up over the panel).
+   */
+  const moveFocus = useRef(false);
+  const stepRoot = useRef<HTMLElement>(null);
+  function go(next: "catalog" | "form") {
+    moveFocus.current = true;
+    setStep(next);
+  }
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    const root = stepRoot.current;
+    const fine = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+    const target =
+      step === "catalog"
+        ? root?.querySelector<HTMLElement>("[data-autofocus]")
+        : root?.querySelector<HTMLElement>(fine ? `[id="${id}-key"]` : "[data-change-vendor]");
+    target?.focus();
+  }, [step, id]);
 
   const vendors = vendorsFor(purposeOf(slot));
   const vendor = vendors.find((v) => v.id === form.vendor) ?? null;
@@ -306,24 +344,36 @@ function SlotEditor({
   const forced = message?.forceFor !== undefined && sameForm(message.forceFor, form);
   // Deleting 先用 moves a stored 兜底 up (the server does it); the person is told beforehand.
   const promotes = slot === "asr_primary" && others.some((o) => o.slot === "asr_backup");
+  /**
+   * The other speech place, where it is stored. Both places with one vendor fail together (an
+   * unpaid bill, an outage): the catalog says which vendor is taken, the form says when it is.
+   */
+  const otherSpeech = slot === "llm" ? undefined : others.find((o) => o.slot !== "llm");
+  const takenVendor = otherSpeech ? listedVendor(slot, otherSpeech) : null;
+  const taken =
+    otherSpeech && takenVendor
+      ? { vendorId: takenVendor.id, label: slotInfo[otherSpeech.slot].label }
+      : undefined;
+  const sameAsOther = otherSpeech !== undefined && storedForThis(otherSpeech);
 
   /**
-   * Takes a vendor from the catalog. Another vendor starts from its own form, with the address and
-   * model left under it earlier in this panel; the key stays, it may have been pasted first.
+   * Takes a vendor from the catalog. Another vendor starts from its own form, with the address,
+   * model and key left under it earlier in this panel; a key typed for one vendor stays with it
+   * (the catalog comes before the form, so no key is typed before a vendor is chosen).
    */
   function pick(vendorId: string) {
     if (vendorId !== form.vendor) {
-      leftUnder.current.set(form.vendor, { baseUrl: form.baseUrl, model: form.model });
-      setForm({
-        ...formFor(slot, saved, vendorId),
-        ...leftUnder.current.get(vendorId),
+      leftUnder.current.set(form.vendor, {
+        baseUrl: form.baseUrl,
+        model: form.model,
         apiKey: form.apiKey,
       });
+      setForm({ ...formFor(slot, saved, vendorId), ...leftUnder.current.get(vendorId) });
       setModels([]);
       setMessage(null);
     }
     setChosen(true);
-    setStep("form");
+    go("form");
   }
 
   /**
@@ -554,12 +604,22 @@ function SlotEditor({
 
   if (step === "catalog") {
     return (
-      <div className="sheet-form">
-        <VendorCatalog slot={slot} current={chosen ? form.vendor : null} onPick={pick} />
+      <div
+        className="sheet-form"
+        ref={(node) => {
+          stepRoot.current = node;
+        }}
+      >
+        <VendorCatalog
+          slot={slot}
+          current={chosen ? form.vendor : null}
+          taken={taken}
+          onPick={pick}
+        />
         {chosen ? (
           <div className="sheet-actions">
             <span className="spacer" />
-            <button type="button" className="btn btn-gray" onClick={() => setStep("form")}>
+            <button type="button" className="btn btn-gray" onClick={() => go("form")}>
               返回
             </button>
           </div>
@@ -570,7 +630,14 @@ function SlotEditor({
 
   return (
     // noValidate: what is wrong is said by this form, in one way, not by the browser's own bubble.
-    <form className="sheet-form" noValidate onSubmit={save}>
+    <form
+      className="sheet-form"
+      noValidate
+      onSubmit={save}
+      ref={(node) => {
+        stepRoot.current = node;
+      }}
+    >
       <fieldset disabled={busy !== null}>
         {saved?.refused ? (
           <p className="note note-error" role="status">
@@ -585,12 +652,28 @@ function SlotEditor({
           <div className="vendor-chosen">
             <span className="vendor-chosen-text">
               <b>{vendor?.name ?? otherName(slot)}</b>
-              <Tags tags={tagsOf(slot, vendor)} />
+              <Tags
+                tags={
+                  slot === "llm"
+                    ? []
+                    : chosenSpeechTags(vendor, { provider, baseUrl, model: form.model })
+                }
+              />
             </span>
-            <button type="button" className="text-btn" onClick={() => setStep("catalog")}>
+            <button
+              type="button"
+              className="text-btn"
+              data-change-vendor
+              onClick={() => go("catalog")}
+            >
               换一家
             </button>
           </div>
+          {sameAsOther ? (
+            <p className="vendor-same">
+              先用和兜底是同一家，欠费或出故障时会一起失败，最好选另一家。
+            </p>
+          ) : null}
         </Field>
         {needsBaseUrl ? (
           <Field label="接口地址（OpenAI 兼容）" htmlFor={`${id}-url`}>
@@ -784,7 +867,9 @@ function StoredRow({
       <span className="group-text">
         <b>{settingName(setting)}</b>
         <span title={setting.baseUrl ? `${setting.model}\n${setting.baseUrl}` : setting.model}>
-          {`${setting.model}${setting.keyHint ? ` · ····${setting.keyHint}` : ""}`}
+          {/* The key first: on a phone the end of the line gives way, and the key is what tells
+              two settings of one vendor apart. */}
+          {`${setting.keyHint ? `····${setting.keyHint} · ` : ""}${setting.model}`}
         </span>
         {setting.refused ? (
           <span className="group-refused" title={setting.refused.detail}>
@@ -827,7 +912,11 @@ export function ProvidersSection() {
       toast.success("已调换先后");
     } catch (e) {
       if (isApiError(e, "unauthorized")) markSessionExpired();
-      else toast.error(errorText(e));
+      else {
+        toast.error(errorText(e));
+        // The list may be out of date (兜底 deleted in another tab): it is asked for again.
+        void queryClient.invalidateQueries({ queryKey: keys.providers });
+      }
     } finally {
       setSwapping(false);
     }

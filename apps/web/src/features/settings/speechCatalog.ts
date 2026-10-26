@@ -1,5 +1,5 @@
-import type { ProviderSlot } from "@verbatim/contract";
-import { type SpeechTraits, TYPED_SPEECH } from "@verbatim/core";
+import type { ProviderKind, ProviderSlot } from "@verbatim/contract";
+import { type SpeechTraits, speechTiming, TYPED_SPEECH, type Vendor } from "@verbatim/core";
 
 /** One small label on a vendor in the catalog; `warn` for what a person should know first. */
 export type CatalogTag = { text: string; tone?: "warn" };
@@ -29,6 +29,20 @@ export const typedSpeechTags = (): CatalogTag[] => [
   ...speechTags(TYPED_SPEECH),
   { text: "自己填地址" },
 ];
+
+/**
+ * The tags on the form, for the vendor chosen and the model typed there: the time next to each
+ * sentence depends on the model (OpenAI times sentences with whisper-1, not with its gpt-4o
+ * transcribers), so it follows `setting.model` rather than the vendor's starting model. `vendor`
+ * null: an address the person typed, `setting.baseUrl` being that address.
+ */
+export function chosenSpeechTags(
+  vendor: Vendor | null,
+  setting: { provider: ProviderKind; baseUrl: string | null; model: string },
+): CatalogTag[] {
+  const tags = speechTags({ ...(vendor?.speech ?? TYPED_SPEECH), timing: speechTiming(setting) });
+  return vendor ? tags : [...tags, { text: "自己填地址" }];
+}
 
 type SpeechSlot = Extract<ProviderSlot, "asr_primary" | "asr_backup">;
 
