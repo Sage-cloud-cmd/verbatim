@@ -166,6 +166,12 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
   mount(routes.lookupImport, async ({ caller, query }) => ({
     video: await library.lookup(uid(caller), query.pageUrl),
   }));
+  mount(routes.listBilibiliParts, async ({ caller, query }) =>
+    library.bilibiliParts(uid(caller), query.pageUrl),
+  );
+  mount(routes.importBilibiliParts, async ({ caller, body }) =>
+    library.importBilibiliParts(uid(caller), body.pageUrl),
+  );
 
   mount(routes.getProviders, async ({ caller }) => providers.get(uid(caller)));
   mount(routes.putProvider, async ({ caller, params, body }) =>
