@@ -1,23 +1,26 @@
 import { type Browser, browser } from "wxt/browser";
-import { recognizePage } from "../capture/pages";
+import { recognizePage, type XiaoeShopLookup, xiaoeCoursePage } from "../capture/pages";
 import { coursePage } from "../capture/xuecheng";
 import type { Result } from "../lib/api";
 import { sendToTab } from "./tabs";
+import { shopLookup } from "./xiaoe-shops";
 
 const POPUP = "popup.html";
 
 /**
- * The toolbar button shows the popup, except on a single video's page and a 学丞 course page: there
- * it opens and closes the in-page panel directly (`action.onClicked` only fires for a tab without
- * a popup).
+ * The toolbar button shows the popup, except on a single video's page and a 学丞 or 小鹅通 course
+ * page: there it opens and closes the in-page panel directly (`action.onClicked` only fires for a
+ * tab without a popup). `xiaoeShop` knows the 小鹅通 shops on their own domains.
  */
-export function popupFor(url: string | undefined): string {
-  return recognizePage(url) || coursePage(url) ? "" : POPUP;
+export function popupFor(url: string | undefined, xiaoeShop?: XiaoeShopLookup): string {
+  return recognizePage(url, xiaoeShop) || coursePage(url) || xiaoeCoursePage(url, xiaoeShop)
+    ? ""
+    : POPUP;
 }
 
 export async function syncActionPopup(tab: Browser.tabs.Tab): Promise<void> {
   if (tab.id === undefined) return;
-  await browser.action.setPopup({ tabId: tab.id, popup: popupFor(tab.url) });
+  await browser.action.setPopup({ tabId: tab.id, popup: popupFor(tab.url, await shopLookup()) });
 }
 
 export async function syncAllActionPopups(): Promise<void> {
