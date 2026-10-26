@@ -51,28 +51,52 @@ export function partName(title: string): string {
   return splitHashtags(title).text.trim() || title.trim() || "（无标题）";
 }
 
-export type PartDot = "done" | "busy" | "queued" | "failed";
+/** What the contents say by a part that needs a look: quiet while it is worked on, alert when stuck. */
+export type PartFlag = { tone: "quiet" | "alert"; label: string };
 
-/** The small dot by a part in the contents: where its transcript stands. */
-export function partDot(video: Pick<VideoSummary, "transcript">): PartDot {
+/**
+ * The mark by a part in the contents. A part that is done (transcribed, with notes) has none, so
+ * the few that need attention stand out. No notes model set up is the whole library's matter,
+ * said once by the overview, not on every part.
+ */
+export function partFlag(video: Pick<VideoSummary, "transcript" | "notes">): PartFlag | null {
   switch (video.transcript.state) {
-    case "ready":
-      return "done";
-    case "failed":
-      return "failed";
     case "queued":
-      return "queued";
+      return { tone: "quiet", label: "排队中" };
+    case "fetching":
+    case "transcribing":
+      return { tone: "quiet", label: "转录中" };
+    case "failed":
+      return { tone: "alert", label: "转录失败" };
+    case "ready":
+      break;
+  }
+  switch (video.notes.state) {
+    case "queued":
+    case "generating":
+      return { tone: "quiet", label: "写笔记中" };
+    case "failed":
+      return { tone: "alert", label: "笔记没写成" };
+    case "none":
+      return { tone: "alert", label: "没有笔记" };
     default:
-      return "busy";
+      return null;
   }
 }
 
-export const dotLabel: Record<PartDot, string> = {
-  done: "完成",
-  busy: "转录中",
-  queued: "排队",
-  failed: "失败",
-};
+/**
+ * Renaming a video: what the field starts with, and the title it saves. A part of a series is
+ * edited without its hashtags, and keeps them (its series' tag is its category) when saved.
+ */
+export function titleEdit(video: Pick<VideoSummary, "title" | "series">): {
+  initial: string;
+  /** Put after what was typed. */
+  suffix: string;
+} {
+  if (!video.series) return { initial: video.title, suffix: "" };
+  const { text, tags } = splitHashtags(video.title);
+  return { initial: text, suffix: tags.length > 0 ? ` ${tags.join(" ")}` : "" };
+}
 
 /** What a part without notes says in their place, going by where it stands. */
 export function partWithoutNotes(video: Pick<VideoSummary, "transcript" | "notes">): string {
