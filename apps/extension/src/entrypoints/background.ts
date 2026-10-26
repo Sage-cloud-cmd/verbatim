@@ -4,10 +4,11 @@ import { defineBackground } from "wxt/utils/define-background";
 import { syncActionPopup, syncAllActionPopups, toggleFromToolbar } from "../background/action";
 import { api } from "../background/api";
 import { bridgePair, bridgeStatus, syncBridgeScript } from "../background/bridge";
-import { captureTab } from "../background/capture";
+import { bilibiliPartCount, captureTab } from "../background/capture";
 import { type CourseTab, courseLesson, courseRequest } from "../background/course-gate";
 import { runImport } from "../background/import";
 import { afterInstall } from "../background/install";
+import { bilibiliPartsPage } from "../background/parts-gate";
 import { readPrefs, writePrefs } from "../background/prefs";
 import { broadcast, sendToTab, tellTab } from "../background/tabs";
 import { checkForUpdate, ensureUpdateAlarm, readUpdate, UPDATE_ALARM } from "../background/update";
@@ -312,6 +313,28 @@ async function handle(
       const tab = await courseTab(tabId, sender);
       if (!tab) return undefined;
       return courseImport(tab, message.request);
+    }
+    case "bilibili_part_count": {
+      const video =
+        tabId !== undefined ? bilibiliPartsPage(sender.tab?.url, message.pageUrl) : null;
+      if (tabId === undefined || !video) return undefined;
+      return { parts: await bilibiliPartCount(tabId, video) };
+    }
+    case "bilibili_parts": {
+      const video =
+        tabId !== undefined ? bilibiliPartsPage(sender.tab?.url, message.pageUrl) : null;
+      if (tabId === undefined || !video) return undefined;
+      return droppableRead(tabId, message.requestId, (signal) =>
+        api.listBilibiliParts(video.pageUrl, signal),
+      );
+    }
+    case "bilibili_parts_import": {
+      const video =
+        tabId !== undefined ? bilibiliPartsPage(sender.tab?.url, message.pageUrl) : null;
+      if (tabId === undefined) return undefined;
+      return video
+        ? api.importBilibiliParts(video.pageUrl)
+        : { ok: false, message: "这个页面不是 B 站视频，请刷新页面后再试。" };
     }
   }
 }

@@ -1,5 +1,7 @@
 import type {
   ApiErrorCode,
+  BilibiliParts,
+  BilibiliPartsImport,
   ImportRequest,
   Notes,
   Segment,
@@ -72,6 +74,15 @@ export type BackgroundRequest =
    * a live lesson's (`xiaoeLiveUrl`), with its replay playlists (`mediaUrl`, `backupMediaUrls`).
    */
   | { type: "course_lookup"; pageUrl: string }
+  /**
+   * From the content script on a Bilibili video page, about the video it shows (`pageUrl`, any of
+   * its parts; `background/parts-gate.ts`): how many parts the page's own video record lists (read
+   * from Bilibili in the page, no Verbatim request), the parts as Verbatim has them, and handing
+   * them all over.
+   */
+  | { type: "bilibili_part_count"; pageUrl: string }
+  | { type: "bilibili_parts"; pageUrl: string; requestId?: string }
+  | { type: "bilibili_parts_import"; pageUrl: string }
   | {
       type: "course_import";
       request: Extract<ImportRequest, { kind: "link" }> | Extract<ImportRequest, { kind: "media" }>;
@@ -137,6 +148,10 @@ export type BackgroundResponse = {
   panel_so_far: Result<TextSoFar>;
   course_lookup: Result<VideoSummary | null>;
   course_import: Result<{ video: VideoSummary; reused: boolean }>;
+  /** `parts`: null when the page's record could not be read. */
+  bilibili_part_count: { parts: number | null };
+  bilibili_parts: Result<BilibiliParts>;
+  bilibili_parts_import: Result<BilibiliPartsImport>;
 };
 
 /**

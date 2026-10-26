@@ -42,11 +42,14 @@ function patience(type: BackgroundRequest["type"]): number {
       return 40_000;
     case "page_state":
     case "course_lookup":
+    case "bilibili_part_count":
+    case "bilibili_parts":
     case "panel_video":
     case "panel_notes":
     case "panel_so_far":
       return 12_000;
     case "video_action":
+    case "bilibili_parts_import":
       return 20_000;
     default:
       return 6_000;
