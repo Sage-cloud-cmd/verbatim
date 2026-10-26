@@ -245,8 +245,9 @@ export function createLibrary(deps: LibraryDeps): Library {
     fields: Pick<VideoRow, "platform" | "sourceUrl" | "sourceKey" | "title"> &
       Partial<Pick<VideoRow, "durationMs" | "language" | "coverSource">>,
     id = newId(),
+    atMs = now(),
   ): typeof videos.$inferInsert {
-    const at = new Date(now());
+    const at = new Date(atMs);
     return { id, userId, ...fields, createdAt: at, updatedAt: at };
   }
 
@@ -285,21 +286,27 @@ export function createLibrary(deps: LibraryDeps): Library {
     source: RecognizedSource,
     known: { title: string; durationMs: number | null },
     priority = transcribePriority(source.platform),
+    atMs = now(),
   ): VideoRow {
     return db.transaction(
       (tx) => {
         assertCanQueue(tx, userId);
         const row = insertVideo(
           tx,
-          newVideo(userId, {
-            platform: source.platform,
-            sourceUrl: source.canonicalUrl,
-            sourceKey: source.sourceKey,
-            title: known.title,
-            durationMs: known.durationMs,
-          }),
+          newVideo(
+            userId,
+            {
+              platform: source.platform,
+              sourceUrl: source.canonicalUrl,
+              sourceKey: source.sourceKey,
+              title: known.title,
+              durationMs: known.durationMs,
+            },
+            undefined,
+            atMs,
+          ),
         );
-        enqueueJob(tx, { videoId: row.id, userId, kind: "transcribe", priority }, now());
+        enqueueJob(tx, { videoId: row.id, userId, kind: "transcribe", priority }, atMs);
         return row;
       },
       { behavior: "immediate" },
@@ -382,6 +389,9 @@ export function createLibrary(deps: LibraryDeps): Library {
    */
   async function importParts(userId: string, pageUrl: string): Promise<BilibiliPartsImport> {
     const listed = await listParts(pageUrl);
+    // Parts added together are added in their order, a millisecond apart, so that the library's
+    // 「最早添加」 and 「最近添加」 list them 1→N and N→1 whichever went into the queue first.
+    const addedAt = now();
     let queued = 0;
     let existing = 0;
     let limitReached = false;
@@ -405,6 +415,7 @@ export function createLibrary(deps: LibraryDeps): Library {
               source,
               { title: part.title, durationMs: part.durationMs },
               priority,
+              addedAt + listed.parts.indexOf(part),
             );
           return "queued";
         } catch (error) {

@@ -183,3 +183,19 @@ test("the parts other than the one the link names wait behind what the person as
   const [p1, p2, p3] = handed.parts.map((part) => part.video?.id);
   expect(claimEverything()).toEqual([p2, later.video.id, p1, p3]);
 });
+
+test("parts added together are listed in their order by when they were added", async () => {
+  // Nine, so that ties broken by the (random) ids could not pass for the order by chance.
+  const nine = Array.from({ length: 9 }, (_, i) => ({
+    p: i + 1,
+    name: `第${i + 1}节`,
+    durationMs: 1,
+  }));
+  const library = partsLibrary(10, async () => ({ title: SERIES, parts: nine }));
+  const handed = await library.importBilibiliParts("alice", `${BV}?p=6`);
+  const ids = handed.parts.map((part) => part.video?.id ?? "missing");
+  const listed = async (sort: "oldest" | "newest") =>
+    (await library.listVideos("alice", { limit: 10, sort })).items.map((video) => video.id);
+  expect(await listed("oldest")).toEqual(ids);
+  expect(await listed("newest")).toEqual([...ids].reverse());
+});
