@@ -74,6 +74,16 @@ export const McpVideo = z.object({
   transcribed_at: IsoDateTime.nullable(),
   transcript: TranscriptState,
   notes: NotesState,
+  /** The series (a course, a multi-part video) it is a part of, and which part; else null. */
+  series: z
+    .object({
+      series_id: Id,
+      title: z.string(),
+      index: z.number().int().positive(),
+      total: z.number().int().positive().nullable(),
+    })
+    .nullable()
+    .optional(),
 });
 export type McpVideo = z.infer<typeof McpVideo>;
 
@@ -186,6 +196,9 @@ export const mcpTools = {
       transcript_state: z
         .enum(["queued", "fetching", "transcribing", "ready", "failed"])
         .optional(),
+      series_id: Id.describe(
+        "Only the parts of this series (from a video's series), in their order.",
+      ).optional(),
       sort: LibrarySort.default("newest"),
       date_field: z.enum(["added", "transcribed"]).default("added"),
       after: IsoDateTime.optional(),
@@ -300,6 +313,42 @@ export const mcpTools = {
        * `recognized_to_seconds`. Absent for a page of the transcript.
        */
       text_so_far: z.object({ recognized_to_seconds: Seconds }).optional(),
+    }),
+  }),
+
+  get_series: tool({
+    title: "Get series",
+    description:
+      "A course or a multi-part video as a whole (a video's series.series_id): its overview, written from its parts' notes, and its parts in order with their states and notes headings. Start here when the user asks about a whole course or how parts relate; read a part with get_video_context or get_transcript. The overview is written by a model from notes: verify facts in the transcript. max_chars budgets the overview and headings; truncation is explicit. This tool never starts a job.",
+    input: z.object({
+      series_id: Id,
+      max_chars: z.number().int().min(1000).max(20_000).default(8000),
+    }),
+    output: z.object({
+      series_id: Id,
+      title: z.string(),
+      platform: Platform,
+      source_url: z.string().nullable(),
+      parts_total: z.number().int().positive().nullable(),
+      detail_url: z.string(),
+      overview: z.object({
+        state: z.enum(["none", "waiting", "writing", "ready", "failed"]),
+        markdown: z.string().nullable(),
+        stale: z.boolean(),
+      }),
+      parts: z.array(
+        z.object({
+          video_id: Id,
+          index: z.number().int().positive(),
+          title: z.string(),
+          duration_seconds: Seconds.nullable(),
+          transcript: TranscriptState,
+          notes: NotesState,
+          /** The `##` headings of its notes, with the time range each covers. */
+          headings: z.array(z.string()),
+        }),
+      ),
+      truncated: z.boolean(),
     }),
   }),
 

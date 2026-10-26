@@ -49,6 +49,20 @@ export type FetchedMedia = {
    * audio-only stream, which has `coverUrl` instead).
    */
   coverPath: string | null;
+  /**
+   * The series the source turned out to be a part of: a Bilibili video's parts (分 P) when it has
+   * several (`key` `bilibili:<bv id lowercase>`, `index` the part, `total` how many, `url` its
+   * first part's page). Absent or null otherwise.
+   */
+  series?: { key: string; title: string; index: number; total: number; url: string } | null;
+};
+
+/** What a series' overview is written from: its parts' notes, in order. */
+export type SeriesOverviewInput = {
+  title: string;
+  platform: Platform;
+  /** Parts without notes are left out; `index` keeps each one's place. */
+  parts: { index: number; title: string; notes: string }[];
 };
 
 export type Progress = (percent: number) => void;
@@ -239,6 +253,15 @@ export interface Platforms {
     signal: AbortSignal,
     onProgress: Progress,
     live?: { onDraft?: (draft: string) => void; onThinking?: (thinking: string) => void },
+  ): Promise<{ markdown: string; model: string }>;
+  /**
+   * A series' overview from its parts' notes (`SeriesOverview` in the contract): a few sentences
+   * on what the whole covers, then one line per part, in Markdown. No live draft.
+   */
+  writeSeriesOverview(
+    input: SeriesOverviewInput,
+    credentials: Credentials,
+    signal: AbortSignal,
   ): Promise<{ markdown: string; model: string }>;
   /**
    * Settings-page calls. A provider that refuses or answers nonsense is `{ ok: false }`; only

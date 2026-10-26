@@ -30,12 +30,29 @@ import { SegmentInput, VideoSummary } from "./library";
  */
 export const PageCover = z.url().max(4_000);
 
+/**
+ * The course a lesson was handed over from (学丞, 小鹅通), for the library to keep its lessons
+ * together and in order. `key` names it stably for the person: `xiaoe:<appId>:<courseId>` or
+ * `xuecheng:<bookId>:<courseId>`, its platform the lesson's own; `index` is the lesson's 1-based
+ * place in the course; `total` how many lessons the course has. A Bilibili video's parts are
+ * grouped by the server itself.
+ */
+export const SeriesInput = z.object({
+  key: z.string().regex(/^(?:xiaoe|xuecheng):[0-9A-Za-z_.-]{1,80}:[0-9A-Za-z_.-]{1,80}$/),
+  title: Title,
+  index: z.number().int().positive().max(10_000),
+  total: z.number().int().positive().max(10_000).optional(),
+  url: z.url().max(2_000).optional(),
+});
+export type SeriesInput = z.infer<typeof SeriesInput>;
+
 export const ImportRequest = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("link"),
     pageUrl: z.url(),
     title: Title.optional(),
     durationMs: Milliseconds.optional(),
+    series: SeriesInput.optional(),
   }),
   z.object({
     kind: z.literal("media"),
@@ -50,6 +67,7 @@ export const ImportRequest = z.discriminatedUnion("kind", [
      */
     backupMediaUrls: z.array(z.url().max(12_000)).max(2).optional(),
     coverUrl: PageCover.optional(),
+    series: SeriesInput.optional(),
   }),
   z.object({
     kind: z.literal("subtitles"),

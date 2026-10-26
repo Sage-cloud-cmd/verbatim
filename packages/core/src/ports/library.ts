@@ -6,11 +6,14 @@ import type {
   CreateVideoResponse,
   ImportRequest,
   LibraryCategories,
+  LibraryItemsPage,
   LibrarySort,
   ListVideosQuery,
   Notes,
   SearchQuery,
   SearchResult,
+  SeriesDetail,
+  SeriesOverview,
   TokenKind,
   TranscriptPage,
   TranscriptQuery,
@@ -51,6 +54,10 @@ export interface Library {
   ): Promise<VideoPage>;
   /** How many videos each category holds, over the whole library. */
   libraryCategories(userId: UserId): Promise<LibraryCategories>;
+  /** `listVideos` with a series' parts folded into one item (`listLibraryItems`). */
+  listLibraryItems(userId: UserId, query: ListVideosQuery): Promise<LibraryItemsPage>;
+  getSeries(userId: UserId, id: string): Promise<SeriesDetail>;
+  regenerateSeriesOverview(userId: UserId, id: string): Promise<SeriesOverview>;
   getVideo(userId: UserId, id: string): Promise<VideoDetail>;
   submit(userId: UserId, request: CreateVideoRequest): Promise<CreateVideoResponse>;
   importFromExtension(userId: UserId, request: ImportRequest): Promise<CreateVideoResponse>;
