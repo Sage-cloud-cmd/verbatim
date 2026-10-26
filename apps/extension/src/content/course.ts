@@ -40,6 +40,11 @@ export type CourseSite<L extends CourseLesson> = {
   groupAction: string;
   /** A button above the groups that sends every one of them; null for none. */
   wholeAction: string | null;
+  /**
+   * A few words for the launcher about the course `key` names (「2 门课」), read before the panel
+   * is opened; null to say nothing. Only a 圈子 has any.
+   */
+  launcherNote?: (key: string) => Promise<string | null>;
 };
 
 /**
@@ -102,6 +107,8 @@ export function createCourseUi<L extends CourseLesson>(
   // ------------------------------------------------------------------ state
 
   let courseKey: string | null = site.identify(location.href);
+  /** What `site.launcherNote` said about `courseKey`. */
+  let note: string | null = null;
   let open = false;
   let stale = false;
   let prefs: Prefs = DEFAULT_PREFS;
@@ -140,6 +147,20 @@ export function createCourseUi<L extends CourseLesson>(
     return createCourseSession<L>({ source: site.source(key, ask), changed: () => render() });
   }
   session = courseKey ? newSession(courseKey) : null;
+
+  function readNote(): void {
+    const key = courseKey;
+    note = null;
+    if (key === null || !site.launcherNote) return;
+    site.launcherNote(key).then(
+      (said) => {
+        if (courseKey !== key) return;
+        note = said;
+        render();
+      },
+      () => undefined,
+    );
+  }
 
   async function refreshConnection(): Promise<void> {
     const state = await ask({ type: "page_state" });
@@ -180,6 +201,7 @@ export function createCourseUi<L extends CourseLesson>(
     courseKey = next;
     session = next ? newSession(next) : null;
     if (!session) open = false;
+    readNote();
     render();
     if (open && paired) void session?.load();
   }
@@ -199,7 +221,7 @@ export function createCourseUi<L extends CourseLesson>(
 
   function render(): void {
     const shownLauncher = !stale && session !== null && !open && prefsKnown && prefs.launcher;
-    launcher.show(shownLauncher ? courseLauncherLabel(session?.state.run ?? null) : null);
+    launcher.show(shownLauncher ? courseLauncherLabel(session?.state.run ?? null, note) : null);
     if (!open || !session) {
       panel.hidden = true;
       if (stale) host.remove();
@@ -379,10 +401,12 @@ export function createCourseUi<L extends CourseLesson>(
     if (!overview) return [];
     const nodes: Node[] = [];
     if (overview.note) nodes.push(h("p", { class: "sub", text: overview.note }));
-    if (s.slots.size === 0) nodes.push(empty(null, "这门课里没有找到视频。"));
+    if (s.slots.size === 0) nodes.push(empty(null, overview.empty ?? "这门课里没有找到视频。"));
     const sending = current.sending();
     const single = s.slots.size === 1;
-    if (site.wholeAction && s.slots.size > 0) {
+    const groupAction = overview.actions?.group ?? site.groupAction;
+    const wholeAction = overview.actions ? overview.actions.whole : site.wholeAction;
+    if (wholeAction && s.slots.size > 0) {
       const count = [...s.slots.values()].reduce((n, slot) => n + (slot.lessons?.length ?? 0), 0);
       nodes.push(
         h(
@@ -393,7 +417,7 @@ export function createCourseUi<L extends CourseLesson>(
             { class: "course-title" },
             h("div", { class: "course-meta", text: count > 0 ? `共 ${count} 节视频` : "" }),
           ),
-          button(site.wholeAction, () => current.sendAll(), {
+          button(wholeAction, () => current.sendAll(), {
             class: "btn primary small",
             disabled: sending,
           }),
@@ -411,10 +435,10 @@ export function createCourseUi<L extends CourseLesson>(
       toggle.setAttribute("aria-expanded", String(slot.open));
       // With a button for the whole course, a course of one group needs no second one.
       const groupButton =
-        site.wholeAction && single
+        wholeAction && single
           ? null
-          : button(site.groupAction, () => current.sendGroup(id), {
-              class: site.wholeAction ? "btn quiet small" : "btn primary small",
+          : button(groupAction, () => current.sendGroup(id), {
+              class: wholeAction ? "btn quiet small" : "btn primary small",
               disabled: sending,
             });
       const section = h(
@@ -532,6 +556,7 @@ export function createCourseUi<L extends CourseLesson>(
   const watcher = setInterval(navigated, 1_000);
 
   // No answer: the defaults will do. Waiting for them for good would never show the launcher.
+  readNote();
   link.readPrefs().then((stored) => {
     prefs = stored;
     prefsKnown = true;

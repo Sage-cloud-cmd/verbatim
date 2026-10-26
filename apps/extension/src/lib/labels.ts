@@ -370,8 +370,12 @@ export function runEndText(
 /** The launcher on a course page: what is under way, or 「转文字」. */
 export function courseLauncherLabel(
   run: { phase: "listing" | "running" | "ended"; progress: RunProgress | null } | null,
+  /** Said after 「转文字」 while nothing runs: a 圈子's 「2 门课」. */
+  note: string | null = null,
 ): { text: string; tone: Tone } {
-  if (!run || run.phase === "ended") return { text: "转文字", tone: "plain" };
+  if (!run || run.phase === "ended") {
+    return { text: note ? `转文字 · ${note}` : "转文字", tone: "plain" };
+  }
   if (run.phase === "listing" || !run.progress) return { text: "读取课程", tone: "busy" };
   if (run.progress.mode === "check") return { text: "核对中", tone: "busy" };
   return { text: `发送 ${run.progress.done}/${run.progress.total}`, tone: "busy" };

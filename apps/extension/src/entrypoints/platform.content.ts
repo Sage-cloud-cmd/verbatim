@@ -1,10 +1,24 @@
 import { type Browser, browser } from "wxt/browser";
 import { defineContentScript } from "wxt/utils/define-content-script";
-import { recognizePage, xiaoeCoursePage } from "../capture/pages";
+import {
+  recognizePage,
+  XIAOE_COMMUNITY_HOST,
+  xiaoeCommunityPage,
+  xiaoeCoursePage,
+} from "../capture/pages";
+import { createXiaoeSite, type XiaoeSite } from "../capture/xiaoe";
+import { type CommunityIds, listCommunityCourses } from "../capture/xiaoe-community";
 import { coursePage } from "../capture/xuecheng";
 import { ALL_PLATFORM_MATCHES } from "../config";
 import { createCourseUi } from "../content/course";
-import { xiaoeSource, xuechengSource } from "../content/course-sources";
+import {
+  type CommunityCourseList,
+  communityTransport,
+  realPace,
+  xiaoeCommunitySource,
+  xiaoeSource,
+  xuechengSource,
+} from "../content/course-sources";
 import { pageCover } from "../content/cover";
 import { createMediaRelay, listenToPage, mediaImport } from "../content/media-relay";
 import { createPageUi } from "../content/panel";
@@ -36,6 +50,8 @@ function courseUi() {
       wholeAction: null,
     });
   }
+  // The 圈子's address may get its `app_id` only after a moment: the panel waits for it.
+  if (location.hostname === XIAOE_COMMUNITY_HOST) return communityUi();
   const course = xiaoeCoursePage(location.href, pageShop);
   if (!course) return null;
   // The page's own title is the course's name; the key keeps it, so the panel has it later.
@@ -67,6 +83,60 @@ function courseUi() {
 }
 
 /**
+ * A 小鹅通 圈子's panel: its 课程, read with the 圈子's own requests. One site per 圈子 keeps the
+ * requests one at a time and spaced; its course list is read once (for the launcher too) and read
+ * again only after it failed.
+ */
+function communityUi() {
+  const keyOf = (href: string) => {
+    const found = xiaoeCommunityPage(href);
+    return found ? JSON.stringify([found.appId, found.communityId]) : null;
+  };
+  const kept = new Map<string, { site: XiaoeSite; courses: CommunityCourseList }>();
+  const reach = (key: string) => {
+    const known = kept.get(key);
+    if (known) return known;
+    const [appId, communityId] = JSON.parse(key) as [string, string];
+    const ids: CommunityIds = { appId, communityId };
+    const site = createXiaoeSite(communityTransport(ids), realPace);
+    let read: ReturnType<CommunityCourseList> | null = null;
+    const courses: CommunityCourseList = (stopped) => {
+      read ??= listCommunityCourses(site, ids, stopped).then((answer) => {
+        if (answer === "stopped" || !answer.ok) read = null;
+        return answer;
+      });
+      return read;
+    };
+    const made = { site, courses };
+    kept.set(key, made);
+    return made;
+  };
+  return createCourseUi({
+    name: "小鹅通",
+    identify: keyOf,
+    source: (key, ask) => {
+      const [appId, communityId] = JSON.parse(key) as [string, string];
+      return xiaoeCommunitySource(
+        { appId, communityId },
+        {
+          lookup: (pageUrl) => ask({ type: "course_lookup", pageUrl }),
+          submit: (request) => ask({ type: "course_import", request }),
+        },
+        reach(key),
+      );
+    },
+    groupAction: "转录这一章",
+    wholeAction: "转录整门课",
+    launcherNote: async (key) => {
+      const answer = await reach(key).courses(() => false);
+      return answer !== "stopped" && answer.ok && answer.value.courses.length > 0
+        ? `${answer.value.courses.length} 门课`
+        : null;
+    },
+  });
+}
+
+/**
  * On every supported video site: hands the background what only this page can see (captions,
  * a lesson's audio address) and hosts the launcher and the in-page reading panel — on a course
  * page, the course panel instead.
@@ -92,7 +162,9 @@ export default defineContentScript({
     ): Promise<CaptureResponse> {
       const page = recognizePage(location.href, pageShop);
       if (!page) {
-        return coursePage(location.href) || xiaoeCoursePage(location.href, pageShop)
+        return coursePage(location.href) ||
+          xiaoeCoursePage(location.href, pageShop) ||
+          xiaoeCommunityPage(location.href)
           ? { ok: false, message: "课节在课程面板里交给 Verbatim。" }
           : { ok: false, message: "这个页面不是支持的视频页面。" };
       }

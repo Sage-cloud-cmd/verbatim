@@ -1,5 +1,10 @@
 import { type Browser, browser } from "wxt/browser";
-import { recognizePage, type XiaoeShopLookup, xiaoeCoursePage } from "../capture/pages";
+import {
+  recognizePage,
+  type XiaoeShopLookup,
+  xiaoeCommunityPage,
+  xiaoeCoursePage,
+} from "../capture/pages";
 import { coursePage } from "../capture/xuecheng";
 import type { Result } from "../lib/api";
 import { sendToTab } from "./tabs";
@@ -13,7 +18,10 @@ const POPUP = "popup.html";
  * tab without a popup). `xiaoeShop` knows the 小鹅通 shops on their own domains.
  */
 export function popupFor(url: string | undefined, xiaoeShop?: XiaoeShopLookup): string {
-  return recognizePage(url, xiaoeShop) || coursePage(url) || xiaoeCoursePage(url, xiaoeShop)
+  return recognizePage(url, xiaoeShop) ||
+    coursePage(url) ||
+    xiaoeCoursePage(url, xiaoeShop) ||
+    xiaoeCommunityPage(url)
     ? ""
     : POPUP;
 }
