@@ -388,7 +388,7 @@ test("saved notes stay up while a rewrite nobody asked for here is written, then
   await notes.poll(writing(null, 0, 2));
   await notes.poll(writing(DRAFT, 50, 2));
   await wait(1_200);
-  expect(notes.look().text).toContain("转录更新了，正在重写笔记，写完自动替换");
+  expect(notes.look().text).toContain("正在重写笔记，写完自动替换");
   expect(notes.buttons()).toContain("编辑");
   expect(notes.buttons()).toContain("复制笔记");
   await notes.poll(readyAt(2));
@@ -454,14 +454,14 @@ test("重新生成 asks first, and says what is lost: the notes as they are, or 
   const { server, notes } = await openSaved();
   await notes.press("重新生成");
   expect(server.sent).toEqual([]);
-  expect(notes.asked()).toBe("会用新生成的版本替换现在的笔记，旧版本不保留。");
+  expect(notes.asked()).toBe("旧版本不保留。");
   await notes.press("取消", "dialog");
   expect(notes.asked()).toBeNull();
   expect(server.sent).toEqual([]);
 
   const edited = await openSaved({ ...saved(OLD, 1), edited: true });
   await edited.notes.press("重新生成");
-  expect(edited.notes.asked()).toBe("你改过这份笔记。重新生成会用 AI 的新版本覆盖你的修改。");
+  expect(edited.notes.asked()).toBe("会覆盖你改过的内容。");
   await edited.notes.press("覆盖并重新生成", "dialog");
   expect(edited.server.sent).toEqual(["POST /api/videos/v1/notes/regenerate"]);
 });
@@ -469,7 +469,7 @@ test("重新生成 asks first, and says what is lost: the notes as they are, or 
 // ------------------------------------------------------------------------- an unsaved edit
 
 const MINE = `${OLD}\n\n我改了十分钟的一段。`;
-const RESTORED = "这是上次没保存的修改，已经恢复。";
+const RESTORED = "已恢复上次没保存的修改";
 
 /** A page left with an edit that was never saved. */
 async function leaveUnsaved() {
@@ -511,7 +511,7 @@ test("an edit made on notes that have since changed is not put over them: the ed
   await leaveUnsaved();
   const { server, notes } = await openSaved(saved(FINAL, 2));
   expect(notes.editing()).toBe(MINE);
-  expect(notes.look().text).toContain("笔记在别处有了新版本");
+  expect(notes.look().text).toContain("笔记在别处更新了");
   expect(notes.look().text).toContain("用我的版本覆盖");
   expect(notes.look().text).not.toContain(RESTORED);
   expect(server.sent).toEqual([]);

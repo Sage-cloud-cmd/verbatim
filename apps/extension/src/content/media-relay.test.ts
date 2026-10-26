@@ -241,8 +241,8 @@ describe("a 小鹅通 lesson whose address cannot be read, again", () => {
       expect(unplayed).toBe(XIAOE_PLAY_FIRST);
       expect(message(outcome, 1, false)).not.toBe(XIAOE_PLAY_FIRST);
     }
-    expect(XIAOE_PLAY_FIRST.indexOf("先让视频在页面上播放几秒")).toBeGreaterThan(-1);
-    expect(XIAOE_PLAY_FIRST.indexOf("先让视频在页面上播放几秒")).toBeLessThan(
+    expect(XIAOE_PLAY_FIRST.indexOf("先让视频播放几秒")).toBeGreaterThan(-1);
+    expect(XIAOE_PLAY_FIRST.indexOf("先让视频播放几秒")).toBeLessThan(
       XIAOE_PLAY_FIRST.indexOf("没登录"),
     );
     expect(XIAOE_PLAY_FIRST).toContain("上传");

@@ -20,7 +20,7 @@ function Step({
   /** undefined while not known yet. */
   done: boolean | undefined;
   title: string;
-  hint: string;
+  hint?: string;
   trail?: ReactNode;
 }) {
   return (
@@ -30,7 +30,7 @@ function Step({
       </span>
       <span className="start-text">
         <b>{title}</b>
-        <span>{hint}</span>
+        {hint ? <span>{hint}</span> : null}
       </span>
       <span className="start-state">{done ? "已完成" : done === undefined ? null : trail}</span>
     </>
@@ -53,18 +53,13 @@ export function GettingStarted() {
     <ol className="start" aria-label="开始使用">
       <li data-done={keysDone === true}>
         <Link to="/settings" hash="providers" className="start-row">
-          <Step n={1} done={keysDone} title="填写服务商 Key" hint="语音识别必填，AI 笔记可选" />
+          <Step n={1} done={keysDone} title="填写服务商 Key" hint="语音识别必填" />
         </Link>
       </li>
       {onPhone ? null : (
         <li data-done={extensionDone === true}>
           <Link to="/connect/extension" className="start-row">
-            <Step
-              n={2}
-              done={extensionDone}
-              title="安装浏览器扩展"
-              hint="小鹅通、YouTube 需要，在电脑上装；B 站、抖音和本地文件不用"
-            />
+            <Step n={2} done={extensionDone} title="安装浏览器扩展" hint="小鹅通、YouTube 才需要" />
           </Link>
         </li>
       )}
@@ -74,12 +69,7 @@ export function GettingStarted() {
           className="start-row"
           onClick={() => document.getElementById("composer-input")?.focus()}
         >
-          <Step
-            n={onPhone ? 2 : 3}
-            done={false}
-            title="粘贴第一个链接或上传文件"
-            hint="用最上面的输入框，或点它右边的上传按钮"
-          />
+          <Step n={onPhone ? 2 : 3} done={false} title="粘贴第一个链接或上传文件" />
         </button>
       </li>
       {onPhone ? (

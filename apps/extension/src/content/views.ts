@@ -1,17 +1,14 @@
 import type { JobError, Notes, NotesState, TranscriptState } from "@verbatim/contract";
 import { formatTimestamp, isSettingsProblem, type Paragraph, speakerLabel } from "@verbatim/core";
-import type { VideoPage } from "../capture/pages";
 import {
   backupText,
   failureText,
   gapsText,
   HAND_OVER_AGAIN_HINT,
-  importHint,
   type Problem,
   problemText,
   retryFailedText,
   SLOW_RETRYING,
-  SO_FAR_HINT,
   SPEAKERS_PENDING,
   soFarLine,
   speakersMissingText,
@@ -82,7 +79,7 @@ export function staleView(actions: ViewActions): Node[] {
   return [
     empty(
       "扩展刚更新过",
-      "扩展刚更新过，刷新这个页面后继续使用。",
+      "刷新页面后继续使用。",
       button("刷新页面", actions.reload, { class: "btn primary" }),
     ),
   ];
@@ -92,7 +89,7 @@ export function connectView(actions: ViewActions): Node[] {
   return [
     empty(
       "还没连接 Verbatim",
-      "在 Verbatim 网站上点「连接扩展」，扩展会自动拿到令牌。",
+      null,
       row(
         button("去连接", actions.connect, { class: "btn primary" }),
         button("手动填写", actions.manual, { class: "btn quiet" }),
@@ -131,7 +128,6 @@ export function slowView(actions: ViewActions): Node[] {
  * is not.
  */
 export function importView(
-  page: VideoPage,
   stage: string | null,
   error: string | null,
   actions: ViewActions,
@@ -141,7 +137,7 @@ export function importView(
   return [
     empty(
       "这个视频还不在 Verbatim 里",
-      importHint(page.platform),
+      null,
       button(label, actions.importPage, { class: "btn primary", disabled: importing }),
       stage === null ? null : h("p", { class: "sub", attrs: { role: "status" }, text: stage }),
       error ? h("p", { class: "error-text", text: error }) : null,
@@ -232,7 +228,7 @@ export function notesView(input: NotesInput, actions: ViewActions): Node[] {
     nodes.push(
       note(
         "warn",
-        "你改过这份笔记。重新生成会用 AI 的新版本覆盖你的修改。",
+        "重新生成会覆盖你改过的笔记。",
         null,
         button("覆盖并重新生成", () => actions.confirmOverwrite(true), { class: "btn primary" }),
         button("取消", () => actions.confirmOverwrite(false)),
@@ -242,12 +238,12 @@ export function notesView(input: NotesInput, actions: ViewActions): Node[] {
 
   switch (state.state) {
     case "waiting":
-      return [empty(null, "原文好了以后会自动生成笔记。")];
+      return [empty(null, "原文好了会自动生成笔记。")];
     case "unconfigured":
       return [
         empty(
           null,
-          "还没有配置写笔记的模型，所以没有生成笔记。",
+          "没配写笔记的模型。",
           button("去设置", actions.settings, { class: "btn primary" }),
         ),
       ];
@@ -255,17 +251,14 @@ export function notesView(input: NotesInput, actions: ViewActions): Node[] {
       return [
         empty(
           null,
-          "这个视频还没有笔记。",
+          "还没有笔记。",
           button("生成笔记", actions.regenerate, { class: "btn primary", disabled: running }),
           errorLine,
         ),
       ];
     case "queued":
       if (!notes) return [empty(null, "笔记排队中…")];
-      nodes.push(
-        note("info", "正在重新生成（排队中），好了会替换下面的笔记。", null),
-        markdown(notes.markdown),
-      );
+      nodes.push(note("info", "重新生成排队中…", null), markdown(notes.markdown));
       return nodes;
     case "generating": {
       const fill = h("i");
@@ -283,10 +276,7 @@ export function notesView(input: NotesInput, actions: ViewActions): Node[] {
         root.setAttribute("aria-busy", "true");
         nodes.push(root);
       } else if (notes) {
-        nodes.push(
-          note("info", "正在重新生成，好了会替换下面的笔记。", null),
-          markdown(notes.markdown),
-        );
+        nodes.push(note("info", "正在重新生成…", null), markdown(notes.markdown));
       } else {
         nodes.push(empty(null, "正在阅读原文…"));
       }
@@ -375,13 +365,8 @@ export function transcriptTop(input: TranscriptInput, actions: ViewActions): Nod
   const running =
     state.state === "queued" || state.state === "fetching" || state.state === "transcribing";
   if (running) {
-    nodes.push(
-      input.readable
-        ? note("info", "正在重新转录，好了会替换下面的原文。", null)
-        : input.partial
-          ? h("p", { class: "sub", text: SO_FAR_HINT })
-          : empty(null, "原文正在生成，好了会自动显示在这里。"),
-    );
+    if (input.readable) nodes.push(note("info", "正在重新转录…", null));
+    else if (!input.partial) nodes.push(empty(null, "原文生成中…"));
   }
   if (state.state === "ready" && state.retryFailed) {
     // The text below is the earlier transcript: say so, why the new one did not come, and try again.
@@ -429,7 +414,7 @@ export function transcriptTop(input: TranscriptInput, actions: ViewActions): Nod
     if (input.problem) nodes.push(readProblem(input.problem, actions));
     else if (!input.partial) nodes.push(empty(null, "正在读取原文…"));
   } else if (input.paragraphs?.length === 0 && state.state === "ready") {
-    nodes.push(empty(null, "这个视频没有识别出文字。"));
+    nodes.push(empty(null, "没有识别出文字。"));
   } else if (input.speakersPending && input.paragraphs !== null) {
     // So that the text re-flowing a little later, with names on it, is no surprise.
     nodes.push(h("p", { class: "sub", attrs: { role: "status" }, text: SPEAKERS_PENDING }));

@@ -197,13 +197,6 @@
   user-select: all;
   word-break: break-all;
 }
-.connect-foot {
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--mute);
-  text-align: center;
-  text-wrap: pretty;
-}
 
 /* ------------------------------------------------------------------ the numbered steps */
 

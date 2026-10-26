@@ -38,7 +38,7 @@ export function notesStatus(state: NotesState): string {
     case "waiting":
       return "笔记等转录完成后生成";
     case "unconfigured":
-      return "没有配置写笔记的模型，不生成笔记";
+      return "没配写笔记的模型";
     case "none":
       return "还没有笔记";
     case "queued":
@@ -81,7 +81,7 @@ export function failureText(what: "转录" | "笔记生成", error: JobError): s
  * transcript on screen is the earlier one, untouched; this says so, and why.
  */
 export function retryFailedText(error: JobError): string {
-  return `重新转录没有成功：${describeJobError(error.code)}。下面还是之前的原文。`;
+  return `重新转录失败：${describeJobError(error.code)}。下面是之前的原文。`;
 }
 
 /**
@@ -89,8 +89,7 @@ export function retryFailedText(error: JobError): string {
  * for it (`VideoDetail.transcribeAgain` is false) — the download itself failed, or the audio was
  * cleared — but the page it came from is right here and can hand it over again.
  */
-export const HAND_OVER_AGAIN_HINT =
-  "服务器上没有这个视频的音频，没法直接重新转录；可以从这个页面重新交给 Verbatim。页面开了很久的话先刷新一下，音频地址会过期。";
+export const HAND_OVER_AGAIN_HINT = "服务器没有音频，请刷新页面后重新交给 Verbatim。";
 
 /** A lookup or status read that failed, as the launcher and the panel show it. */
 export type Problem = {
@@ -103,8 +102,7 @@ export type Problem = {
 export const SLOW_RETRYING = "连接慢，正在重试";
 
 /** An action (hand over, transcribe again, write notes) whose answer never arrived. */
-export const NO_ANSWER =
-  "没等到回音：网络慢，或者浏览器暂停了扩展。状态会自己刷新，没有变化的话再点一次。";
+export const NO_ANSWER = "没等到回音，没变化就再点一次。";
 
 /**
  * `transcriptInfo.backupBecause`: the backup recognizer made this transcript, and why the primary
@@ -114,9 +112,7 @@ export const NO_ANSWER =
  * website and MCP.
  */
 export function backupText(reason: string, partial = false): string {
-  return partial
-    ? `有几段先用的那家没转成，由兜底那家补上：${reason}`
-    : `这次全部是兜底那家转的（先用的那家没转成）：${reason}`;
+  return partial ? `有几段由兜底那家补上：${reason}` : `这次全部由兜底那家转写：${reason}`;
 }
 
 /**
@@ -143,11 +139,8 @@ export function gapsText(gaps: readonly { startMs: number; endMs: number }[]): s
     .map((gap) => `${formatTimestamp(gap.startMs)}–${formatTimestamp(gap.endMs)}`)
     .join("、");
   const more = gaps.length > 3 ? " 等" : "";
-  return `有 ${gaps.length} 段没识别出文字（${named}${more}），原文里这几段是空的。`;
+  return `有 ${gaps.length} 段没识别出文字：${named}${more}`;
 }
-
-/** Above the text recognised so far, while the rest is still being recognised. */
-export const SO_FAR_HINT = "已经识别出来的部分可以先读，后面的会接着出来。";
 
 /**
  * The line under the text recognised so far: how far it reaches, and of how much; once the
@@ -158,13 +151,13 @@ export function soFarLine(
   held: { coveredMs: number; durationMs: number | null; transcriptRevision: number | null },
   finished = false,
 ): string {
-  if (finished || held.transcriptRevision !== null) return "识别完了，正在换成完整的转录…";
-  const total = held.durationMs === null ? "" : `，共 ${formatTimestamp(held.durationMs)}`;
-  return `后面的还在识别…（已出到 ${formatTimestamp(held.coveredMs)}${total}）`;
+  if (finished || held.transcriptRevision !== null) return "识别完了，正在换成完整原文…";
+  const total = held.durationMs === null ? "" : ` / ${formatTimestamp(held.durationMs)}`;
+  return `识别中，已到 ${formatTimestamp(held.coveredMs)}${total}`;
 }
 
 /** `VideoDetail.transcriptInfo.speakersPending`: the text is complete, its speakers are not. */
-export const SPEAKERS_PENDING = "正在区分说话人，完成后会自动标上";
+export const SPEAKERS_PENDING = "正在区分说话人…";
 
 /** What a failed read says: its own reason, or that it is being tried again. */
 export function problemText(problem: Problem): string {
@@ -188,48 +181,34 @@ export function importStageText(
   stage: ImportStage,
   seconds: number,
 ): string {
-  const waited = seconds >= 3 ? `（已经 ${seconds} 秒）` : "";
+  const waited = seconds >= 3 ? ` ${seconds} 秒` : "";
   const media = platform === "douyin" || platform === "xiaoe";
   if (stage === "reading") {
     const what =
       platform === "youtube"
-        ? "正在读取这个视频的字幕…"
+        ? "正在读取字幕…"
         : platform === "bilibili"
-          ? "正在看这个视频有没有字幕…"
-          : "正在从页面读取音频地址…";
+          ? "正在查找字幕…"
+          : "正在读取音频地址…";
     return `${what}${waited}`;
   }
-  if (!media) return `已经交给 Verbatim，等服务器回音…${waited}`;
+  if (!media) return `已提交，等服务器回音…${waited}`;
   // A server that downloads inside the request answers only once it has the audio.
-  const long = seconds >= 10 ? "音频大的时候要等一两分钟。" : "";
-  return `音频地址已经交给 Verbatim，服务器正在取音频…${waited}${long}`;
+  const long = seconds >= 10 ? "，大文件要一两分钟" : "";
+  return `服务器正在取音频…${waited}${long}`;
 }
 
 /** On a page that plays a video the extension cannot take: what it can take on that site. */
 export function unsupportedHint(platform: VideoPage["platform"]): string {
   switch (platform) {
     case "youtube":
-      return "YouTube 目前支持视频、Shorts 和直播回放的页面。";
+      return "只支持视频、Shorts 和直播回放。";
     case "bilibili":
-      return "B 站目前支持普通视频页和番剧、影视的单集页面；课堂、活动页这些还不行。";
+      return "只支持普通视频和番剧、影视单集。";
     case "douyin":
-      return "抖音目前支持单个视频：从列表里点开的视频，或者它自己的页面（地址里有 /video/）。推荐流和图文还不行。";
+      return "只支持点开的单个视频，推荐流不行。";
     case "xiaoe":
-      return "小鹅通目前只支持视频课的播放页面；音频课、直播这些还不行。";
-  }
-}
-
-/** What importing reads from each platform, shown before the person hands a page over. */
-export function importHint(platform: VideoPage["platform"]): string {
-  switch (platform) {
-    case "youtube":
-      return "会读取这个视频的字幕交给 Verbatim。";
-    case "bilibili":
-      return "有字幕就直接用字幕，没有就由服务器转录音频。";
-    case "douyin":
-      return "会把页面加载的音频交给 Verbatim 转录。";
-    case "xiaoe":
-      return "会把页面加载的课程音频交给 Verbatim 转录。";
+      return "只支持视频课的播放页。";
   }
 }
 
@@ -325,12 +304,12 @@ export const SECONDS_PER_LESSON = 2.5;
  * minutes. Lessons already in Verbatim go faster; it is an estimate and says so.
  */
 export function keepPageOpen(lessons: number): string {
-  const ask = "发送期间请别关掉这个页面，可以先去看别的。";
+  const ask = "发送中别关这个页面。";
   if (!(lessons > 0)) return ask;
   const seconds = lessons * SECONDS_PER_LESSON;
-  if (seconds < 50) return `${ask}还要大约 ${Math.max(10, Math.ceil(seconds / 10) * 10)} 秒。`;
+  if (seconds < 50) return `${ask}还要约 ${Math.max(10, Math.ceil(seconds / 10) * 10)} 秒。`;
   const minutes = Math.max(1, Math.round(seconds / 60));
-  return `${ask}还要大约${minutes === 2 ? "两" : ` ${minutes} `}分钟。`;
+  return `${ask}还要约${minutes === 2 ? "两" : ` ${minutes} `}分钟。`;
 }
 
 /**
@@ -344,7 +323,7 @@ export function runEndText(
 ): { tone: "info" | "warn" | "error"; text: string; detail: string | null } | null {
   const sent = progress?.sent ?? 0;
   const check = progress?.mode !== "send";
-  const sentSoFar = sent > 0 ? `这次已发送 ${sent} 节。` : "";
+  const sentSoFar = sent > 0 ? `已发 ${sent} 节。` : "";
   switch (end.kind) {
     case "done": {
       if (check || !progress) return null;
@@ -356,16 +335,15 @@ export function runEndText(
         }
         return {
           tone: "warn",
-          text: "学丞没有给出这节能转录的视频（直播课之类），不支持。",
+          text: "这节没有能转录的视频，不支持。",
           detail: null,
         };
       }
-      const unsupported =
-        progress.unsupported > 0 ? `，${progress.unsupported} 节不支持（直播课之类）` : "";
+      const unsupported = progress.unsupported > 0 ? `，${progress.unsupported} 节不支持` : "";
       return {
         tone: "info",
-        text: `发送完了：这次发送了 ${progress.sent} 节，跳过 ${progress.skipped} 节（已在 Verbatim）${unsupported}。`,
-        detail: progress.sent > 0 ? "转录在 Verbatim 服务器上进行，现在关掉页面也没关系。" : null,
+        text: `发送完了：新发 ${progress.sent} 节，${progress.skipped} 节已有${unsupported}。`,
+        detail: progress.sent > 0 ? "现在可以关掉页面。" : null,
       };
     }
     case "stopped":
@@ -373,13 +351,13 @@ export function runEndText(
         ? null
         : {
             tone: "info",
-            text: `已停下。${sentSoFar}再点一次会接着发，发过的会跳过。`,
+            text: `已停下。${sentSoFar}再点一次接着发。`,
             detail: null,
           };
     case "limit":
       return {
         tone: "warn",
-        text: `Verbatim 里等着转录的视频到上限了，先停在这里。${sentSoFar}等前面的转完再点一次，发过的会自动跳过。`,
+        text: `排队的视频到上限了，先停下。${sentSoFar}等前面转完再点一次。`,
         detail: end.message,
       };
     case "site":

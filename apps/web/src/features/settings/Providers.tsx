@@ -38,26 +38,20 @@ const speechSlots = ["asr_primary", "asr_backup"] as const satisfies readonly Pr
 const slots = [...speechSlots, "llm"] as const satisfies readonly ProviderSlot[];
 
 /** `label`: where a speech service stands in the list (先用 first, 兜底 for the pieces it missed). */
-const slotInfo: Record<
-  ProviderSlot,
-  { title: string; label: string; hint: string; icon: IconName }
-> = {
+const slotInfo: Record<ProviderSlot, { title: string; label: string; icon: IconName }> = {
   asr_primary: {
     title: "语音识别 · 先用",
     label: "先用",
-    hint: "转录时先用它。",
     icon: "graphic_eq",
   },
   asr_backup: {
     title: "语音识别 · 兜底",
     label: "兜底",
-    hint: "先用的那家出错的那几段，由它补上。",
     icon: "settings_backup_restore",
   },
   llm: {
     title: "写笔记的模型",
     label: "写笔记",
-    hint: "不配就只转录，不生成笔记。",
     icon: "edit_note",
   },
 };
@@ -66,14 +60,13 @@ const purposeOf = (slot: ProviderSlot): VendorUse => (slot === "llm" ? "llm" : "
 
 /** The catalog's last choice: an address the person types, for anyone not listed. */
 const OTHER = "other";
-const otherName = (slot: ProviderSlot) =>
-  slot === "llm" ? "其他（自己填接口地址）" : "其他（兼容 OpenAI 的接口）";
+const OTHER_NAME = "其他接口";
 
 /** A catalog choice's tags: none for the notes model, whose list is only names. */
-function tagsOf(slot: ProviderSlot, vendor: Vendor | null): CatalogTag[] {
+function tagsOf(slot: ProviderSlot, vendor: Vendor | null, lead?: CatalogTag): CatalogTag[] {
   if (slot === "llm") return [];
-  if (vendor === null) return typedSpeechTags();
-  return vendor.speech ? speechTags(vendor.speech) : speechTags(TYPED_SPEECH);
+  if (vendor === null) return typedSpeechTags(lead);
+  return speechTags(vendor.speech ?? TYPED_SPEECH, lead);
 }
 
 function Tags({ tags }: { tags: CatalogTag[] }) {
@@ -107,8 +100,8 @@ function VendorCatalog({
   onPick: (vendorId: string) => void;
 }) {
   const vendors = vendorsFor(purposeOf(slot));
-  const marked = (vendorId: string, tags: CatalogTag[]): CatalogTag[] =>
-    taken?.vendorId === vendorId ? [{ text: `已是${taken.label}` }, ...tags] : tags;
+  const mark = (vendorId: string): CatalogTag | undefined =>
+    taken?.vendorId === vendorId ? { text: `已是${taken.label}` } : undefined;
   // Where the keyboard starts in the list: on the vendor chosen, else on the first one.
   const start = current ?? vendors[0]?.id ?? OTHER;
   const row = (vendorId: string, name: string, tags: CatalogTag[]) => (
@@ -132,7 +125,7 @@ function VendorCatalog({
     return (
       <div className="group">
         {vendors.map((v) => row(v.id, v.name, []))}
-        {row(OTHER, otherName(slot), [])}
+        {row(OTHER, OTHER_NAME, [])}
       </div>
     );
   }
@@ -148,8 +141,8 @@ function VendorCatalog({
           <div className="group">
             {vendors
               .filter((v) => v.speech?.region === region)
-              .map((v) => row(v.id, v.name, marked(v.id, tagsOf(slot, v))))}
-            {region === "intl" ? row(OTHER, otherName(slot), tagsOf(slot, null)) : null}
+              .map((v) => row(v.id, v.name, tagsOf(slot, v, mark(v.id))))}
+            {region === "intl" ? row(OTHER, OTHER_NAME, tagsOf(slot, null)) : null}
           </div>
         </div>
       ))}
@@ -225,7 +218,7 @@ const sameForm = (a: Form, b: Form) =>
   a.apiKey === b.apiKey &&
   a.speakers === b.speakers;
 
-const tooMany = "操作太频繁：每分钟最多测试或获取模型列表 10 次，请稍后再试";
+const tooMany = "太频繁了，请一分钟后再试";
 const messageIcon = { ok: "check_circle", warn: "warning", error: "error" } as const;
 
 function errorText(e: unknown): string {
@@ -233,7 +226,7 @@ function errorText(e: unknown): string {
   if (isApiError(e, "validation_failed") && e.fromServer) return e.message;
   return describeError(e, {
     limit_reached: tooMany,
-    validation_failed: "填写的内容不符合要求，请检查接口地址、模型和 Key",
+    validation_failed: "请检查接口地址、模型和 Key",
   });
 }
 
@@ -382,11 +375,10 @@ function SlotEditor({
    */
   function draft(requireModel = true): ProviderDraft | string {
     const model = form.model.trim();
-    if (needsBaseUrl && baseUrl === null) return "请填写接口地址，例如 https://api.example.com/v1";
-    if (requireModel && !/^[\x20-\x7e]{1,100}$/.test(model))
-      return "请填写模型名称（英文、数字和符号，最多 100 个字符）";
+    if (needsBaseUrl && baseUrl === null) return "请填写接口地址";
+    if (requireModel && !/^[\x20-\x7e]{1,100}$/.test(model)) return "请填写正确的模型名称";
     if (!apiKey && !keyReusable && !lender)
-      return saved ? "换了服务商或接口地址，需要重新填写 Key" : "请填写 Key";
+      return saved ? "换了服务商，请重新填写 Key" : "请填写 Key";
     return {
       provider,
       baseUrl: provider === "openai_compatible" ? baseUrl : null,
@@ -438,8 +430,7 @@ function SlotEditor({
         return `服务商返回：${providerMessage}`;
       return `${described}。服务商返回：${providerMessage}`;
     }
-    if (needsBaseUrl && reason === "invalid_response")
-      return "接口地址返回的不是 API 数据：请确认填的是 API 地址（通常以 /v1 结尾），不是网站首页";
+    if (needsBaseUrl && reason === "invalid_response") return "这不是 API 地址，通常以 /v1 结尾";
     return described;
   }
 
@@ -457,7 +448,7 @@ function SlotEditor({
     const rekey = body.apiKey === undefined;
     return {
       tone: rekey ? "warn" : outcome.tone,
-      text: `接口地址已补上 /v1（原地址打开的是网页，不是接口）。${outcome.text}${rekey ? "保存前请重新填写 Key。" : ""}`,
+      text: `已补上 /v1。${outcome.text}${rekey ? "请重新填写 Key。" : ""}`,
     };
   }
 
@@ -479,13 +470,13 @@ function SlotEditor({
       result.modelMissing
         ? {
             tone: "warn",
-            text: `Key 可用，但服务商的模型列表里没有「${body.model}」，请检查模型名称。`,
+            text: `Key 可用，但没有「${body.model}」这个模型。`,
           }
         : {
             tone: "ok",
             text: result.heard
               ? `测试通过：${slot === "llm" ? "模型回复" : "识别出"}「${result.heard}」。`
-              : "测试通过，可以使用。",
+              : "测试通过。",
           },
     );
   }
@@ -523,10 +514,10 @@ function SlotEditor({
           result.baseUrl,
           body,
           result.models.length === 0
-            ? { tone: "warn", text: "服务商没有返回可用的模型。" }
+            ? { tone: "warn", text: "没有可用的模型。" }
             : {
                 tone: "ok",
-                text: `获取到 ${result.models.length} 个模型${result.filtered ? "（已按用途筛选）" : ""}，点一下即可选用。`,
+                text: `找到 ${result.models.length} 个模型，点一下选用。`,
               },
         ),
       );
@@ -550,7 +541,7 @@ function SlotEditor({
   function offerForce(shown: Form, message: Message) {
     setMessage({
       tone: message.tone,
-      text: `${sentence(message.text)}如确认无误，可点「仍然保存」。`,
+      text: `${sentence(message.text)}确认没问题可点「仍然保存」。`,
       forceFor: shown,
     });
   }
@@ -597,7 +588,7 @@ function SlotEditor({
     void run("delete", async (signal) => {
       const next = await api("deleteProvider", { params: { slot } });
       queryClient.setQueryData(keys.providers, next);
-      toast.success(`已删除「${info.title}」的配置${promotes ? "，兜底那家改为先用" : ""}`);
+      toast.success(`已删除「${info.title}」${promotes ? "，兜底改为先用" : ""}`);
       if (!signal.aborted) onDone();
     });
   }
@@ -644,14 +635,14 @@ function SlotEditor({
             <Icon name="error" />
             <LongText
               className="note-text"
-              text={`${formatRelative(saved.refused.at)}转录时被拒：${saved.refused.detail}。处理好以后保存一次，这条提示就会消失。`}
+              text={`${formatRelative(saved.refused.at)}被拒：${saved.refused.detail}。处理好后保存一次。`}
             />
           </p>
         ) : null}
         <Field label="服务商">
           <div className="vendor-chosen">
             <span className="vendor-chosen-text">
-              <b>{vendor?.name ?? otherName(slot)}</b>
+              <b>{vendor?.name ?? OTHER_NAME}</b>
               <Tags
                 tags={
                   slot === "llm"
@@ -671,12 +662,12 @@ function SlotEditor({
           </div>
           {sameAsOther ? (
             <p className="vendor-same">
-              先用和兜底是同一家，欠费或出故障时会一起失败，最好选另一家。
+              {`和${otherSpeech ? slotInfo[otherSpeech.slot].label : ""}是同一家，欠费会一起停`}
             </p>
           ) : null}
         </Field>
         {needsBaseUrl ? (
-          <Field label="接口地址（OpenAI 兼容）" htmlFor={`${id}-url`}>
+          <Field label="接口地址" htmlFor={`${id}-url`}>
             <input
               id={`${id}-url`}
               className="input"
@@ -708,9 +699,9 @@ function SlotEditor({
               value={form.apiKey}
               placeholder={
                 saved?.keyHint && keyReusable
-                  ? `已保存 ····${saved.keyHint}，留空则沿用`
+                  ? `已保存 ····${saved.keyHint}，留空沿用`
                   : lender
-                    ? `留空则沿用${lender.keyHint ? ` ····${lender.keyHint}` : ""}（${slotInfo[lender.slot].title}）`
+                    ? `留空沿用${lender.keyHint ? ` ····${lender.keyHint}` : ""}（${slotInfo[lender.slot].label}）`
                     : "API Key"
               }
               onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
@@ -772,9 +763,7 @@ function SlotEditor({
               checked={form.speakers}
               onChange={(speakers) => setForm({ ...form, speakers })}
             />
-            <p className="settings-hint">
-              访谈、对谈这类多人视频才需要。开了会把整段音频另外再识别一遍，费用约多一倍；学丞课程始终不分。
-            </p>
+            <p className="settings-hint">多人对谈才需要，费用约翻倍</p>
           </div>
         ) : null}
 
@@ -793,8 +782,8 @@ function SlotEditor({
           <div className="confirm-inline">
             <span>
               {slot === "llm"
-                ? "删除后新视频不再生成笔记，已有的笔记保留。"
-                : `删除后，这一家不再用于转录。${promotes ? "兜底那家会改为先用。" : ""}`}
+                ? "删除后不再生成新笔记。"
+                : `删除后不再用它转录。${promotes ? "兜底会改为先用。" : ""}`}
             </span>
             <div>
               <button
@@ -924,9 +913,7 @@ export function ProvidersSection() {
 
   return (
     <section className="settings-part" aria-label="服务商">
-      <p className="settings-hint">
-        每个人用自己的 Key，费用各自承担。Key 加密保存，只显示最后 4 位。
-      </p>
+      <p className="settings-hint">用你自己的 Key，费用自理。</p>
       {providers.isError ? (
         <ErrorNote
           message={describeError(providers.error)}
@@ -967,9 +954,7 @@ export function ProvidersSection() {
         ) : null}
         {providers.data ? (
           <p className="settings-foot">
-            {speech.length === 0
-              ? "转录要先配好一家语音识别服务。"
-              : "转录时先用第一家；它出错的那几段交给兜底那家补上。只配一家也能用。"}
+            {speech.length === 0 ? "至少配一家才能转录" : "先用出错的段落，由兜底补上"}
           </p>
         ) : null}
       </section>
@@ -993,7 +978,7 @@ export function ProvidersSection() {
               </span>
               <span className="group-text">
                 <b>{providers.isPending ? "加载中…" : "未配置"}</b>
-                <span>{slotInfo.llm.hint}</span>
+                <span>不配就不生成笔记</span>
               </span>
               <Icon name="chevron_right" className="group-chevron" />
             </button>
@@ -1004,11 +989,6 @@ export function ProvidersSection() {
       <Sheet
         open={open !== null}
         title={open ? slotInfo[open].title : ""}
-        subtitle={
-          open
-            ? `${slotInfo[open].hint}${editing ? ` 上次保存于${formatRelative(editing.updatedAt)}。` : ""}`
-            : undefined
-        }
         onClose={() => setOpen(null)}
       >
         {open ? (

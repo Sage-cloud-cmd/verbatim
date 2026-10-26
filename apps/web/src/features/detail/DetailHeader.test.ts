@@ -172,7 +172,7 @@ test("deleting from the top bar while the notes have an edit not saved asks firs
   await video.type("我改过的笔记");
 
   await video.pressDelete();
-  expect(video.asked()).toBe("笔记还有没保存的修改，删除视频会一起丢掉。");
+  expect(video.asked()).toBe("笔记里没保存的修改会一起丢掉。");
   await wait(10_000);
   expect(deleted).toEqual([]);
   expect(video.at()).toBe("/videos/v1");
@@ -223,7 +223,7 @@ test("an edit brought back after a reload is as unsaved as one just typed", asyn
   const video = await openVideoPage();
   expect(video.editing()).toBe("上次没保存的修改");
   await video.pressDelete();
-  expect(video.asked()).toBe("笔记还有没保存的修改，删除视频会一起丢掉。");
+  expect(video.asked()).toBe("笔记里没保存的修改会一起丢掉。");
   expect(video.at()).toBe("/videos/v1");
 });
 

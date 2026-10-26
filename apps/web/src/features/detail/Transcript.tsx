@@ -223,7 +223,7 @@ export function Transcript({
       </div>
       {info?.speakersPending && !awaited ? (
         <p className="transcript-note" role="status">
-          正在区分说话人，完成后会自动标上
+          正在区分说话人
         </p>
       ) : null}
       {t.state === "ready" && info?.backupBecause ? (
@@ -231,9 +231,7 @@ export function Transcript({
           {/* Both recognizers named (" + "): the backup was tried on the stretches the primary
               left, and may have heard nothing there; the reason says which. Said the same way
               by the extension and DeepTutor. */}
-          {info.engine?.includes(" + ")
-            ? "有几段先用的那家没转成，由兜底那家补上："
-            : "这次全部是兜底那家转的（先用的那家没转成）："}
+          {info.engine?.includes(" + ") ? "有几段由兜底那家补上：" : "这次全部由兜底那家转写："}
           {info.backupBecause}
         </p>
       ) : null}
@@ -269,7 +267,7 @@ export function Transcript({
               <Icon name="error" />
               <span className="note-text">
                 重新转录没成功：{describeJobError(t.retryFailed.code)}
-                。下面是上一次的原文，照常可看。
+                。下面是上次的原文。
                 {t.retryFailed.detail ? (
                   <LongText className="job-detail" text={t.retryFailed.detail} lines={2} />
                 ) : null}

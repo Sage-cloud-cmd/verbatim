@@ -337,9 +337,7 @@ export function createPageUi() {
       const problem = s.problem;
       const error = s.actionError?.action === "import" ? s.actionError.message : null;
       if (s.busy === "import") {
-        drawSingle(`import:${page.pageUrl}:${stage}`, () =>
-          importView(page, stage ?? "", null, actions),
-        );
+        drawSingle(`import:${page.pageUrl}:${stage}`, () => importView(stage ?? "", null, actions));
       } else if (problem?.transient === "slow") {
         drawSingle("slow", () => slowView(actions));
       } else if (problem) {
@@ -352,9 +350,7 @@ export function createPageUi() {
       } else if (!s.tab.paired) {
         drawSingle("connect", () => connectView(actions));
       } else {
-        drawSingle(`import:${page.pageUrl}::${error}`, () =>
-          importView(page, null, error, actions),
-        );
+        drawSingle(`import:${page.pageUrl}::${error}`, () => importView(null, error, actions));
       }
       return;
     }
