@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import type { ProviderKind, ProviderSlot } from "@verbatim/contract";
-import { hostOwner, keySource, typedBaseUrl, VENDORS, vendorOf, vendorsFor } from "./providers";
+import {
+  hostOwner,
+  keySource,
+  speechTiming,
+  typedBaseUrl,
+  VENDORS,
+  vendorOf,
+  vendorsFor,
+} from "./providers";
 
 type Stored = { provider: ProviderKind; baseUrl: string | null };
 const example: Stored = { provider: "openai_compatible", baseUrl: "https://api.example.com/v1" };
@@ -102,4 +110,25 @@ test("a typed address on a vendor's own domain is named after the vendor; anyone
   expect(hostOwner("https://notaliyuncs.com/v1")).toBeNull();
   expect(hostOwner("not an address")).toBeNull();
   expect(hostOwner(null)).toBeNull();
+});
+
+test("the catalog's timing follows the model: OpenAI-style vendors time sentences only with whisper", () => {
+  const openai = { provider: "openai_compatible" as const, baseUrl: "https://api.openai.com/v1/" };
+  const groq = {
+    provider: "openai_compatible" as const,
+    baseUrl: "https://api.groq.com/openai/v1",
+  };
+  expect(speechTiming({ ...openai, model: "whisper-1" })).toBe("sentence");
+  expect(speechTiming({ ...openai, model: "gpt-4o-transcribe" })).toBe("estimated");
+  expect(speechTiming({ ...groq, model: "whisper-large-v3-turbo" })).toBe("sentence");
+  expect(speechTiming({ ...groq, model: "distil-whisper" })).toBe("estimated");
+  expect(
+    speechTiming({
+      provider: "openai_compatible",
+      baseUrl: "https://x.example/v1",
+      model: "whisper-1",
+    }),
+  ).toBe("estimated");
+  expect(speechTiming({ provider: "dashscope", baseUrl: null, model: "any" })).toBe("word");
+  expect(speechTiming({ provider: "siliconflow", baseUrl: null, model: "any" })).toBe("estimated");
 });
