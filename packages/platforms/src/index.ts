@@ -23,7 +23,7 @@ export { checkBaseUrl } from "./net/url-safety";
 
 /**
  * The real `Platforms`: bilibili, public douyin videos, public media and 学丞 lesson MP4s fetched
- * by the server, xiaoe (and douyin) audio handed over by the extension, covers re-encoded from the
+ * by the server, xiaoe (and douyin) audio and 小鹅通 replays handed over by the extension, covers re-encoded from the
  * media or the platform's image, speech recognition by 百炼, 火山引擎, ElevenLabs and
  * OpenAI-compatible APIs, and notes from an OpenAI-compatible LLM. Stateless apart from
  * bilibili's guest cookie and the gate that keeps requests to douyin few and stops them when it
@@ -46,11 +46,21 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
   return {
     recognize: createRecognizer(platformHttp),
 
-    downloadEphemeral: (source, mediaUrl, destDir, signal) =>
+    downloadEphemeral: (source, mediaUrls, destDir, signal) =>
       downloadEphemeral(
-        { ...providerHttp, maxBytes: config.maxEphemeralBytes },
+        {
+          ...providerHttp,
+          maxBytes: config.maxEphemeralBytes,
+          replay: {
+            tools,
+            maxBytes: config.maxReplayBytes,
+            maxDurationMs: config.maxDurationMs,
+            concurrency: config.replayConcurrency,
+            log: (line) => console.log(line),
+          },
+        },
         source,
-        mediaUrl,
+        mediaUrls,
         destDir,
         signal,
       ),
