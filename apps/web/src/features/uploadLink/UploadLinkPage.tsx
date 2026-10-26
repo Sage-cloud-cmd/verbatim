@@ -92,11 +92,11 @@ export function UploadLinkPage() {
           </p>
         ) : link.kind === "missing" ? (
           <Message icon="link_off" title="上传链接没有带过来">
-            换一个浏览器打开时，链接不会跟着过来。请回到 DeepTutor，重新点一次那个链接。
+            请回到 DeepTutor，重新点一次那个链接。
           </Message>
         ) : link.kind === "invalid" ? (
           <Message icon="link_off" title="这个链接打不开">
-            可能复制不完整。回到 DeepTutor 再要一个。
+            链接不完整，回到 DeepTutor 再要一个。
           </Message>
         ) : link.kind === "unreachable" ? (
           <Message
@@ -109,11 +109,11 @@ export function UploadLinkPage() {
               </button>
             }
           >
-            检查一下网络，再试一次。
+            检查网络后重试。
           </Message>
         ) : link.info.state === "expired" ? (
           <Message icon="schedule" title="这个链接过期了">
-            上传链接 24 小时内有效。回到 DeepTutor 再要一个。
+            回到 DeepTutor 再要一个。
           </Message>
         ) : link.info.state === "used" ? (
           <Uploaded info={link.info} justUploaded={link.justUploaded} />
@@ -128,9 +128,6 @@ export function UploadLinkPage() {
           />
         ) : null}
       </main>
-      <footer className="ulink-foot">
-        Verbatim 把视频变成带时间戳的文字，DeepTutor 从这里读。
-      </footer>
     </div>
   );
 }
@@ -216,7 +213,6 @@ function OpenLink({
     <section className="ulink-open">
       <p className="eyebrow">DeepTutor 请你上传</p>
       <h1>{info.title ?? "一个视频或一段录音"}</h1>
-      <p className="ulink-lead">选好文件就会开始上传。传完回到 DeepTutor，它就能读到逐字稿。</p>
 
       {stage.kind === "busy" ? (
         <UploadCard state={stage.progress} onCancel={upload.cancel} />
@@ -267,21 +263,20 @@ function OpenLink({
       <ul className="ulink-hints">
         <li>
           <Icon name="download" />
-          <span>抖音的视频：先在抖音里点「分享」→「保存本地」，再从相册里选。</span>
+          <span>抖音：先「分享」→「保存本地」再选</span>
         </li>
         <li>
           <Icon name="graphic_eq" />
-          <span>录屏要有声音：iPhone 录之前别静音；安卓录屏时，声音选「媒体声音」。</span>
+          <span>录屏要有声音，别静音</span>
         </li>
         <li>
           <Icon name="speed" />
-          <span>大视频只上传声音，省流量也更快。上传时别关这个页面。</span>
+          <span>上传时别关这个页面</span>
         </li>
         <li>
           <Icon name="schedule" />
           <span>
-            最大 {formatBytes(info.maxUploadBytes)}。这个链接只能传一个文件，
-            {hoursLeft(info.expiresAt)}有效。
+            最大 {formatBytes(info.maxUploadBytes)}，限一个文件，{hoursLeft(info.expiresAt)}有效
           </span>
         </li>
       </ul>

@@ -124,7 +124,7 @@ describe("a transcription again that did not work out", () => {
   test("says the text shown is the earlier one, why, and offers to try again", () => {
     clicked.length = 0;
     const nodes = transcriptTop(input({ state: { state: "ready", retryFailed } }), actions);
-    expect(text(nodes)).toContain("重新转录没有成功");
+    expect(text(nodes)).toContain("重新转录失败");
     expect(text(nodes)).toContain("语音识别失败");
     expect(text(nodes)).toContain("之前的原文");
     expect(text(nodes)).toContain("百炼没有回答");
@@ -159,7 +159,7 @@ describe("how the transcript came about", () => {
   test("made by the backup recognizer: why the primary was left, and the way to settings", () => {
     clicked.length = 0;
     const nodes = transcriptTop(input({ info: info({ backupBecause: "百炼账户欠费" }) }), actions);
-    expect(text(nodes)).toContain("这次全部是兜底那家转的（先用的那家没转成）：百炼账户欠费");
+    expect(text(nodes)).toContain("这次全部由兜底那家转写：百炼账户欠费");
     buttons(nodes)
       .find((node) => node.textContent === "去设置")
       ?.click();
@@ -169,7 +169,7 @@ describe("how the transcript came about", () => {
   test("a backup used for only some stretches says so, not that it made, or even heard, them", () => {
     // It may have recognised nothing there either: then the reason says so itself.
     for (const reason of [
-      "百炼响应超时（只有 02:05–04:00 由备用服务识别，其余是主服务识别的）",
+      "百炼响应超时（只有 02:05–04:00 由兜底那家转写，其余是先用的那家转的）",
       "百炼响应超时（02:05–04:00 兜底那家也没听出文字）",
     ]) {
       const said = text(
@@ -178,9 +178,8 @@ describe("how the transcript came about", () => {
           actions,
         ),
       );
-      expect(said).toContain(`有几段先用的那家没转成，由兜底那家补上：${reason}`);
-      expect(said).not.toContain("由备用服务识别：");
-      expect(said).not.toContain("这次是备用服务识别的");
+      expect(said).toContain(`有几段由兜底那家补上：${reason}`);
+      expect(said).not.toContain("这次全部由兜底那家转写");
       expect(said).toContain("去设置");
     }
   });
@@ -206,7 +205,7 @@ describe("how the transcript came about", () => {
 
   test("a transcript made as asked says nothing more, nor does one still being made", () => {
     const plain = text(transcriptTop(input({ info: info() }), actions));
-    expect(plain).not.toContain("备用");
+    expect(plain).not.toContain("兜底");
     expect(plain).not.toContain("没识别出");
     expect(plain).not.toContain("说话人");
     // While transcribing again, what is known is about the transcript being replaced.
@@ -217,25 +216,24 @@ describe("how the transcript came about", () => {
       }),
       actions,
     );
-    expect(text(running)).not.toContain("备用");
+    expect(text(running)).not.toContain("兜底");
     expect(text(running)).not.toContain("没识别出");
   });
 });
 
 describe("the text recognised so far", () => {
-  test("is introduced as such while the rest is recognised, instead of 「原文正在生成」", () => {
+  test("stands in for 「原文生成中」 while the rest is recognised", () => {
     const transcribing: TranscriptState = { state: "transcribing", progress: 40 };
     const reading = transcriptTop(
       input({ state: transcribing, readable: false, paragraphs: null, partial: true }),
       actions,
     );
-    expect(text(reading)).toContain("已经识别出来的部分可以先读");
-    expect(text(reading)).not.toContain("原文正在生成");
+    expect(text(reading)).not.toContain("原文生成中");
     const nothingYet = transcriptTop(
       input({ state: transcribing, readable: false, paragraphs: null, partial: false }),
       actions,
     );
-    expect(text(nothingYet)).toContain("原文正在生成");
+    expect(text(nothingYet)).toContain("原文生成中");
   });
 
   test("stays without a 「正在读取原文」 in front of it while the transcript is on its way", () => {
@@ -247,13 +245,11 @@ describe("the text recognised so far", () => {
 
   test("ends with how far it reaches, then with the swap to come", () => {
     const held = { coveredMs: 960_000, durationMs: 36 * 60_000, transcriptRevision: null };
-    expect(text(soFarFoot(held, false))).toBe("后面的还在识别…（已出到 16:00，共 36:00）");
-    expect(text(soFarFoot({ ...held, durationMs: null }, false))).toBe(
-      "后面的还在识别…（已出到 16:00）",
-    );
-    expect(text(soFarFoot(held, true))).toBe("识别完了，正在换成完整的转录…");
+    expect(text(soFarFoot(held, false))).toBe("识别中，已到 16:00 / 36:00");
+    expect(text(soFarFoot({ ...held, durationMs: null }, false))).toBe("识别中，已到 16:00");
+    expect(text(soFarFoot(held, true))).toBe("识别完了，正在换成完整原文…");
     expect(text(soFarFoot({ ...held, transcriptRevision: 3 }, false))).toBe(
-      "识别完了，正在换成完整的转录…",
+      "识别完了，正在换成完整原文…",
     );
   });
 });

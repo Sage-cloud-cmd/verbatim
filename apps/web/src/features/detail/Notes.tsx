@@ -333,7 +333,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       toast.error(
         describeError(e, {
           conflict: "现在不能重新生成：转录还没完成，或笔记正在生成",
-          validation_failed: "还没有配置写笔记的模型，请先到设置里填写",
+          validation_failed: "请先在设置里配写笔记的模型",
           limit_reached: "操作太频繁，请稍后再试",
         }),
       );
@@ -389,7 +389,6 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
   // line that says so, and give way to the new ones in a single step.
   const hold = run.show === "hold" && (running || awaiting);
   const holdLine = hold && (running || settling);
-  const moved = run.before !== null && polled.revision !== null && polled.revision !== run.before;
   const writing = hold ? null : live || (awaiting ? finished.draft : null) || null;
   const shownDraft = useReveal(writing);
   const reading = notes.data && !draft && !writing ? notes.data : null;
@@ -402,10 +401,10 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
         : "";
   const replacing = writing
     ? notes.data
-      ? "写完会自动整理，替换旧版本。"
-      : "写完会自动整理。"
+      ? "写完替换旧版本。"
+      : ""
     : notes.data
-      ? "生成完成后会替换下面的旧版本。"
+      ? "完成后替换旧版本。"
       : "";
 
   return (
@@ -461,7 +460,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
 
       {n.state === "unconfigured" ? (
         <div className="notes-empty">
-          <p>还没有配置写笔记的模型，所以不会生成笔记。</p>
+          <p>还没配写笔记的模型</p>
           <Link to="/settings" hash="providers" className="btn btn-tinted btn-sm">
             <Icon name="key" />
             去设置
@@ -471,7 +470,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
 
       {n.state === "none" ? (
         <div className="notes-empty">
-          <p>转录完成时还没有配置写笔记的模型，所以还没有笔记。</p>
+          <p>转录时没配模型，还没有笔记</p>
           <button
             type="button"
             className="btn btn-tinted btn-sm"
@@ -487,7 +486,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       {holdLine ? (
         <div className="notes-progress">
           <div className="notes-progress-line" role="status">
-            <b>{moved ? "转录更新了，" : ""}正在重写笔记，写完自动替换</b>
+            <b>正在重写笔记，写完自动替换</b>
           </div>
         </div>
       ) : running || settling ? (
@@ -553,7 +552,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       {n.state === "ready" && n.stale && !draft ? (
         <div className="note note-warn notes-alert">
           <Icon name="history" />
-          <span className="note-text">转录更新过，这份笔记可能过时了。</span>
+          <span className="note-text">转录更新过，笔记可能过时了</span>
           <button
             type="button"
             className="btn btn-card btn-sm"
@@ -602,16 +601,14 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
         >
           {conflict ? (
             <div className="notes-conflict" role="alert">
-              <p>
-                笔记在别处有了新版本（可能是 AI 重新生成，或你在另一个窗口改过）。你的修改还在下面。
-              </p>
+              <p>笔记在别处更新了，你的修改还在下面。</p>
               <div className="notes-editor-actions">
                 <button
                   type="button"
                   className="btn btn-gray btn-sm"
                   onClick={() => void reloadLatest()}
                 >
-                  载入最新版本（放弃我的修改）
+                  放弃修改，载入最新
                 </button>
                 <button
                   type="button"
@@ -626,7 +623,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
           {restored && !conflict ? (
             <div className="note note-ok">
               <Icon name="history" />
-              <span className="note-text">这是上次没保存的修改，已经恢复。</span>
+              <span className="note-text">已恢复上次没保存的修改</span>
               <button
                 type="button"
                 className="btn btn-card btn-sm"
@@ -655,7 +652,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
             maxLength={200_000}
             spellCheck={false}
           />
-          <p className="notes-hint">支持 Markdown；写成 [mm:ss] 的时间戳可以点击跳转。</p>
+          <p className="notes-hint">[mm:ss] 时间戳可点击跳转</p>
           <div className="notes-editor-actions">
             <button type="submit" className="btn btn-primary" disabled={save.isPending || !dirty}>
               {save.isPending ? "保存中…" : "保存"}
@@ -675,11 +672,7 @@ export function Notes({ video, onSeek }: { video: VideoDetail; onSeek: (ms: numb
       <ConfirmDialog
         open={confirmRegenerate}
         title="重新生成笔记？"
-        body={
-          notes.data?.edited
-            ? "你改过这份笔记。重新生成会用 AI 的新版本覆盖你的修改。"
-            : "会用新生成的版本替换现在的笔记，旧版本不保留。"
-        }
+        body={notes.data?.edited ? "会覆盖你改过的内容。" : "旧版本不保留。"}
         confirmLabel={notes.data?.edited ? "覆盖并重新生成" : "重新生成"}
         icon="autorenew"
         busy={regenerate.isPending}

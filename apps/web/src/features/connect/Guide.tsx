@@ -65,7 +65,7 @@ export function StepsGuide({
           return (
             <p className="note note-warn">
               <Icon name="warning" />
-              <span className="note-text">安装包暂时拿不到，请联系管理员。</span>
+              <span className="note-text">安装包拿不到，请联系管理员。</span>
             </p>
           );
         return (
@@ -84,11 +84,7 @@ export function StepsGuide({
           <>
             <div className="copy-row">
               <code>{browser.address}</code>
-              <CopyButton
-                text={browser.address}
-                toastText="已复制，粘贴到新标签页的地址栏，按回车"
-                onCopied={() => reach(index + 1)}
-              />
+              <CopyButton text={browser.address} onCopied={() => reach(index + 1)} />
             </div>
             <AddressSchematic browser={browser} />
           </>
@@ -104,7 +100,6 @@ export function StepsGuide({
                 <span>拖进去没反应？</span>
                 <Icon name="expand_more" className="guide-fallback-caret" />
               </summary>
-              <p>换一种装法：</p>
               <ol>
                 {fallback.steps.map((text) => (
                   <li key={text}>{text}</li>
@@ -144,7 +139,7 @@ export function StepsGuide({
       {env.flavor === "other" ? (
         <p className="note note-warn">
           <Icon name="info" />
-          <span className="note-text">{otherChromiumNote(env.name)}</span>
+          <span className="note-text">{otherChromiumNote}</span>
         </p>
       ) : null}
       <ol className="guide">
@@ -162,7 +157,7 @@ export function StepsGuide({
               </span>
               <div className="guide-body">
                 <h3>{step.title}</h3>
-                <p>{step.body}</p>
+                {step.body ? <p>{step.body}</p> : null}
                 {step.hint ? <p className="guide-hint">{step.hint}</p> : null}
                 {step.warn ? (
                   <p className="note note-warn">
@@ -213,11 +208,6 @@ export function EnvNotice({ env }: { env: BrowserEnv }) {
         <CopyButton
           text={link}
           label="复制链接"
-          toastText={
-            onPhone
-              ? "链接已复制，发到电脑上用 Chrome 或 Edge 打开"
-              : "链接已复制，粘贴到 Chrome 或 Edge 的地址栏"
-          }
           className={env.kind === "unsupported" ? "btn btn-gray" : "btn btn-primary"}
         />
         {notice.phoneGuide ? (
@@ -232,14 +222,13 @@ export function EnvNotice({ env }: { env: BrowserEnv }) {
           </Link>
         ) : null}
       </div>
-      {notice.hint ? <p className="connect-foot">{notice.hint}</p> : null}
     </section>
   );
 }
 
 /** What to do first once the extension is in and connected. */
 export function TryIt({ env }: { env: BrowserEnv }) {
-  const items = tryIt(browserGuideFor(env.flavor), osGuides[env.os]);
+  const items = tryIt(browserGuideFor(env.flavor));
   return (
     <div className="connect-try">
       <h3>试一试</h3>

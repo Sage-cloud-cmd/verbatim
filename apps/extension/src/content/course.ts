@@ -152,15 +152,12 @@ export function createCourseUi() {
     } catch (error) {
       if (error instanceof StaleExtension) {
         lost();
-        return { ok: false, message: "扩展刚更新过，刷新这个页面后再试。" };
+        return { ok: false, message: "扩展刚更新过，请刷新页面再试。" };
       }
       if (error instanceof NoAnswer || error instanceof Dropped) {
-        return {
-          ok: false,
-          message: "没等到 Verbatim 的回音：网络慢，或者浏览器暂停了扩展。再点一次就好。",
-        };
+        return { ok: false, message: "没等到回音，请再点一次。" };
       }
-      return { ok: false, message: "扩展出错了，刷新这个页面后再试。" };
+      return { ok: false, message: "扩展出错了，请刷新页面再试。" };
     }
   }
 
@@ -264,7 +261,7 @@ export function createCourseUi() {
       drawList("stale", () => [
         empty(
           "扩展刚更新过",
-          "刷新这个页面后继续使用。",
+          "刷新页面后继续使用。",
           button("刷新页面", () => location.reload(), { class: "btn primary" }),
         ),
       ]);
@@ -275,7 +272,7 @@ export function createCourseUi() {
       drawList("connect", () => [
         empty(
           "还没连接 Verbatim",
-          "在 Verbatim 网站上点「连接扩展」，扩展会自动拿到令牌。",
+          null,
           h(
             "div",
             { class: "row" },
@@ -419,9 +416,7 @@ export function createCourseUi() {
     if (!book) return [];
     const nodes: Node[] = [];
     if (!book.owned) {
-      nodes.push(
-        h("p", { class: "sub", text: "学丞说这门课你还没买，只有免费的课节能取到视频。" }),
-      );
+      nodes.push(h("p", { class: "sub", text: "这门课没买，只能转免费的课节。" }));
     }
     if (s.slots.size === 0) nodes.push(empty(null, "这门课里没有找到视频。"));
     const sending = current.sending();
@@ -470,7 +465,7 @@ export function createCourseUi() {
           section.append(
             h("p", {
               class: "sub lessons-note",
-              text: listing ? "正在读取课程目录…" : "等前面的任务做完再列出。",
+              text: listing ? "正在读取课程目录…" : "等前面的做完再列出。",
             }),
           );
         } else if (slot.lessons.length === 0) {

@@ -69,13 +69,13 @@ test("a new token that was never copied is not thrown away without asking", asyn
   expect(tokens.sheet().textContent).toContain(TOKEN);
 
   await tokens.close();
-  expect(tokens.asked()).toContain("令牌只显示这一次");
+  expect(tokens.asked()).toContain("令牌还没有复制");
   expect(tokens.sheet().textContent).toContain(TOKEN);
   // Leaving the page (back, a swipe from the edge) would lose it just the same.
   await tokens.press("取消", tokens.container.querySelector("dialog.dialog[open]") as Element);
   await tokens.leave();
   expect(tokens.path()).toBe("/");
-  expect(tokens.asked()).toContain("令牌只显示这一次");
+  expect(tokens.asked()).toContain("令牌还没有复制");
 });
 
 test("once the token has been copied the sheet closes without a question", async () => {
@@ -100,7 +100,7 @@ test("a token that could not be copied says so inside the sheet, which goes on a
   const said = [...tokens.sheet().querySelectorAll("button")].map((b) => b.textContent);
   expect(said.filter((text) => text?.includes("复制失败"))).toHaveLength(2);
   await tokens.close();
-  expect(tokens.asked()).toContain("令牌只显示这一次");
+  expect(tokens.asked()).toContain("令牌还没有复制");
 });
 
 test("copying the request header value counts as having the token", async () => {
@@ -115,7 +115,7 @@ test("copying the request header value counts as having the token", async () => 
 test("the steps promise as many tools as the server offers", async () => {
   const tokens = await openTokens();
   await tokens.create();
-  expect(tokens.sheet().textContent).toContain(`能看到 ${Object.keys(mcpTools).length} 个工具`);
+  expect(tokens.sheet().textContent).toContain(`看到 ${Object.keys(mcpTools).length} 个工具`);
 });
 
 const five = (kind: TokenKind) => [1, 2, 3, 4, 5].map((n) => info(`${kind}${n}`, kind));
@@ -127,11 +127,11 @@ test("a kind that is full says so before a name is typed, and the form starts on
   const create = () =>
     [...tokens.sheet().querySelectorAll("button")].find((b) => b.textContent === "创建令牌");
   // There is room for an extension token: that is what the form offers first.
-  expect(tokens.sheet().textContent).not.toContain("已经有 5 个了");
+  expect(tokens.sheet().textContent).not.toContain("已满 5 个");
   expect(create()?.disabled).toBe(false);
 
   await tokens.press("MCP（AI 工具）", tokens.sheet());
-  expect(tokens.sheet().textContent).toContain("MCP（AI 工具）令牌已经有 5 个了");
+  expect(tokens.sheet().textContent).toContain("MCP（AI 工具）令牌已满 5 个");
   expect(create()?.disabled).toBe(true);
 
   await tokens.press("浏览器扩展", tokens.sheet());
@@ -160,7 +160,7 @@ test("a token created after its form was cancelled is reported, not shown to who
 
   await answer({ json: { token: TOKEN, info: { ...info("late", "mcp"), name: "DeepTutor" } } });
   expect(tokens.sheetOpen()).toBe(false);
-  expect(page.toasts().join()).toContain("令牌「DeepTutor」已经创建");
+  expect(page.toasts().join()).toContain("令牌「DeepTutor」已创建");
   expect(page.toasts().join()).toContain("删掉");
   await page.fire(tokens.newButton(), "click");
   expect(tokens.sheet().querySelector("form")).not.toBeNull();

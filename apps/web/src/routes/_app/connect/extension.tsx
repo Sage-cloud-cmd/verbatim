@@ -9,11 +9,7 @@ import { keys } from "../../../api/queries";
 import { Icon, type IconName } from "../../../components/Icon";
 import { markSessionExpired } from "../../../components/status";
 import { toast } from "../../../components/toast";
-import {
-  browserGuideFor,
-  oldFolderNote,
-  updateIntro,
-} from "../../../features/connect/browserGuide";
+import { browserGuideFor, updateIntro } from "../../../features/connect/browserGuide";
 import { EnvNotice, StepsGuide, Troubles, TryIt } from "../../../features/connect/Guide";
 import { useInstallGuideDrops } from "../../../features/library/FileDrop";
 import { currentBrowser } from "../../../lib/browser";
@@ -95,7 +91,7 @@ function ConnectExtensionPage() {
       const { created, replaced } = await createExtensionToken(api, name);
       tokenId = created.info.id;
       // A token went to make room: say which, in case another browser was still using it.
-      if (replaced) toast.info(`扩展令牌已满 5 个，已自动删掉最久没用的「${replaced.name}」`);
+      if (replaced) toast.info(`令牌满了，已删掉最久没用的「${replaced.name}」`);
       setPair({ kind: "pairing" });
       const ok = await pairExtension(created.token);
       if (ok) {
@@ -199,13 +195,7 @@ function ConnectExtensionPage() {
               {view.icon ? <Icon name={view.icon} /> : <span className="connect-spinner" />}
             </span>
             <h2>{view.title}</h2>
-            <p>{view.body}</p>
-            {mode.kind === "ready" && oldVersion && oldVersion !== mode.presence.version ? (
-              <div className="note note-ok">
-                <Icon name="check_circle" />
-                <span className="note-text">{oldFolderNote(oldVersion)}</span>
-              </div>
-            ) : null}
+            {view.body ? <p>{view.body}</p> : null}
           </div>
 
           {mode.kind === "ready" ? <TryIt env={env} /> : null}
@@ -324,14 +314,14 @@ function describe(
         icon: null,
         tone: "on",
         title: "正在检测扩展…",
-        body: "稍等一下，正在看这个浏览器里有没有装 Verbatim 扩展。",
+        body: "",
       };
     case "install":
       return {
         icon: "extension_off",
         tone: "mute",
         title: "这个浏览器里还没有 Verbatim 扩展",
-        body: "按下面的步骤装好，大约 2 分钟。装好后这个页面会自动连接，不用刷新。",
+        body: "",
       };
     case "update":
       return {
@@ -346,13 +336,13 @@ function describe(
             icon: null,
             tone: "on",
             title: "正在连接扩展…",
-            body: "令牌已生成，正在交给扩展保存。",
+            body: "",
           }
         : {
             icon: null,
             tone: "on",
             title: sawAbsent ? "装好了，正在连接…" : "正在连接扩展…",
-            body: `会创建一个名为「${mode.pair.kind === "token" ? mode.pair.name : "浏览器扩展"}」的扩展令牌，自动交给扩展，不用手动复制。`,
+            body: "",
           };
     case "failed":
       if (mode.pair.kind === "limit")
@@ -360,14 +350,14 @@ function describe(
           icon: "error",
           tone: "error",
           title: "扩展令牌已经有 5 个了",
-          body: "请先到设置里删掉不用的扩展令牌，再回来重试。",
+          body: "删掉一个不用的，再重试。",
         };
       if (mode.pair.kind === "refused")
         return {
           icon: "error",
           tone: "error",
           title: mode.pair.silent ? "扩展没有回应" : "扩展没有接受这次连接",
-          body: "请确认扩展已启用后重试。刚才生成的令牌已自动删除，不会留下没用的凭据。",
+          body: "确认扩展已启用，再重试。",
         };
       return {
         icon: "error",

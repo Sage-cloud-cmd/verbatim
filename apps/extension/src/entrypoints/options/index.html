@@ -27,18 +27,17 @@
 
     <section class="card">
       <label class="check"><input type="checkbox" id="launcher" checked /> 在视频页面显示悬浮按钮</label>
-      <p class="muted">悬浮按钮停在页面右侧，显示这个视频的状态，点一下打开 Verbatim 面板。关掉后，点浏览器工具栏上的 Verbatim 图标（或按 Alt+Shift+V）也能打开。</p>
+      <p class="muted">关掉后，点工具栏图标打开面板。</p>
     </section>
 
     <section class="card">
       <h2>连接</h2>
-      <p class="muted">通常不用手填：在 Verbatim 设置页点「连接扩展」就会自动连上。连不上时再在这里手动填写。</p>
+      <p class="muted">通常会自动连上，连不上再手填。</p>
       <form id="form">
         <label for="server">服务器地址</label>
         <input id="server" name="server" autocomplete="off" spellcheck="false" placeholder="https://verbatim.example.com" />
-        <p class="muted">https 地址都可以；http 只支持本机 localhost。</p>
         <label for="token">扩展令牌</label>
-        <input id="token" name="token" type="password" autocomplete="off" spellcheck="false" placeholder="留空表示不修改已保存的令牌" />
+        <input id="token" name="token" type="password" autocomplete="off" spellcheck="false" placeholder="留空不修改" />
         <div class="row">
           <button class="primary" type="submit">保存</button>
           <button type="button" id="verify">测试连接</button>
@@ -52,7 +51,7 @@
       <h2>版本</h2>
       <p class="muted" id="installed"></p>
       <p id="release" data-tone="plain" aria-live="polite">正在读取…</p>
-      <p class="muted">从网站下载安装的扩展不会自动更新：有新版本时，工具栏图标上会出现「新」字。</p>
+      <p class="muted">有新版本时，图标上会出现「新」。</p>
       <div class="row">
         <button type="button" id="check-update">检查更新</button>
         <button type="button" id="how-update" class="quiet">怎么更新</button>

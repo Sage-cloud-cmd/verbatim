@@ -32,12 +32,12 @@ function NewToken({ token, kind }: { token: string; kind: TokenKind }) {
   const [steps, setSteps] = useState(true);
   // Until the token (or the header value that carries it) has been copied, closing asks first.
   const [taken, setTaken] = useState(false);
-  useSheetGuard(taken ? null : "令牌只显示这一次，现在还没有复制。");
+  useSheetGuard(taken ? null : "令牌还没有复制。");
   return (
     <div className="new-token">
       <p className="note note-warn">
         <Icon name="warning" />
-        <span className="note-text">令牌只显示这一次，关掉后就看不到了。请现在复制保存。</span>
+        <span className="note-text">令牌只显示这一次，请现在复制。</span>
       </p>
       <div className="copy-row">
         <code>{token}</code>
@@ -57,17 +57,17 @@ function NewToken({ token, kind }: { token: string; kind: TokenKind }) {
             aria-expanded={steps}
             onClick={() => setSteps((s) => !s)}
           >
-            <span>在 DeepTutor 里添加（4 步）</span>
+            <span>在 DeepTutor 里添加</span>
             <Icon name="expand_more" />
           </button>
           {steps ? (
             <ol className="steps">
-              <li>打开 DeepTutor 的「学习空间」，进入「MCP 服务」，点添加。</li>
+              <li>DeepTutor「学习空间」→「MCP 服务」→ 添加</li>
               <li>
-                类型选 <code>streamableHttp</code>，地址填上面的 MCP 地址。
+                类型选 <code>streamableHttp</code>，填上面的地址
               </li>
               <li>
-                添加请求头 <code>Authorization</code>，值为 <code>Bearer &lt;令牌&gt;</code>。
+                请求头 <code>Authorization</code> 填 <code>Bearer &lt;令牌&gt;</code>
                 <CopyButton
                   text={`Bearer ${token}`}
                   label="复制请求头的值"
@@ -76,15 +76,12 @@ function NewToken({ token, kind }: { token: string; kind: TokenKind }) {
                   onCopied={() => setTaken(true)}
                 />
               </li>
-              <li>保存后在 DeepTutor 里测试连接，能看到 {MCP_TOOL_COUNT} 个工具就成功了。</li>
+              <li>保存并测试，看到 {MCP_TOOL_COUNT} 个工具就成功</li>
             </ol>
           ) : null}
         </>
       ) : (
-        <p className="new-token-hint">
-          推荐用「连接扩展」自动配对；也可以在扩展的选项页里手动粘贴这个令牌和服务器地址{" "}
-          {window.location.origin}。
-        </p>
+        <p className="new-token-hint">在扩展选项页粘贴它和地址 {window.location.origin}</p>
       )}
     </div>
   );
@@ -118,9 +115,7 @@ function NewTokenForm({
       void queryClient.invalidateQueries({ queryKey: keys.tokens });
       if (stillOpen()) return onCreated({ token: result.token, kind: result.info.kind });
       // Cancelled while the request was on its way: the token exists and was never shown.
-      toast.error(
-        `令牌「${truncate(result.info.name, 24)}」已经创建，但面板已经关了，令牌没有显示。请在列表里删掉它，再新建一个。`,
-      );
+      toast.error(`令牌「${truncate(result.info.name, 24)}」已创建但没显示，请删掉重建`);
     },
     onError: (e) =>
       setError(
@@ -135,7 +130,7 @@ function NewTokenForm({
     event.preventDefault();
     setError(null);
     if (!name.trim()) {
-      setError("请给令牌起个名字，比如「DeepTutor」");
+      setError("请给令牌起个名字");
       return;
     }
     create.mutate();
@@ -173,7 +168,7 @@ function NewTokenForm({
         <p className="note note-warn">
           <Icon name="warning" />
           <span className="note-text">
-            {tokenKindLabel[kind]}令牌已经有 {MAX_PER_KIND} 个了，请先在列表里删掉不用的。
+            {tokenKindLabel[kind]}令牌已满 {MAX_PER_KIND} 个，先删掉不用的
           </span>
         </p>
       ) : error ? (
@@ -276,17 +271,11 @@ export function TokensSection() {
         ))}
       </div>
       <p className="settings-foot">
-        MCP 令牌给 DeepTutor、Claude 等 AI 工具读你的视频库；扩展令牌给浏览器扩展用。每类最多{" "}
-        {MAX_PER_KIND} 个（MCP {counts.mcp}/{MAX_PER_KIND} · 扩展 {counts.extension}/{MAX_PER_KIND}
-        ）。{allFull ? "两类都满了，要新建请先删掉不用的。" : null}
+        MCP {counts.mcp}/{MAX_PER_KIND} · 扩展 {counts.extension}/{MAX_PER_KIND}
+        {allFull ? "，两类都满了，先删掉不用的" : null}
       </p>
 
-      <Sheet
-        open={adding}
-        title={created ? "新令牌" : "新建访问令牌"}
-        subtitle={created ? undefined : "给令牌起个名字，方便以后辨认是哪个工具在用。"}
-        onClose={close}
-      >
+      <Sheet open={adding} title={created ? "新令牌" : "新建访问令牌"} onClose={close}>
         {created ? (
           <>
             <NewToken token={created.token} kind={created.kind} />
@@ -304,7 +293,7 @@ export function TokensSection() {
       <ConfirmDialog
         open={deleting !== null}
         title={`删除令牌「${truncate(deleting?.name ?? "", 24)}」？`}
-        body="用这个令牌的工具会立刻失去访问，需要重新配置新令牌。"
+        body="用它的工具会立刻断开。"
         confirmLabel="删除"
         busy={remove.isPending}
         onConfirm={() => deleting && remove.mutate(deleting.id)}

@@ -142,7 +142,7 @@ export function DetailBar({ video }: { video: VideoDetail }) {
       <ConfirmDialog
         open={asking}
         title="删除这个视频？"
-        body="笔记还有没保存的修改，删除视频会一起丢掉。"
+        body="笔记里没保存的修改会一起丢掉。"
         confirmLabel="删除"
         icon="delete"
         onConfirm={removeAfterAsking}

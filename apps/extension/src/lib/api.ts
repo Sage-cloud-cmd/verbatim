@@ -43,7 +43,7 @@ export type ApiDeps = {
   clearTimeout?: (handle: unknown) => void;
 };
 
-export const SETTINGS_CHANGED = "扩展连接的账号或服务器刚刚变了，这次结果已作废，请再试一次。";
+export const SETTINGS_CHANGED = "扩展的连接刚变了，请再试一次。";
 
 // How long each kind of request may take. The server is a slow link away (about half a second per
 // round trip, sometimes several), and now and then a request simply never comes back: without a
@@ -71,7 +71,7 @@ const SLOW = "连接慢，Verbatim 服务器还没有回应。";
 
 const errorText: Record<ApiErrorCode, string> = {
   validation_failed: "Verbatim 不接受这次提交的内容。",
-  unauthorized: "扩展的令牌无效或已被吊销：打开 Verbatim 网站的扩展连接页，就会自动重新连上。",
+  unauthorized: "扩展的令牌失效了，请重新连接。",
   forbidden: "这个令牌没有权限做这件事。",
   not_found: "Verbatim 里找不到这个视频。",
   conflict: "视频当前的状态不允许这个操作，稍后再试。",
@@ -152,7 +152,7 @@ export function createApi(deps: ApiDeps) {
     if (!settings.token) {
       return {
         ok: false,
-        message: "扩展还没连接 Verbatim：打开 Verbatim 网站的扩展连接页，就会自动连上。",
+        message: "扩展还没连接 Verbatim。",
       };
     }
     const controller = new AbortController();
@@ -207,8 +207,7 @@ export function createApi(deps: ApiDeps) {
     }
     deps.tokenAccepted?.(settings);
     const parsed = schema.safeParse(payload);
-    if (!parsed.success)
-      return { ok: false, message: "Verbatim 返回的内容和扩展对不上，可能需要更新扩展。" };
+    if (!parsed.success) return { ok: false, message: "扩展可能需要更新。" };
     return { ok: true, value: parsed.data };
   }
 

@@ -53,11 +53,11 @@ async function openAt(hash: string) {
 test("opened without its link, the page says to go back and tap the link again", async () => {
   const shown = await openAt("");
   expect(shown).toContain("请回到 DeepTutor，重新点一次那个链接");
-  expect(shown).not.toContain("复制不完整");
+  expect(shown).not.toContain("链接不完整");
 });
 
 test("a link copied only in part is still called a link that cannot be opened", async () => {
   const shown = await openAt("#copied-only-half");
-  expect(shown).toContain("复制不完整");
+  expect(shown).toContain("链接不完整");
   expect(shown).not.toContain("重新点一次");
 });

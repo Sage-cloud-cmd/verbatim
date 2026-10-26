@@ -336,7 +336,7 @@ test("a timestamp clicked over audio that did not load tries again and plays fro
 
 // ---------------------------------------------------------------- the platform's player or the audio
 
-const TO_AUDIO = "改用音频播放（可精确跳转）";
+const TO_AUDIO = "改用音频播放";
 const TO_EMBED = "改用原站播放器";
 const frameOf = (player: { container: HTMLElement }) => player.container.querySelector("iframe");
 
@@ -440,8 +440,8 @@ test("Douyin, whose player cannot jump, opens on the kept audio until the person
 
 // ---------------------------------------------------------------- the offer at the first B 站 jump
 
-const OFFER = "改用音频，跳转不用重新加载";
-const offered = (player: { text: () => string }) => player.text().includes(OFFER);
+const OFFER = "改用音频";
+const offered = (player: { text: () => string }) => player.text().includes("每跳一次都要重新加载");
 
 test("the first jump in the B 站 player offers the audio, which then plays on from that moment", async () => {
   const player = await openPlayer(kept(BILI));
