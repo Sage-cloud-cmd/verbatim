@@ -1554,6 +1554,58 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     expect(first?.endMs).toBe(second?.startMs as number);
   });
 
+  describe("whisper that times its own sentences", () => {
+    const groq = (model: string): Credentials => ({
+      provider: "openai_compatible",
+      baseUrl: "https://api.groq.com/openai/v1",
+      model,
+      apiKey: KEY,
+    });
+
+    test("on Groq: its sentence times, moved to where the chunk is, and long chunks", async () => {
+      const long = await tones("whisper-long", [15, 15, 15], 1);
+      const { fetch, seen } = fakeFetch(() =>
+        Response.json({
+          text: "一。二。",
+          segments: [
+            { start: 1.5, end: 3.25, text: " 一。" },
+            { start: 40, end: 44.5, text: " 二。" },
+          ],
+        }),
+      );
+      const result = await transcribe(
+        { fetch, userAgent: "test", tools, concurrency: 4 },
+        long,
+        groq("whisper-large-v3-turbo"),
+        new AbortController().signal,
+        () => {},
+      );
+      // 48 s of audio in one request: chunks are not cut at 20 s.
+      expect(seen).toHaveLength(1);
+      expect((seen[0]?.body as FormData | undefined)?.get("response_format")).toBe("verbose_json");
+      expect(result.segments).toEqual([
+        { startMs: 1_500, endMs: 3_250, text: "一。" },
+        { startMs: 40_000, endMs: 44_500, text: "二。" },
+      ]);
+    });
+
+    test("another model there keeps short chunks, estimated times and only model and file", async () => {
+      const long = await tones("whisper-other", [15, 15, 15], 1);
+      const { fetch, seen } = fakeFetch(() => Response.json({ text: "一。" }));
+      await transcribe(
+        { fetch, userAgent: "test", tools, concurrency: 4 },
+        long,
+        groq("distil-whisper-large-v3-en"),
+        new AbortController().signal,
+        () => {},
+      );
+      expect(seen.length).toBeGreaterThanOrEqual(3);
+      for (const request of seen) {
+        expect([...(request.body as FormData).keys()]).toEqual(["model", "file"]);
+      }
+    });
+  });
+
   test("a recording quieter than a pause is sent whole, not taken for silence", async () => {
     // The same audio 20 dB down: its loudest moment is under the level of an ordinary pause.
     const made = Bun.spawnSync([

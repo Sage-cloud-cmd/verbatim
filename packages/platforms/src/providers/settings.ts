@@ -250,7 +250,7 @@ async function probeSpeech(
 ): Promise<string> {
   const heard = (
     await transcribeWav(ctx, base, credentials, speechClip().wav, policy, signal)
-  ).trim();
+  ).text.trim();
   if (heard === "") throw invalidResponse("测试语音没有识别出文字");
   return heard.slice(0, 200);
 }
