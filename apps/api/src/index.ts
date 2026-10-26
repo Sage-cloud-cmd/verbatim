@@ -20,6 +20,9 @@ if (import.meta.main) {
   console.log(
     `Verbatim API listening on http://${config.host}:${http.port} (public ${config.publicOrigin})`,
   );
+  server.backfillSeries().catch((error: unknown) => {
+    console.error("putting earlier videos into series failed:", error);
+  });
   let stopping = false;
   const stop = () => {
     // Asked a second time: stop waiting for what is in flight.

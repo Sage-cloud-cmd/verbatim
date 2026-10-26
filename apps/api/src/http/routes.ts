@@ -11,7 +11,7 @@ import {
 } from "@verbatim/db";
 import { type Admin, roleOf } from "../admin";
 import type { ServerLimits } from "../config";
-import { exportVideo } from "../library/export";
+import { exportSeries, exportVideo } from "../library/export";
 import { textSoFar } from "../library/so-far";
 import { serveCover, serveMedia } from "../media";
 import type { Providers } from "../providers";
@@ -94,6 +94,16 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
 
   mount(routes.listVideos, async ({ caller, query }) => library.listVideos(uid(caller), query));
   mount(routes.libraryCategories, async ({ caller }) => library.libraryCategories(uid(caller)));
+  mount(routes.listLibraryItems, async ({ caller, query }) =>
+    library.listLibraryItems(uid(caller), query),
+  );
+  mount(routes.getSeries, async ({ caller, params }) => library.getSeries(uid(caller), params.id));
+  mount(routes.regenerateSeriesOverview, async ({ caller, params }) =>
+    library.regenerateSeriesOverview(uid(caller), params.id),
+  );
+  mount(routes.exportSeries, async ({ caller, params, query }) =>
+    exportSeries(db, uid(caller), params.id, query.format),
+  );
   mount(routes.createVideo, async ({ caller, body }) => library.submit(uid(caller), body));
   mount(routes.getVideo, async ({ caller, params }) => library.getVideo(uid(caller), params.id));
   mount(routes.patchVideo, async ({ caller, params, body }) =>

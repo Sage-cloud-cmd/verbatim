@@ -6,12 +6,18 @@ import {
   loadStatusInputs,
   type NotesRow,
   runningNotesLive,
+  type SeriesPlace,
+  seriesPlaces,
   speakersPending,
   type TranscriptRow,
   type VideoRow,
 } from "@verbatim/db";
 
-function toSummary(video: VideoRow, status: VideoStatusInput): VideoSummary {
+function toSummary(
+  video: VideoRow,
+  status: VideoStatusInput,
+  place: SeriesPlace | undefined,
+): VideoSummary {
   return {
     id: video.id,
     title: video.title,
@@ -24,19 +30,19 @@ function toSummary(video: VideoRow, status: VideoStatusInput): VideoSummary {
     transcript: transcriptState(status),
     notes: notesState(status),
     coverUrl: coverPath(video.id, video.coverAt),
+    series: place ?? null,
   };
 }
 
 export function summaries(conn: Conn, userId: string, rows: readonly VideoRow[]): VideoSummary[] {
-  const inputs = loadStatusInputs(
-    conn,
-    userId,
-    rows.map((r) => r.id),
-  );
+  const ids = rows.map((r) => r.id);
+  const inputs = loadStatusInputs(conn, userId, ids);
+  // Read afresh rather than from `rows`: a row may predate the video's being put in a series.
+  const places = seriesPlaces(conn, userId, ids);
   return rows.map((row) => {
     const status = inputs.get(row.id);
     if (!status) throw new Error(`status missing for video ${row.id}`);
-    return toSummary(row, status);
+    return toSummary(row, status, places.get(row.id));
   });
 }
 

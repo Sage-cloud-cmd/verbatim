@@ -6,6 +6,7 @@ import { createAuth } from "./auth";
 import type { ApiConfig } from "./config";
 import { createImportDownloads } from "./library/import-downloads";
 import { createLibrary } from "./library/library";
+import { backfillSeries } from "./library/series-backfill";
 import { createProviders } from "./providers";
 import { createSignInGuard } from "./sign-in-guard";
 import { createStorage } from "./storage";
@@ -54,6 +55,11 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
   });
   return {
     app,
+    /**
+     * Puts videos from before series into series, then asks Bilibili for their real titles in
+     * the background; run once when the API starts. Stops asking when the API stops.
+     */
+    backfillSeries: () => backfillSeries(db, platforms, stopping.signal),
     /** The API is about to stop: calls that are waiting answer with what they know now. */
     stopWaits: () => stopping.abort(),
     db,

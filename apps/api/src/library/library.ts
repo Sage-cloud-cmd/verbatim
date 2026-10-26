@@ -7,11 +7,16 @@ import type {
   BilibiliPartsImport,
   CreateVideoResponse,
   ImportRequest,
+  LibraryItem,
   LibrarySort,
   SearchHit,
+  SeriesInput,
+  SeriesOverview,
+  SeriesSummary,
   TranscriptPage,
   VideoSummary,
 } from "@verbatim/contract";
+import { JobErrorCode } from "@verbatim/contract";
 import {
   compareOrder,
   countCategories,
@@ -49,6 +54,7 @@ import {
   enqueueClaimedJob,
   enqueueJob,
   findNotes,
+  findSeries,
   findTranscript,
   findUpload,
   findVideo,
@@ -58,13 +64,26 @@ import {
   isActive,
   keptMediaFile,
   latestJobs,
+  leftSeries,
+  listSeriesRows,
   listVideoRows,
+  markSeriesOverviewWanted,
   mediaExpiry,
   mediaRetentionMs,
+  type NotesRow,
   newId,
+  notesOf,
+  notesRevisions,
+  overviewWantedNow,
+  placeInSeries,
   readSegments,
   recordTranscript,
+  requestSeriesOverviewNow,
+  type SeriesRow,
   searchPage,
+  seriesOverviewOf,
+  seriesPlaces,
+  seriesVideoRows,
   storedAudio,
   updateVideo,
   type VideoRow,
@@ -131,10 +150,18 @@ export function removeVideoFiles(paths: DataPaths, videoId: string): void {
   rmSync(coverFile(paths, videoId), { force: true });
 }
 
-export function createLibrary(deps: LibraryDeps): Library {
+/** The library, and a way for tests to wait for what it does in the background. */
+export type LibraryService = Library & {
+  /** Resolves once the series being found for videos in the background are found (or not). */
+  settled(): Promise<void>;
+};
+
+export function createLibrary(deps: LibraryDeps): LibraryService {
   const { db, platforms, paths, limits, downloads } = deps;
   const now = deps.now ?? Date.now;
   const locks = new KeyedLock();
+  /** Series being found for videos in the background (`placeLater`); tests wait for them. */
+  const placing = new Set<Promise<void>>();
 
   /**
    * Every video a person has, with its status. Categories and orders are worked out from these in
@@ -252,27 +279,103 @@ export function createLibrary(deps: LibraryDeps): Library {
   }
 
   /**
+   * A lesson handed over with the course it is from (`SeriesInput`) goes into that course's
+   * series, also when it was there already (handed over again: its place may have changed, or
+   * it predates series). A course of another platform than the lesson's own is ignored.
+   */
+  function placeLesson(conn: Conn, video: VideoRow, input: SeriesInput | undefined): void {
+    if (!input) return;
+    const platform = input.key.slice(0, input.key.indexOf(":"));
+    if (platform !== video.platform || (platform !== "xiaoe" && platform !== "xuecheng")) return;
+    placeInSeries(conn, {
+      userId: video.userId,
+      platform,
+      key: input.key,
+      title: input.title,
+      total: input.total,
+      url: input.url,
+      videoId: video.id,
+      index: input.index,
+      at: now(),
+    });
+  }
+
+  /** A Bilibili video's parts as a series: `bilibili:<id lowercase>`, its first part's page. */
+  type PartsSeries = { key: string; title: string; total: number; url: string };
+
+  function placePart(conn: Conn, video: VideoRow, series: PartsSeries | null, p: number): void {
+    if (!series) return;
+    placeInSeries(conn, {
+      userId: video.userId,
+      platform: "bilibili",
+      ...series,
+      videoId: video.id,
+      index: p,
+      at: now(),
+    });
+  }
+
+  /**
+   * A part of a Bilibili video that came in on its own (its subtitles from the extension) finds
+   * its series afterwards: Bilibili is asked for the video's parts once, and nothing happens when
+   * it does not answer.
+   */
+  function placeLater(video: VideoRow, source: RecognizedSource): void {
+    const p = /:p(\d+)$/.exec(source.sourceKey)?.[1];
+    if (source.platform !== "bilibili" || !p) return;
+    const pending = (async () => {
+      const listed = await platforms.bilibiliParts(source, AbortSignal.timeout(PARTS_TIMEOUT_MS));
+      if (listed.parts.length < 2) return;
+      const first = new URL(source.canonicalUrl);
+      first.search = "";
+      placePart(
+        db,
+        video,
+        {
+          key: source.sourceKey.replace(/:p\d+$/, ""),
+          title: partTitle(listed.title, ""),
+          total: listed.parts.length,
+          url: first.toString(),
+        },
+        Number(p),
+      );
+    })().catch(() => {});
+    placing.add(pending);
+    pending.finally(() => placing.delete(pending));
+  }
+
+  /**
    * `known` is what the page the link came from says about the video (the extension's `link`
    * import); it is used until the worker fetches the media and finds out for itself.
    */
   async function submitUrl(
     userId: string,
     url: string,
-    known: { title?: string; durationMs?: number } = {},
+    known: { title?: string; durationMs?: number; series?: SeriesInput } = {},
   ): Promise<CreateVideoResponse> {
     const source = await recognize(url);
     return locks.run(`${userId}:${source.sourceKey}`, async () => {
       const existing = findVideoBySource(db, userId, source.sourceKey);
-      if (existing) return reuse(existing);
+      if (existing) {
+        placeLesson(db, existing, known.series);
+        return reuse(existing);
+      }
       if (!SERVER_FETCHED.has(source.platform)) {
         throw new DomainError("unsupported_source", EXTENSION_ONLY);
       }
-      const video = addFetched(userId, source, {
-        title:
-          known.title ??
-          (source.platform === "xuecheng" ? XUECHENG_PLACEHOLDER : source.canonicalUrl),
-        durationMs: known.durationMs ?? null,
-      });
+      const video = addFetched(
+        userId,
+        source,
+        {
+          title:
+            known.title ??
+            (source.platform === "xuecheng" ? XUECHENG_PLACEHOLDER : source.canonicalUrl),
+          durationMs: known.durationMs ?? null,
+        },
+        undefined,
+        undefined,
+        (tx, row) => placeLesson(tx, row, known.series),
+      );
       return { video: summary(db, video), reused: false };
     });
   }
@@ -287,6 +390,7 @@ export function createLibrary(deps: LibraryDeps): Library {
     known: { title: string; durationMs: number | null },
     priority = transcribePriority(source.platform),
     atMs = now(),
+    place?: (tx: Conn, row: VideoRow) => void,
   ): VideoRow {
     return db.transaction(
       (tx) => {
@@ -307,6 +411,7 @@ export function createLibrary(deps: LibraryDeps): Library {
           ),
         );
         enqueueJob(tx, { videoId: row.id, userId, kind: "transcribe", priority }, atMs);
+        place?.(tx, row);
         return row;
       },
       { behavior: "immediate" },
@@ -320,9 +425,13 @@ export function createLibrary(deps: LibraryDeps): Library {
    * known by: the address of that part, recognised like any link (`?p=N`), so a part handed over
    * here and the same part pasted on its own are one video. `named` is the part the link is to.
    */
-  async function listParts(
-    pageUrl: string,
-  ): Promise<{ title: string; tag: string | null; parts: ListedPart[]; named: string }> {
+  async function listParts(pageUrl: string): Promise<{
+    title: string;
+    tag: string | null;
+    parts: ListedPart[];
+    named: string;
+    series: PartsSeries | null;
+  }> {
     const source = await recognize(pageUrl);
     if (source.platform !== "bilibili") {
       throw new DomainError("unsupported_source", "这不是 B 站视频的链接");
@@ -352,19 +461,41 @@ export function createLibrary(deps: LibraryDeps): Library {
         source: own,
       });
     }
+    const title = partTitle(listed.title, "");
+    const first = parts[0];
     return {
-      title: partTitle(listed.title, ""),
+      title,
       tag: several ? seriesTag(listed.title) : null,
       parts,
       named: source.sourceKey,
+      series:
+        several && first
+          ? {
+              key: source.sourceKey.replace(/:p\d+$/, ""),
+              title,
+              total: listed.parts.length,
+              url: first.pageUrl,
+            }
+          : null,
     };
   }
 
   /** The listed parts with the person's video for each, as they stand now. */
   function withVideos(
     userId: string,
-    listed: { title: string; tag: string | null; parts: ListedPart[] },
+    listed: {
+      title: string;
+      tag: string | null;
+      parts: ListedPart[];
+      series: PartsSeries | null;
+    },
   ): BilibiliParts {
+    // The person's parts are put in the video's series as they are found: one added on its own,
+    // or before series existed, is then one of them like the rest.
+    listed.parts.forEach((part) => {
+      const row = findVideoBySource(db, userId, part.source.sourceKey);
+      if (row) placePart(db, row, listed.series, part.p);
+    });
     const rows = listed.parts.map((part) => findVideoBySource(db, userId, part.source.sourceKey));
     const found = summaries(
       db,
@@ -416,6 +547,7 @@ export function createLibrary(deps: LibraryDeps): Library {
               { title: part.title, durationMs: part.durationMs },
               priority,
               addedAt + listed.parts.indexOf(part),
+              (tx, added) => placePart(tx, added, listed.series, part.p),
             );
           return "queued";
         } catch (error) {
@@ -487,8 +619,10 @@ export function createLibrary(deps: LibraryDeps): Library {
       const existing = findVideoBySource(db, userId, source.sourceKey);
       // Already there and its latest transcription did not fail: done, being transcribed, or this
       // very import asked twice.
-      if (existing && !lastAttemptFailed(existing))
+      if (existing && !lastAttemptFailed(existing)) {
+        placeLesson(db, existing, request.series);
         return { video: summary(db, existing), reused: true };
+      }
       const { video, jobId } = db.transaction(
         (tx) => {
           assertCanQueue(tx, userId);
@@ -508,6 +642,7 @@ export function createLibrary(deps: LibraryDeps): Library {
           if (existing && request.coverUrl && existing.coverAt === null) {
             updateVideo(tx, row.id, { coverSource: request.coverUrl });
           }
+          placeLesson(tx, row, request.series);
           const job = { videoId: row.id, userId, kind: "transcribe" as const };
           const held = enqueueClaimedJob(tx, job, downloads.owner, downloads.leaseMs, now());
           return { video: row, jobId: held };
@@ -569,67 +704,187 @@ export function createLibrary(deps: LibraryDeps): Library {
         },
         { behavior: "immediate" },
       );
+      if (video.seriesId === null) placeLater(video, source);
       return { video: summary(db, video), reused: existing !== undefined };
     });
   }
 
+  type Listing = {
+    sort: LibrarySort;
+    fingerprint: string;
+    after: (OrderKey & { legacy: boolean }) | null;
+    all: VideoSummary[];
+    matches: (video: VideoSummary) => boolean;
+  };
+
+  /**
+   * What a list asks for: its order, the place its cursor points after (`validation_failed` when
+   * the cursor is not one of this list's), and which of the person's videos it shows. A cursor
+   * belongs to the person, the filters and the order it was made in, and to one of the two
+   * lists: videos (`listVideos`) or library items (`listLibraryItems`).
+   */
+  function listing(
+    userId: string,
+    query: Parameters<Library["listVideos"]>[1],
+    kind: "videos" | "items",
+  ): Listing {
+    const sort = query.sort ?? "newest";
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify([
+          userId,
+          query.category ?? null,
+          query.platform ?? null,
+          query.transcriptState ?? null,
+          query.dateField ?? "added",
+          query.after ?? null,
+          query.before ?? null,
+          ...(kind === "items" ? ["items"] : []),
+        ]),
+      )
+      .digest("base64url");
+    const legacy =
+      kind === "videos" &&
+      !query.category &&
+      !query.platform &&
+      !query.transcriptState &&
+      !query.after &&
+      !query.before &&
+      (!query.dateField || query.dateField === "added");
+    const after =
+      query.cursor === undefined
+        ? null
+        : decodeOrderCursor(query.cursor, sort, fingerprint, legacy);
+    if (query.after && query.before && Date.parse(query.after) >= Date.parse(query.before))
+      throw new DomainError("validation_failed");
+    if (query.cursor !== undefined && !after) {
+      throw new DomainError("validation_failed", "cursor 无效");
+    }
+    if (after?.legacy && !findVideo(db, userId, after.id))
+      throw new DomainError("validation_failed");
+    const matches = (video: VideoSummary) => {
+      const date = query.dateField === "transcribed" ? video.transcribedAt : video.createdAt;
+      return (
+        inCategory(video, query.category) &&
+        (!query.platform || video.platform === query.platform) &&
+        (!query.transcriptState || video.transcript.state === query.transcriptState) &&
+        (sort !== "recent_transcript" || video.transcribedAt != null) &&
+        (!query.after || (date != null && Date.parse(date) >= Date.parse(query.after))) &&
+        (!query.before || (date != null && Date.parse(date) < Date.parse(query.before)))
+      );
+    };
+    return { sort, fingerprint, after, all: everything(userId), matches };
+  }
+
+  function ownedSeries(userId: string, id: string): SeriesRow {
+    const row = findSeries(db, userId, id);
+    if (!row) throw new DomainError("not_found", "合集不存在");
+    return row;
+  }
+
+  /**
+   * The overview as it stands. A rewrite asked for right away (`requestSeriesOverviewNow`) shows
+   * as waiting until the worker takes it, even over an overview that is up to date.
+   */
+  function overviewOf(row: SeriesRow, revisions: Record<string, number>): SeriesOverview {
+    const llm = hasLlm(db, row.userId);
+    const overview = seriesOverviewOf(row, revisions, llm, describeOverviewError);
+    const now = overviewWantedNow(row) && llm && Object.keys(revisions).length > 0;
+    return now && (overview.state === "ready" || overview.state === "failed")
+      ? { ...overview, state: "waiting", error: null }
+      : overview;
+  }
+
   return {
+    async settled() {
+      await Promise.all([...placing]);
+    },
+
     async listVideos(userId, query) {
-      const sort = query.sort ?? "newest";
-      const fingerprint = createHash("sha256")
-        .update(
-          JSON.stringify([
-            userId,
-            query.category ?? null,
-            query.platform ?? null,
-            query.transcriptState ?? null,
-            query.dateField ?? "added",
-            query.after ?? null,
-            query.before ?? null,
-          ]),
-        )
-        .digest("base64url");
-      const legacy =
-        !query.category &&
-        !query.platform &&
-        !query.transcriptState &&
-        !query.after &&
-        !query.before &&
-        (!query.dateField || query.dateField === "added");
-      const after =
-        query.cursor === undefined
-          ? null
-          : decodeOrderCursor(query.cursor, sort, fingerprint, legacy);
-      if (query.after && query.before && Date.parse(query.after) >= Date.parse(query.before))
-        throw new DomainError("validation_failed");
-      if (query.cursor !== undefined && !after) {
-        throw new DomainError("validation_failed", "cursor 无效");
-      }
-      if (after?.legacy && !findVideo(db, userId, after.id))
-        throw new DomainError("validation_failed");
-      const listed = everything(userId)
-        .filter((video) => {
-          const date = query.dateField === "transcribed" ? video.transcribedAt : video.createdAt;
-          return (
-            inCategory(video, query.category) &&
-            (!query.platform || video.platform === query.platform) &&
-            (!query.transcriptState || video.transcript.state === query.transcriptState) &&
-            (sort !== "recent_transcript" || video.transcribedAt != null) &&
-            (!query.after || (date != null && Date.parse(date) >= Date.parse(query.after))) &&
-            (!query.before || (date != null && Date.parse(date) < Date.parse(query.before)))
-          );
-        })
-        .map((video) => ({ video, key: orderKey(video, sort) }))
+      const { sort, fingerprint, after, all, matches } = listing(userId, query, "videos");
+      const listed = all
+        .filter(matches)
+        .map((video) => ({ item: video, key: orderKey(video, sort) }))
         .sort((a, b) => compareOrder(a.key, b.key, sort));
-      const rest = after ? listed.filter(({ key }) => compareOrder(key, after, sort) > 0) : listed;
-      const page = rest.slice(0, query.limit);
-      const last = page.at(-1);
+      return pageOf(listed, after, sort, query.limit, fingerprint);
+    },
+
+    async listLibraryItems(userId, query) {
+      const { sort, fingerprint, after, all, matches } = listing(userId, query, "items");
+      const shown = all.filter(matches);
+      const entries: { item: LibraryItem; key: OrderKey }[] = [];
+      // Under 处理中 and 失败 the very videos to look at are listed, each on its own.
+      const fold = query.category !== "active" && query.category !== "failed";
+      const rows = fold
+        ? new Map(listSeriesRows(db, userId).map((row) => [row.id, row]))
+        : new Map<string, SeriesRow>();
+      const partsOf = new Map<string, VideoSummary[]>();
+      for (const video of all) {
+        const id = video.series?.id;
+        if (id && rows.has(id)) partsOf.set(id, [...(partsOf.get(id) ?? []), video]);
+      }
+      const folded = new Set<string>();
+      for (const video of shown) {
+        const row = video.series ? rows.get(video.series.id) : undefined;
+        if (!row) {
+          entries.push({ item: { kind: "video", video }, key: orderKey(video, sort) });
+          continue;
+        }
+        if (folded.has(row.id)) continue;
+        folded.add(row.id);
+        const parts = partsOf.get(row.id) ?? [video];
+        const series = seriesSummary(row, parts);
+        entries.push({
+          item: { kind: "series", series },
+          key: seriesOrderKey(series, parts, sort),
+        });
+      }
+      entries.sort((a, b) => compareOrder(a.key, b.key, sort));
+      return pageOf(entries, after, sort, query.limit, fingerprint);
+    },
+
+    async getSeries(userId, id) {
+      const row = ownedSeries(userId, id);
+      const rows = seriesVideoRows(db, userId, row.id);
+      const parts = summaries(db, userId, rows);
+      const written = notesOf(
+        db,
+        rows.map((video) => video.id),
+      );
       return {
-        items: page.map(({ video }) => video),
-        nextCursor:
-          rest.length > query.limit && last ? encodeOrderCursor(last.key, sort, fingerprint) : null,
-        total: listed.length,
+        series: seriesSummary(row, parts),
+        overview: overviewOf(row, revisionsOf(written)),
+        parts: parts.map((video) => {
+          const note = written.get(video.id);
+          return {
+            index: video.series?.index ?? 1,
+            video,
+            notes: note
+              ? {
+                  markdown: note.markdown,
+                  revision: note.revision,
+                  edited: note.edited,
+                  stale:
+                    video.transcriptRevision !== null &&
+                    note.transcriptRevision !== video.transcriptRevision,
+                }
+              : null,
+          };
+        }),
       };
+    },
+
+    async regenerateSeriesOverview(userId, id) {
+      const row = ownedSeries(userId, id);
+      const revisions = notesRevisions(
+        db,
+        seriesVideoRows(db, userId, row.id).map((video) => video.id),
+      );
+      if (Object.keys(revisions).length === 0) {
+        throw new DomainError("conflict", "还没有哪一节有笔记，写不了整套概览");
+      }
+      if (hasLlm(db, userId)) requestSeriesOverviewNow(db, row.id, now());
+      return overviewOf(ownedSeries(userId, id), revisions);
     },
 
     async libraryCategories(userId) {
@@ -660,6 +915,7 @@ export function createLibrary(deps: LibraryDeps): Library {
           return submitUrl(userId, request.pageUrl, {
             title: request.title,
             durationMs: request.durationMs,
+            series: request.series,
           });
         case "media":
           return importMedia(userId, request);
@@ -692,7 +948,16 @@ export function createLibrary(deps: LibraryDeps): Library {
     },
 
     async remove(userId, id) {
-      if (!deleteVideo(db, userId, id)) throw new DomainError("not_found", "视频不存在");
+      db.transaction(
+        (tx) => {
+          const video = findVideo(tx, userId, id);
+          const hadNotes = video?.seriesId ? notesRevisions(tx, [id])[id] !== undefined : false;
+          if (!deleteVideo(tx, userId, id)) throw new DomainError("not_found", "视频不存在");
+          // The series goes with its last part; else its overview leaves this part out.
+          if (video?.seriesId) leftSeries(tx, video.seriesId, hadNotes, now());
+        },
+        { behavior: "immediate" },
+      );
       removeVideoFiles(paths, id);
     },
 
@@ -750,6 +1015,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       if (!findNotes(db, video.id)) throw new DomainError("not_found", "还没有笔记");
       const row = editNotes(db, video.id, request.markdown, request.baseRevision, now());
       if (!row) throw new DomainError("conflict", "笔记已经有了新版本，请重新载入后再改");
+      markSeriesOverviewWanted(db, [video.id], now());
       return toNotes(row, findTranscript(db, video.id));
     },
 
@@ -818,6 +1084,8 @@ export function createLibrary(deps: LibraryDeps): Library {
         startMs: hit.startMs,
         snippet: hit.match === "title" ? hit.snippet : snippet(hit.snippet, query.q),
       }));
+      const places = seriesPlaces(db, userId, [...new Set(hits.map((hit) => hit.videoId))]);
+      for (const hit of hits) hit.series = places.get(hit.videoId) ?? null;
       const next = offset + hits.length;
       return {
         hits,
@@ -830,6 +1098,91 @@ export function createLibrary(deps: LibraryDeps): Library {
       };
     },
   };
+}
+
+/** One page of a list in order, from the place `after` points after. */
+function pageOf<T>(
+  listed: { item: T; key: OrderKey }[],
+  after: OrderKey | null,
+  sort: LibrarySort,
+  limit: number,
+  fingerprint: string,
+): { items: T[]; nextCursor: string | null; total: number } {
+  const rest = after ? listed.filter(({ key }) => compareOrder(key, after, sort) > 0) : listed;
+  const page = rest.slice(0, limit);
+  const last = page.at(-1);
+  return {
+    items: page.map(({ item }) => item),
+    nextCursor: rest.length > limit && last ? encodeOrderCursor(last.key, sort, fingerprint) : null,
+    total: listed.length,
+  };
+}
+
+/** A series as one thing in the library, from its row and its parts (in any order). */
+function seriesSummary(row: SeriesRow, parts: readonly VideoSummary[]): SeriesSummary {
+  const ordered = [...parts].sort(
+    (a, b) =>
+      (a.series?.index ?? 0) - (b.series?.index ?? 0) ||
+      Date.parse(a.createdAt) - Date.parse(b.createdAt),
+  );
+  const added = parts.map((video) => Date.parse(video.createdAt));
+  const lengths = parts.flatMap((video) => (video.durationMs === null ? [] : [video.durationMs]));
+  const state = (video: VideoSummary) => video.transcript.state;
+  return {
+    id: row.id,
+    title: row.title,
+    platform: row.platform,
+    sourceUrl: row.sourceUrl,
+    partsTotal: row.partsTotal,
+    parts: {
+      inLibrary: parts.length,
+      ready: parts.filter((video) => state(video) === "ready").length,
+      active: parts.filter((video) => ["queued", "fetching", "transcribing"].includes(state(video)))
+        .length,
+      failed: parts.filter((video) => state(video) === "failed").length,
+    },
+    durationMs: lengths.length === 0 ? null : lengths.reduce((sum, ms) => sum + ms, 0),
+    coverUrl: ordered.find((video) => video.coverUrl !== null)?.coverUrl ?? null,
+    createdAt: new Date(added.length ? Math.min(...added) : row.createdAt.getTime()).toISOString(),
+    updatedAt: new Date(added.length ? Math.max(...added) : row.createdAt.getTime()).toISOString(),
+  };
+}
+
+/**
+ * A series' place in `sort`, as its parts sort: `newest` by its latest part, `oldest` by its
+ * first, `longest` by its whole length, `recent_transcript` by its latest transcription.
+ */
+function seriesOrderKey(
+  series: SeriesSummary,
+  parts: readonly VideoSummary[],
+  sort: LibrarySort,
+): OrderKey {
+  const created = Date.parse(sort === "oldest" ? series.createdAt : series.updatedAt);
+  const transcribed = parts.flatMap((video) =>
+    video.transcribedAt ? [Date.parse(video.transcribedAt)] : [],
+  );
+  return {
+    primary:
+      sort === "longest"
+        ? (series.durationMs ?? -1)
+        : sort === "recent_transcript"
+          ? transcribed.length
+            ? Math.max(...transcribed)
+            : -1
+          : created,
+    created,
+    id: series.id,
+  };
+}
+
+function revisionsOf(written: ReadonlyMap<string, NotesRow>): Record<string, number> {
+  return Object.fromEntries([...written].map(([id, row]) => [id, row.revision]));
+}
+
+/** A stored overview failure in words: the adapter's own where it gave some. */
+function describeOverviewError(code: string, detail: string | null): string {
+  const known = JobErrorCode.safeParse(code);
+  return detail ?? describeJobError(known.success ? known.data : "internal");
 }
 
 /**

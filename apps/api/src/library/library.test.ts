@@ -596,6 +596,7 @@ test("search uses the index for 3+ characters, LIKE below, and treats the query 
       transcriptRevision: 1,
       startMs: 0,
       snippet: "今天讲机器学习的基本概念",
+      series: null,
     },
   ]);
   expect((await search("DESCENT")).hits.map((h) => h.startMs)).toEqual([2_000]);

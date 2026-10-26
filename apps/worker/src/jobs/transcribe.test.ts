@@ -28,6 +28,7 @@ import {
   readTextSoFar,
   SecretBox,
   saveTranscript,
+  series,
   transcriptGaps,
   user,
   videos,
@@ -772,4 +773,42 @@ describe.skipIf(!ffmpeg || !ffprobe)("through the real recognizers, scripted", (
     });
     expect(findTranscript(db, "v")).toBeUndefined();
   }, 60_000);
+});
+
+test("a part the source says is one of a series goes into it as soon as it is fetched, even if recognition then fails", async () => {
+  configure("asr_primary", "primary-key");
+  const jobId = queueVideo();
+  const base = fakePlatforms();
+  const platforms: Platforms = {
+    ...base,
+    async fetchMedia(input, workDir, signal, onProgress) {
+      const fetched = await base.fetchMedia(input, workDir, signal, onProgress);
+      return {
+        ...fetched,
+        series: {
+          key: "bilibili:bv1ab411c7de",
+          title: "Codex 课",
+          index: 2,
+          total: 5,
+          url: "https://www.bilibili.com/video/BV1ab411c7de",
+        },
+      };
+    },
+    async transcribe() {
+      throw new JobFailure("asr_failed", "识别失败");
+    },
+  };
+  const { worker } = startWorker(platforms);
+  await worker.idle();
+  expect(findJob(db, jobId)?.state).toBe("failed");
+  const [row, ...others] = db.select().from(series).all();
+  expect(others).toEqual([]);
+  expect(row).toMatchObject({
+    userId: "u",
+    platform: "bilibili",
+    sourceKey: "bilibili:bv1ab411c7de",
+    title: "Codex 课",
+    partsTotal: 5,
+  });
+  expect(db.select().from(videos).get()).toMatchObject({ seriesId: row?.id, seriesIndex: 2 });
 });
