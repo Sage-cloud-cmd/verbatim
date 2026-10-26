@@ -28,6 +28,9 @@ describe("providerFailure", () => {
     [status(403), "asr_auth_failed"],
     [status(400, "InvalidApiKey"), "asr_auth_failed"],
     [status(429), "asr_failed"],
+    [status(401, "quota_exceeded"), "asr_quota_exceeded"],
+    // A gateway's pace limit worded as quota_exceeded is not an empty balance.
+    [status(429, "quota_exceeded"), "asr_failed"],
     [status(503), "asr_failed"],
     [status(400, "InvalidParameter"), "asr_failed"],
     [{ kind: "network" }, "asr_failed"],

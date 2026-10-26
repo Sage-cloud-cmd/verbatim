@@ -52,7 +52,11 @@ export function createProviders(deps: {
   function settings(userId: string): ProviderSettings {
     // A 兜底 without a 先用 (deleted before deleting moved it up) is shown, used and added to as
     // the 先用 it already is in practice: the worker tries it first anyway.
-    promoteLoneBackup(db, box, userId);
+    // A key that no longer opens (the server's secret changed) must not keep the page from
+    // loading: the setting then stays where it is, to be deleted or saved again there.
+    try {
+      promoteLoneBackup(db, box, userId);
+    } catch {}
     const rows = providerRows(db, userId).sort(
       (a, b) => SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot),
     );

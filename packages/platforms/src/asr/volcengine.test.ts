@@ -285,6 +285,9 @@ describe("a refusal", () => {
     [403, "45000292", "quota exceeded for types: qps"],
     [400, "45000292", "quota exceeded for types: concurrency"],
     [200, "45000292", "quota exceeded for types: qps"],
+    // Words that merely end in "no" or "low" before "quota" are not about money.
+    [429, null, "piano quota exceeded"],
+    [429, null, "allow quota exceeded, slow down"],
   ] as const)("%i %s %s is about pace", (http, volcCode, message) => {
     const problem = volcengineProblem(http, volcCode, message);
     expect(classifyProblem(problem)).toBe("transient");
