@@ -5,7 +5,12 @@ import { syncActionPopup, syncAllActionPopups, toggleFromToolbar } from "../back
 import { api } from "../background/api";
 import { bridgePair, bridgeStatus, syncBridgeScript } from "../background/bridge";
 import { bilibiliPartCount, captureTab } from "../background/capture";
-import { type CourseTab, courseLesson, courseRequest } from "../background/course-gate";
+import {
+  type CourseTab,
+  courseLesson,
+  courseRequest,
+  courseTabOf,
+} from "../background/course-gate";
 import { runImport } from "../background/import";
 import { afterInstall } from "../background/install";
 import { bilibiliPartsPage, jumpLanded, jumpMark } from "../background/parts-gate";
@@ -15,7 +20,6 @@ import { checkForUpdate, ensureUpdateAlarm, readUpdate, UPDATE_ALARM } from "../
 import { enableXiaoeSite, xiaoeSiteOf } from "../background/xiaoe-enable";
 import { shopLookup, syncShopScripts } from "../background/xiaoe-shops";
 import { recognizePage, unsupportedPage, xiaoeCoursePage } from "../capture/pages";
-import { coursePage } from "../capture/xuecheng";
 import { CONNECT_PATH } from "../config";
 import type { Result } from "../lib/api";
 import type {
@@ -187,10 +191,7 @@ async function courseTab(
   sender: Browser.runtime.MessageSender,
 ): Promise<CourseTab | null> {
   if (tabId === undefined) return null;
-  const url = sender.tab?.url;
-  if (coursePage(url) !== null) return { site: "xuecheng" };
-  const xiaoe = xiaoeCoursePage(url, await shopLookup());
-  return xiaoe ? { site: "xiaoe", appId: xiaoe.appId } : null;
+  return courseTabOf(sender.tab?.url, await shopLookup());
 }
 
 /** Hands a lesson over, if it is one the tab may hand over (`courseRequest`). */

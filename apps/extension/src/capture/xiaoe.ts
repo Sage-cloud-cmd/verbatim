@@ -1,4 +1,4 @@
-import type { ImportRequest, VideoSummary } from "@verbatim/contract";
+import type { ImportRequest, SeriesInput, VideoSummary } from "@verbatim/contract";
 import {
   isXiaoeAudioAddress,
   isXiaoeReplayPlaylist,
@@ -8,6 +8,7 @@ import {
   xiaoeLiveUrl,
 } from "@verbatim/core";
 import type { Result } from "../lib/api";
+import { placeInSeries, seriesCourse } from "./series";
 import {
   courseTag,
   type LessonState,
@@ -467,6 +468,8 @@ export type XiaoeLesson = {
   live?: true;
   /** The 专栏 or 课程 it belongs to, which the shop wants with the lesson's details. */
   productId: string;
+  /** That course and the lesson's place in it (`xiaoe:<appId>:<courseId>`). */
+  series?: SeriesInput;
 };
 
 export type XiaoeCatalog = {
@@ -524,6 +527,10 @@ export async function listXiaoeLessons(
   const lessons: XiaoeLesson[] = [];
   const skipped: Record<string, number> = {};
   const seen = new Set<string>();
+  // Every lesson the panel lists (video and live alike) takes a place in the course, in
+  // catalogue order; what it leaves out (图文, 音频…) takes none.
+  const placed = () =>
+    placeInSeries(lessons, seriesCourse("xiaoe", course.appId, course.courseId, course.title));
 
   const take = (entry: Extract<CatalogEntry, { kind: "lesson" }>, trail: string[]) => {
     if (lessons.length >= MAX_LESSONS || seen.has(entry.id)) return;
@@ -557,7 +564,7 @@ export async function listXiaoeLessons(
     const all = await allPages((index) => site.columnPage(course, index), stopped);
     if (all === "stopped" || !all.ok) return all;
     for (const entry of all.value) if (entry.kind === "lesson") take(entry, []);
-    return { ok: true, value: { lessons, skipped } };
+    return { ok: true, value: { lessons: placed(), skipped } };
   }
 
   const chapters = new Set<string>();
@@ -586,7 +593,7 @@ export async function listXiaoeLessons(
   const end = await walk("0", [], 0);
   if (end === "stop") return "stopped";
   if (end !== null) return { ok: false, failure: end };
-  return { ok: true, value: { lessons, skipped } };
+  return { ok: true, value: { lessons: placed(), skipped } };
 }
 
 // ---------------------------------------------------------------- one lesson's import
@@ -596,9 +603,14 @@ export type MediaOutcome =
   | { available: true; request: MediaRequest }
   | { available: false; reason: string };
 
-function mediaRequest(pageUrl: string, title: string, audio: LessonAudio, fallbackMs?: number) {
+function mediaRequest(
+  pageUrl: string,
+  title: string,
+  audio: LessonAudio,
+  extra: { durationMs?: number; series?: SeriesInput } = {},
+) {
   if (!audio.available) return { available: false as const, reason: audio.reason };
-  const durationMs = audio.durationMs ?? fallbackMs;
+  const durationMs = audio.durationMs ?? extra.durationMs;
   const request: MediaRequest = {
     kind: "media",
     pageUrl,
@@ -606,6 +618,7 @@ function mediaRequest(pageUrl: string, title: string, audio: LessonAudio, fallba
     ...(durationMs === undefined ? {} : { durationMs }),
     mediaUrl: audio.mediaUrl,
     ...(audio.coverUrl === undefined ? {} : { coverUrl: audio.coverUrl }),
+    ...(extra.series === undefined ? {} : { series: extra.series }),
   };
   return { available: true as const, request };
 }
@@ -614,7 +627,7 @@ function replayRequest(
   pageUrl: string,
   title: string,
   replay: LiveReplay,
-  extra: { durationMs?: number; coverUrl?: string },
+  extra: { durationMs?: number; coverUrl?: string; series?: SeriesInput },
 ): MediaOutcome {
   if (!replay.available) return { available: false, reason: replay.reason };
   const request: MediaRequest = {
@@ -625,6 +638,7 @@ function replayRequest(
     mediaUrl: replay.mediaUrl,
     ...(replay.backupMediaUrls.length === 0 ? {} : { backupMediaUrls: replay.backupMediaUrls }),
     ...(extra.coverUrl === undefined ? {} : { coverUrl: extra.coverUrl }),
+    ...(extra.series === undefined ? {} : { series: extra.series }),
   };
   return { available: true, request };
 }
@@ -642,21 +656,21 @@ export async function lessonMedia(
   site: Pick<XiaoeSite, "lessonAudio" | "liveReplay">,
   lesson: XiaoeLesson,
 ): Promise<SiteAnswer<MediaOutcome>> {
+  const extra = {
+    ...(lesson.durationMs === undefined ? {} : { durationMs: lesson.durationMs }),
+    ...(lesson.series === undefined ? {} : { series: lesson.series }),
+  };
   if (lesson.live) {
     const answer = await site.liveReplay({
       appId: shopOf(lesson.pageUrl),
       aliveId: lesson.videoId,
     });
     if (!answer.ok) return answer;
-    const extra = lesson.durationMs === undefined ? {} : { durationMs: lesson.durationMs };
     return { ok: true, value: replayRequest(lesson.pageUrl, lesson.title, answer.value, extra) };
   }
   const answer = await site.lessonAudio(lesson);
   if (!answer.ok) return answer;
-  return {
-    ok: true,
-    value: mediaRequest(lesson.pageUrl, lesson.title, answer.value, lesson.durationMs),
-  };
+  return { ok: true, value: mediaRequest(lesson.pageUrl, lesson.title, answer.value, extra) };
 }
 
 function pageTitle(title: string | undefined): string {

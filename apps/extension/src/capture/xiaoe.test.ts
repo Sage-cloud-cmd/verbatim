@@ -141,6 +141,12 @@ test("each lesson is known by the shop's 手机版 address and titled with the c
     title: "1.7 第 7 课 #卡咔英语-无忧班6合1",
     pageUrl: `https://apphxnsyo2v3845.h5.xet.pomoho.com/p/course/video/${vid(7)}`,
     productId: COLUMN.courseId,
+    series: {
+      key: `xiaoe:apphxnsyo2v3845:${COLUMN.courseId}`,
+      title: "卡咔英语-无忧班「6合1」",
+      index: 1,
+      total: 1,
+    },
   });
 });
 
@@ -748,6 +754,57 @@ test("a live lesson in the catalogue is listed by its 手机版 live address, no
     title: "直播 2 #卡咔英语-无忧班6合1",
   });
   expect(listed.value.skipped).toEqual({ 直播: 1, 图文: 1 });
+  // Video and live lessons are numbered together; what is left out takes no place.
+  expect(listed.value.lessons.map((l) => [l.series?.index, l.series?.total])).toEqual([
+    [1, 2],
+    [2, 2],
+  ]);
+});
+
+test("a run hands each lesson over with its course and place; a lesson page's own does not", async () => {
+  const place = (index: number) => ({
+    key: `xiaoe:${LIVE_APP}:${COLUMN.courseId}`,
+    title: COLUMN.title,
+    index,
+    total: 2,
+  });
+  const live: XiaoeLesson = {
+    videoId: lid(1),
+    name: "直播 1",
+    trail: [],
+    title: "直播 1 #课",
+    pageUrl: `https://${LIVE_APP}.h5.xet.pomoho.com/p/course/alive/${lid(1)}`,
+    productId: COLUMN.courseId,
+    live: true,
+    series: place(1),
+  };
+  const video = { ...(lessons[0] as XiaoeLesson), series: place(2) };
+  const { site } = shop((path) =>
+    path === LESSON_DETAIL
+      ? ok({ video_info: { video_audio_url: mp3(1) } })
+      : ok([line("线路3", { url: playlist(BYTE), cloud: "byte" })]),
+  );
+  const v = verbatim({});
+  await runXiaoeLessons([live, video], "send", {
+    site,
+    verbatim: v.side,
+    memory: new Map(),
+    stopped: () => false,
+    progress: () => {},
+  });
+  expect(v.submitted.map((r) => r.series)).toEqual([place(1), place(2)]);
+  const single = await lessonMediaFor(site, { appId: APP, videoId: vid(1), productId: "p_1" });
+  if (!single.ok || !single.value.available) throw new Error("expected an import");
+  expect(single.value.request.series).toBeUndefined();
+});
+
+test("a course whose id the contract would not take lists its lessons without a course", async () => {
+  const long = { ...COLUMN, courseId: `p_${"a".repeat(79)}` };
+  const { site } = shop(() => ok({ list: [columnItem(1)], total: 1 }));
+  const listed = await listXiaoeLessons(site, long, () => false);
+  if (listed === "stopped" || !listed.ok) throw new Error("expected lessons");
+  expect(listed.value.lessons[0]?.videoId).toBe(vid(1));
+  expect(listed.value.lessons[0]?.series).toBeUndefined();
 });
 
 test("a run takes a live lesson by its replay; one without a replay is passed over", async () => {

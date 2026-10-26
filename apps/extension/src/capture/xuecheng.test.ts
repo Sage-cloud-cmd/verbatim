@@ -260,6 +260,29 @@ test("lessons are listed depth first, each with the catalogue trail above it", a
   expect(writing?.title).toBe("第二部分 · 01 写作篇 · 写作 1 #四级专项");
   expect(writing?.durationMs).toBe(3_723_000);
   expect(writing).toMatchObject({ bookId: "77", courseId: "5", path: "path-c" });
+  // Each lesson's place among all the sub-course lists, in catalogue order.
+  expect(listed.value.map((l) => l.series)).toEqual(
+    [1, 2, 3, 4].map((index) => ({ key: "xuecheng:77:5", title: "四级专项", index, total: 4 })),
+  );
+});
+
+test("a sub-course is named by its alias, else its name; an id the contract would not take, not at all", async () => {
+  const site = { children: async () => ({ ok: true as const, value: [] }) };
+  const named = await listLessons(
+    site,
+    "77",
+    { ...course, alias: "", courseName: " 四级 单词 " },
+    () => false,
+  );
+  if (named === "stopped" || !named.ok) throw new Error("not listed");
+  expect(named.value[0]?.series).toMatchObject({ title: "四级 单词" });
+  const aliased = await listLessons(site, "77", { ...course, alias: "专项" }, () => false);
+  if (aliased === "stopped" || !aliased.ok) throw new Error("not listed");
+  expect(aliased.value[0]?.series).toMatchObject({ title: "专项" });
+  const odd = await listLessons(site, "77", { ...course, courseId: "5/6" }, () => false);
+  if (odd === "stopped" || !odd.ok) throw new Error("not listed");
+  expect(odd.value.map((l) => l.id)).toEqual(["a", "z"]);
+  expect(odd.value[0]?.series).toBeUndefined();
 });
 
 test("listing stops when asked to, and at the site's first refusal", async () => {
@@ -368,6 +391,13 @@ test("sending skips what Verbatim has, leaves out what the site offers no MP4 fo
   ]);
   expect(h.memory.get("b")?.state).toBe("sent");
   expect(h.memory.get("c")?.state).toBe("unsupported");
+});
+
+test("a lesson goes with the sub-course it was listed under", async () => {
+  const h = harness({ videos: { a: mp4(1) } });
+  const series = { key: "xuecheng:77:5", title: "四级单词", index: 3, total: 9 };
+  await h.run([{ ...lesson("a"), series }], "send");
+  expect(h.sent).toEqual([{ kind: "link", pageUrl: mp4(1), title: "a #四级单词", series }]);
 });
 
 test("looking lessons up sends nothing, and a send after it asks the site nothing again", async () => {

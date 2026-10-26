@@ -1,7 +1,18 @@
 import { expect, test } from "bun:test";
-import { type CourseTab, courseLesson, courseRequest } from "./course-gate";
+import { type CourseTab, courseLesson, courseRequest, courseTabOf } from "./course-gate";
 
-const SHOP: CourseTab = { site: "xiaoe", appId: "appezrn4igg1968" };
+const SHOP: CourseTab = {
+  site: "xiaoe",
+  appId: "appezrn4igg1968",
+  courseId: "p_68a2b1c3e4b0694c34da0001",
+  courseUrl:
+    "https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/course_pc_detail/column/p_68a2b1c3e4b0694c34da0001",
+};
+const BOOK: CourseTab = {
+  site: "xuecheng",
+  bookId: "77",
+  courseUrl: "https://ixuecheng.cn/detail?id=77&type=2",
+};
 const LESSON =
   "https://appezrn4igg1968.h5.xet.pomoho.com/p/course/video/v_698c6c02e4b0694c34dae2f9";
 const MP3 = "https://encrypt-k-vod.xet.tech/9764/b939/v.f1010.mp3?sign=s&t=6adf7bae";
@@ -70,8 +81,71 @@ test("the two kinds of 小鹅通 lesson never take each other's addresses", () =
 });
 
 test("a 学丞 course tab hands over its lesson MP4 as a link, and nothing of 小鹅通's", () => {
-  const tab: CourseTab = { site: "xuecheng" };
+  const tab = BOOK;
   expect(courseRequest(tab, { kind: "link", pageUrl: XC_MP4 })).toMatchObject({ kind: "link" });
   expect(courseRequest(tab, media(XC_MP4))).toBeNull();
   expect(courseLesson(tab, LESSON)).toBe(false);
+});
+
+// ---------------------------------------------------------------- the course a lesson comes from
+
+const series = (key: string, index = 3, total: number | null = 12) => ({
+  key,
+  title: "AI 大模型实战",
+  index,
+  ...(total === null ? {} : { total }),
+  url: "https://evil.example/course",
+});
+
+test("a tab's course is read from its own address, and named by the course page's address", () => {
+  expect(courseTabOf(`${SHOP.courseUrl}?type=2&entry=1#top`, () => null)).toEqual(SHOP);
+  expect(courseTabOf("https://ixuecheng.cn/detail?type=2&id=77&from=home")).toEqual(BOOK);
+  expect(courseTabOf(LESSON)).toBeNull();
+});
+
+test("a lesson keeps the course it names only when that is the tab's course, at the tab's address", () => {
+  const own = "xiaoe:appezrn4igg1968:p_68a2b1c3e4b0694c34da0001";
+  const sent = courseRequest(SHOP, { ...media(LESSON), series: series(own) });
+  expect(sent && "series" in sent ? sent.series : null).toEqual({
+    key: own,
+    title: "AI 大模型实战",
+    index: 3,
+    total: 12,
+    url: SHOP.courseUrl,
+  });
+  const xc = courseRequest(BOOK, {
+    kind: "link",
+    pageUrl: XC_MP4,
+    series: series("xuecheng:77:5", 1, null),
+  });
+  expect(xc && "series" in xc ? xc.series : null).toEqual({
+    key: "xuecheng:77:5",
+    title: "AI 大模型实战",
+    index: 1,
+    url: BOOK.courseUrl,
+  });
+});
+
+test("another shop's, course's, book's or site's key is dropped, and the lesson still goes", () => {
+  for (const key of [
+    "xiaoe:apphxnsyo2v3845:p_68a2b1c3e4b0694c34da0001",
+    "xiaoe:appezrn4igg1968:p_68a2b1c3e4b0694c34da0002",
+    "xuecheng:appezrn4igg1968:p_68a2b1c3e4b0694c34da0001",
+  ]) {
+    const sent = courseRequest(SHOP, { ...media(LESSON), series: series(key) });
+    expect(sent).toMatchObject({ kind: "media", pageUrl: LESSON });
+    expect(sent && "series" in sent).toBe(false);
+  }
+  for (const key of ["xuecheng:7:5", "xuecheng:777:5", "xiaoe:77:5"]) {
+    const sent = courseRequest(BOOK, { kind: "link", pageUrl: XC_MP4, series: series(key) });
+    expect(sent).toMatchObject({ kind: "link", pageUrl: XC_MP4 });
+    expect(sent && "series" in sent).toBe(false);
+  }
+  // Not the contract's shape, or a place past the total: dropped, not the lesson.
+  const own = "xiaoe:appezrn4igg1968:p_68a2b1c3e4b0694c34da0001";
+  for (const bad of [series(own, 13, 12), { ...series(own), key: `${own}:x` }, "x"]) {
+    const sent = courseRequest(SHOP, { ...media(LESSON), series: bad });
+    expect(sent).toMatchObject({ kind: "media" });
+    expect(sent && "series" in sent).toBe(false);
+  }
 });
