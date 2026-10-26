@@ -173,7 +173,7 @@ describe("a 小鹅通 lesson whose address cannot be read, again", () => {
     };
   };
   const xiaoe = recognizePage(
-    `https://shop1.h5.xet.pomoho.com/p/course/video/${LESSON}`,
+    `https://appabc123xyz.h5.xet.pomoho.com/p/course/video/${LESSON}`,
   ) as Extract<VideoPage, { platform: "xiaoe" }>;
   const message = (outcome: RelayOutcome, misses: number, played = true) => {
     const result = mediaImport(xiaoe, outcome, undefined, misses, played);
@@ -254,7 +254,7 @@ describe("a 小鹅通 lesson whose address cannot be read, again", () => {
 
 describe("the import a page offers", () => {
   const xiaoe = recognizePage(
-    `https://shop1.h5.xet.pomoho.com/p/course/video/${LESSON}`,
+    `https://appabc123xyz.h5.xet.pomoho.com/p/course/video/${LESSON}`,
   ) as Extract<VideoPage, { platform: "xiaoe" }>;
   const douyin = recognizePage("https://www.douyin.com/video/7400000000000000001") as Extract<
     VideoPage,

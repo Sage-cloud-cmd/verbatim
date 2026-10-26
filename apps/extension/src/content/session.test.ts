@@ -440,7 +440,7 @@ describe("the launcher's one click", () => {
 
   test("an instant answer to an audio import is a video being fetched, and its failure comes later", async () => {
     // 小鹅通: the server answers before it has tried the address; the download then fails.
-    const p = page("https://shop1.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5");
+    const p = page("https://appabc123xyz.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5");
     await p.started();
     p.session.launch();
     const fetching = summary({
@@ -987,7 +987,7 @@ describe("requests that get no answer", () => {
   });
 
   test("handing a failed video over again: why it did not work stays while the video is still failed", async () => {
-    const p = page("https://shop1.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5");
+    const p = page("https://appabc123xyz.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5");
     const failed = {
       state: "failed" as const,
       error: { code: "source_unavailable" as const, detail: null },

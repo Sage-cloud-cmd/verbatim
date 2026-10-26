@@ -5,7 +5,7 @@ import type { Result } from "../lib/api";
 import { runImport } from "./import";
 
 const DOUYIN = "https://www.douyin.com/video/7400000000000000001";
-const XIAOE = "https://shop1.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5";
+const XIAOE = "https://appabc123xyz.h5.xet.pomoho.com/p/course/video/v_64f0a1b2c3d4e5";
 const YOUTUBE = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
 const page = (url: string) => recognizePage(url) as VideoPage;
 
