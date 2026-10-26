@@ -14,6 +14,7 @@ import type {
   SearchResult,
   SeriesDetail,
   SeriesOverview,
+  SeriesSummary,
   TokenKind,
   TranscriptPage,
   TranscriptQuery,
@@ -58,6 +59,7 @@ export interface Library {
   listLibraryItems(userId: UserId, query: ListVideosQuery): Promise<LibraryItemsPage>;
   getSeries(userId: UserId, id: string): Promise<SeriesDetail>;
   regenerateSeriesOverview(userId: UserId, id: string): Promise<SeriesOverview>;
+  renameSeries(userId: UserId, id: string, title: string): Promise<SeriesSummary>;
   getVideo(userId: UserId, id: string): Promise<VideoDetail>;
   submit(userId: UserId, request: CreateVideoRequest): Promise<CreateVideoResponse>;
   importFromExtension(userId: UserId, request: ImportRequest): Promise<CreateVideoResponse>;

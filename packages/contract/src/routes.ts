@@ -41,11 +41,13 @@ import {
   LibraryItemsPage,
   ListVideosQuery,
   Notes,
+  PatchSeriesRequest,
   PatchVideoRequest,
   SearchQuery,
   SearchResult,
   SeriesDetail,
   SeriesOverview,
+  SeriesSummary,
   TextSoFar,
   TextSoFarQuery,
   TranscriptPage,
@@ -156,6 +158,14 @@ export const routes = {
    * Writes the series' overview again now, from its parts' notes as they are. `conflict` while no
    * part has notes; with no LLM set up the answer says so (`state: "none"`).
    */
+  renameSeries: route({
+    method: "PATCH",
+    path: "/api/series/:id",
+    access: "session",
+    params: IdParams,
+    body: PatchSeriesRequest,
+    response: SeriesSummary,
+  }),
   regenerateSeriesOverview: route({
     method: "POST",
     path: "/api/series/:id/overview",

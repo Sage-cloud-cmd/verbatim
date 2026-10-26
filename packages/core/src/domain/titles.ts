@@ -71,3 +71,17 @@ function clip(text: string, max: number): string {
   }
   return `${out}…`;
 }
+
+/**
+ * What a series is called at a glance: its source title without trailing hashtags or a leading
+ * 【…】, cut before the first ：:！!？?（(｜| or 「——」, as people name a course to themselves
+ * (「AI agent + Codex：自动化生成视频全流程实战分享！…」 → 「AI agent + Codex」). When the cut leaves
+ * fewer than 4 characters, the cleaned title as it is. The person can rename it.
+ */
+export function seriesShortName(title: string): string {
+  let name = splitHashtags(title.replace(/\s+/g, " ")).text.trim();
+  while (/^【[^】]*】/.test(name)) name = name.replace(/^【[^】]*】\s*/, "");
+  const cut = (name.split(/[：:！!？?（(｜|]|——/)[0] ?? "").trim();
+  const chosen = Array.from(cut).length >= 4 ? cut : name;
+  return clip(chosen || title.trim(), PART_TITLE_MAX);
+}
