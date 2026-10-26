@@ -185,3 +185,45 @@ test("telling who speaks when is kept only for 百炼's speech slots, and is off
   const again = await alice("PUT", "/asr_primary", bailian);
   expect(speakersOf(again.body).asr_primary).toBe(false);
 });
+
+test("调换先后 trades the two speech slots with their keys, and needs both", async () => {
+  const { api, calls, said, as } = recording();
+  const alice = as(await api.signedIn());
+  await alice("PUT", "/asr_primary", { ...bailian, apiKey: BAILIAN });
+  expect((await alice("POST", "/swap-speech")).status).toBe(400);
+
+  await alice("PUT", "/asr_backup", { ...gateway, apiKey: GATEWAY });
+  const swapped = await alice("POST", "/swap-speech");
+  expect(swapped.status).toBe(200);
+  expect(
+    swapped.body.slots.map((s: { slot: string; provider: string }) => [s.slot, s.provider]),
+  ).toEqual([
+    ["asr_primary", "openai_compatible"],
+    ["asr_backup", "dashscope"],
+  ]);
+
+  // Each key moved with its setting and still opens on the slot it landed in.
+  await alice("POST", "/asr_primary/test", gateway);
+  await alice("POST", "/asr_backup/test", bailian);
+  expect(calls.map((c) => c.apiKey)).toEqual([GATEWAY, BAILIAN]);
+  expect(said.join("\n")).not.toContain(GATEWAY);
+  expect(said.join("\n")).not.toContain(BAILIAN);
+});
+
+test("deleting 先用 moves the stored 兜底 up, key and all; deleting 兜底 leaves 先用 alone", async () => {
+  const { api, calls, as } = recording();
+  const alice = as(await api.signedIn());
+  await alice("PUT", "/asr_primary", { ...bailian, apiKey: BAILIAN });
+  await alice("PUT", "/asr_backup", { ...gateway, apiKey: GATEWAY });
+
+  const left = await alice("DELETE", "/asr_primary");
+  expect(
+    left.body.slots.map((s: { slot: string; keyHint: string }) => [s.slot, s.keyHint]),
+  ).toEqual([["asr_primary", GATEWAY.slice(-4)]]);
+  await alice("POST", "/asr_primary/test", gateway);
+  expect(calls.map((c) => c.apiKey)).toEqual([GATEWAY]);
+
+  await alice("PUT", "/asr_backup", { ...bailian, apiKey: BACKUP });
+  const kept = await alice("DELETE", "/asr_backup");
+  expect(kept.body.slots.map((s: { slot: string }) => s.slot)).toEqual(["asr_primary"]);
+});

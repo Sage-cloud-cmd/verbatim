@@ -349,6 +349,16 @@ export const routes = {
     params: SlotParams,
     response: ProviderSettings,
   }),
+  /**
+   * Swaps the two speech slots (先用 ⇄ 兜底), keys included, in one write. Needs both filled;
+   * otherwise `validation_failed`.
+   */
+  swapSpeechProviders: route({
+    method: "POST",
+    path: "/api/settings/providers/swap-speech",
+    access: "session",
+    response: ProviderSettings,
+  }),
   testProvider: route({
     method: "POST",
     path: "/api/settings/providers/:slot/test",

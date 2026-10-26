@@ -249,7 +249,7 @@ export const providerSettings = sqliteTable(
       .references(() => user.id, { onDelete: "cascade" }),
     slot: text("slot", { enum: ["asr_primary", "asr_backup", "llm"] }).notNull(),
     provider: text("provider", {
-      enum: ["dashscope", "siliconflow", "openai_compatible"],
+      enum: ["dashscope", "siliconflow", "openai_compatible", "volcengine_speech", "elevenlabs"],
     }).notNull(),
     baseUrl: text("base_url"),
     model: text("model").notNull(),

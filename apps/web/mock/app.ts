@@ -1347,9 +1347,24 @@ export function createMockApp(options: MockOptions = {}) {
       return providerSettings(me.id);
     },
     deleteProvider: ({ me, params }) => {
+      // As the server does: deleting 先用 moves a stored 兜底 up.
+      const left = slotsOf(me.id).filter((p) => p.slot !== params.slot);
       providers.set(
         me.id,
-        slotsOf(me.id).filter((p) => p.slot !== params.slot),
+        params.slot === "asr_primary"
+          ? left.map((p) => (p.slot === "asr_backup" ? { ...p, slot: "asr_primary" } : p))
+          : left,
+      );
+      return providerSettings(me.id);
+    },
+    swapSpeechProviders: ({ me }) => {
+      const mine = slotsOf(me.id);
+      if (!mine.some((p) => p.slot === "asr_primary") || !mine.some((p) => p.slot === "asr_backup"))
+        fail("validation_failed", "要先配好两家语音识别，才能调换先后");
+      const other = { asr_primary: "asr_backup", asr_backup: "asr_primary" } as const;
+      providers.set(
+        me.id,
+        mine.map((p) => (p.slot === "llm" ? p : { ...p, slot: other[p.slot] })),
       );
       return providerSettings(me.id);
     },

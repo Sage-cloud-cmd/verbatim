@@ -1,6 +1,6 @@
 import type { ProviderSlot } from "@verbatim/contract";
 import type { Credentials } from "@verbatim/core";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Conn } from "./open";
 import { providerSettings } from "./schema";
 import type { SecretBox } from "./secrets";
@@ -55,6 +55,42 @@ export function deleteProviderRow(conn: Conn, userId: string, slot: ProviderSlot
     .delete(providerSettings)
     .where(and(eq(providerSettings.userId, userId), eq(providerSettings.slot, slot)))
     .run();
+}
+
+/**
+ * Moves one speech slot's whole setting into the other slot, in one transaction: with both filled
+ * they trade places (先用 ⇄ 兜底); with only `from` filled it moves to `to`. Each key is opened
+ * on the row it was sealed for and sealed again for the row it lands on, since a ciphertext only
+ * opens on its own row. Everything else travels with its setting, the time it was saved too, so a
+ * refusal noted later by a job that started before the move finds no row to mark rather than the
+ * wrong one. False when `from` is empty.
+ */
+export function moveSpeechRow(
+  conn: Conn,
+  box: SecretBox,
+  userId: string,
+  from: "asr_primary" | "asr_backup",
+): boolean {
+  const to = from === "asr_primary" ? "asr_backup" : "asr_primary";
+  return conn.transaction((tx) => {
+    const moving = providerRow(tx, userId, from);
+    if (!moving) return false;
+    const staying = providerRow(tx, userId, to);
+    const reseal = (row: ProviderRow, onto: ProviderSlot): ProviderRow => ({
+      ...row,
+      slot: onto,
+      apiKeyCipher: box.seal(
+        box.open(row.apiKeyCipher, keyContext(userId, row.slot)),
+        keyContext(userId, onto),
+      ),
+    });
+    tx.delete(providerSettings)
+      .where(and(eq(providerSettings.userId, userId), inArray(providerSettings.slot, [from, to])))
+      .run();
+    tx.insert(providerSettings).values(reseal(moving, to)).run();
+    if (staying) tx.insert(providerSettings).values(reseal(staying, from)).run();
+    return true;
+  });
 }
 
 export function hasLlm(conn: Conn, userId: string): boolean {

@@ -20,6 +20,7 @@ import {
   type Db,
   deleteProviderRow,
   keyContext,
+  moveSpeechRow,
   providerRow,
   providerRows,
   type SecretBox,
@@ -159,8 +160,21 @@ export function createProviders(deps: {
       return settings(userId);
     },
 
+    /**
+     * Deleting 先用 while a 兜底 is stored moves the 兜底 up: the speech list never starts with a
+     * hole, and whatever is added next becomes the 兜底.
+     */
     remove(userId: string, slot: ProviderSlot): ProviderSettings {
       deleteProviderRow(db, userId, slot);
+      if (slot === "asr_primary") moveSpeechRow(db, box, userId, "asr_backup");
+      return settings(userId);
+    },
+
+    /** 先用 ⇄ 兜底. Both must be stored: one alone has nothing to trade places with. */
+    swapSpeech(userId: string): ProviderSettings {
+      if (!providerRow(db, userId, "asr_primary") || !providerRow(db, userId, "asr_backup"))
+        throw new DomainError("validation_failed", "要先配好两家语音识别，才能调换先后");
+      moveSpeechRow(db, box, userId, "asr_primary");
       return settings(userId);
     },
 

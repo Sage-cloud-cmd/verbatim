@@ -174,6 +174,7 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
   mount(routes.deleteProvider, async ({ caller, params }) =>
     providers.remove(uid(caller), params.slot),
   );
+  mount(routes.swapSpeechProviders, async ({ caller }) => providers.swapSpeech(uid(caller)));
   mount(routes.testProvider, async ({ caller, params, body }) =>
     providers.test(uid(caller), params.slot, body),
   );
