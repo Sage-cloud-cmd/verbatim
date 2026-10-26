@@ -269,8 +269,10 @@ function lastSection(lines: readonly string[]): { end: number | null; written: s
  * thirds as when every bullet had a time: a section starts where its topic does, and the last one
  * of the 5:35 interview the user approved starts at 64 %.
  *
- * The section that starts last must run to the end: to the last transcript line (within 3 s of
- * where it starts, as for any time — the line starts and the duration are all the model is shown).
+ * The section that starts last must run to the end: to the last transcript line, give or take 3 %
+ * of the length (3 s at least, 30 s at most). A closing word or two left out (「下节课见」) is not
+ * an answer cut off; failing the whole notes for it left a lesson with none (2026-10-26: a 9:04
+ * lesson whose notes ran to 08:51).
  * An answer cut off after an earlier heading stops where the next section would have begun; this
  * is the second look at that, after the chat client's own. A last heading with a single time is
  * not judged.
@@ -303,7 +305,8 @@ export function notesQualityProblem(
   if (endMs >= 600_000 && !marks.some(inMiddle)) return "没有覆盖视频中段";
   const last = lastSection(lines);
   const lastLine = Math.floor((clean.at(-1)?.startMs ?? 0) / 1000);
-  if (last !== null && last.end !== null && last.end < lastLine - 3) {
+  const slack = Math.min(30, Math.max(3, Math.round(endSeconds * 0.03)));
+  if (last !== null && last.end !== null && last.end < lastLine - slack) {
     return `最后一节只写到 ${last.written}，没有写到视频结尾`;
   }
   return null;

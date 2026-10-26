@@ -494,14 +494,26 @@ describe("notesQualityProblem", () => {
   });
 
   test("the section that starts last runs to the last line; a cut-off answer stops where the next would begin", () => {
-    const everyTen = transcript(60, 600); // the last line starts at 09:50
+    const everyTen = transcript(60, 600); // the last line starts at 09:50; 3 % of 10:00 is 18 s
     const problem = (...stamps: string[]) => notesQualityProblem(notes(stamps), everyTen);
-    const short = "最后一节只写到 09:46，没有写到视频结尾";
-    expect(problem("00:00 ~ 02:00", "02:00 ~ 06:00", "06:00 ~ 09:46")).toBe(short);
-    expect(problem("00:00 ~ 02:00", "02:00 ~ 06:00", "06:00 ~ 09:47")).toBeNull();
+    const short = "最后一节只写到 09:31，没有写到视频结尾";
+    expect(problem("00:00 ~ 02:00", "02:00 ~ 06:00", "06:00 ~ 09:31")).toBe(short);
+    expect(problem("00:00 ~ 02:00", "02:00 ~ 06:00", "06:00 ~ 09:32")).toBeNull();
     // Whichever section starts last, wherever it stands; a single time says nothing of the end.
     expect(problem("06:00 ~ 10:00", "00:00 ~ 02:00", "02:00 ~ 06:00")).toBeNull();
-    expect(problem("06:00 ~ 09:46", "00:00 ~ 02:00", "02:00 ~ 06:00")).toBe(short);
+    expect(problem("06:00 ~ 09:31", "00:00 ~ 02:00", "02:00 ~ 06:00")).toBe(short);
+    // A short video still gets 3 s at least; a long one 30 s at most.
+    const minute = transcript(6, 60); // the last line starts at 00:50
+    expect(notesQualityProblem(notes(["00:00 ~ 00:30", "00:30 ~ 00:46"]), minute)).toBe(
+      "最后一节只写到 00:46，没有写到视频结尾",
+    );
+    const hour = transcript(360, 3600); // the last line starts at 59:50
+    expect(
+      notesQualityProblem(notes(["00:00 ~ 20:00", "20:00 ~ 40:00", "40:00 ~ 59:19"]), hour),
+    ).toBe("最后一节只写到 59:19，没有写到视频结尾");
+    expect(
+      notesQualityProblem(notes(["00:00 ~ 20:00", "20:00 ~ 40:00", "40:00 ~ 59:20"]), hour),
+    ).toBeNull();
     expect(problem("00:00 ~ 02:00", "02:00 ~ 06:00", "06:00")).toBeNull();
     // The approved interview notes, cut off before their last section's heading.
     const cut = SAMPLE_INTERVIEW.slice(0, SAMPLE_INTERVIEW.indexOf("## 回头看"));
