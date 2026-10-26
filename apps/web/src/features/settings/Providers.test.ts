@@ -134,7 +134,7 @@ async function openSettings() {
     if (!found) throw new Error(`the page has no ${what}`);
     return found;
   };
-  const field = (name: "vendor" | "url" | "key" | "model") =>
+  const field = (name: "url" | "key" | "model") =>
     need(sheet()?.querySelector<HTMLInputElement>(`[id$="-${name}"]`), `${name} field`);
   /** A button by its words, or by its name where it is only an icon. */
   const button = (label: string, within: Element | null = sheet()) =>
@@ -144,11 +144,21 @@ async function openSettings() {
       ),
       `button 「${label}」`,
     );
+  /** A part of the page by its heading (语音识别, 写笔记的模型). */
+  const block = (title: string) =>
+    [...root.querySelectorAll(".settings-block")].find(
+      (b) => text(b.querySelector("h2")) === title,
+    );
+  /** A row by what it says, or the one row of a block by the block's name (写笔记的模型). */
   const row = (title: string) =>
     need(
-      [...root.querySelectorAll(".group-row")].find((r) => text(r).includes(title)),
+      block(title)?.querySelector(".group-row") ??
+        [...root.querySelectorAll(".group-row")].find((r) => text(r).includes(title)),
       `row 「${title}」`,
     );
+  /** The speech list's rows, top to bottom. */
+  const speechRows = () =>
+    [...(block("语音识别")?.querySelectorAll(".group-row") ?? [])].map((r) => text(r));
   return {
     /** Whether the page has stopped to ask for a new sign-in. */
     asksToSignIn: () =>
@@ -157,7 +167,21 @@ async function openSettings() {
     panel: () => (sheet() ? text(sheet()?.querySelector("h2")) : null),
     /** What the list says about a slot. */
     row: (title: string) => text(row(title)),
+    speechRows,
     open: (title: string) => page.fire(row(title), "click"),
+    /** A button on the page itself, outside any panel (再加一家, 调换先后). */
+    pageHas: (label: string) =>
+      [...root.querySelectorAll("button")].some((b) => !b.closest("dialog") && text(b) === label),
+    pagePress: (label: string) =>
+      page.fire(
+        need(
+          [...root.querySelectorAll("button")].find(
+            (b) => !b.closest("dialog") && text(b) === label,
+          ),
+          `button 「${label}」`,
+        ),
+        "click",
+      ),
     /**
      * Types or pastes into a field, as the browser reports it to React: the element's own setter,
      * past the one React wraps around it to tell its writes from the person's.
@@ -170,14 +194,24 @@ async function openSettings() {
       );
       await page.fire(input, "input");
     },
+    /** Picks a vendor in the catalog, going there with 换一家 from the form if need be. */
     async choose(vendorId: string) {
-      const select = field("vendor");
-      for (const option of select.querySelectorAll("option")) {
-        if (option.getAttribute("value") === vendorId) option.setAttribute("selected", "");
-        else option.removeAttribute("selected");
-      }
-      await page.fire(select, "change");
+      const back = [...(sheet()?.querySelectorAll("button") ?? [])].find(
+        (b) => text(b) === "换一家",
+      );
+      if (back) await page.fire(back, "click");
+      await page.fire(
+        need(sheet()?.querySelector(`[data-vendor="${vendorId}"]`), `vendor ${vendorId}`),
+        "click",
+      );
     },
+    /** The vendors the catalog offers, by id, in order. */
+    catalog: () =>
+      [...(sheet()?.querySelectorAll("[data-vendor]") ?? [])].map((b) =>
+        b.getAttribute("data-vendor"),
+      ),
+    /** Whether the form shows a field for the API's address. */
+    hasUrlField: () => sheet()?.querySelector('[id$="-url"]') != null,
     value: (name: "url" | "key" | "model") => field(name).value,
     /** The key field as the browser classes it, and the grey words in it while it is empty. */
     keyField: () => ({
@@ -209,7 +243,7 @@ test("a test still running when its panel was closed neither saves nor closes th
   // Deaf: the provider's answer is already on its way when the person gives up.
   const api = server([], { deaf: true });
   const settings = await openSettings();
-  await settings.open("语音识别（主）");
+  await settings.pagePress("添加语音识别服务");
   await settings.choose("siliconflow");
   await settings.type("key", "sk-first-0123456789abcd");
   await settings.type("model", "FunAudioLLM/SenseVoiceSmall");
@@ -222,19 +256,20 @@ test("a test still running when its panel was closed neither saves nor closes th
   // The browser is told to drop the request, not merely ignored when it answers.
   expect(running?.aborted()).toBe(true);
 
-  await settings.open("语音识别（备用）");
+  await settings.open("写笔记的模型");
+  await settings.choose("deepseek");
   await settings.type("key", "sk-second-being-typed");
   await running?.answer(passed);
 
   expect(api.sent("PUT", "/asr_primary")).toEqual([]);
-  expect(settings.panel()).toBe("语音识别（备用）");
+  expect(settings.panel()).toBe("写笔记的模型");
   expect(settings.value("key")).toBe("sk-second-being-typed");
 });
 
 test("取消 stops a running test and gives the form back as it was typed", async () => {
   const api = server([], { deaf: true });
   const settings = await openSettings();
-  await settings.open("语音识别（主）");
+  await settings.pagePress("添加语音识别服务");
   await settings.choose("siliconflow");
   await settings.type("key", "sk-first-0123456789abcd");
   await settings.type("model", "FunAudioLLM/SenseVoiceSmall");
@@ -267,7 +302,7 @@ test("取消 stops a running test and gives the form back as it was typed", asyn
 test("a save that passed its test is written and closes its own panel", async () => {
   const api = server();
   const settings = await openSettings();
-  await settings.open("语音识别（主）");
+  await settings.pagePress("添加语音识别服务");
   await settings.choose("siliconflow");
   await settings.type("key", "sk-first-0123456789abcd");
   await settings.type("model", "FunAudioLLM/SenseVoiceSmall");
@@ -292,7 +327,7 @@ test("a write that ends after its panel was closed shows in the list and leaves 
   const stored = setting("llm", { provider: "siliconflow", model: "Qwen/Qwen3-8B" });
   const api = server([stored]);
   const settings = await openSettings();
-  await settings.open("语音识别（主）");
+  await settings.pagePress("添加语音识别服务");
   await settings.choose("siliconflow");
   await settings.type("key", "sk-first-0123456789abcd");
   await settings.type("model", "FunAudioLLM/SenseVoiceSmall");
@@ -306,23 +341,24 @@ test("a write that ends after its panel was closed shows in the list and leaves 
     model: "FunAudioLLM/SenseVoiceSmall",
   });
   await api.sent("PUT", "/asr_primary")[0]?.answer({ slots: [saved, stored] });
-  expect(settings.row("语音识别（主）")).toContain("硅基流动 · FunAudioLLM/SenseVoiceSmall");
+  expect(settings.speechRows()).toEqual(["硅基流动FunAudioLLM/SenseVoiceSmall · ····7Q2k先用"]);
   expect(settings.panel()).toBe("写笔记的模型");
 
   // The same for a delete.
   await settings.press("删除");
   await settings.press("删除配置");
   await page.fire(settings.closeButton(), "click");
-  await settings.open("语音识别（备用）");
+  // With 先用 stored, the next speech service goes to 兜底.
+  await settings.pagePress("再加一家");
   await api.sent("DELETE", "/llm")[0]?.answer({ slots: [saved] });
   expect(settings.row("写笔记的模型")).toContain("未配置");
-  expect(settings.panel()).toBe("语音识别（备用）");
+  expect(settings.panel()).toBe("语音识别 · 兜底");
 });
 
 test("the key is not a password field, and stays hidden until the eye is pressed", async () => {
   server([setting("asr_primary", {})]);
   const settings = await openSettings();
-  await settings.open("语音识别（主）");
+  await settings.open("先用");
   // To a password field the browser offers the login password, and asks to save the key as one.
   expect(settings.keyField().type).not.toBe("password");
   // Nothing typed: the words about the stored key are not hidden with it.
@@ -340,7 +376,7 @@ test("the key is not a password field, and stays hidden until the eye is pressed
 test("a session that ran out brings up the sign-in dialog, not only a sentence in the form", async () => {
   const api = server([setting("asr_primary", {})]);
   const settings = await openSettings();
-  await settings.open("语音识别（主）");
+  await settings.open("先用");
   await settings.press("测试");
   expect(settings.asksToSignIn()).toBe(false);
   await api
@@ -348,7 +384,7 @@ test("a session that ran out brings up the sign-in dialog, not only a sentence i
     ?.answer({ error: { code: "unauthorized", message: "未登录" } }, 401);
   expect(settings.asksToSignIn()).toBe(true);
   // What was typed is still there for after signing in.
-  expect(settings.panel()).toBe("语音识别（主）");
+  expect(settings.panel()).toBe("语音识别 · 先用");
 });
 
 test("a failed test names the listed vendor, and the address only under 「其他」", async () => {
@@ -394,8 +430,9 @@ test("a vendor's key already stored in another slot is offered instead of asked 
   ]);
   const settings = await openSettings();
   await settings.open("写笔记的模型");
-  // 百炼 is what the menu starts on, and the backup slot has its key.
-  expect(settings.keyField().placeholder).toBe("留空则沿用 ····9fA1（语音识别（备用））");
+  // The 兜底 slot has 百炼's key.
+  await settings.choose("dashscope");
+  expect(settings.keyField().placeholder).toBe("留空则沿用 ····9fA1（语音识别 · 兜底）");
   await settings.type("model", "qwen-plus");
   await settings.press("测试");
   expect(api.sent("POST", "/llm/test")[0]?.body).toEqual({
@@ -433,7 +470,7 @@ test("a slot that still has its own key for the vendor keeps it and names no oth
     setting("asr_backup", { keyHint: "9fA1" }),
   ]);
   const settings = await openSettings();
-  await settings.open("语音识别（主）");
+  await settings.open("先用");
   expect(settings.keyField().placeholder).toBe("已保存 ····7Q2k，留空则沿用");
   await settings.press("测试");
   expect(api.sent("POST", "/asr_primary/test")[0]?.body).toEqual({
@@ -471,10 +508,11 @@ test("区分说话人 is offered only on 百炼's speech slots, off until turned
   const api = server();
   const settings = await openSettings();
   await settings.open("写笔记的模型");
+  await settings.choose("dashscope");
   expect(settings.has("区分说话人")).toBe(false);
   await page.fire(settings.closeButton(), "click");
 
-  await settings.open("语音识别（主）");
+  await settings.pagePress("添加语音识别服务");
   await settings.choose("siliconflow");
   expect(settings.has("区分说话人")).toBe(false);
   await settings.choose("dashscope");
@@ -500,11 +538,89 @@ test("a speech slot refused the last time it was used says so in the list and in
     setting("asr_backup", { provider: "siliconflow", model: "FunAudioLLM/SenseVoiceSmall" }),
   ]);
   const settings = await openSettings();
-  const primary = settings.row("语音识别（主）");
+  const [primary, backup] = settings.speechRows();
   expect(primary).toContain("被拒：百炼账户欠费：到百炼控制台的费用中心补交后，再重新转录");
   expect(primary).not.toContain("HTTP 400");
-  expect(primary).not.toContain("已配置");
-  expect(settings.row("语音识别（备用）")).toContain("已配置");
-  await settings.open("语音识别（主）");
+  expect(backup).not.toContain("被拒");
+  await settings.open("先用");
   expect(settings.note()).toContain("转录时被拒：百炼账户欠费");
+});
+
+test("the speech list is in the order transcription uses it, and 调换先后 is there only with two", async () => {
+  const primary = setting("asr_primary", {});
+  const backup = setting("asr_backup", { provider: "siliconflow", model: "Qwen/Qwen3-ASR-1.7B" });
+  const api = server([primary, backup]);
+  const settings = await openSettings();
+  expect(settings.speechRows()).toEqual([
+    "阿里云百炼qwen-audio-3.1-asr-flash · ····7Q2k先用",
+    "硅基流动Qwen/Qwen3-ASR-1.7B · ····7Q2k兜底",
+  ]);
+  expect(settings.pageHas("再加一家")).toBe(false);
+
+  await settings.pagePress("调换先后");
+  expect(api.sent("POST", "/api/settings/providers/swap-speech")).toHaveLength(1);
+  // One swap at a time: pressing again while it runs sends nothing more.
+  await settings.pagePress("调换中…");
+  expect(api.sent("POST", "/api/settings/providers/swap-speech")).toHaveLength(1);
+  await api.sent("POST", "/api/settings/providers/swap-speech")[0]?.answer({
+    slots: [
+      { ...backup, slot: "asr_primary" },
+      { ...primary, slot: "asr_backup" },
+    ],
+  });
+  expect(settings.speechRows()).toEqual([
+    "硅基流动Qwen/Qwen3-ASR-1.7B · ····7Q2k先用",
+    "阿里云百炼qwen-audio-3.1-asr-flash · ····7Q2k兜底",
+  ]);
+});
+
+test("with one speech service there is nothing to swap, and 再加一家 fills the empty place", async () => {
+  // Stored before deleting 先用 moved 兜底 up: shown as what it is, and 先用 is the one to add.
+  server([setting("asr_backup", {})]);
+  const settings = await openSettings();
+  expect(settings.speechRows()).toEqual(["阿里云百炼qwen-audio-3.1-asr-flash · ····7Q2k兜底"]);
+  expect(settings.pageHas("调换先后")).toBe(false);
+  await settings.pagePress("再加一家");
+  expect(settings.panel()).toBe("语音识别 · 先用");
+});
+
+test("the speech-only vendors keep their fixed address and are sent without one", async () => {
+  const api = server();
+  const settings = await openSettings();
+  await settings.pagePress("添加语音识别服务");
+  // 国内 first, then 海外 ending with an address of one's own.
+  expect(settings.catalog()).toEqual([
+    "dashscope",
+    "siliconflow",
+    "volcengine_speech",
+    "openai",
+    "groq",
+    "elevenlabs",
+    "other",
+  ]);
+  await settings.choose("volcengine_speech");
+  expect(settings.hasUrlField()).toBe(false);
+  expect(settings.has("区分说话人")).toBe(false);
+  expect(settings.value("model")).toBe("bigmodel-flash");
+  await settings.type("key", "volc-key-0123456789abcd");
+  await settings.press("测试");
+  expect(api.sent("POST", "/asr_primary/test")[0]?.body).toEqual({
+    provider: "volcengine_speech",
+    baseUrl: null,
+    model: "bigmodel-flash",
+    apiKey: "volc-key-0123456789abcd",
+  });
+  await api.sent("POST", "/asr_primary/test")[0]?.answer(passed);
+
+  // 换一家 keeps the pasted key and starts from the next vendor's own model.
+  await settings.choose("elevenlabs");
+  expect(settings.value("key")).toBe("volc-key-0123456789abcd");
+  expect(settings.hasUrlField()).toBe(false);
+  await settings.press("测试");
+  expect(api.sent("POST", "/asr_primary/test")[1]?.body).toEqual({
+    provider: "elevenlabs",
+    baseUrl: null,
+    model: "scribe_v2",
+    apiKey: "volc-key-0123456789abcd",
+  });
 });

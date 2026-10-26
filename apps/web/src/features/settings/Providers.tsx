@@ -8,6 +8,7 @@ import type {
 } from "@verbatim/contract";
 import {
   hostOwner,
+  TYPED_SPEECH,
   typedBaseUrl,
   type Vendor,
   type VendorUse,
@@ -24,23 +25,123 @@ import { Field, Sheet, Switch, useSheetGuard } from "../../components/Sheet";
 import { markSessionExpired } from "../../components/status";
 import { toast } from "../../components/toast";
 import { formatRelative } from "../../lib/format";
+import { type CatalogTag, nextSpeechSlot, speechTags, typedSpeechTags } from "./speechCatalog";
 
-const slots = ["asr_primary", "asr_backup", "llm"] as const satisfies readonly ProviderSlot[];
+/** The speech services in the order transcription uses them. */
+const speechSlots = ["asr_primary", "asr_backup"] as const satisfies readonly ProviderSlot[];
+const slots = [...speechSlots, "llm"] as const satisfies readonly ProviderSlot[];
 
-const slotInfo: Record<ProviderSlot, { title: string; hint: string; icon: IconName }> = {
-  asr_primary: { title: "语音识别（主）", hint: "转录时先用它。", icon: "graphic_eq" },
+/** `label`: where a speech service stands in the list (先用 first, 兜底 for the pieces it missed). */
+const slotInfo: Record<
+  ProviderSlot,
+  { title: string; label: string; hint: string; icon: IconName }
+> = {
+  asr_primary: {
+    title: "语音识别 · 先用",
+    label: "先用",
+    hint: "转录时先用它。",
+    icon: "graphic_eq",
+  },
   asr_backup: {
-    title: "语音识别（备用）",
-    hint: "主服务失败时才用，可以不配。",
+    title: "语音识别 · 兜底",
+    label: "兜底",
+    hint: "先用的那家出错的那几段，由它补上。",
     icon: "settings_backup_restore",
   },
-  llm: { title: "写笔记的模型", hint: "不配就只转录，不生成笔记。", icon: "edit_note" },
+  llm: {
+    title: "写笔记的模型",
+    label: "写笔记",
+    hint: "不配就只转录，不生成笔记。",
+    icon: "edit_note",
+  },
 };
 
 const purposeOf = (slot: ProviderSlot): VendorUse => (slot === "llm" ? "llm" : "asr");
 
-/** The menu's last choice: an address the person types, for anyone not listed. */
+/** The catalog's last choice: an address the person types, for anyone not listed. */
 const OTHER = "other";
+const otherName = (slot: ProviderSlot) =>
+  slot === "llm" ? "其他（自己填接口地址）" : "其他（兼容 OpenAI 的接口）";
+
+/** A catalog choice's tags: none for the notes model, whose list is only names. */
+function tagsOf(slot: ProviderSlot, vendor: Vendor | null): CatalogTag[] {
+  if (slot === "llm") return [];
+  if (vendor === null) return typedSpeechTags();
+  return vendor.speech ? speechTags(vendor.speech) : speechTags(TYPED_SPEECH);
+}
+
+function Tags({ tags }: { tags: CatalogTag[] }) {
+  if (tags.length === 0) return null;
+  return (
+    <span className="catalog-tags">
+      {tags.map((tag) => (
+        <span key={tag.text} className="tag" data-tone={tag.tone}>
+          {tag.text}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * Step one of an editor: whom to use. Speech in two groups by where the company is (国内, 海外),
+ * each vendor with what it gives; the notes model as one list of names. `current`: the vendor
+ * already chosen, when the person came back here from the form to look at others.
+ */
+function VendorCatalog({
+  slot,
+  current,
+  onPick,
+}: {
+  slot: ProviderSlot;
+  current: string | null;
+  onPick: (vendorId: string) => void;
+}) {
+  const vendors = vendorsFor(purposeOf(slot));
+  const row = (vendorId: string, name: string, tags: CatalogTag[]) => (
+    <button
+      key={vendorId}
+      type="button"
+      className="group-row catalog-row"
+      data-vendor={vendorId}
+      aria-current={vendorId === current ? "true" : undefined}
+      onClick={() => onPick(vendorId)}
+    >
+      <span className="group-text">
+        <b>{name}</b>
+        <Tags tags={tags} />
+      </span>
+      <Icon name={vendorId === current ? "check" : "chevron_right"} className="group-chevron" />
+    </button>
+  );
+  if (slot === "llm") {
+    return (
+      <div className="group">
+        {vendors.map((v) => row(v.id, v.name, []))}
+        {row(OTHER, otherName(slot), [])}
+      </div>
+    );
+  }
+  const regions = [
+    { region: "cn", label: "国内" },
+    { region: "intl", label: "海外" },
+  ] as const;
+  return (
+    <div className="catalog">
+      {regions.map(({ region, label }) => (
+        <div key={region} className="settings-block">
+          <h3 className="eyebrow settings-block-label">{label}</h3>
+          <div className="group">
+            {vendors
+              .filter((v) => v.speech?.region === region)
+              .map((v) => row(v.id, v.name, tagsOf(slot, v)))}
+            {region === "intl" ? row(OTHER, otherName(slot), tagsOf(slot, null)) : null}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /**
  * The listed vendor a stored setting shows as in this slot's menu, or null when it is a typed
@@ -157,6 +258,10 @@ function SlotEditor({
   const queryClient = useQueryClient();
   const id = useId();
   const [form, setForm] = useState<Form>(() => formFrom(slot, saved));
+  /** An empty slot opens on the catalog; a stored one on its form, with 换一家 back to the catalog. */
+  const [step, setStep] = useState<"catalog" | "form">(saved ? "form" : "catalog");
+  /** Whether a vendor is chosen yet: until then the catalog has no form to go back to. */
+  const [chosen, setChosen] = useState(saved !== undefined);
   // A pasted key brings the space, tab or line break around it along; only those is no key.
   const apiKey = form.apiKey.trim();
   // A long key pasted in is a chore to fetch again: Esc and the close button ask first.
@@ -199,6 +304,27 @@ function SlotEditor({
   // the same vendor is offered, so it is not pasted a second time. The server checks it again.
   const lender = keyReusable ? undefined : others.find(storedForThis);
   const forced = message?.forceFor !== undefined && sameForm(message.forceFor, form);
+  // Deleting 先用 moves a stored 兜底 up (the server does it); the person is told beforehand.
+  const promotes = slot === "asr_primary" && others.some((o) => o.slot === "asr_backup");
+
+  /**
+   * Takes a vendor from the catalog. Another vendor starts from its own form, with the address and
+   * model left under it earlier in this panel; the key stays, it may have been pasted first.
+   */
+  function pick(vendorId: string) {
+    if (vendorId !== form.vendor) {
+      leftUnder.current.set(form.vendor, { baseUrl: form.baseUrl, model: form.model });
+      setForm({
+        ...formFor(slot, saved, vendorId),
+        ...leftUnder.current.get(vendorId),
+        apiKey: form.apiKey,
+      });
+      setModels([]);
+      setMessage(null);
+    }
+    setChosen(true);
+    setStep("form");
+  }
 
   /**
    * The form as a contract draft, or a message saying what is missing. Listing models happens
@@ -421,9 +547,25 @@ function SlotEditor({
     void run("delete", async (signal) => {
       const next = await api("deleteProvider", { params: { slot } });
       queryClient.setQueryData(keys.providers, next);
-      toast.success(`已删除「${info.title}」的配置`);
+      toast.success(`已删除「${info.title}」的配置${promotes ? "，兜底那家改为先用" : ""}`);
       if (!signal.aborted) onDone();
     });
+  }
+
+  if (step === "catalog") {
+    return (
+      <div className="sheet-form">
+        <VendorCatalog slot={slot} current={chosen ? form.vendor : null} onPick={pick} />
+        {chosen ? (
+          <div className="sheet-actions">
+            <span className="spacer" />
+            <button type="button" className="btn btn-gray" onClick={() => setStep("form")}>
+              返回
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
   }
 
   return (
@@ -439,32 +581,15 @@ function SlotEditor({
             />
           </p>
         ) : null}
-        <Field label="服务商" htmlFor={`${id}-vendor`}>
-          <div className="select">
-            <select
-              id={`${id}-vendor`}
-              className="input"
-              value={form.vendor}
-              onChange={(e) => {
-                leftUnder.current.set(form.vendor, { baseUrl: form.baseUrl, model: form.model });
-                // The key stays: it may have been pasted before the vendor was picked.
-                setForm({
-                  ...formFor(slot, saved, e.target.value),
-                  ...leftUnder.current.get(e.target.value),
-                  apiKey: form.apiKey,
-                });
-                setModels([]);
-                setMessage(null);
-              }}
-            >
-              {vendors.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-              <option value={OTHER}>其他（自己填接口地址）</option>
-            </select>
-            <Icon name="expand_more" />
+        <Field label="服务商">
+          <div className="vendor-chosen">
+            <span className="vendor-chosen-text">
+              <b>{vendor?.name ?? otherName(slot)}</b>
+              <Tags tags={tagsOf(slot, vendor)} />
+            </span>
+            <button type="button" className="text-btn" onClick={() => setStep("catalog")}>
+              换一家
+            </button>
           </div>
         </Field>
         {needsBaseUrl ? (
@@ -586,7 +711,7 @@ function SlotEditor({
             <span>
               {slot === "llm"
                 ? "删除后新视频不再生成笔记，已有的笔记保留。"
-                : "删除后，这一栏的服务不再用于转录。"}
+                : `删除后，这一家不再用于转录。${promotes ? "兜底那家会改为先用。" : ""}`}
             </span>
             <div>
               <button
@@ -640,11 +765,73 @@ function SlotEditor({
   );
 }
 
+/** One stored service in the list: who, which model and key, and a refusal if there was one. */
+function StoredRow({
+  slot,
+  setting,
+  onOpen,
+}: {
+  slot: ProviderSlot;
+  setting: ProviderSetting;
+  onOpen: () => void;
+}) {
+  const info = slotInfo[slot];
+  return (
+    <button type="button" className="group-row" onClick={onOpen}>
+      <span className="group-icon" data-on="true">
+        <Icon name={info.icon} />
+      </span>
+      <span className="group-text">
+        <b>{settingName(setting)}</b>
+        <span title={setting.baseUrl ? `${setting.model}\n${setting.baseUrl}` : setting.model}>
+          {`${setting.model}${setting.keyHint ? ` · ····${setting.keyHint}` : ""}`}
+        </span>
+        {setting.refused ? (
+          <span className="group-refused" title={setting.refused.detail}>
+            {`${formatRelative(setting.refused.at)}被拒：${refusalLine(setting.refused.detail)}`}
+          </span>
+        ) : null}
+      </span>
+      {slot === "llm" ? null : (
+        <span className="group-status" data-refused={setting.refused ? "true" : undefined}>
+          {info.label}
+        </span>
+      )}
+      <Icon name="chevron_right" className="group-chevron" />
+    </button>
+  );
+}
+
 export function ProvidersSection() {
+  const id = useId();
+  const queryClient = useQueryClient();
   const providers = useQuery(providersQuery);
   const [open, setOpen] = useState<ProviderSlot | null>(null);
+  const [swapping, setSwapping] = useState(false);
   const stored = (slot: ProviderSlot) => providers.data?.slots.find((s) => s.slot === slot);
   const editing = open ? stored(open) : undefined;
+  /** The stored speech services in the order transcription uses them. */
+  const speech = speechSlots.flatMap((slot) => {
+    const s = stored(slot);
+    return s ? [{ slot, setting: s }] : [];
+  });
+  const next = providers.data ? nextSpeechSlot(providers.data.slots) : null;
+  const llm = stored("llm");
+
+  /** 先用 and 兜底 trade places, keys and all, in one write on the server. */
+  async function swap() {
+    setSwapping(true);
+    try {
+      const settings = await api("swapSpeechProviders", {});
+      queryClient.setQueryData(keys.providers, settings);
+      toast.success("已调换先后");
+    } catch (e) {
+      if (isApiError(e, "unauthorized")) markSessionExpired();
+      else toast.error(errorText(e));
+    } finally {
+      setSwapping(false);
+    }
+  }
 
   return (
     <section className="settings-part" aria-label="服务商">
@@ -657,51 +844,73 @@ export function ProvidersSection() {
           onRetry={() => void providers.refetch()}
         />
       ) : null}
-      <div className="group">
-        {slots.map((slot) => {
-          const s = stored(slot);
-          const info = slotInfo[slot];
-          return (
+
+      <section className="settings-block" aria-labelledby={`${id}-speech`}>
+        <h2 id={`${id}-speech`} className="eyebrow settings-block-label">
+          语音识别
+        </h2>
+        {providers.isPending ? (
+          <div className="group">
+            <p className="group-empty">加载中…</p>
+          </div>
+        ) : null}
+        {speech.length > 0 ? (
+          <div className="group">
+            {speech.map(({ slot, setting }) => (
+              <StoredRow key={slot} slot={slot} setting={setting} onOpen={() => setOpen(slot)} />
+            ))}
+          </div>
+        ) : null}
+        {next !== null || speech.length === 2 ? (
+          <div className="settings-block-actions">
+            {next !== null ? (
+              <button type="button" className="add-chip" onClick={() => setOpen(next)}>
+                <Icon name="add" />
+                {speech.length === 0 ? "添加语音识别服务" : "再加一家"}
+              </button>
+            ) : (
+              <button type="button" className="text-btn" disabled={swapping} onClick={swap}>
+                <Icon name="swap_vert" />
+                {swapping ? "调换中…" : "调换先后"}
+              </button>
+            )}
+          </div>
+        ) : null}
+        {providers.data ? (
+          <p className="settings-foot">
+            {speech.length === 0
+              ? "转录要先配好一家语音识别服务。"
+              : "转录时先用第一家；它出错的那几段交给兜底那家补上。只配一家也能用。"}
+          </p>
+        ) : null}
+      </section>
+
+      <section className="settings-block" aria-labelledby={`${id}-llm`}>
+        <h2 id={`${id}-llm`} className="eyebrow settings-block-label">
+          写笔记的模型
+        </h2>
+        <div className="group">
+          {llm ? (
+            <StoredRow slot="llm" setting={llm} onOpen={() => setOpen("llm")} />
+          ) : (
             <button
-              key={slot}
               type="button"
               className="group-row"
               disabled={!providers.data}
-              onClick={() => setOpen(slot)}
+              onClick={() => setOpen("llm")}
             >
-              <span className="group-icon" data-on={s !== undefined}>
-                <Icon name={info.icon} />
+              <span className="group-icon" data-on="false">
+                <Icon name={slotInfo.llm.icon} />
               </span>
               <span className="group-text">
-                <b>{info.title}</b>
-                {s ? (
-                  <span title={s.baseUrl ? `${s.model}\n${s.baseUrl}` : s.model}>
-                    {`${settingName(s)} · ${s.model}${s.keyHint ? ` · ····${s.keyHint}` : ""}`}
-                  </span>
-                ) : (
-                  <span>{info.hint}</span>
-                )}
-                {s?.refused ? (
-                  <span className="group-refused" title={s.refused.detail}>
-                    {`${formatRelative(s.refused.at)}被拒：${refusalLine(s.refused.detail)}`}
-                  </span>
-                ) : null}
-              </span>
-              <span
-                className="group-status"
-                data-on={s !== undefined}
-                data-refused={s?.refused ? "true" : undefined}
-              >
-                {providers.isPending ? "" : s?.refused ? "被拒" : s ? "已配置" : "未配置"}
+                <b>{providers.isPending ? "加载中…" : "未配置"}</b>
+                <span>{slotInfo.llm.hint}</span>
               </span>
               <Icon name="chevron_right" className="group-chevron" />
             </button>
-          );
-        })}
-      </div>
-      <p className="settings-foot">
-        备用语音识别只在主服务失败时使用；不配写笔记的模型就只转录，不生成笔记。
-      </p>
+          )}
+        </div>
+      </section>
 
       <Sheet
         open={open !== null}
