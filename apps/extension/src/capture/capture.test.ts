@@ -372,10 +372,37 @@ describe("小鹅通 pages", () => {
     ).toBeNull();
   });
 
-  test("an audio lesson or a live class plays something Verbatim cannot take yet", () => {
+  test("a live lesson is the same replay on every page that plays it, by the shop's 手机版 address", () => {
+    const LIVE = "l_692d35fee4b0694ca14f0eed";
+    const canonical = (app: string) => `https://${app}.h5.xet.pomoho.com/p/course/alive/${LIVE}`;
+    expect(
+      recognizePage(`https://study.caomaoweilai.com/p/t_pc/live_pc/pc/${LIVE}`, shops),
+    ).toEqual({
+      platform: "xiaoe",
+      videoId: LIVE,
+      pageUrl: canonical("apphxnsyo2v3845"),
+    });
+    for (const url of [
+      `https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/live_pc/pc/${LIVE}?app_id=appezrn4igg1968`,
+      `https://appezrn4igg1968.h5.xet.pomoho.com/p/course/alive/${LIVE}`,
+      `https://appezrn4igg1968.h5.xiaoeknow.com/v2/course/alive/${LIVE}/`,
+      `https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/course_pc_detail/alive/${LIVE}`,
+    ]) {
+      expect(recognizePage(url)?.pageUrl).toBe(canonical("appezrn4igg1968"));
+      expect(unsupportedPage(url)).toBeNull();
+    }
+    // A video lesson's id on a live page, and a live id on a video page, are neither.
+    expect(
+      recognizePage(`https://appezrn4igg1968.h5.xet.pomoho.com/p/course/alive/${LESSON}`),
+    ).toBeNull();
+    expect(
+      recognizePage(`https://appezrn4igg1968.h5.xet.pomoho.com/p/course/video/${LIVE}`),
+    ).toBeNull();
+  });
+
+  test("an audio lesson plays something Verbatim cannot take yet", () => {
     for (const url of [
       "https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/course_pc_detail/audio/a_698d9570e4b0694c5b",
-      "https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/course_pc_detail/alive/l_698d9570e4b0694c5b",
       "https://appezrn4igg1968.h5.xet.pomoho.com/p/course/audio/a_698d9570e4b0694c5b",
     ]) {
       expect(unsupportedPage(url)).toBe("xiaoe");
