@@ -148,15 +148,28 @@ async function runFed(
   }
 }
 
+/** What `normalizeAudio` writes: 16 kHz mono MP3 at a constant 64 kbps. */
+const NORMALIZED_MP3 = [
+  "-ac",
+  "1",
+  "-ar",
+  "16000",
+  "-c:a",
+  "libmp3lame",
+  "-b:a",
+  "64k",
+  "-f",
+  "mp3",
+];
+
 /**
- * The sound of an MPEG-TS stream fed through standard input (a replay's segments, in order),
- * kept as it is (AAC, no re-encoding) in an M4A at `output`; `normalizeAudio` makes it the MP3
- * every recognizer reads afterwards. ffmpeg reads nothing but its standard input: the only input
- * protocol allowed is `pipe`. Written beside the target and renamed when complete. A stream with
- * no sound, or one ffmpeg cannot read, is `source_unsupported`; `feed`'s own failure passes
- * through as it is.
+ * The sound of an MPEG-TS stream fed through standard input (one stretch of a replay, its
+ * segments in order) encoded as `normalizeAudio` writes it, at `output`. ffmpeg reads nothing but
+ * its standard input: the only input protocol allowed is `pipe`. Written beside the target and
+ * renamed when complete. A stream with no sound, or one ffmpeg cannot read, is
+ * `source_unsupported`; `feed`'s own failure passes through as it is.
  */
-export async function extractStreamAudio(
+export async function encodeStreamAudio(
   tools: MediaTools,
   feed: Feed,
   output: string,
@@ -169,7 +182,7 @@ export async function extractStreamAudio(
         tools.ffmpeg,
         ...["-nostdin", "-hide_banner", "-v", "error", "-y"],
         ...["-protocol_whitelist", "pipe", "-f", "mpegts", "-i", "pipe:0"],
-        ...["-map", "0:a:0", "-vn", "-sn", "-dn", "-c:a", "copy", "-f", "mp4", partial],
+        ...["-map", "0:a:0", "-vn", "-sn", "-dn", ...NORMALIZED_MP3, partial],
       ],
       feed,
       { timeoutMs, signal },
@@ -181,6 +194,41 @@ export async function extractStreamAudio(
       throw new JobFailure("source_unsupported", "回放里没有可用的音轨，或音频无法解码");
     }
     throw error;
+  }
+}
+
+/**
+ * MP3 files of the same parameters (what `encodeStreamAudio` writes) joined one after another
+ * into `output`, without re-encoding: ffmpeg's concat demuxer over a list it may only read local
+ * files from. Written beside the target and renamed when complete.
+ */
+export async function concatMp3(
+  tools: MediaTools,
+  inputs: readonly string[],
+  output: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const partial = `${output}.part`;
+  const list = `${output}.list`;
+  try {
+    const quoted = inputs.map((path) => `file '${path.replaceAll("'", "'\\''")}'`);
+    await Bun.write(list, `ffconcat version 1.0\n${quoted.join("\n")}\n`);
+    await run(
+      [
+        tools.ffmpeg,
+        ...["-nostdin", "-hide_banner", "-v", "error", "-y"],
+        ...["-protocol_whitelist", "file", "-f", "concat", "-safe", "0", "-i", list],
+        ...["-map", "0:a:0", "-c:a", "copy", "-f", "mp3", partial],
+      ],
+      { timeoutMs: 600_000, signal, maxStdout: 64 * 1024 },
+    );
+    await rename(partial, output);
+  } catch (error) {
+    await rm(partial, { force: true });
+    if (error instanceof ToolError) throw new JobFailure("internal", "回放音频拼接失败");
+    throw error;
+  } finally {
+    await rm(list, { force: true });
   }
 }
 
@@ -254,8 +302,7 @@ export async function normalizeAudio(
       [
         tools.ffmpeg,
         ...["-nostdin", "-hide_banner", "-v", "error", "-y", "-i", input],
-        ...["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000"],
-        ...["-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", partial],
+        ...["-map", "0:a:0", "-vn", "-sn", "-dn", ...NORMALIZED_MP3, partial],
       ],
       { timeoutMs: 120_000 + expectedMs / 8, signal, maxStdout: 64 * 1024 },
     );
