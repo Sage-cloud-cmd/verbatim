@@ -310,3 +310,22 @@ describe("the settings test", () => {
     await expect(probe(ctx)).rejects.toBeInstanceOf(HttpFailure);
   });
 });
+
+test("a message in Chinese, in the header or else in the body, is read as it was written", async () => {
+  const header = await run(
+    volc(() => status("55000031", 403, Buffer.from("账户欠费").toString("latin1"))).ctx,
+  ).catch((e: HttpFailure) => e);
+  expect((header as HttpFailure).providerMessage).toBe("账户欠费");
+  expect(classifyProblem((header as HttpFailure).problem)).toBe("quota");
+  const body = await run(
+    volc(
+      () =>
+        new Response(JSON.stringify({ header: { message: "余额不足" } }), {
+          status: 403,
+          headers: { "X-Api-Status-Code": "45000030" },
+        }),
+    ).ctx,
+  ).catch((e: HttpFailure) => e);
+  expect((body as HttpFailure).providerMessage).toBe("余额不足");
+  expect(classifyProblem((body as HttpFailure).problem)).toBe("quota");
+});
