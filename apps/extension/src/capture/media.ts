@@ -47,16 +47,6 @@ export function isDouyinAudioUrl(value: unknown): value is string {
   );
 }
 
-/** Xiaoe's lesson audio: an `.mp3` on exactly `encrypt-k-vod.xet.tech`. */
-export function isXiaoeAudioUrl(value: unknown): value is string {
-  const url = secureUrl(value);
-  return (
-    url !== null &&
-    url.hostname.toLowerCase() === "encrypt-k-vod.xet.tech" &&
-    url.pathname.toLowerCase().endsWith(".mp3")
-  );
-}
-
 type Loose = Record<string, unknown> | undefined;
 const obj = (value: unknown): Loose =>
   value && typeof value === "object" && !Array.isArray(value)
@@ -96,25 +86,6 @@ export function douyinSighting(payload: unknown): MediaSighting | null {
   if (!mediaUrl) return { videoId, capture: null };
   const capture: MediaCapture = { videoId, title: cleanTitle(detail.desc, "抖音视频"), mediaUrl };
   const durationMs = positiveMs(detail.duration ?? video?.duration, 1);
-  if (durationMs !== undefined) capture.durationMs = durationMs;
-  return { videoId, capture };
-}
-
-/**
- * Reads an `xe.course.business_go.video.detail_info.get` response. Null when it is not the details
- * of one lesson; a lesson that only has an encrypted video stream comes back without a capture.
- */
-export function xiaoeSighting(payload: unknown): MediaSighting | null {
-  const info = obj(obj(obj(payload)?.data)?.video_info);
-  if (!info) return null;
-  const videoId = String(info.resource_id ?? "").trim();
-  if (!/^v_[0-9A-Za-z_-]{6,80}$/.test(videoId)) return null;
-  const mediaUrl = typeof info.video_audio_url === "string" ? info.video_audio_url.trim() : "";
-  if (!isXiaoeAudioUrl(mediaUrl)) return { videoId, capture: null };
-  const capture: MediaCapture = { videoId, title: cleanTitle(info.title, "小鹅通课程"), mediaUrl };
-  // `video_length` has been seen in both seconds and milliseconds; lessons are far under 10 000 s.
-  const raw = Number(info.video_length);
-  const durationMs = positiveMs(raw, raw > 10_000 ? 1 : 1000);
   if (durationMs !== undefined) capture.durationMs = durationMs;
   return { videoId, capture };
 }

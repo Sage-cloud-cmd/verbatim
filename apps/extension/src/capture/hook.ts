@@ -1,6 +1,6 @@
 import type { MediaCapture, MediaSighting } from "./media";
 
-// Main-world side of the douyin / xiaoe capture. Runs before the page's own scripts, watches only
+// Main-world side of the Douyin capture. Runs before the page's own scripts, watches only
 // the one API response that names the audio track, and posts a tiny envelope to the extension's
 // content script. Cookies, headers and the rest of the response never leave the page.
 
@@ -10,10 +10,10 @@ export type MediaEnvelope =
   | {
       source: typeof MEDIA_SOURCE;
       type: "capture";
-      platform: "douyin" | "xiaoe";
+      platform: "douyin";
       capture: MediaCapture;
     }
-  | { source: typeof MEDIA_SOURCE; type: "request"; platform: "douyin" | "xiaoe"; videoId: string }
+  | { source: typeof MEDIA_SOURCE; type: "request"; platform: "douyin"; videoId: string }
   /**
    * The hook has no address for this video: `seen` when the page's details for it arrived and
    * name no usable audio, false when nothing about it has been seen (yet).
@@ -21,7 +21,7 @@ export type MediaEnvelope =
   | {
       source: typeof MEDIA_SOURCE;
       type: "none";
-      platform: "douyin" | "xiaoe";
+      platform: "douyin";
       videoId: string;
       seen: boolean;
     };
@@ -33,7 +33,7 @@ export type HookIo = {
   listen: (asked: (videoId: string) => void) => void;
 };
 
-function pageIo(platform: "douyin" | "xiaoe"): HookIo {
+function pageIo(platform: "douyin"): HookIo {
   return {
     post: (envelope) => window.postMessage(envelope, location.origin),
     listen: (asked) =>
@@ -118,7 +118,7 @@ export function watchResponses(
  * kept and the content script matches against the page when it asks.
  */
 export function publishCaptures(
-  platform: "douyin" | "xiaoe",
+  platform: "douyin",
   read: (payload: unknown) => MediaSighting | null,
   io: HookIo = pageIo(platform),
 ): (payload: unknown) => void {
