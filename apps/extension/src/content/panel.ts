@@ -1,4 +1,4 @@
-import { platformNames, recognizePage } from "../capture/pages";
+import { platformNames, recognizePage, type XiaoeShopLookup } from "../capture/pages";
 import type { Result } from "../lib/api";
 import {
   enginesShared,
@@ -47,7 +47,7 @@ const HOST_TAG = "verbatim-ui";
  * again; this file builds the elements and takes the person's clicks and keys. Everything goes
  * through the background worker; this script never sees the token.
  */
-export function createPageUi() {
+export function createPageUi(xiaoeShop?: XiaoeShopLookup) {
   // ------------------------------------------------------------------ elements
 
   // A previous copy of this script, orphaned when the extension was reloaded, leaves its own UI.
@@ -144,7 +144,7 @@ export function createPageUi() {
       setTimeout: (run, ms) => setTimeout(run, ms),
       clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
     },
-    page: () => recognizePage(location.href),
+    page: () => recognizePage(location.href, xiaoeShop),
     visible: () => document.visibilityState === "visible",
     changed: () => render(),
   });

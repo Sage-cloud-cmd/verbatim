@@ -1,13 +1,14 @@
 import { type Browser, browser } from "wxt/browser";
 import { defineContentScript } from "wxt/utils/define-content-script";
-import { recognizePage } from "../capture/pages";
+import { recognizePage, xiaoeCoursePage } from "../capture/pages";
 import { coursePage } from "../capture/xuecheng";
 import { ALL_PLATFORM_MATCHES } from "../config";
 import { createCourseUi } from "../content/course";
+import { xiaoeSource, xuechengSource } from "../content/course-sources";
 import { pageCover } from "../content/cover";
 import { createMediaRelay, listenToPage, mediaImport } from "../content/media-relay";
 import { createPageUi } from "../content/panel";
-import { videoHasPlayed } from "../content/playback";
+import { captureXiaoeLesson, pageShop } from "../content/xiaoe";
 import { captureYoutube } from "../content/youtube";
 import type { CaptureResponse, ContentRequest } from "../lib/messages";
 import { prefsFrom } from "../lib/prefs";
@@ -20,9 +21,55 @@ declare global {
 /** Tells a copy of this script that runs in another JS world (same DOM) to retire. */
 const RETIRE_EVENT = "verbatim:retire";
 
+/** A course page's panel, for 学丞 and for 小鹅通; null on every other page. */
+function courseUi() {
+  if (location.hostname === "ixuecheng.cn") {
+    return createCourseUi({
+      name: "学丞",
+      identify: (href) => coursePage(href)?.bookId ?? null,
+      source: (bookId, ask) =>
+        xuechengSource(bookId, {
+          lookup: (pageUrl) => ask({ type: "course_lookup", pageUrl }),
+          submit: (request) => ask({ type: "course_import", request }),
+        }),
+      groupAction: "转录整门课",
+      wholeAction: null,
+    });
+  }
+  const course = xiaoeCoursePage(location.href, pageShop);
+  if (!course) return null;
+  // The page's own title is the course's name; the key keeps it, so the panel has it later.
+  const title = document.title.trim();
+  return createCourseUi({
+    name: "小鹅通",
+    identify: (href) => {
+      const found = xiaoeCoursePage(href, pageShop);
+      return found ? JSON.stringify([found.kind, found.courseId, found.appId, title]) : null;
+    },
+    source: (key, ask) => {
+      const [kind, courseId, appId, name] = JSON.parse(key) as [
+        "column" | "course",
+        string,
+        string,
+        string,
+      ];
+      return xiaoeSource(
+        { kind, courseId, appId, title: name },
+        {
+          lookup: (pageUrl) => ask({ type: "course_lookup", pageUrl }),
+          submit: (request) => ask({ type: "course_import", request }),
+        },
+      );
+    },
+    groupAction: "转录这一章",
+    wholeAction: "转录整门课",
+  });
+}
+
 /**
  * On every supported video site: hands the background what only this page can see (captions,
- * the audio address the page loaded) and hosts the launcher and the in-page reading panel.
+ * a lesson's audio address) and hosts the launcher and the in-page reading panel — on a course
+ * page, the course panel instead.
  */
 export default defineContentScript({
   matches: ALL_PLATFORM_MATCHES,
@@ -35,38 +82,32 @@ export default defineContentScript({
     document.dispatchEvent(new CustomEvent(RETIRE_EVENT));
 
     const host = location.hostname;
-    const relay = host.endsWith("douyin.com")
-      ? createMediaRelay("douyin")
-      : host.endsWith(".xet.pomoho.com")
-        ? createMediaRelay("xiaoe")
-        : null;
+    const relay = host.endsWith("douyin.com") ? createMediaRelay("douyin") : null;
     if (relay) listenToPage(relay);
-    // 学丞 has no page per lesson: its course pages get a panel that hands lessons over.
-    const ui = host === "ixuecheng.cn" ? createCourseUi() : createPageUi();
+    // A course page (学丞's, a 小鹅通 专栏 or 课程) gets a panel that hands its lessons over.
+    const ui = courseUi() ?? createPageUi(pageShop);
 
     async function capture(
       message: Extract<ContentRequest, { type: "capture" }>,
     ): Promise<CaptureResponse> {
-      const page = recognizePage(location.href);
+      const page = recognizePage(location.href, pageShop);
       if (!page) {
-        return coursePage(location.href)
-          ? { ok: false, message: "学丞的课节在课程面板里交给 Verbatim。" }
+        return coursePage(location.href) || xiaoeCoursePage(location.href, pageShop)
+          ? { ok: false, message: "课节在课程面板里交给 Verbatim。" }
           : { ok: false, message: "这个页面不是支持的视频页面。" };
       }
       if (page.platform === "youtube") return captureYoutube(page, message.youtube);
-      if ((page.platform === "douyin" || page.platform === "xiaoe") && relay) {
+      const moved = () => recognizePage(location.href, pageShop)?.pageUrl !== page.pageUrl;
+      const MOVED = "页面已经换到别的视频了，请在这个视频上再点一次。";
+      if (page.platform === "xiaoe") {
+        const captured = await captureXiaoeLesson(page);
+        return moved() ? { ok: false, message: MOVED } : captured;
+      }
+      if (page.platform === "douyin" && relay) {
         const outcome = await relay.captureFor(page.videoId, message.fresh === true);
         // The page may have moved to another video while its address was being read.
-        if (recognizePage(location.href)?.pageUrl !== page.pageUrl) {
-          return { ok: false, message: "页面已经换到别的视频了，请在这个视频上再点一次。" };
-        }
-        return mediaImport(
-          page,
-          outcome,
-          pageCover(),
-          relay.misses(page.videoId),
-          videoHasPlayed(),
-        );
+        if (moved()) return { ok: false, message: MOVED };
+        return mediaImport(page, outcome, pageCover());
       }
       return { ok: false, message: "这个页面由扩展后台读取。" };
     }
@@ -99,10 +140,9 @@ export default defineContentScript({
           break;
         case "capture_refused": {
           // The server turned down the address this page gave: it is not offered a second time.
-          const page = recognizePage(location.href);
-          if (page && (page.platform === "douyin" || page.platform === "xiaoe")) {
-            relay?.refuse(page.videoId);
-          }
+          // 小鹅通's addresses are read fresh for every import: nothing to remember.
+          const page = recognizePage(location.href, pageShop);
+          if (page?.platform === "douyin") relay?.refuse(page.videoId);
           break;
         }
         case "import_stage":

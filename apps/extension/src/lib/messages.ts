@@ -66,11 +66,15 @@ export type BackgroundRequest =
   /** What the running transcription has recognised after `after` (`TextSoFarQuery`). */
   | { type: "panel_so_far"; videoId: string; after: number; requestId?: string }
   /**
-   * From the content script on a 学丞 course page, for one lesson's video address
-   * (`capture/xuecheng.ts` `LESSON_VIDEO`): is it in Verbatim, and hand it over.
+   * From the content script on a course page, for one lesson: is it in Verbatim, and hand it
+   * over. 学丞: the lesson's video address (`capture/xuecheng.ts` `LESSON_VIDEO`), as a link.
+   * 小鹅通: the lesson's stable address (core's `xiaoeLessonUrl`), with its signed MP3 (`media`).
    */
   | { type: "course_lookup"; pageUrl: string }
-  | { type: "course_import"; request: Extract<ImportRequest, { kind: "link" }> };
+  | {
+      type: "course_import";
+      request: Extract<ImportRequest, { kind: "link" }> | Extract<ImportRequest, { kind: "media" }>;
+    };
 
 export type TabState = {
   serverOrigin: string;

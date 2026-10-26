@@ -1,13 +1,4 @@
 import { formatTimestamp } from "@verbatim/core";
-import {
-  coursePage,
-  createSite,
-  type Lesson,
-  NotSignedIn,
-  type SiteTransport,
-  XUECHENG_API,
-  XUECHENG_ORIGIN,
-} from "../capture/xuecheng";
 import type { Result } from "../lib/api";
 import {
   courseLauncherLabel,
@@ -15,11 +6,16 @@ import {
   lessonStateLabel,
   runEndText,
   runProgressText,
-  XUECHENG_NAME,
 } from "../lib/labels";
 import type { BackgroundRequest, BackgroundResponse, PageTarget } from "../lib/messages";
 import { DEFAULT_PREFS, type Prefs } from "../lib/prefs";
-import { type CourseSession, type CourseSlot, createCourseSession } from "./course-session";
+import {
+  type CourseLesson,
+  type CourseSession,
+  type CourseSource,
+  createCourseSession,
+  type GroupSlot,
+} from "./course-session";
 import { button, h, trusted } from "./dom";
 import { createLauncher } from "./launcher";
 import { call, Dropped, NoAnswer, readPrefs, StaleExtension } from "./link";
@@ -27,56 +23,32 @@ import { clampPosition, DEFAULT_POSITION } from "./model";
 import { css } from "./styles";
 
 const HOST_TAG = "verbatim-ui";
-/** Requests to the site that get no answer in this time count as unanswered. */
-const SITE_TIMEOUT_MS = 15_000;
+/** Asks the background; failures come back as a `Result` the course logic understands. */
+export type Ask = <M extends BackgroundRequest>(
+  message: M,
+) => Promise<BackgroundResponse[M["type"]] | { ok: false; message: string }>;
 
-/**
- * The site's own requests, as its page makes them: the same headers its request interceptor sets,
- * the login token read from the page's storage on every request. The token goes to the site and
- * nowhere else; errors never carry it.
- */
-const siteTransport: SiteTransport = async ({ method, path, params }) => {
-  const token = localStorage.getItem("accessToken") || localStorage.getItem("access_token");
-  if (!token) throw new NotSignedIn();
-  const rid = localStorage.getItem("browser_uuid");
-  const now = Date.now();
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${token}`,
-    "X-App-ID": "com.ixuechengpc",
-    "X-Auth-Timestamp": String(now),
-    "X-Auth-Source": "4",
-    "X-App-Version": "1.0.0",
-    "X-App-channel": "pc",
-    "X-Request-ID": `pc-${now}-${crypto.randomUUID()}`,
-    ...(rid ? { "X-USER-Rid": rid } : {}),
-  };
-  const query = new URLSearchParams(params);
-  const url = `${XUECHENG_ORIGIN}${XUECHENG_API}${path}`;
-  const response =
-    method === "GET"
-      ? await fetch(`${url}?${query}`, {
-          method,
-          headers,
-          credentials: "same-origin",
-          signal: AbortSignal.timeout(SITE_TIMEOUT_MS),
-        })
-      : await fetch(url, {
-          method,
-          headers: { ...headers, "Content-Type": "application/x-www-form-urlencoded" },
-          body: query.toString(),
-          credentials: "same-origin",
-          signal: AbortSignal.timeout(SITE_TIMEOUT_MS),
-        });
-  if (!response.ok) throw new Error("no answer");
-  return (await response.json()) as unknown;
+/** What differs between the course sites the panel serves. */
+export type CourseSite<L extends CourseLesson> = {
+  /** 「学丞」, 「小鹅通」. */
+  name: string;
+  /** Which course the address shows, as a key that changes when the course does; null off one. */
+  identify: (href: string) => string | null;
+  /** The course's logic, for the course `key` names, talking to Verbatim through `ask`. */
+  source: (key: string, ask: Ask) => CourseSource<L>;
+  /** The button on each group: 学丞's groups are courses of their own, 小鹅通's are chapters. */
+  groupAction: string;
+  /** A button above the groups that sends every one of them; null for none. */
+  wholeAction: string | null;
 };
 
 /**
- * Verbatim on a 学丞 course page: the launcher, and a panel listing the course's sub-courses with
- * 「转录整门课」 and, once opened, each lesson with 「转录这节」. The course logic lives in
- * `course-session.ts` and `capture/xuecheng.ts`; this file draws and takes clicks.
+ * Verbatim on a course page: the launcher, and a panel listing the course's groups (学丞's
+ * sub-courses, a 小鹅通 course's chapters) with a button to send each, and, once opened, each
+ * lesson with 「转录这节」. The course logic lives in `course-session.ts` and the site's
+ * `CourseSource`; this file draws and takes clicks.
  */
-export function createCourseUi() {
+export function createCourseUi<L extends CourseLesson>(site: CourseSite<L>) {
   for (const old of document.querySelectorAll(`${HOST_TAG}, verbatim-panel`)) old.remove();
 
   const host = document.createElement(HOST_TAG);
@@ -125,7 +97,7 @@ export function createCourseUi() {
 
   // ------------------------------------------------------------------ state
 
-  let bookId: string | null = coursePage(location.href)?.bookId ?? null;
+  let courseKey: string | null = site.identify(location.href);
   let open = false;
   let stale = false;
   let prefs: Prefs = DEFAULT_PREFS;
@@ -135,7 +107,7 @@ export function createCourseUi() {
   let newVersion: string | null = null;
   /** Asking the background whether the extension is connected failed: why. */
   let connectionProblem: string | null = null;
-  let session: CourseSession | null = bookId ? newSession(bookId) : null;
+  let session: CourseSession<L> | null = courseKey ? newSession(courseKey) : null;
 
   function lost(): void {
     stale = true;
@@ -144,9 +116,7 @@ export function createCourseUi() {
   }
 
   /** A request to the background, its failures as a `Result` the course logic understands. */
-  async function ask<M extends BackgroundRequest>(
-    message: M,
-  ): Promise<BackgroundResponse[M["type"]] | { ok: false; message: string }> {
+  const ask: Ask = async (message) => {
     try {
       return await call(message);
     } catch (error) {
@@ -159,20 +129,10 @@ export function createCourseUi() {
       }
       return { ok: false, message: "扩展出错了，请刷新页面再试。" };
     }
-  }
+  };
 
-  function newSession(id: string): CourseSession {
-    return createCourseSession(id, {
-      site: createSite(siteTransport, {
-        now: () => Date.now(),
-        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-      }),
-      verbatim: {
-        lookup: (pageUrl) => ask({ type: "course_lookup", pageUrl }),
-        submit: (request) => ask({ type: "course_import", request }),
-      },
-      changed: () => render(),
-    });
+  function newSession(key: string): CourseSession<L> {
+    return createCourseSession<L>({ source: site.source(key, ask), changed: () => render() });
   }
 
   async function refreshConnection(): Promise<void> {
@@ -186,7 +146,7 @@ export function createCourseUi() {
     paired = state.paired;
     newVersion = state.newVersion;
     render();
-    if (paired) void session?.loadBook();
+    if (paired) void session?.load();
   }
 
   function setOpen(next: boolean): void {
@@ -208,14 +168,14 @@ export function createCourseUi() {
 
   /** The page moved to another course, or off course pages, without a reload. */
   function navigated(): void {
-    const next = coursePage(location.href)?.bookId ?? null;
-    if (next === bookId) return;
+    const next = site.identify(location.href);
+    if (next === courseKey) return;
     session?.dispose();
-    bookId = next;
+    courseKey = next;
     session = next ? newSession(next) : null;
     if (!session) open = false;
     render();
-    if (open && paired) void session?.loadBook();
+    if (open && paired) void session?.load();
   }
 
   // ------------------------------------------------------------------ drawing
@@ -248,12 +208,12 @@ export function createCourseUi() {
     if (shownUpdate) updateText.textContent = `扩展有新版本 ${newVersion}`;
 
     const s = session.state;
-    title.textContent = s.book?.bookName || `${XUECHENG_NAME}课程`;
+    title.textContent = s.overview?.title || `${site.name}课程`;
     title.title = title.textContent;
     const run = s.run;
     const working = run !== null && run.phase !== "ended";
     status.textContent =
-      working && run.progress ? runProgressText(run.progress) : `${XUECHENG_NAME}课程`;
+      working && run.progress ? runProgressText(run.progress) : `${site.name}课程`;
     status.dataset.tone = working ? "busy" : "plain";
 
     if (stale) {
@@ -283,9 +243,9 @@ export function createCourseUi() {
       ]);
       return;
     }
-    if (!s.book) {
+    if (!s.overview) {
       drawRun("book", () => []);
-      const problem = s.bookProblem?.message ?? connectionProblem;
+      const problem = s.problem?.message ?? connectionProblem;
       drawList(`book:${problem}:${paired}`, () =>
         problem
           ? [
@@ -293,11 +253,9 @@ export function createCourseUi() {
                 null,
                 null,
                 h("p", { class: "error-text", text: problem }),
-                button(
-                  "重试",
-                  () => (paired ? void session?.loadBook() : void refreshConnection()),
-                  { class: "btn" },
-                ),
+                button("重试", () => (paired ? void session?.load() : void refreshConnection()), {
+                  class: "btn",
+                }),
               ),
             ]
           : [empty(null, "正在读取课程…")],
@@ -305,15 +263,15 @@ export function createCourseUi() {
       return;
     }
 
-    drawRun(JSON.stringify(run), () => runNodes(session as CourseSession));
+    drawRun(JSON.stringify(run), () => runNodes(session as CourseSession<L>));
     const memory = [...s.memory].map(([id, m]) => [id, m.state]);
     const slots = [...s.slots.values()].map((slot) => [
-      slot.course.courseId,
+      slot.id,
       slot.open,
       slot.lessons?.length ?? null,
     ]);
-    const key = [s.bookId, memory, slots, session.sending(), run?.phase, run?.courseId];
-    drawList(JSON.stringify(key), () => listNodes(session as CourseSession));
+    const key = [courseKey, memory, slots, session.sending(), run?.phase, run?.groupId];
+    drawList(JSON.stringify(key), () => listNodes(session as CourseSession<L>));
   }
 
   function empty(lead: string | null, text: string | null, ...extra: Node[]): HTMLElement {
@@ -326,11 +284,14 @@ export function createCourseUi() {
     );
   }
 
-  function runNodes(current: CourseSession): Node[] {
+  function runNodes(current: CourseSession<L>): Node[] {
     const run = current.state.run;
     if (!run) return [];
-    const slot = current.state.slots.get(run.courseId);
-    const name = slot ? courseName(slot) : "";
+    const slot =
+      run.groupId === null
+        ? [...current.state.slots.values()][0]
+        : current.state.slots.get(run.groupId);
+    const name = run.groupId === null ? (current.state.overview?.title ?? "") : (slot?.name ?? "");
     if (run.phase !== "ended") {
       const progress = run.progress;
       const fill = h("i");
@@ -406,37 +367,50 @@ export function createCourseUi() {
     ];
   }
 
-  function courseName(slot: CourseSlot): string {
-    return slot.course.alias || slot.course.courseName || "课程";
-  }
-
-  function listNodes(current: CourseSession): Node[] {
+  function listNodes(current: CourseSession<L>): Node[] {
     const s = current.state;
-    const book = s.book;
-    if (!book) return [];
+    const overview = s.overview;
+    if (!overview) return [];
     const nodes: Node[] = [];
-    if (!book.owned) {
-      nodes.push(h("p", { class: "sub", text: "这门课没买，只能转免费的课节。" }));
-    }
+    if (overview.note) nodes.push(h("p", { class: "sub", text: overview.note }));
     if (s.slots.size === 0) nodes.push(empty(null, "这门课里没有找到视频。"));
     const sending = current.sending();
+    const single = s.slots.size === 1;
+    if (site.wholeAction && s.slots.size > 0) {
+      const count = [...s.slots.values()].reduce((n, slot) => n + (slot.lessons?.length ?? 0), 0);
+      nodes.push(
+        h(
+          "div",
+          { class: "course-head" },
+          h(
+            "div",
+            { class: "course-title" },
+            h("div", { class: "course-meta", text: count > 0 ? `共 ${count} 节视频` : "" }),
+          ),
+          button(site.wholeAction, () => current.sendAll(), {
+            class: "btn primary small",
+            disabled: sending,
+          }),
+        ),
+      );
+    }
     for (const slot of s.slots.values()) {
-      const id = slot.course.courseId;
+      const id = slot.id;
       const run = s.run;
-      const listing = run?.courseId === id && run.phase === "listing";
-      const sub = [
-        slot.course.alias && slot.course.courseName !== slot.course.alias
-          ? slot.course.courseName
-          : "",
-        `${slot.course.videoCount} 节`,
-      ]
-        .filter(Boolean)
-        .join(" · ");
+      const listing = run?.groupId === id && run.phase === "listing";
       const toggle = button(slot.open ? "收起" : "展开", () => current.toggle(id), {
         class: "btn quiet",
         title: slot.open ? "收起课节" : "列出每一节",
       });
       toggle.setAttribute("aria-expanded", String(slot.open));
+      // With a button for the whole course, a course of one group needs no second one.
+      const groupButton =
+        site.wholeAction && single
+          ? null
+          : button(site.groupAction, () => current.sendGroup(id), {
+              class: site.wholeAction ? "btn quiet small" : "btn primary small",
+              disabled: sending,
+            });
       const section = h(
         "div",
         { class: "course" },
@@ -446,18 +420,10 @@ export function createCourseUi() {
           h(
             "div",
             { class: "course-title" },
-            h("div", { class: "course-name", text: courseName(slot) }),
-            h("div", { class: "course-meta", text: sub }),
+            h("div", { class: "course-name", text: slot.name }),
+            h("div", { class: "course-meta", text: slot.meta }),
           ),
-          h(
-            "div",
-            { class: "row" },
-            toggle,
-            button("转录整门课", () => current.sendCourse(id), {
-              class: "btn primary small",
-              disabled: sending,
-            }),
-          ),
+          h("div", { class: "row" }, toggle, groupButton),
         ),
       );
       if (slot.open) {
@@ -486,12 +452,13 @@ export function createCourseUi() {
   }
 
   function lessonRow(
-    current: CourseSession,
-    courseId: string,
-    lesson: Lesson,
+    current: CourseSession<L>,
+    groupId: string,
+    lesson: L,
     sending: boolean,
   ): HTMLElement {
-    const state = current.state.memory.get(lesson.id)?.state ?? "unknown";
+    const known = current.state.memory.get(lesson.id);
+    const state = known?.state ?? "unknown";
     const label = lessonStateLabel(state);
     const done = state === "in_library" || state === "sent" || state === "unsupported";
     const meta = [
@@ -513,11 +480,18 @@ export function createCourseUi() {
         "div",
         { class: "lesson-side" },
         label
-          ? h("span", { class: "state", text: label.text, attrs: { "data-tone": label.tone } })
+          ? h("span", {
+              class: "state",
+              text: label.text,
+              attrs: {
+                "data-tone": label.tone,
+                ...(known?.reason ? { title: known.reason } : {}),
+              },
+            })
           : null,
         done
           ? null
-          : button("转录这节", () => current.sendLesson(courseId, lesson.id), {
+          : button("转录这节", () => current.sendLesson(groupId, lesson.id), {
               class: "btn quiet small",
               disabled: sending,
             }),
@@ -561,12 +535,12 @@ export function createCourseUi() {
 
   return {
     toggle(): Result<null> {
-      if (!session) return { ok: false, message: "这个页面不是学丞的课程页面。" };
+      if (!session) return { ok: false, message: `这个页面不是${site.name}的课程页面。` };
       setOpen(!open);
       return { ok: true, value: null };
     },
     open(): Result<null> {
-      if (!session) return { ok: false, message: "这个页面不是学丞的课程页面。" };
+      if (!session) return { ok: false, message: `这个页面不是${site.name}的课程页面。` };
       setOpen(true);
       return { ok: true, value: null };
     },
@@ -583,7 +557,7 @@ export function createCourseUi() {
       const refused = end?.kind === "verbatim" && end.unauthorized;
       const carryOn = open && !stale && (paired === false || refused);
       session?.dispose();
-      session = bookId ? newSession(bookId) : null;
+      session = courseKey ? newSession(courseKey) : null;
       paired = null;
       connectionProblem = null;
       open = carryOn && session !== null;
