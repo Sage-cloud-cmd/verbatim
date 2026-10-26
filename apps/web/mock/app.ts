@@ -6,6 +6,7 @@ import {
   type ApiErrorCode,
   apiErrorStatus,
   type ExportFormat,
+  type LibraryItem,
   type LibrarySort,
   type Limits,
   type MediaCleared,
@@ -22,6 +23,10 @@ import {
   routes,
   type SearchHit,
   type Segment,
+  type SeriesDetail,
+  type SeriesOverview,
+  type SeriesRef,
+  type SeriesSummary,
   type StorageUse,
   type TokenInfo,
   type TranscriptState,
@@ -42,9 +47,11 @@ import {
   partTitle,
   passwordWeakness,
   seriesTag,
+  splitHashtags,
   vendorOf,
 } from "@verbatim/core";
 import type { z } from "zod";
+import { itemOrderKey } from "../src/api/items";
 import { serveDownloads } from "./downloads";
 import {
   audioBytesFor,
@@ -55,6 +62,7 @@ import {
   LONG_PROVIDER_MESSAGE,
   linesFor,
   MOCK_THINKING,
+  type MockNotes,
   type MockProvider,
   type MockToken,
   type MockUser,
@@ -128,6 +136,12 @@ export type MockOptions = {
    * `POST /api/__mock/worker?alive=true` (mock only) starts it; `alive=false` stops it again.
    */
   workerAlive?: boolean;
+  /**
+   * The series to look at the series pages with (`MOCK_BILIBILI_SERIES`, `MOCK_COURSE`): the
+   * admin and member get most of the sample series in every state, the member a course. Off,
+   * every seeded user has only two of its parts (what the tests count on).
+   */
+  demoSeries?: boolean;
 };
 
 const SESSION_COOKIE = "verbatim_mock_session";
@@ -145,9 +159,11 @@ export const MOCK_UPLOAD_LINKS = {
 } as const;
 
 /**
- * Development only: a Bilibili video of 9 parts. Each seeded user has part 2 (transcribed) and
- * part 7 (failed) of it; submit `?p=5` to see the rest offered. Every other Bilibili video has
- * one part.
+ * Development only: a Bilibili video of 9 parts, a series in the library. With `demoSeries` (as
+ * `bun run mock` starts) the admin and member have parts 1 to 4 transcribed (the admin's first three with notes, and an overview), 5 being
+ * transcribed, 6, 8 and 9 queued and 7 failed; every other seeded user has part 2 (transcribed)
+ * and part 7 (failed), so submitting `?p=5` there offers the rest. Every other Bilibili video
+ * has one part. The member also has a course of 3 lessons (小鹅通), with no notes model set up.
  */
 export const MOCK_BILIBILI_SERIES = {
   bvid: "BV1mK4y1C7Pa",
@@ -165,6 +181,34 @@ export const MOCK_BILIBILI_SERIES = {
   ],
   seeded: { ready: 2, failed: 7 },
 } as const;
+
+/** Development only: the member's course of three lessons, all transcribed, without notes. */
+export const MOCK_COURSE = {
+  title: "高效学习训练营 · 第一期",
+  sourceUrl: "https://appabc.h5.xiaoeknow.com/p/course/column/p_mock_course",
+  lessons: ["开营：怎么用好这 21 天", "番茄钟与深度工作", "费曼学习法：讲给别人听"],
+} as const;
+
+/** A series as the mock keeps it: what it is, and its overview as last written. */
+type MockSeries = {
+  id: string;
+  ownerId: string;
+  title: string;
+  platform: Platform;
+  sourceUrl: string | null;
+  partsTotal: number | null;
+  overview: {
+    state: "none" | "waiting" | "writing" | "ready" | "failed";
+    markdown: string | null;
+    stale: boolean;
+    updatedAt: string | null;
+    model: string | null;
+    error: string | null;
+    ticks: number;
+  };
+};
+/** How many ticks an overview takes to write. */
+const OVERVIEW_TICKS = 3;
 
 type MockLink = {
   code: string;
@@ -348,7 +392,163 @@ export function createMockApp(options: MockOptions = {}) {
       transcript: transcriptState(v),
       notes: notesState(v),
       coverUrl: coverUrl(v),
+      series: seriesRefOf(v),
     };
+  }
+
+  // ------------------------------------------------------------ series
+
+  const seriesList: MockSeries[] = [];
+  const seriesById = (id: string) => seriesList.find((s) => s.id === id) ?? null;
+  const partsOf = (s: MockSeries) =>
+    videos
+      .filter((v) => v.ownerId === s.ownerId && v.series?.id === s.id)
+      .sort((a, b) => (a.series?.index ?? 0) - (b.series?.index ?? 0));
+
+  function seriesRefOf(v: MockVideo): SeriesRef | null {
+    const s = v.series ? seriesById(v.series.id) : null;
+    if (!s || !v.series) return null;
+    return { id: s.id, title: s.title, index: v.series.index, total: s.partsTotal };
+  }
+
+  function newSeries(
+    ownerId: string,
+    what: Pick<MockSeries, "title" | "platform" | "sourceUrl" | "partsTotal">,
+  ): MockSeries {
+    const s: MockSeries = {
+      id: randomId("s"),
+      ownerId,
+      ...what,
+      overview: {
+        state: "none",
+        markdown: null,
+        stale: false,
+        updatedAt: null,
+        model: null,
+        error: null,
+        ticks: 0,
+      },
+    };
+    seriesList.push(s);
+    return s;
+  }
+
+  /** Like the server: a series stands for its parts in the library while it has any. */
+  function seriesSummaryOf(s: MockSeries): SeriesSummary | null {
+    const parts = partsOf(s).map(summary);
+    if (parts.length === 0) return null;
+    const lengths = parts.flatMap((v) => (v.durationMs === null ? [] : [v.durationMs]));
+    const created = parts.map((v) => v.createdAt).sort();
+    const state = (v: VideoSummary) => v.transcript.state;
+    return {
+      id: s.id,
+      title: s.title,
+      platform: s.platform,
+      sourceUrl: s.sourceUrl,
+      partsTotal: s.partsTotal,
+      parts: {
+        inLibrary: parts.length,
+        ready: parts.filter((v) => state(v) === "ready").length,
+        active: parts.filter((v) => ["queued", "fetching", "transcribing"].includes(state(v)))
+          .length,
+        failed: parts.filter((v) => state(v) === "failed").length,
+      },
+      durationMs: lengths.length === 0 ? null : lengths.reduce((a, b) => a + b, 0),
+      coverUrl: parts.find((v) => v.coverUrl !== null)?.coverUrl ?? null,
+      createdAt: created[0] ?? new Date().toISOString(),
+      updatedAt: created.at(-1) ?? new Date().toISOString(),
+    };
+  }
+
+  /** Like the server: with no notes model, or no part with notes, there is no overview to write. */
+  function overviewOf(s: MockSeries): SeriesOverview {
+    const { ticks: _, ...overview } = s.overview;
+    if (!hasLlm(s.ownerId))
+      return { ...overview, state: "none", error: "还没配写笔记的模型，配好后会自动写整套概览" };
+    if (overview.state === "none" && !partsOf(s).some((v) => v.notes))
+      return { ...overview, error: null };
+    return overview;
+  }
+
+  function seriesDetail(s: MockSeries): SeriesDetail {
+    const series = seriesSummaryOf(s) ?? fail("not_found", "没有这个合集");
+    return {
+      series,
+      overview: overviewOf(s),
+      parts: partsOf(s).map((v) => ({
+        index: v.series?.index ?? 1,
+        video: summary(v),
+        notes: v.notes
+          ? {
+              markdown: v.notes.markdown,
+              revision: v.notes.revision,
+              edited: v.notes.edited,
+              stale: v.notes.stale,
+            }
+          : null,
+      })),
+    };
+  }
+
+  const ownSeries = (me: MockUser, id: string): MockSeries => {
+    const s = seriesById(id);
+    return s && s.ownerId === me.id && partsOf(s).length > 0
+      ? s
+      : fail("not_found", "没有这个合集");
+  };
+
+  /** A part's notes were written again: the overview is to be written again shortly. */
+  function partNotesChanged(v: MockVideo) {
+    const s = v.series ? seriesById(v.series.id) : null;
+    if (!s || !hasLlm(s.ownerId)) return;
+    s.overview = { ...s.overview, state: "waiting", stale: s.overview.markdown !== null, ticks: 0 };
+  }
+
+  /** The overview as the person's model would write it: what the series covers, one line a part. */
+  function writeOverview(s: MockSeries) {
+    const parts = partsOf(s).filter((v) => v.notes);
+    const name = (v: MockVideo) => splitHashtags(v.title).text || v.title;
+    s.overview = {
+      state: "ready",
+      markdown: [
+        `这套课一共 ${s.partsTotal ?? parts.length} 节，下面是已有笔记的 ${parts.length} 节：从概念讲起，再一步步动手做出完整作品。前几节打基础，后面几节讲批量和发布。`,
+        "",
+        ...parts.map((v) => `- **第 ${v.series?.index} 节 ${name(v)}**：${partGist(v)}`),
+      ].join("\n"),
+      stale: false,
+      updatedAt: new Date().toISOString(),
+      model: slotsOf(s.ownerId).find((p) => p.slot === "llm")?.model ?? null,
+      error: null,
+      ticks: 0,
+    };
+  }
+
+  const partGist = (v: MockVideo) =>
+    v.notes?.markdown.split("\n").find((line) => line.trim() !== "" && !line.startsWith("#")) ?? "";
+
+  function tickOverviews() {
+    for (const s of seriesList) {
+      const o = s.overview;
+      if (o.state === "waiting") s.overview = { ...o, state: "writing", ticks: 0 };
+      else if (o.state === "writing") {
+        if (o.ticks + 1 >= OVERVIEW_TICKS) writeOverview(s);
+        else s.overview = { ...o, ticks: o.ticks + 1 };
+      }
+    }
+  }
+
+  /** The sample Bilibili series of a person, made the first time one of its parts comes in. */
+  function bilibiliSeriesOf(ownerId: string): MockSeries {
+    const url = bilibiliPartUrl(MOCK_BILIBILI_SERIES.bvid, 1);
+    return (
+      seriesList.find((s) => s.ownerId === ownerId && s.sourceUrl === url) ??
+      newSeries(ownerId, {
+        title: MOCK_BILIBILI_SERIES.title,
+        platform: "bilibili",
+        sourceUrl: url,
+        partsTotal: MOCK_BILIBILI_SERIES.parts.length,
+      })
+    );
   }
 
   /** Like the server: its own address for the kept copy, changing when the picture does. */
@@ -566,6 +766,7 @@ export function createMockApp(options: MockOptions = {}) {
             updatedAt: new Date().toISOString(),
           };
           v.notesJob = null;
+          partNotesChanged(v);
         }
       }
     }
@@ -583,6 +784,7 @@ export function createMockApp(options: MockOptions = {}) {
       if (v.notes?.edited) v.notes.stale = true;
       else if (hasLlm(v.ownerId)) v.notesJob = { phase: "queued", queuedAt: Date.now() };
     }
+    tickOverviews();
     let free = WORKER_SLOTS - running.length;
     const waiting = [
       ...queuedTranscripts().map((v) => ({ v, at: queuedAt(v), kind: "transcript" as const })),
@@ -833,6 +1035,14 @@ export function createMockApp(options: MockOptions = {}) {
             ? { label: "抖音视频", shade: videos.length }
             : null,
     };
+    // A part of the sample Bilibili series goes into its series, as the server's would.
+    const bvid = /\/video\/(BV[0-9A-Za-z]{10})/.exec(v.sourceUrl ?? "")?.[1];
+    if (v.platform === "bilibili" && bvid === MOCK_BILIBILI_SERIES.bvid && v.sourceUrl) {
+      const index = bilibiliPage(new URL(v.sourceUrl));
+      v.series = { id: bilibiliSeriesOf(me.id).id, index };
+      v.title =
+        title ?? partTitle(MOCK_BILIBILI_SERIES.title, MOCK_BILIBILI_SERIES.parts[index - 1] ?? "");
+    }
     videos.unshift(v);
     return { video: summary(v), reused: false };
   }
@@ -1139,18 +1349,104 @@ export function createMockApp(options: MockOptions = {}) {
     return json({ state: linkState(link), url: `/u#${link.code}` });
   }
 
-  // Two parts of the sample series are in each library already: one transcribed, one failed.
+  /** Notes of one part of a series, with times to jump to. */
+  function partNotes(v: MockVideo): MockNotes {
+    const at = (i: number) =>
+      formatTimestamp(v.segments[Math.min(i, v.segments.length - 1)]?.startMs ?? 0);
+    const name = splitHashtags(v.title).text;
+    return {
+      markdown: [
+        `# ${name}`,
+        `这一节讲${name.replace(/^第.节：/, "")}：先说为什么要做，再一步步演示，最后留一个小练习。`,
+        "",
+        `## 为什么先做这一步 [${at(0)} ~ ${at(3)}]`,
+        "- **少走弯路**：先把环境和目标定清楚，后面每一节都能接着用。",
+        "- **看得见结果**：每一步做完都能马上看到效果，方便检查。",
+        "",
+        `## 动手演示 [${at(3)} ~ ${at(9)}]`,
+        "1. 照着画面里的设置改一遍，记下自己卡住的地方。",
+        "2. 把结果和老师的对比一下，差在哪里就回到对应的时间点再看。",
+        "",
+        `## 小练习 [${at(9)} ~ ${formatTimestamp(v.segments.at(-1)?.endMs ?? 0)}]`,
+        "用今天学到的方法做一个自己的小例子，下一节会用到。",
+      ].join("\n"),
+      revision: 1,
+      edited: false,
+      model: slotsOf(v.ownerId).find((p) => p.slot === "llm")?.model ?? null,
+      stale: false,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  // The sample series is in each library already. The admin and member have most of it, in every
+  // state; everybody else has one part transcribed and one failed.
   for (const user of users) {
     const { bvid, seeded } = MOCK_BILIBILI_SERIES;
-    const ready = createFromSource(user, bilibiliPartUrl(bvid, seeded.ready)).video.id;
-    const failed = createFromSource(user, bilibiliPartUrl(bvid, seeded.failed)).video.id;
-    for (const v of videos) {
-      if (v.id === ready) {
-        v.durationMs = 14 * 60_000;
+    const full = options.demoSeries === true && (user.id === "u_admin" || user.id === "u_member");
+    const shape: Record<number, "ready" | "notes" | "busy" | "queued" | "failed"> = full
+      ? { 1: "notes", 2: "notes", 3: "notes", 4: "ready", 5: "busy", 6: "queued", 7: "failed" }
+      : { [seeded.ready]: "ready", [seeded.failed]: "failed" };
+    if (full) Object.assign(shape, { 8: "queued", 9: "queued" });
+    const ordered = Object.entries(shape).sort(([a], [b]) => Number(b) - Number(a));
+    for (const [p, state] of ordered) {
+      const v = ownVideo(user, createFromSource(user, bilibiliPartUrl(bvid, Number(p))).video.id);
+      // Added one after another, the first part longest ago.
+      v.createdAt = new Date(Date.now() - (2 * 3_600_000 - Number(p) * 60_000)).toISOString();
+      if (state === "ready" || state === "notes") {
+        v.durationMs = (9 + ((Number(p) * 5) % 9)) * 60_000;
         finishTranscript(v);
-      }
-      if (v.id === failed)
+        if (state === "notes") v.notesJob = null;
+        v.cover = { label: `第 ${p} 节`, shade: Number(p) };
+        if (state === "notes" && hasLlm(user.id)) v.notes = partNotes(v);
+      } else if (state === "busy") {
+        v.durationMs = 15 * 60_000;
+        v.transcript = { phase: "transcribing", progress: 40 };
+      } else if (state === "failed") {
         v.transcript = { phase: "failed", error: "download_failed", detail: null };
+      }
+    }
+    const s = bilibiliSeriesOf(user.id);
+    if (partsOf(s).some((v) => v.notes)) writeOverview(s);
+  }
+
+  // The member's course: three lessons, transcribed, and no notes model to write notes with.
+  {
+    const member = users.find((u) => u.id === "u_member");
+    if (member && options.demoSeries) {
+      const course = newSeries(member.id, {
+        title: MOCK_COURSE.title,
+        platform: "xiaoe",
+        sourceUrl: MOCK_COURSE.sourceUrl,
+        partsTotal: MOCK_COURSE.lessons.length,
+      });
+      MOCK_COURSE.lessons.forEach((lesson, i) => {
+        const id = randomId("v");
+        const v: MockVideo = {
+          id,
+          ownerId: member.id,
+          title: partTitle(MOCK_COURSE.title, lesson),
+          platform: "xiaoe",
+          sourceUrl: `${MOCK_COURSE.sourceUrl}?lesson=${i + 1}`,
+          sourceKey: `xiaoe:mock-course:${i + 1}`,
+          durationMs: (18 + i * 7) * 60_000,
+          createdAt: new Date(Date.now() - (3 - i) * 86_400_000).toISOString(),
+          language: null,
+          transcript: { phase: "queued", queuedAt: 0 },
+          failWith: null,
+          origin: "asr",
+          segments: [],
+          transcriptRevision: 0,
+          notes: null,
+          notesJob: null,
+          mediaKeptAt: null,
+          audioBytes: 0,
+          original: false,
+          cover: null,
+          series: { id: course.id, index: i + 1 },
+        };
+        videos.push(v);
+        finishTranscript(v);
+      });
     }
   }
 
@@ -1184,6 +1480,62 @@ export function createMockApp(options: MockOptions = {}) {
         nextCursor: rest.length > query.limit && last ? writeCursor(last.key, sort) : null,
         total: listed.length,
       };
+    },
+    // Like the server: the same filter and order, a series' parts folded into one item that
+    // shows when any of its parts would, except under 处理中 and 失败.
+    listLibraryItems: ({ me, query }) => {
+      const { sort, category } = query;
+      const after = query.cursor === undefined ? null : readCursor(query.cursor, sort);
+      if (query.cursor !== undefined && !after) fail("validation_failed", "cursor 无效");
+      const folds = category !== "active" && category !== "failed";
+      const shown = new Set<string>();
+      const items: LibraryItem[] = [];
+      for (const v of videos.filter((x) => x.ownerId === me.id)) {
+        const video = summary(v);
+        if (!inCategory(video, category)) continue;
+        const s = folds && v.series ? seriesById(v.series.id) : null;
+        if (!s) {
+          items.push({ kind: "video", video });
+          continue;
+        }
+        if (shown.has(s.id)) continue;
+        shown.add(s.id);
+        const folded = seriesSummaryOf(s);
+        if (folded) items.push({ kind: "series", series: folded });
+      }
+      const listed = items
+        .map((item) => ({ item, key: itemOrderKey(item, sort) }))
+        .sort((a, b) => compareOrder(a.key, b.key, sort));
+      const rest = after ? listed.filter(({ key }) => compareOrder(key, after, sort) > 0) : listed;
+      const page = rest.slice(0, query.limit);
+      const last = page.at(-1);
+      return {
+        items: page.map(({ item }) => item),
+        nextCursor: rest.length > query.limit && last ? writeCursor(last.key, sort) : null,
+        total: listed.length,
+      };
+    },
+    getSeries: ({ me, params }) => seriesDetail(ownSeries(me, params.id)),
+    regenerateSeriesOverview: ({ me, params }) => {
+      const s = ownSeries(me, params.id);
+      if (!partsOf(s).some((v) => v.notes)) fail("conflict", "还没有一节有笔记");
+      if (hasLlm(me.id)) s.overview = { ...s.overview, state: "writing", ticks: 0 };
+      return overviewOf(s);
+    },
+    exportSeries: ({ me, params, query }) => {
+      const s = ownSeries(me, params.id);
+      const ready = partsOf(s).filter((v) => v.transcript.phase === "ready");
+      if (ready.length === 0) fail("conflict", "还没有一节转录完成");
+      const body = ready
+        .map((v) => `# 第 ${v.series?.index} 节 ${v.title}\n\n${renderExport(v, query.format)}`)
+        .join("\n\n");
+      const name = `${s.title}.${query.format}`;
+      return new Response(body, {
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Content-Disposition": `attachment; filename="export.${query.format}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+        },
+      });
     },
     libraryCategories: ({ me }) =>
       countCategories(videos.filter((v) => v.ownerId === me.id).map(summary)),
@@ -1321,6 +1673,9 @@ export function createMockApp(options: MockOptions = {}) {
         edited: true,
         updatedAt: new Date().toISOString(),
       };
+      // Like the server: an edit by hand marks the series' overview as written from older notes.
+      const s = v.series ? seriesById(v.series.id) : null;
+      if (s?.overview.state === "ready") s.overview = { ...s.overview, stale: true };
       return v.notes;
     },
     regenerateNotes: ({ me, params }) => {
@@ -1353,6 +1708,7 @@ export function createMockApp(options: MockOptions = {}) {
           platform: v.platform,
           sourceUrl: v.sourceUrl,
           coverUrl: coverUrl(v),
+          series: seriesRefOf(v),
           match: "title",
           startMs: null,
           snippet: v.title,
@@ -1370,6 +1726,7 @@ export function createMockApp(options: MockOptions = {}) {
               platform: v.platform,
               sourceUrl: v.sourceUrl,
               coverUrl: coverUrl(v),
+              series: seriesRefOf(v),
               match: "transcript",
               startMs: s.startMs,
               snippet,

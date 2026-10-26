@@ -432,3 +432,32 @@ test("the sample Bilibili series lists its parts and hands the missing and faile
   const other = encodeURIComponent("https://www.douyin.com/video/7300000000000000000");
   expect((await call("GET", `/api/bilibili/parts?pageUrl=${other}`)).status).toBe(422);
 });
+
+test("the library's list folds a series' parts into one item, except under 处理中 and 失败", async () => {
+  const { call } = await signedIn();
+  type Item = { kind: string; video?: { id: string }; series?: { id: string; parts: unknown } };
+  const list = async (query: string) =>
+    (
+      (await (await call("GET", `/api/library/items?limit=100&${query}`)).json()) as {
+        items: Item[];
+      }
+    ).items;
+  const all = await list("sort=newest");
+  const series = all.filter((item) => item.kind === "series");
+  // The two seeded parts of the sample series: one card, counting both.
+  expect(series).toHaveLength(1);
+  expect(series[0]?.series?.parts).toEqual({ inLibrary: 2, ready: 1, active: 0, failed: 1 });
+  const detail = (await (await call("GET", `/api/series/${series[0]?.series?.id}`)).json()) as {
+    parts: { index: number; video: { id: string } }[];
+  };
+  expect(detail.parts.map((p) => p.index)).toEqual([2, 7]);
+  const partIds = new Set(detail.parts.map((p) => p.video.id));
+  expect(all.some((item) => item.video && partIds.has(item.video.id))).toBe(false);
+  // 失败 lists the failed part itself.
+  const failed = await list("sort=newest&category=failed");
+  expect(failed.some((item) => item.kind === "video" && partIds.has(item.video?.id ?? ""))).toBe(
+    true,
+  );
+  expect(failed.some((item) => item.kind === "series")).toBe(false);
+  expect((await call("GET", "/api/series/s_nope")).status).toBe(404);
+});
