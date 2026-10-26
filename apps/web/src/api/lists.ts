@@ -71,18 +71,29 @@ export function withAdded(counts: LibraryCategories, video: VideoSummary): Libra
  * once. The lists are then refreshed behind the page's back, without anything waiting for it.
  */
 export function addVideo(client: QueryClient, video: VideoSummary): void {
+  addVideos(client, [video]);
+}
+
+/** Several videos the server has just made (a series' parts), with one refresh behind them. */
+export function addVideos(client: QueryClient, videos: readonly VideoSummary[]): void {
+  if (videos.length === 0) return;
   const lists = client.getQueriesData<InfiniteData<ListPage>>({ queryKey: keys.videoLists });
   for (const [queryKey, data] of lists) {
     const { category, sort } = queryKey[2] as {
       category: LibraryCategory | null;
       sort: LibrarySort;
     };
-    if (!data || !inCategory(video, category ?? undefined)) continue;
-    client.setQueryData<InfiniteData<ListPage>>(queryKey, {
-      ...data,
-      pages: withVideo(data.pages, video, sort),
-    });
+    if (!data) continue;
+    let pages = data.pages;
+    for (const video of videos) {
+      if (inCategory(video, category ?? undefined)) pages = withVideo(pages, video, sort);
+    }
+    if (pages !== data.pages)
+      client.setQueryData<InfiniteData<ListPage>>(queryKey, { ...data, pages });
   }
-  client.setQueryData<LibraryCategories>(keys.categories, (old) => old && withAdded(old, video));
+  client.setQueryData<LibraryCategories>(
+    keys.categories,
+    (old) => old && videos.reduce(withAdded, old),
+  );
   void client.invalidateQueries({ queryKey: keys.videos });
 }

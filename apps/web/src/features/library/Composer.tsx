@@ -15,6 +15,7 @@ import { formatBytes, submittedText, truncate } from "../../lib/format";
 import { useMediaQuery, useReducedMotion } from "../../lib/useMediaQuery";
 import { ImportHint } from "../mobile/ImportHint";
 import { receiveFiles, useFileDragging } from "./FileDrop";
+import { SeriesOffer, useSeries } from "./SeriesOffer";
 import { clearUploadError } from "./uploads";
 import { useUpload } from "./useUpload";
 
@@ -95,6 +96,7 @@ export function Composer({
   }
 
   const upload = useUpload({ limits, activeJobs, onCreated: announce });
+  const series = useSeries();
 
   // The field is never locked while a link is on its way: the next one can be pasted at once.
   // What the answers find in it by then may be another link, so they look before touching it.
@@ -113,6 +115,8 @@ export function Composer({
       // The card is there with the answer; the lists catch up behind it.
       if (result.reused) applySummary(queryClient, result.video);
       else addVideo(queryClient, result.video);
+      // One part of a Bilibili video of several: the rest are offered under the field.
+      series.follow(result.video, result.reused);
     },
     onError: (e, url) => {
       const message = describeError(e, {
@@ -320,6 +324,8 @@ export function Composer({
           <span className="note-text">{linkPhrases(error ?? upload.error ?? "")}</span>
         </p>
       ) : null}
+
+      <SeriesOffer series={series} />
 
       {u ? <UploadCard state={u} onCancel={upload.cancel} /> : null}
 
