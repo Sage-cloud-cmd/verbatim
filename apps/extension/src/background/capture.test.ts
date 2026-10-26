@@ -64,7 +64,7 @@ test("captures from part 2 of a video in parts are named after the part, and as 
   const captured = await captureTab(1, second);
   expect(captured.ok && captured.value).toMatchObject({
     kind: "subtitles",
-    title: "线性代数 · 第二讲",
+    title: "第二讲 #线性代数",
     durationMs: 1_800_000,
   });
 });
