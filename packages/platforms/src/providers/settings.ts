@@ -9,7 +9,9 @@ import type {
 import type { Credentials } from "@verbatim/core";
 import { JobFailure } from "@verbatim/core";
 import { DASHSCOPE_ASR_MODEL, DASHSCOPE_BASE, probeDashscope } from "../asr/dashscope";
+import { probeElevenlabs } from "../asr/elevenlabs";
 import { transcribeWav } from "../asr/openai";
+import { probeVolcengine } from "../asr/volcengine";
 import { HttpFailure, invalidResponse, type Stage, testFailureReason } from "../failures";
 import { probeChat } from "../llm/chat";
 import {
@@ -29,7 +31,8 @@ type Listed = Extract<ModelList, { ok: true }>;
 /**
  * What the connection test plays to a speech provider: a woman saying 「今天天气很好，我们一起学习
  * 英语。」(3.7 s, made with macOS `say -v Tingting`), as 16 kHz mono MP3 (what transcription sends
- * 百炼) and WAV (what it sends OpenAI-style providers). Read once, when first needed.
+ * 百炼, 火山引擎 and ElevenLabs) and WAV (what it sends OpenAI-style providers). Read once, when
+ * first needed.
  */
 let probeClip: { mp3: Uint8Array; wav: Uint8Array; durationMs: number } | null = null;
 function speechClip() {
@@ -164,6 +167,16 @@ async function fetchModelIds(
   return data.map((item) => (isRecord(item) ? item.id : null));
 }
 
+/**
+ * Speech-only vendors with their own APIs have no model list to ask for: 火山引擎's resource is
+ * fixed (the name is only what the setting stores), and ElevenLabs lists speech-synthesis models
+ * only. What transcription sends them, offered without a request.
+ */
+const FIXED_SPEECH_MODELS: Partial<Record<Credentials["provider"], readonly string[]>> = {
+  volcengine_speech: ["bigmodel-flash"],
+  elevenlabs: ["scribe_v2"],
+};
+
 /** Models for a settings slot, answering within 20 seconds. */
 export async function listModels(
   ctx: SettingsContext,
@@ -172,6 +185,8 @@ export async function listModels(
   signal: AbortSignal,
 ): Promise<ModelList> {
   const stage = stageOf(slot);
+  const fixed = stage === "asr" ? FIXED_SPEECH_MODELS[credentials.provider] : undefined;
+  if (fixed !== undefined) return { ok: true, models: [...fixed], filtered: false };
   if (stage === "asr" && credentials.provider === "dashscope") {
     try {
       const models = await dashscopeSpeechModels(ctx, credentials, probePolicy(), signal);
@@ -250,7 +265,7 @@ async function probeSpeech(
 ): Promise<string> {
   const heard = (
     await transcribeWav(ctx, base, credentials, speechClip().wav, policy, signal)
-  ).trim();
+  ).text.trim();
   if (heard === "") throw invalidResponse("测试语音没有识别出文字");
   return heard.slice(0, 200);
 }
@@ -273,6 +288,14 @@ export async function testProvider(
     if (stage === "asr" && credentials.provider === "dashscope") {
       const heard = await probeDashscope(ctx, credentials, speechClip(), policy, signal);
       // It heard the clip with every word timed, so this model is one transcripts can use.
+      return { ok: true, modelMissing: false, heard };
+    }
+    if (stage === "asr" && credentials.provider === "volcengine_speech") {
+      const heard = await probeVolcengine(ctx, credentials, speechClip(), policy, signal);
+      return { ok: true, modelMissing: false, heard };
+    }
+    if (stage === "asr" && credentials.provider === "elevenlabs") {
+      const heard = await probeElevenlabs(ctx, credentials, speechClip(), policy, signal);
       return { ok: true, modelMissing: false, heard };
     }
     const typed = openAiBase(credentials, stage);
