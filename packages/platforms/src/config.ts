@@ -15,7 +15,8 @@ export type PlatformsConfig = {
   maxEphemeralBytes?: number;
   /**
    * Most bytes read for one 小鹅通 replay line, its segments together (they carry the video too:
-   * a 2-hour 1080p replay was 1.41 GB). Default 3 GiB, never above `maxDownloadBytes`.
+   * a 2-hour 1080p replay was 1.41 GB, a 48-minute one 1.2 GB). Default 8 GiB. Not bound by
+   * `maxDownloadBytes`: the segments are never kept, only the sound taken from them.
    */
   maxReplayBytes?: number;
   /** Replay segments downloaded at once. Default 6, at most 16. */
@@ -65,7 +66,7 @@ export function resolveConfig(config: PlatformsConfig = {}): ResolvedConfig {
     maxDurationMs: config.maxDurationMs ?? 3 * 60 * 60 * 1000,
     maxDownloadBytes,
     maxEphemeralBytes: Math.min(config.maxEphemeralBytes ?? 512 * 1024 ** 2, maxDownloadBytes),
-    maxReplayBytes: Math.min(config.maxReplayBytes ?? 3 * 1024 ** 3, maxDownloadBytes),
+    maxReplayBytes: config.maxReplayBytes ?? 8 * 1024 ** 3,
     replayConcurrency: clampInt(config.replayConcurrency ?? 6, 1, 16),
     platformUserAgent: config.platformUserAgent ?? "Verbatim/1.0",
     providerUserAgent: config.providerUserAgent ?? "Mozilla/5.0 (compatible; Verbatim/1.0)",
