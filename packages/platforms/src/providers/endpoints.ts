@@ -26,11 +26,19 @@ export function providerLabel(credentials: Credentials): string {
 
 /**
  * Base URL for OpenAI-style calls. Named providers have fixed ones; a typed one is checked again
- * right before the key is sent, whatever was checked when it was saved.
+ * right before the key is sent, whatever was checked when it was saved. The speech-only vendors
+ * with APIs of their own have none.
  */
 export function openAiBase(credentials: Credentials, stage: Stage): string {
   if (credentials.provider === "siliconflow") return SILICONFLOW_BASE;
   if (credentials.provider === "dashscope") return DASHSCOPE_COMPATIBLE_BASE;
+  if (credentials.provider === "volcengine_speech" || credentials.provider === "elevenlabs") {
+    // Speech-only, with APIs of their own: the key never goes to an OpenAI-style address.
+    throw new JobFailure(
+      `${stage}_not_configured`,
+      `${LABELS[credentials.provider]}只能用于语音识别`,
+    );
+  }
   if (!credentials.baseUrl) throw new JobFailure(`${stage}_not_configured`, "没有填写接口地址");
   const checked = checkBaseUrl(credentials.baseUrl);
   if (!checked.ok) throw new JobFailure(`${stage}_failed`, `接口地址不可用：${checked.reason}`);

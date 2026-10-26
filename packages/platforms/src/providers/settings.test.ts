@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Credentials } from "@verbatim/core";
 import { filterModels, listModels, testProvider } from "./settings";
 
@@ -355,5 +357,144 @@ describe("百炼's speech models", () => {
       modelMissing: false,
       heard: "今天。",
     });
+  });
+});
+
+describe("the speech-only vendors with APIs of their own", () => {
+  const volc: Credentials = {
+    provider: "volcengine_speech",
+    baseUrl: null,
+    model: "bigmodel-flash",
+    apiKey: "volc-test-key-0123456789",
+  };
+  const eleven: Credentials = {
+    provider: "elevenlabs",
+    baseUrl: null,
+    model: "scribe_v2",
+    apiKey: "el-test-key-0123456789",
+  };
+  const clip = readFileSync(join(import.meta.dir, "probe-speech.mp3"));
+
+  /** Answers every request with `answer()`; keeps each one. */
+  function vendor(answer: () => Response) {
+    const asked: { url: string; headers: Headers; body: unknown }[] = [];
+    const fetch = (async (input: string | URL, init?: RequestInit) => {
+      asked.push({ url: String(input), headers: new Headers(init?.headers), body: init?.body });
+      return answer();
+    }) as unknown as typeof globalThis.fetch;
+    return { ctx: { fetch, userAgent: "test" }, asked };
+  }
+  /** UTF-8 text as `fetch` hands a header over: one character per byte. */
+  const latin1 = (text: string) => Buffer.from(text).toString("latin1");
+  const volcAnswer = (code: string, status = 200, message = "", body: unknown = {}) =>
+    Response.json(body, {
+      status,
+      headers: { "X-Api-Status-Code": code, "X-Api-Message": message },
+    });
+
+  test("offer their one speech model without asking anyone, and nothing for notes", async () => {
+    const { ctx, asked } = vendor(() => new Response("unexpected", { status: 500 }));
+    expect(await listModels(ctx, "asr_primary", volc, signal())).toEqual({
+      ok: true,
+      models: ["bigmodel-flash"],
+      filtered: false,
+    });
+    expect(await listModels(ctx, "asr_backup", eleven, signal())).toEqual({
+      ok: true,
+      models: ["scribe_v2"],
+      filtered: false,
+    });
+    expect(await listModels(ctx, "llm", volc, signal())).toMatchObject({ ok: false });
+    expect(await testProvider(ctx, "llm", eleven, signal())).toMatchObject({ ok: false });
+    // Not even with an address beside it: its key goes to its own API only.
+    const elsewhere = { ...volc, baseUrl: "https://gw.example.com/v1" };
+    expect(await testProvider(ctx, "llm", elsewhere, signal())).toMatchObject({ ok: false });
+    expect(await listModels(ctx, "llm", elsewhere, signal())).toMatchObject({ ok: false });
+    expect(asked).toEqual([]);
+  });
+
+  test("火山引擎's test plays the clip as MP3 through its recognition and shows what was heard", async () => {
+    const { ctx, asked } = vendor(() =>
+      volcAnswer("20000000", 200, "OK", {
+        result: {
+          utterances: [
+            {
+              start_time: 0,
+              end_time: 3_600,
+              text: "今天天气很好。",
+              words: [
+                { text: "今天", start_time: 0, end_time: 900 },
+                { text: "天气很好", start_time: 900, end_time: 3_600 },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    expect(await testProvider(ctx, "asr_primary", volc, signal())).toEqual({
+      ok: true,
+      modelMissing: false,
+      heard: "今天天气很好。",
+    });
+    expect(asked.map((a) => a.url)).toEqual([
+      "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash",
+    ]);
+    const sent = JSON.parse(String(asked[0]?.body)) as { audio: { data: string } };
+    expect(Buffer.from(sent.audio.data, "base64").equals(clip)).toBe(true);
+  });
+
+  test("火山引擎's refusals: a wrong key, an empty balance, silence where there is speech", async () => {
+    const reason = async (answer: () => Response) =>
+      testProvider(vendor(answer).ctx, "asr_primary", volc, signal());
+    expect(await reason(() => volcAnswer("45000010", 401, "Invalid X-Api-Key"))).toStrictEqual({
+      ok: false,
+      reason: "auth_failed",
+      providerMessage: "Invalid X-Api-Key",
+    });
+    expect(await reason(() => volcAnswer("45000030", 403, latin1("账户欠费")))).toMatchObject({
+      ok: false,
+      reason: "quota_exceeded",
+    });
+    expect(await reason(() => volcAnswer("20000003"))).toMatchObject({
+      ok: false,
+      reason: "invalid_response",
+    });
+  });
+
+  test("ElevenLabs' test plays the clip as MP3 and shows what was heard; its refusals are told apart", async () => {
+    const { ctx, asked } = vendor(() =>
+      Response.json({
+        text: "今天天气很好。",
+        words: [{ text: "今天天气很好。", type: "word", start: 0, end: 3.6 }],
+      }),
+    );
+    expect(await testProvider(ctx, "asr_primary", eleven, signal())).toEqual({
+      ok: true,
+      modelMissing: false,
+      heard: "今天天气很好。",
+    });
+    expect(asked.map((a) => a.url)).toEqual(["https://api.elevenlabs.io/v1/speech-to-text"]);
+    const file = (asked[0]?.body as FormData | undefined)?.get("file") as File;
+    expect(Buffer.from(await file.bytes()).equals(clip)).toBe(true);
+    const refusal = (status: string) => () =>
+      Response.json({ detail: { status, message: `nope ${eleven.apiKey}` } }, { status: 401 });
+    const wrongKey = await testProvider(
+      vendor(refusal("invalid_api_key")).ctx,
+      "asr_primary",
+      eleven,
+      signal(),
+    );
+    expect(wrongKey).toStrictEqual({
+      ok: false,
+      reason: "auth_failed",
+      providerMessage: "nope ***",
+    });
+    const spent = await testProvider(
+      vendor(refusal("quota_exceeded")).ctx,
+      "asr_primary",
+      eleven,
+      signal(),
+    );
+    expect(spent).toMatchObject({ ok: false, reason: "quota_exceeded" });
   });
 });
