@@ -5,7 +5,7 @@ import {
   xiaoeLessonUrl,
   xiaoeLiveUrl,
 } from "@verbatim/core";
-import { type XiaoeShopLookup, xiaoeCoursePage } from "../capture/pages";
+import { type XiaoeShopLookup, xiaoeCommunityPage, xiaoeCoursePage } from "../capture/pages";
 import { coursePage, isLessonVideo } from "../capture/xuecheng";
 
 // What a course page's content script may ask the background about and hand over. The page is
@@ -13,11 +13,14 @@ import { coursePage, isLessonVideo } from "../capture/xuecheng";
 
 /**
  * The course a tab shows: a 学丞 book, or a 小鹅通 专栏 / 课程 `courseId` of shop `appId`; `courseUrl`
- * is the course page's own address, without query (学丞's keeps the two that name the book).
+ * is the course page's own address, without query (学丞's keeps the two that name the book). A
+ * 小鹅通 圈子 (`community`) of shop `appId` holds several courses: its `courseUrl` is the 圈子's
+ * address, with the shop that names it.
  */
 export type CourseTab =
   | { site: "xuecheng"; bookId: string; courseUrl: string }
-  | { site: "xiaoe"; appId: string; courseId: string; courseUrl: string };
+  | { site: "xiaoe"; appId: string; courseId: string; courseUrl: string }
+  | { site: "community"; appId: string; communityId: string; courseUrl: string };
 
 /** The course a tab's address shows (`shops`: the 小鹅通 shops on their own domains); null off one. */
 export function courseTabOf(tabUrl: string | undefined, shops?: XiaoeShopLookup): CourseTab | null {
@@ -28,6 +31,17 @@ export function courseTabOf(tabUrl: string | undefined, shops?: XiaoeShopLookup)
       site: "xuecheng",
       bookId: book.bookId,
       courseUrl: `https://ixuecheng.cn/detail?${query}`,
+    };
+  }
+  const community = xiaoeCommunityPage(tabUrl);
+  if (community !== null) {
+    const { appId, communityId } = community;
+    const query = new URLSearchParams({ app_id: appId });
+    return {
+      site: "community",
+      appId,
+      communityId,
+      courseUrl: `https://quanzi.xiaoe-tech.com/${communityId}/feed_list?${query}`,
     };
   }
   const course = xiaoeCoursePage(tabUrl, shops);
@@ -88,11 +102,17 @@ export function xiaoeMediaFits(request: ImportRequest): boolean {
 /**
  * A lesson address such a tab may ask about: 学丞's lesson MP4, or a lesson of the very 小鹅通
  * shop the tab shows, by its stable address (`xiaoeLessonUrl`, or `xiaoeLiveUrl` for a live one).
+ * A 圈子 reaches no live lesson's replay: only its shop's video lessons.
  */
 export function courseLesson(tab: CourseTab, pageUrl: unknown): pageUrl is string {
   if (tab.site === "xuecheng") return isLessonVideo(pageUrl);
-  return xiaoeLesson(pageUrl)?.appId === tab.appId;
+  const lesson = xiaoeLesson(pageUrl);
+  if (tab.site === "community" && lesson?.kind !== "video") return false;
+  return lesson?.appId === tab.appId;
 }
+
+/** A 小鹅通 课程 of the shop, as a 圈子 lesson's course key names it. */
+const COMMUNITY_SERIES = /^xiaoe:([a-z0-9]+):course_[0-9A-Za-z_-]{6,80}$/;
 
 /**
  * The course a lesson says it comes from, if it is the tab's own: a 小鹅通 key must name this shop
@@ -107,7 +127,9 @@ export function courseSeries(tab: CourseTab, value: unknown): SeriesInput | null
   const fits =
     tab.site === "xiaoe"
       ? key === `xiaoe:${tab.appId}:${tab.courseId}`
-      : key.startsWith(`xuecheng:${tab.bookId}:`);
+      : tab.site === "community"
+        ? COMMUNITY_SERIES.exec(key)?.[1] === tab.appId
+        : key.startsWith(`xuecheng:${tab.bookId}:`);
   if (!fits) return null;
   return { key, title, index, ...(total === undefined ? {} : { total }), url: tab.courseUrl };
 }
