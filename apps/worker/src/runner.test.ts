@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProviderSlot, SegmentInput } from "@verbatim/contract";
+import type { ProviderKind, ProviderSlot, SegmentInput } from "@verbatim/contract";
 import { JobFailure, noAudioReason, type PartialText, type Platforms } from "@verbatim/core";
 import {
   allSegments,
@@ -93,7 +93,7 @@ afterEach(() => {
 function configure(
   slot: ProviderSlot,
   apiKey: string,
-  provider = "siliconflow" as const,
+  provider: ProviderKind = "siliconflow",
   userId = "u",
   savedAt = new Date(),
 ) {
