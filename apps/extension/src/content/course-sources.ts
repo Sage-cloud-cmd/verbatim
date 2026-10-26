@@ -6,9 +6,19 @@ import {
   runXiaoeLessons,
   type XiaoeCourse,
   type XiaoeLesson,
+  type XiaoeSite,
   type XiaoeTransport,
   xiaoeCourseTag,
 } from "../capture/xiaoe";
+import {
+  COMMUNITY_ORIGIN,
+  type CommunityCourse,
+  type CommunityCourses,
+  type CommunityIds,
+  communityRequest,
+  LIVE_ELSEWHERE,
+  listCommunityLessons,
+} from "../capture/xiaoe-community";
 import {
   type Course,
   courseTag,
@@ -18,6 +28,7 @@ import {
   NotSignedIn,
   type Pace,
   runLessons,
+  type SiteAnswer,
   type SiteTransport,
   type VerbatimSide,
   XUECHENG_API,
@@ -241,6 +252,125 @@ export function xiaoeSource(
     },
     async list(group) {
       return { ok: true, value: group.lessons ?? [] };
+    },
+    run(lessons, mode, deps) {
+      return runXiaoeLessons(lessons, mode, { site, verbatim, memory, ...deps });
+    },
+  };
+}
+
+// ---------------------------------------------------------------- 小鹅通 圈子
+
+/**
+ * A 圈子's requests, as its own page makes them (`communityRequest`): to the 圈子's own origin
+ * only, from a page on it, with the page's cookies and nothing added; a redirect is an error.
+ * Anything the 圈子 does not ask for is not sent.
+ */
+export function communityTransport(
+  ids: CommunityIds,
+  where: { origin: () => string; fetch: (url: string, init: RequestInit) => Promise<Response> } = {
+    origin: () => location.origin,
+    fetch: (input, init) => fetch(input, init),
+  },
+): XiaoeTransport {
+  return async (path, form, method = "POST") => {
+    const request = communityRequest(ids, path, form, method);
+    if (request === null || where.origin() !== COMMUNITY_ORIGIN) throw new Error("not here");
+    const response = await where.fetch(request.url, {
+      method: request.method,
+      headers: request.headers,
+      ...(request.body === undefined ? {} : { body: request.body }),
+      credentials: "same-origin",
+      redirect: "error",
+      signal: AbortSignal.timeout(SITE_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error("no answer");
+    return (await response.json()) as unknown;
+  };
+}
+
+/** The 圈子's courses, read once and kept while they were read without trouble. */
+export type CommunityCourseList = (
+  stopped: () => boolean,
+) => Promise<SiteAnswer<CommunityCourses> | "stopped">;
+
+/** `另有 2 个专栏等，还不支持，请到店铺课程页转。`; null for none. */
+export function othersNote(others: number): string | null {
+  return others > 0 ? `另有 ${others} 个专栏等，还不支持，请到店铺课程页转。` : null;
+}
+
+/**
+ * A 小鹅通 圈子's 课程. One course is shown as on the shop's course page, by chapter; several are
+ * each a group of their own, listed when opened. A live lesson's replay is out of the 圈子's
+ * reach: it shows as not taken.
+ */
+export function xiaoeCommunitySource(
+  community: CommunityIds,
+  verbatim: {
+    lookup: (pageUrl: string) => Promise<Result<VideoSummary | null>>;
+    submit: (request: MediaRequest) => Promise<Result<unknown>>;
+  },
+  deps: { site: XiaoeSite; courses: CommunityCourseList },
+): CourseSource<XiaoePanelLesson> {
+  const { site } = deps;
+  const memory = new Map<string, LessonMemory>();
+  const byId = new Map<string, CommunityCourse>();
+
+  async function lessonsOf(course: CommunityCourse, stopped: () => boolean) {
+    const listed = await listCommunityLessons(site, community.appId, course, stopped);
+    if (listed === "stopped" || !listed.ok) return listed;
+    const lessons = listed.value.lessons.map((lesson) => {
+      if (lesson.live && !memory.has(lesson.videoId)) {
+        memory.set(lesson.videoId, { state: "unsupported", reason: LIVE_ELSEWHERE });
+      }
+      return { ...lesson, id: lesson.videoId };
+    });
+    return { ok: true as const, value: { lessons, skipped: listed.value.skipped } };
+  }
+
+  return {
+    memory,
+    async load(stopped) {
+      const listed = await deps.courses(stopped);
+      if (listed === "stopped" || !listed.ok) return listed;
+      const { courses, others } = listed.value;
+      for (const course of courses) byId.set(course.courseId, course);
+      const [only] = courses;
+      if (courses.length === 1 && only) {
+        const lessons = await lessonsOf(only, stopped);
+        if (lessons === "stopped" || !lessons.ok) return lessons;
+        const notes = [skippedNote(lessons.value.skipped), othersNote(others)];
+        const overview: CourseOverview<XiaoePanelLesson> = {
+          title: only.title,
+          note: notes.filter(Boolean).join("") || null,
+          groups: chapterGroups(lessons.value.lessons, xiaoeCourseTag(only.title), false),
+        };
+        return { ok: true, value: overview };
+      }
+      const overview: CourseOverview<XiaoePanelLesson> = {
+        title: courses.length > 0 ? `圈子里的 ${courses.length} 门课` : "圈子课程",
+        note: othersNote(others),
+        groups: courses.map((course) => ({
+          id: course.courseId,
+          name: course.title,
+          meta: "",
+          tag: xiaoeCourseTag(course.title),
+          lessons: null,
+        })),
+        actions: { group: "转录整门课", whole: null },
+        empty: "这个圈子里没有课程。",
+      };
+      return { ok: true, value: overview };
+    },
+    async list(group, stopped) {
+      const course = byId.get(group.id);
+      if (!course) return { ok: true, value: [] };
+      const lessons = await lessonsOf(course, stopped);
+      if (lessons === "stopped" || !lessons.ok) return lessons;
+      group.meta = [lessonCount(lessons.value.lessons.length), totalLength(lessons.value.lessons)]
+        .filter(Boolean)
+        .join(" · ");
+      return { ok: true, value: lessons.value.lessons };
     },
     run(lessons, mode, deps) {
       return runXiaoeLessons(lessons, mode, { site, verbatim, memory, ...deps });

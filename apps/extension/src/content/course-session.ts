@@ -33,6 +33,10 @@ export type CourseOverview<L extends CourseLesson> = {
   /** Said once above the groups: lessons left out, a course not bought… */
   note: string | null;
   groups: CourseGroup<L>[];
+  /** The buttons' words, when not the site's: a 圈子 of several courses sends each whole. */
+  actions?: { group: string; whole: string | null };
+  /** Said when there are no groups, instead of 「这门课里没有找到视频。」. */
+  empty?: string;
 };
 
 /** A lesson's state on this page; `reason` says why it is `unsupported`, when the site said. */
