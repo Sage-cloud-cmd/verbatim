@@ -39,7 +39,9 @@ import {
   noAudioReason,
   type OrderKey,
   orderKey,
+  partTitle,
   passwordWeakness,
+  seriesTag,
   vendorOf,
 } from "@verbatim/core";
 import type { z } from "zod";
@@ -140,6 +142,28 @@ export const MOCK_UPLOAD_LINKS = {
   open: "mock-open-upload-link".padEnd(43, "0"),
   used: "mock-used-upload-link".padEnd(43, "0"),
   expired: "mock-expired-upload-link".padEnd(43, "0"),
+} as const;
+
+/**
+ * Development only: a Bilibili video of 9 parts. Each seeded user has part 2 (transcribed) and
+ * part 7 (failed) of it; submit `?p=5` to see the rest offered. Every other Bilibili video has
+ * one part.
+ */
+export const MOCK_BILIBILI_SERIES = {
+  bvid: "BV1mK4y1C7Pa",
+  title: "【完整版】Codex做AI漫剧，从入门到精通 #AI #漫剧",
+  parts: [
+    "第一节：Agent 通识课",
+    "第二节：装好 Codex",
+    "第三节：写第一个分镜",
+    "第四节：角色设定",
+    "第五节：画面风格",
+    "第六节：配音与字幕",
+    "第七节：剪辑合成",
+    "第八节：批量出片",
+    "第九节：发布与复盘",
+  ],
+  seeded: { ready: 2, failed: 7 },
 } as const;
 
 type MockLink = {
@@ -635,7 +659,13 @@ export function createMockApp(options: MockOptions = {}) {
 
   // ------------------------------------------------------------ sources
 
-  function recognize(raw: string): { platform: Platform; key: string; title: string } {
+  function recognize(raw: string): {
+    platform: Platform;
+    key: string;
+    title: string;
+    /** The address the video is known by, when the server rewrites it. */
+    canonical?: string;
+  } {
     let url: URL;
     try {
       url = new URL(raw);
@@ -653,6 +683,18 @@ export function createMockApp(options: MockOptions = {}) {
         "小鹅通和 YouTube 的视频要在电脑上用 Verbatim 浏览器扩展导入；手机上请先录屏再上传。",
       );
     if (is("bilibili.com") || is("b23.tv")) {
+      const video = /\/video\/(BV[0-9A-Za-z]{10})(?:\/|$)/.exec(url.pathname)?.[1];
+      if (video) {
+        // Like the server: one video per part, known by `?p=` from the second part on.
+        const p = bilibiliPage(url);
+        const series = bilibiliSeries(video);
+        return {
+          platform: "bilibili",
+          key: `bilibili:${video.toLowerCase()}:p${p}`,
+          title: series?.[p - 1]?.title ?? `B 站视频 ${video}`,
+          canonical: bilibiliPartUrl(video, p),
+        };
+      }
       const bvid =
         /\/video\/(BV[0-9A-Za-z]+)/.exec(url.pathname)?.[1] ?? `BV1${url.pathname.slice(1, 10)}`;
       return { platform: "bilibili", key: `bilibili:${bvid}`, title: `B 站视频 ${bvid}` };
@@ -680,6 +722,72 @@ export function createMockApp(options: MockOptions = {}) {
     return { platform: "web", key: `web:${url.href}`, title: name };
   }
 
+  // ------------------------------------------------------------ Bilibili parts
+
+  function bilibiliPage(url: URL): number {
+    const page = Number.parseInt(url.searchParams.get("p") ?? "1", 10);
+    return Number.isFinite(page) && page > 1 ? page : 1;
+  }
+  const bilibiliPartUrl = (bvid: string, p: number) =>
+    `https://www.bilibili.com/video/${bvid}${p > 1 ? `?p=${p}` : ""}`;
+
+  /** The sample series' parts, named as the library names them; null for any other video. */
+  function bilibiliSeries(bvid: string) {
+    if (bvid !== MOCK_BILIBILI_SERIES.bvid) return null;
+    return MOCK_BILIBILI_SERIES.parts.map((name, i) => ({
+      p: i + 1,
+      title: partTitle(MOCK_BILIBILI_SERIES.title, name),
+      durationMs: (12 + ((i * 7) % 15)) * 60_000,
+    }));
+  }
+
+  /** Like the server's: a Bilibili video's parts, and the person's video for each. */
+  function bilibiliParts(me: MockUser, pageUrl: string) {
+    let url: URL;
+    try {
+      url = new URL(pageUrl);
+    } catch {
+      return fail("validation_failed", "链接格式不对");
+    }
+    const host = url.hostname.toLowerCase();
+    const bvid = /\/video\/(BV[0-9A-Za-z]{10})(?:\/|$)/.exec(url.pathname)?.[1];
+    if (!(host === "bilibili.com" || host.endsWith(".bilibili.com")) || !bvid)
+      return fail("unsupported_source", "不是 B 站视频");
+    const own = (p: number) => {
+      const key = `bilibili:${bvid.toLowerCase()}:p${p}`;
+      return videos.find((v) => v.ownerId === me.id && v.sourceKey === key) ?? null;
+    };
+    const series = bilibiliSeries(bvid);
+    const title = series ? MOCK_BILIBILI_SERIES.title : (own(1)?.title ?? `B 站视频 ${bvid}`);
+    const parts = (series ?? [{ p: 1, title, durationMs: null }]).map((part) => {
+      const v = own(part.p);
+      return { ...part, pageUrl: bilibiliPartUrl(bvid, part.p), video: v ? summary(v) : null };
+    });
+    return { title, tag: series ? seriesTag(title) : null, parts };
+  }
+
+  /** Every part handed over, in order, until the queue is full. */
+  function importBilibiliParts(me: MockUser, pageUrl: string) {
+    const before = bilibiliParts(me, pageUrl);
+    let queued = 0;
+    let existing = 0;
+    let limitReached = false;
+    for (const part of before.parts) {
+      const failed = part.video?.transcript.state === "failed";
+      if (part.video && !failed) {
+        existing++;
+        continue;
+      }
+      if (activeJobs(me.id) >= limits.maxActiveJobsPerUser) {
+        limitReached = true;
+        continue;
+      }
+      createFromSource(me, part.pageUrl, part.title);
+      queued++;
+    }
+    return { ...bilibiliParts(me, pageUrl), queued, existing, limitReached };
+  }
+
   function createFromSource(me: MockUser, sourceUrl: string, title?: string) {
     const source = recognize(sourceUrl);
     const existing = videos.find((v) => v.ownerId === me.id && v.sourceKey === source.key);
@@ -697,7 +805,7 @@ export function createMockApp(options: MockOptions = {}) {
       ownerId: me.id,
       title: title ?? source.title,
       platform: source.platform,
-      sourceUrl: source.platform === "bilibili" ? sourceUrl : sourceUrl,
+      sourceUrl: source.canonical ?? sourceUrl,
       sourceKey: source.key,
       durationMs: null,
       createdAt: new Date().toISOString(),
@@ -1031,6 +1139,21 @@ export function createMockApp(options: MockOptions = {}) {
     return json({ state: linkState(link), url: `/u#${link.code}` });
   }
 
+  // Two parts of the sample series are in each library already: one transcribed, one failed.
+  for (const user of users) {
+    const { bvid, seeded } = MOCK_BILIBILI_SERIES;
+    const ready = createFromSource(user, bilibiliPartUrl(bvid, seeded.ready)).video.id;
+    const failed = createFromSource(user, bilibiliPartUrl(bvid, seeded.failed)).video.id;
+    for (const v of videos) {
+      if (v.id === ready) {
+        v.durationMs = 14 * 60_000;
+        finishTranscript(v);
+      }
+      if (v.id === failed)
+        v.transcript = { phase: "failed", error: "download_failed", detail: null };
+    }
+  }
+
   const handlers: Handlers = {
     health: () => ({
       ok: true,
@@ -1339,6 +1462,8 @@ export function createMockApp(options: MockOptions = {}) {
       videos.unshift(v);
       return { video: summary(v), reused: false };
     },
+    listBilibiliParts: ({ me, query }) => bilibiliParts(me, query.pageUrl),
+    importBilibiliParts: ({ me, body }) => importBilibiliParts(me, body.pageUrl),
     lookupImport: ({ me, query }) => {
       const v = videos.find((x) => x.ownerId === me.id && x.sourceUrl === query.pageUrl);
       return { video: v ? summary(v) : null };
