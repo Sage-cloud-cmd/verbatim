@@ -279,3 +279,58 @@ test("Enter that only picks a candidate of a Chinese input method does not save 
     delete scope.ResizeObserver;
   }
 });
+
+test("a part of a series is renamed without its hashtags, and keeps them when saved", async () => {
+  const renamed: string[] = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return Response.json({});
+    const { title } = JSON.parse(String(init.body)) as { title: string };
+    renamed.push(title);
+    return Response.json({ ...VIDEO, title });
+  }) as unknown as typeof fetch;
+  elements.requestSubmit = function (this: HTMLFormElement) {
+    const { Event: DomEvent } = page.window as unknown as { Event: typeof Event };
+    this.dispatchEvent(new DomEvent("submit", { bubbles: true, cancelable: true }));
+  };
+  scope.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  const part: VideoDetail = {
+    ...VIDEO,
+    title: "第二节：装好 Codex #Codex做AI漫剧",
+    series: { id: "s1", title: "Codex做AI漫剧", index: 2, total: 9 },
+  };
+  try {
+    // The heading's way to its series is a link: it needs a router around it.
+    const root = createRootRoute({ component: () => createElement(VideoHeading, { video: part }) });
+    const series = createRoute({ getParentRoute: () => root, path: "/series/$id" });
+    const router = createRouter({
+      routeTree: root.addChildren([series]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    const view = await page.mount(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(RouterProvider, { router }),
+      ),
+    );
+    await wait(100);
+    expect(view.container.querySelector(".heading-text")?.textContent).toBe("第二节：装好 Codex");
+    expect(view.container.querySelector(".heading-tags")).toBeNull();
+    await page.fire(view.container.querySelector("button[aria-label='改名']") as Element, "click");
+    const area = view.container.querySelector("textarea") as HTMLTextAreaElement;
+    expect(area.value).toBe("第二节：装好 Codex");
+    Object.defineProperty(area, "form", { get: () => area.closest("form") });
+    ownValue(area)?.set?.call(area, "装好 Codex");
+    await page.fire(area, "input");
+    await page.fire(area, "keydown", { key: "Enter", keyCode: 13, isComposing: false });
+    await wait(100);
+    expect(renamed).toEqual(["装好 Codex #Codex做AI漫剧"]);
+  } finally {
+    delete elements.requestSubmit;
+    delete scope.ResizeObserver;
+  }
+});
