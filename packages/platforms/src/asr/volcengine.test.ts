@@ -253,11 +253,28 @@ describe("a refusal", () => {
     }
   });
 
-  test("a 403 or 429 that speaks of money is an empty balance", () => {
+  test("an answer that speaks of money is an empty balance, whatever its HTTP status", () => {
     for (const message of ["账户欠费", "余额不足", "insufficient balance", "account in arrears"]) {
-      expect(classifyProblem(volcengineProblem(403, "45000030", message))).toBe("quota");
+      for (const http of [200, 400, 403, 429]) {
+        expect(classifyProblem(volcengineProblem(http, "45000030", message))).toBe("quota");
+      }
       expect(classifyProblem(volcengineProblem(429, null, message))).toBe("quota");
     }
+  });
+
+  test("a limit on how much in all (a lifetime or duration type) is used up, not a matter of pace", () => {
+    for (const http of [200, 400, 429]) {
+      for (const type of ["text_words_lifetime", "audio_duration"]) {
+        const problem = volcengineProblem(http, "45000292", `quota exceeded for types: ${type}`);
+        expect(classifyProblem(problem)).toBe("quota");
+        expect(problem).toMatchObject({ code: "volc.45000292" });
+      }
+    }
+  });
+
+  test("its own trouble says nothing about the balance, whatever the message", () => {
+    expect(classifyProblem(volcengineProblem(200, "55000031", "余额服务繁忙"))).toBe("transient");
+    expect(classifyProblem(volcengineProblem(503, null, "balance service down"))).toBe("transient");
   });
 
   // Its limits on pace also say "quota exceeded": waited out with fewer at a time, never billing.
@@ -347,7 +364,7 @@ describe("the settings test", () => {
 
 test("a message in Chinese, in the header or else in the body, is read as it was written", async () => {
   const header = await run(
-    volc(() => status("55000031", 403, Buffer.from("账户欠费").toString("latin1"))).ctx,
+    volc(() => status("45000030", 403, Buffer.from("账户欠费").toString("latin1"))).ctx,
   ).catch((e: HttpFailure) => e);
   expect((header as HttpFailure).providerMessage).toBe("账户欠费");
   expect(classifyProblem((header as HttpFailure).problem)).toBe("quota");
