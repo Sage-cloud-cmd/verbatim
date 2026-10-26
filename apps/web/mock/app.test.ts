@@ -416,3 +416,19 @@ test("every speech vendor lists its own models, its starting model among them", 
   expect(await models("https://api.openai.com/v1")).toContain("gpt-4o-transcribe");
   expect(await models("https://api.groq.com/openai/v1")).not.toContain("gpt-4o-transcribe");
 });
+
+test("the sample Bilibili series lists its parts and hands the missing and failed ones over", async () => {
+  const { call } = await signedIn();
+  const url = encodeURIComponent("https://www.bilibili.com/video/BV1mK4y1C7Pa?p=5");
+  const listed = await call("GET", `/api/bilibili/parts?pageUrl=${url}`);
+  expect(listed.status).toBe(200);
+  const parts = ((await listed.json()) as { parts: { video: unknown }[] }).parts;
+  expect([parts.length, parts.filter((p) => p.video).length]).toEqual([9, 2]);
+  const done = await call("POST", "/api/bilibili/parts", {
+    pageUrl: "https://www.bilibili.com/video/BV1mK4y1C7Pa",
+  });
+  expect(done.status).toBe(200);
+  expect(await done.json()).toMatchObject({ queued: 8, existing: 1, limitReached: false });
+  const other = encodeURIComponent("https://www.douyin.com/video/7300000000000000000");
+  expect((await call("GET", `/api/bilibili/parts?pageUrl=${other}`)).status).toBe(422);
+});
