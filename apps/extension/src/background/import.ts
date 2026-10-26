@@ -3,6 +3,7 @@ import { normalizeSegments } from "@verbatim/core";
 import type { VideoPage } from "../capture/pages";
 import type { Result } from "../lib/api";
 import type { Imported, ImportStage } from "../lib/messages";
+import { xiaoeMediaFits } from "./course-gate";
 
 export type ImportDeps = {
   /** What the tab has to offer the server; `fresh` rules out an audio address it offered before. */
@@ -43,7 +44,13 @@ export async function runImport(
   const captured = await deps.capture(fresh);
   if (!captured.ok) return captured;
   const parsed = ImportRequest.safeParse(captured.value);
-  if (!parsed.success || parsed.data.pageUrl !== page.pageUrl) {
+  // A 小鹅通 lesson goes over only as its own kind of signed addresses: a video lesson's MP3, a
+  // live lesson's replay playlists.
+  if (
+    !parsed.success ||
+    parsed.data.pageUrl !== page.pageUrl ||
+    (page.platform === "xiaoe" && !xiaoeMediaFits(parsed.data))
+  ) {
     return { ok: false, message: "页面内容不完整，请刷新页面再试。" };
   }
   const request = parsed.data;

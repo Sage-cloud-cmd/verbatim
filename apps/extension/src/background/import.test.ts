@@ -23,12 +23,20 @@ const video = (over: Partial<VideoSummary> = {}): VideoSummary => ({
   ...over,
 });
 
-const media = (pageUrl: string): ImportRequest => ({
+const media = (
+  pageUrl: string,
+  mediaUrl = "https://v26-web.douyinvod.com/abc/media-audio-und-mp4a/?sign=old",
+  backupMediaUrls?: string[],
+): ImportRequest => ({
   kind: "media",
   pageUrl,
   title: "视频",
-  mediaUrl: "https://v26-web.douyinvod.com/abc/media-audio-und-mp4a/?sign=old",
+  mediaUrl,
+  ...(backupMediaUrls ? { backupMediaUrls } : {}),
 });
+const MP3 = "https://encrypt-k-vod.xet.tech/9764/b9/v.f1010.mp3?sign=s&t=6adf7bae";
+const LIVE = "https://appabc123xyz.h5.xet.pomoho.com/p/course/alive/l_692d35fee4b0694ca14f0eed";
+const replay = (host: string) => `https://${host}/a/b/playlist_eof.m3u8?sign=s&t=1&us=x`;
 
 const expired: Result<CreateVideoResponse> = {
   ok: false,
@@ -83,7 +91,7 @@ test("a Douyin address the server calls unusable is dropped, and the link goes i
 });
 
 test("a 小鹅通 address the server calls unusable is dropped too, and the server's reason shown", async () => {
-  const { result, log } = await run(XIAOE, { ok: true, value: media(XIAOE) }, [expired]);
+  const { result, log } = await run(XIAOE, { ok: true, value: media(XIAOE, MP3) }, [expired]);
   expect(result).toEqual(expired);
   // Nothing else can be sent for a lesson: no second request.
   expect(log.slice(3)).toEqual(["submit:media", "refused"]);
@@ -105,6 +113,32 @@ test("what the page offers for another address than the tab's is not sent", asyn
   const { result, submitted } = await run(DOUYIN, { ok: true, value: media(XIAOE) }, []);
   expect(result.ok).toBe(false);
   expect(submitted).toEqual([]);
+});
+
+test("a 小鹅通 page goes over only with its own kind of address: MP3 for a video, replay for a live", async () => {
+  const created: Result<CreateVideoResponse> = {
+    ok: true,
+    value: { video: video({ platform: "xiaoe" }), reused: false },
+  };
+  const lines = [replay("ttv-tos.xet.tech"), replay("htv-tos.xet.tech")];
+  const live = await run(
+    LIVE,
+    { ok: true, value: media(LIVE, replay("v-tos-k.xiaoeknow.com"), lines) },
+    [created],
+  );
+  expect(live.submitted).toHaveLength(1);
+  expect(live.submitted[0]).toMatchObject({ backupMediaUrls: lines });
+  for (const [url, offer] of [
+    [LIVE, media(LIVE, MP3)],
+    [XIAOE, media(XIAOE, replay("v-tos-k.xiaoeknow.com"))],
+    [XIAOE, media(XIAOE, MP3, [MP3])],
+    [LIVE, media(LIVE, replay("v-tos-k.xiaoeknow.com"), ["https://evil.example/x.m3u8"])],
+    [XIAOE, { kind: "link", pageUrl: XIAOE }],
+  ] as const) {
+    const refused = await run(url, { ok: true, value: offer as ImportRequest }, [created]);
+    expect(refused.result.ok).toBe(false);
+    expect(refused.submitted).toEqual([]);
+  }
 });
 
 test("captions just sent come back as the transcript the server stored, only when it stored them", async () => {
