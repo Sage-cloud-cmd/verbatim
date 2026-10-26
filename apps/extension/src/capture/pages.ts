@@ -1,12 +1,13 @@
-import { XIAOE_APP_ID, xiaoeLessonUrl } from "@verbatim/core";
+import { XIAOE_APP_ID, xiaoeLessonUrl, xiaoeLiveUrl } from "@verbatim/core";
 
 /**
  * Which supported video page a tab shows, and its canonical address — the `pageUrl` the server
  * derives platform and dedupe key from. Anything that is not a single video's page is null.
  *
- * 小鹅通: a lesson is known by its shop's 手机版 page (core's `xiaoeLessonUrl`), whichever of the
- * shop's domains it is watched on, so the shop id must be known: the first label of an official
- * 小鹅通 domain, or — for a shop on its own domain — what `XiaoeShopLookup` says.
+ * 小鹅通: a lesson is known by its shop's 手机版 page (core's `xiaoeLessonUrl`; a live lesson's,
+ * `l_…`, by `xiaoeLiveUrl`), whichever of the shop's domains it is watched on, so the shop id must
+ * be known: the first label of an official 小鹅通 domain, or — for a shop on its own domain — what
+ * `XiaoeShopLookup` says.
  *
  * Bilibili: `bvid` / `aid` name an ordinary video, whose subtitles the extension can read. Both
  * are null on a bangumi page (anime, films, series: `/bangumi/play/ep…`), which goes to the server
@@ -69,6 +70,12 @@ function xiaoeAppId(host: string, shop: XiaoeShopLookup | undefined): string | n
 
 /** A lesson: `/p/t_pc/course_pc_detail/video/<id>` (电脑版) or `/p/course/video/<id>` (手机版). */
 const XIAOE_LESSON = /^\/p\/(?:t_pc\/course_pc_detail|course)\/video\/([^/]+)\/?$/;
+/**
+ * A live lesson: `/p/t_pc/live_pc/pc/<id>` (电脑版, seen on a real shop), `/p/course/alive/<id>`
+ * and `/v2/course/alive/<id>` (手机版), `/p/t_pc/course_pc_detail/alive/<id>` (电脑版 from a course).
+ */
+const XIAOE_LIVE =
+  /^\/(?:p\/t_pc\/live_pc\/pc|p\/course\/alive|v2\/course\/alive|p\/t_pc\/course_pc_detail\/alive)\/([^/]+)\/?$/;
 /** A course: a 专栏 (`p_…`) or a 课程 (`course_…`, shown as `camp_pro` or `course`). */
 const XIAOE_COURSE = /^\/p\/t_pc\/course_pc_detail\/(column|camp_pro|course)\/([^/]+)\/?$/;
 
@@ -138,9 +145,11 @@ export function recognizePage(
 
   const appId = xiaoeAppId(host, xiaoeShop);
   if (appId !== null) {
-    const id = XIAOE_LESSON.exec(url.pathname)?.[1] ?? "";
-    // Null unless `id` is a video lesson's (core checks both ids).
-    const pageUrl = xiaoeLessonUrl(appId, id);
+    // Null unless `id` is a video (or live) lesson's: core checks both ids.
+    const lesson = XIAOE_LESSON.exec(url.pathname)?.[1];
+    const live = XIAOE_LIVE.exec(url.pathname)?.[1];
+    const id = lesson ?? live ?? "";
+    const pageUrl = lesson !== undefined ? xiaoeLessonUrl(appId, id) : xiaoeLiveUrl(appId, id);
     return pageUrl === null ? null : { platform: "xiaoe", videoId: id, pageUrl };
   }
 
@@ -200,7 +209,8 @@ const PLAYS_A_VIDEO: [
   [
     "xiaoe",
     (host, xiaoeShop) => xiaoeAppId(host, xiaoeShop) !== null,
-    /^\/(?:(?:p|v1)\/course\/(?:video|audio|alive)\/|p\/t_pc\/course_pc_detail\/(?:video|audio|alive|image_text)\/)/,
+    // Live lessons are taken (`XIAOE_LIVE`), except on the old `/v1/` pages.
+    /^\/(?:p\/course\/(?:video|audio)\/|v1\/course\/(?:video|audio|alive)\/|p\/t_pc\/course_pc_detail\/(?:video|audio|image_text)\/)/,
   ],
 ];
 
