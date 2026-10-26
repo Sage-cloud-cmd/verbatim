@@ -2,19 +2,19 @@
   "version": "0.8.0",
   "files": {
     "assets/runtime-DrtS5B22.css": "b2b0d924e14e865fceb56b82e1d2ffcd668342220a7bbfa18747b8810f2c059f",
-    "background.js": "4866e55e6d9a0c5286213a74d83266071335270081d4a8ac75a0d89e2c86238f",
+    "background.js": "6581d95807f040f671c73f518462f4025a0a4136064e3827d7f8dd06c25df845",
     "chunks/options-CmKpNo3n.js": "a8babac727b443175baa29b7409a13a2c7afaf722e002178ed72089302b7fea9",
-    "chunks/popup-DoMFUdzH.js": "cf64673d0c479fa3df8cb5907dfdd83c968ae9da5d5a6970b2aa156b70342064",
+    "chunks/popup-CkmX6UK1.js": "ca6fb465100958a1594749b2ab8de40ba388968d35fad6ebe0624f8298b16ecd",
     "chunks/runtime-YyCBqrj9.js": "6478f79e3200081c99fa8648ef45740aba74f8aaa2e42cd1eead8fdab01c357a",
     "content-scripts/douyin-hook.js": "50c4ce7b3b58fdb714f4e3c5170c1b3feef43c9cedbbc0cd39f9ce91848d6e9f",
-    "content-scripts/platform.js": "b9d9f865aae391651ea35cdac9d70e79e510654f7177bdae9c5482d7095ca3cd",
-    "content-scripts/verbatim.js": "b27ff4e5d063df54e35b16d4312c902dfa6824e158e43bdfd5e151380b3e11e1",
+    "content-scripts/platform.js": "0d7df07cf90564072ccdbb491358d65e137ed90b276bc908dd307562497a09a3",
+    "content-scripts/verbatim.js": "2e07f16ff68698396ce82df9b53f03067b3727e25b575c18472e59132019ee55",
     "icon/128.png": "6b43848a06cec7b45676cd5034a3d4f10d2b89b6d5da1f89fe172064abb8a02c",
     "icon/16.png": "a09b95f0c3b9200f47ac5e60f10b42f0062f019620f46d5a1849c011b560e533",
     "icon/32.png": "caf90d26b7e07619d98a3058411031c893342bc7300a110ea4ae867e747e7aee",
     "icon/48.png": "ee3ba0d2f211aed4eabbcb064c663bd608396a1b235948a0ce1354df78d6fd6d",
     "manifest.json": "4894aaf312cbc3e49943c84998478525a6736eae8d16266a338c2565e24f7f83",
     "options.html": "098db362adf4bedcd707ce78054e3de04d922b1b7313059a0b35998fcd8f8c30",
-    "popup.html": "e327fdd48169daed48212f07e5a3e8ebcb93fa0d7e6b7aff4b4c14641ee7043b"
+    "popup.html": "b6cd4f2cd6d0f93deec564f6d758030576af3482985b1e7617f2ba569d881ec0"
   }
 }
