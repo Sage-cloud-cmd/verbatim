@@ -12,6 +12,7 @@ import { user } from "./auth-schema";
 
 /*
  * One idea per table:
+ *   series      a course, or a Bilibili video's parts (分 P), that some of a person's videos belong to, in order
  *   videos      what a person added to their library
  *   jobs        work the worker does for a video (the queue lives here and only here)
  *   transcripts / segments   the text, with timestamps, one row per segment
@@ -30,6 +31,53 @@ import { user } from "./auth-schema";
 
 const ms = (name: string) => integer(name, { mode: "timestamp_ms" });
 
+const PLATFORMS = ["bilibili", "douyin", "xiaoe", "xuecheng", "youtube", "web", "upload"] as const;
+
+export const series = sqliteTable(
+  "series",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    platform: text("platform", { enum: PLATFORMS }).notNull(),
+    /**
+     * Stable per source, unique per owner: `bilibili:<bv id lowercase>` for a video's parts,
+     * `xiaoe:<appId>:<courseId>`, `xuecheng:<bookId>:<courseId>` for courses.
+     */
+    sourceKey: text("source_key").notNull(),
+    /** The series' own page (the course page, the video's first part), when there is one. */
+    sourceUrl: text("source_url"),
+    title: text("title").notNull(),
+    /** How many parts the source has, as last seen; null when not known. */
+    partsTotal: integer("parts_total"),
+    /**
+     * The overview of the whole series, written by the owner's LLM from its parts' notes
+     * (`overview*`). `overviewWantedAt`: a part's notes changed since; the worker writes it again
+     * once things have been quiet for a while. `overviewSources`: JSON `{ videoId: notesRevision }`
+     * of the notes it was written from, to tell when it is stale.
+     */
+    overviewMarkdown: text("overview_markdown"),
+    overviewModel: text("overview_model"),
+    overviewAt: ms("overview_at"),
+    overviewSources: text("overview_sources"),
+    overviewWantedAt: ms("overview_wanted_at"),
+    overviewState: text("overview_state", { enum: ["idle", "running", "failed"] })
+      .notNull()
+      .default("idle"),
+    overviewErrorCode: text("overview_error_code"),
+    overviewErrorDetail: text("overview_error_detail"),
+    overviewLeaseOwner: text("overview_lease_owner"),
+    overviewLeaseExpiresAt: ms("overview_lease_expires_at"),
+    createdAt: ms("created_at").notNull(),
+    updatedAt: ms("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("series_owner_source").on(t.userId, t.sourceKey),
+    index("series_overview_wanted").on(t.overviewState, t.overviewWantedAt),
+  ],
+);
+
 export const videos = sqliteTable(
   "videos",
   {
@@ -37,9 +85,7 @@ export const videos = sqliteTable(
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
-    platform: text("platform", {
-      enum: ["bilibili", "douyin", "xiaoe", "xuecheng", "youtube", "web", "upload"],
-    }).notNull(),
+    platform: text("platform", { enum: PLATFORMS }).notNull(),
     sourceUrl: text("source_url"),
     /** Stable per source (e.g. `bilibili:bv1xx:p2`); null for uploads. Unique per owner = dedupe. */
     sourceKey: text("source_key"),
@@ -54,12 +100,16 @@ export const videos = sqliteTable(
     coverSource: text("cover_source"),
     /** When the cover file (`covers/<id>.jpg`) was saved; null while there is none. */
     coverAt: ms("cover_at"),
+    /** The series it is a part of, and which (1-based, as the source orders them); else null. */
+    seriesId: text("series_id").references(() => series.id, { onDelete: "set null" }),
+    seriesIndex: integer("series_index"),
     createdAt: ms("created_at").notNull(),
     updatedAt: ms("updated_at").notNull(),
   },
   (t) => [
     uniqueIndex("videos_owner_source").on(t.userId, t.sourceKey),
     index("videos_owner_created").on(t.userId, t.createdAt),
+    index("videos_series").on(t.seriesId, t.seriesIndex),
   ],
 );
 

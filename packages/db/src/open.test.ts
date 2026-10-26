@@ -121,7 +121,17 @@ test("0010 signs everyone out once: sessions go, everything else stays, later se
 
   const upgraded = openDatabase(path);
   expect(rows(upgraded.$client, "session")).toEqual([]);
-  expect(kept.map((table) => rows(upgraded.$client, table))).toEqual(before);
+  // Columns later migrations add (videos.series_id…) are left out: what was there stays as it was.
+  const asBefore = (table: string, i: number) =>
+    rows(upgraded.$client, table).map((row, j) =>
+      Object.fromEntries(
+        Object.keys((before[i]?.[j] ?? {}) as object).map((key) => [
+          key,
+          (row as Record<string, unknown>)[key],
+        ]),
+      ),
+    );
+  expect(kept.map(asBefore)).toEqual(before);
   // Once: a session made after the release is still there the next time the database is opened.
   upgraded.$client.run(
     "INSERT INTO session (id, expires_at, token, updated_at, user_id) VALUES ('s3', 0, 't3', 0, 'u')",

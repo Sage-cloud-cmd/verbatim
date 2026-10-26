@@ -63,6 +63,20 @@ export type NotesState = z.infer<typeof NotesState>;
  */
 export const CoverPath = z.string().regex(/^\/api\/videos\/[^/?#]+\/cover\?v=\d+$/);
 
+/**
+ * Where a video stands in a series — a course, or a Bilibili video's parts (分 P) — that it was
+ * added as part of. The series is one thing in the library (`SeriesSummary`, `getSeries`).
+ */
+export const SeriesRef = z.object({
+  id: Id,
+  title: z.string(),
+  /** 1-based place in the series, as the source orders its parts. */
+  index: z.number().int().positive(),
+  /** How many parts the source has, as last seen; null when not known. */
+  total: z.number().int().positive().nullable(),
+});
+export type SeriesRef = z.infer<typeof SeriesRef>;
+
 export const VideoSummary = z.object({
   id: Id,
   title: z.string(),
@@ -82,6 +96,8 @@ export const VideoSummary = z.object({
   notes: NotesState,
   /** The video's cover, served by Verbatim itself (`getCover`); null while there is none. */
   coverUrl: CoverPath.nullable(),
+  /** The series it is a part of; null (or absent) for a video on its own. */
+  series: SeriesRef.nullable().optional(),
 });
 export type VideoSummary = z.infer<typeof VideoSummary>;
 
@@ -427,3 +443,90 @@ export const SearchResult = z.object({
     .optional(),
 });
 export type SearchResult = z.infer<typeof SearchResult>;
+
+// ---------------------------------------------------------------- series
+
+/** A series as one thing in the library: what it is and how far its parts are. */
+export const SeriesSummary = z.object({
+  id: Id,
+  title: z.string(),
+  platform: Platform,
+  sourceUrl: z.url().nullable(),
+  /** How many parts the source has, as last seen; null when not known. */
+  partsTotal: z.number().int().positive().nullable(),
+  /** The person's videos in it: all, readable, queued or under way, failed. */
+  parts: z.object({
+    inLibrary: z.number().int().nonnegative(),
+    ready: z.number().int().nonnegative(),
+    active: z.number().int().nonnegative(),
+    failed: z.number().int().nonnegative(),
+  }),
+  /** The known lengths of the parts in the library, added up; null when none is known. */
+  durationMs: Milliseconds.nullable(),
+  /** The cover of its first part that has one; null when none has. */
+  coverUrl: CoverPath.nullable(),
+  /** When its first part was added, and its latest. */
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type SeriesSummary = z.infer<typeof SeriesSummary>;
+
+/**
+ * One thing the library page shows: a video on its own, or a series standing for its parts.
+ */
+export const LibraryItem = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("video"), video: VideoSummary }),
+  z.object({ kind: z.literal("series"), series: SeriesSummary }),
+]);
+export type LibraryItem = z.infer<typeof LibraryItem>;
+
+/**
+ * `listVideos` as the library page shows it: a series' parts folded into one item, which a
+ * category or filter shows when any of its parts would be shown, and which sorts as its parts
+ * do (`newest` by its latest part, `oldest` by its first, `longest` by its whole length,
+ * `recent_transcript` by its latest transcription). Under `active` and `failed` nothing is
+ * folded: those list the very videos to look at. `total` counts items.
+ */
+export const LibraryItemsPage = page(LibraryItem).extend({
+  total: z.number().int().nonnegative(),
+});
+export type LibraryItemsPage = z.infer<typeof LibraryItemsPage>;
+
+/**
+ * The overview of a whole series, written by the person's LLM from its parts' notes: a few
+ * sentences on what the series covers, then one line per part. `none`: no part has notes yet, or
+ * no LLM is set up (`error` says which); `waiting`: parts' notes changed and it will be written
+ * (again) shortly; `writing`; `ready`; `failed` (`error` says why). `stale`: the notes it was
+ * written from have changed since.
+ */
+export const SeriesOverview = z.object({
+  state: z.enum(["none", "waiting", "writing", "ready", "failed"]),
+  markdown: z.string().nullable(),
+  stale: z.boolean(),
+  updatedAt: IsoDateTime.nullable(),
+  model: z.string().nullable(),
+  error: z.string().nullable(),
+});
+export type SeriesOverview = z.infer<typeof SeriesOverview>;
+
+/** A series with its parts in the library, in order, each with its notes to read one after another. */
+export const SeriesDetail = z.object({
+  series: SeriesSummary,
+  overview: SeriesOverview,
+  parts: z.array(
+    z.object({
+      index: z.number().int().positive(),
+      video: VideoSummary,
+      /** Its notes as they are now; null while there are none. */
+      notes: z
+        .object({
+          markdown: z.string(),
+          revision: z.number().int().positive(),
+          edited: z.boolean(),
+          stale: z.boolean(),
+        })
+        .nullable(),
+    }),
+  ),
+});
+export type SeriesDetail = z.infer<typeof SeriesDetail>;

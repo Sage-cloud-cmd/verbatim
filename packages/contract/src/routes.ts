@@ -38,11 +38,14 @@ import {
   CreateVideoResponse,
   ExportQuery,
   LibraryCategories,
+  LibraryItemsPage,
   ListVideosQuery,
   Notes,
   PatchVideoRequest,
   SearchQuery,
   SearchResult,
+  SeriesDetail,
+  SeriesOverview,
   TextSoFar,
   TextSoFarQuery,
   TranscriptPage,
@@ -132,6 +135,42 @@ export const routes = {
     access: "session",
     query: ListVideosQuery,
     response: VideoPage,
+  }),
+  /** The library page's list: `listVideos` with a series' parts folded into one item (`LibraryItemsPage`). */
+  listLibraryItems: route({
+    method: "GET",
+    path: "/api/library/items",
+    access: "session",
+    query: ListVideosQuery,
+    response: LibraryItemsPage,
+  }),
+  /** A series with its parts in order and their notes; another person's is `not_found`. */
+  getSeries: route({
+    method: "GET",
+    path: "/api/series/:id",
+    access: "session",
+    params: IdParams,
+    response: SeriesDetail,
+  }),
+  /**
+   * Writes the series' overview again now, from its parts' notes as they are. `conflict` while no
+   * part has notes; with no LLM set up the answer says so (`state: "none"`).
+   */
+  regenerateSeriesOverview: route({
+    method: "POST",
+    path: "/api/series/:id/overview",
+    access: "session",
+    params: IdParams,
+    response: SeriesOverview,
+  }),
+  /** Every part's transcript in order, as one file (`exportVideo`'s formats); `conflict` while none has one. */
+  exportSeries: route({
+    method: "GET",
+    path: "/api/series/:id/export",
+    access: "session",
+    params: IdParams,
+    query: ExportQuery,
+    response: "file",
   }),
   libraryCategories: route({
     method: "GET",
