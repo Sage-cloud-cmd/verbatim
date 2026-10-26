@@ -625,7 +625,9 @@ export function howMade(video: VideoDetail): string[] {
     // Where the backup took over, it may have recognised nothing either (the reason then says
     // so), so a partial one is not said to have made those stretches.
     const partly = info.engine?.includes(" + ") === true;
-    const who = partly ? "部分片段用了备用服务" : "这次是备用服务识别的，主服务没用上";
+    const who = partly
+      ? "有几段先用的那家没转成，由兜底那家补上"
+      : "这次全部是兜底那家转的（先用的那家没转成）";
     lines.push(`${who}：${oneLine(info.backupBecause)}。`);
   }
   const gaps = info?.gaps ?? [];

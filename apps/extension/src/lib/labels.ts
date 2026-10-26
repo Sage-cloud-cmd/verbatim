@@ -115,8 +115,8 @@ export const NO_ANSWER =
  */
 export function backupText(reason: string, partial = false): string {
   return partial
-    ? `部分片段用了备用服务：${reason}`
-    : `这次是备用服务识别的，主服务没用上：${reason}`;
+    ? `有几段先用的那家没转成，由兜底那家补上：${reason}`
+    : `这次全部是兜底那家转的（先用的那家没转成）：${reason}`;
 }
 
 /**
