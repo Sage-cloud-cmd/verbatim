@@ -159,13 +159,18 @@ export interface Platforms {
   recognize(input: string, signal: AbortSignal): Promise<RecognizedSource | null>;
   /**
    * Download audio from a short-lived signed URL the extension captured (douyin, xiaoe) into
-   * `destDir`. The API calls this right after answering the import request. The URL lives only
-   * inside this call: it is never written to the database, logs, errors or job details. Expired
-   * links fail with `source_unavailable`.
+   * `destDir`. The API calls this right after answering the import request. The URLs live only
+   * inside this call: they are never written to the database, logs, errors or job details.
+   * Expired links fail with `source_unavailable`.
+   *
+   * `mediaUrls` is the import's `mediaUrl` followed by its `backupMediaUrls`: each is tried in
+   * turn, from scratch, when the one before could not be downloaded. A 小鹅通 replay playlist
+   * (core's `isXiaoeReplayPlaylist`) is read segment by segment and only its sound is kept: the
+   * returned file is audio, never the video.
    */
   downloadEphemeral(
     source: RecognizedSource,
-    mediaUrl: string,
+    mediaUrls: readonly [string, ...string[]],
     destDir: string,
     signal: AbortSignal,
   ): Promise<{ path: string; bytes: number }>;

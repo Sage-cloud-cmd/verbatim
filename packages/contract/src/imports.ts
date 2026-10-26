@@ -7,7 +7,9 @@ import { SegmentInput, VideoSummary } from "./library";
  * The server derives platform and dedupe key from `pageUrl` itself; it never trusts a
  * client-declared platform.
  *
- * `media` (douyin, xiaoe): a short-lived signed audio URL. The request is answered at once, with
+ * `media` (douyin, xiaoe): a short-lived signed audio URL; for a 小鹅通直播回放, `pageUrl` is core's
+ * `xiaoeLiveUrl` and `mediaUrl` the replay's HLS playlist (core's `isXiaoeReplayPlaylist`), from
+ * which the server reads the segments and keeps only the sound. The request is answered at once, with
  * the video in `fetching`; the server downloads the audio afterwards and forgets the URL, which is
  * never stored, logged or echoed back. A download that fails shows as the video's failed
  * transcript (`source_unavailable` when the URL has expired), and importing the page again
@@ -41,6 +43,12 @@ export const ImportRequest = z.discriminatedUnion("kind", [
     title: Title,
     durationMs: Milliseconds.optional(),
     mediaUrl: z.url().max(12_000),
+    /**
+     * 小鹅通直播回放 only: the same replay on the page's other lines, in the order to try them
+     * when `mediaUrl` cannot be downloaded. Short-lived and signed like `mediaUrl`, and kept the
+     * same way: only inside the download.
+     */
+    backupMediaUrls: z.array(z.url().max(12_000)).max(2).optional(),
     coverUrl: PageCover.optional(),
   }),
   z.object({
