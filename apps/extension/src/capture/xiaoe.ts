@@ -325,18 +325,26 @@ export function createXiaoeSite(transport: XiaoeTransport, pace: Pace) {
     return run;
   }
 
-  async function page(
+  async function listing<T>(
     path: string,
     form: Record<string, string>,
-    parse: (data: unknown) => CatalogPage,
-  ): Promise<SiteAnswer<CatalogPage>> {
-    const sent = await paced(XIAOE_CATALOG_GAP_MS, path, form);
+    parse: (data: unknown) => T,
+    method: "POST" | "GET" = "POST",
+  ): Promise<SiteAnswer<T>> {
+    const sent = await paced(XIAOE_CATALOG_GAP_MS, path, form, method);
     if (!sent.ok) return sent;
     const answer = unwrapXiaoe(sent.json);
     return answer.ok ? { ok: true, value: parse(answer.value) } : answer;
   }
+  const page = (
+    path: string,
+    form: Record<string, string>,
+    parse: (data: unknown) => CatalogPage,
+  ) => listing(path, form, parse);
 
   return {
+    /** Any other list the shop's pages read (a 圈子's courses), paced like a catalogue page. */
+    listing,
     columnPage(course: XiaoeCourse, pageIndex: number): Promise<SiteAnswer<CatalogPage>> {
       return page(
         COLUMN_ITEMS,
