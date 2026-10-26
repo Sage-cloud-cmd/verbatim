@@ -174,11 +174,11 @@ test("voices that were not told apart say why", async () => {
 });
 
 test("the backup having done a few stretches is not told as having done it all", async () => {
-  const partly = "百炼响应超时（只有 02:05–04:00 由备用服务识别，其余是主服务识别的）";
+  const partly = "百炼响应超时（只有 02:05–04:00 由兜底那家转写，其余是先用的那家转的）";
   const both = "dashscope/qwen-audio-3.1-asr-flash + siliconflow/FunAudioLLM/SenseVoiceSmall";
   const mixed = await pane(video({ state: "ready" }, { engine: both, backupBecause: partly }));
-  expect(mixed.text()).toContain(`部分片段用了备用服务：${partly}`);
-  expect(mixed.text()).not.toContain("这次是备用服务识别的");
+  expect(mixed.text()).toContain(`有几段先用的那家没转成，由兜底那家补上：${partly}`);
+  expect(mixed.text()).not.toContain("这次全部是兜底那家转的");
 
   // The backup made all of it: as before.
   const whole = await pane(
@@ -187,7 +187,7 @@ test("the backup having done a few stretches is not told as having done it all",
       { engine: "siliconflow/FunAudioLLM/SenseVoiceSmall", backupBecause: "百炼欠费" },
     ),
   );
-  expect(whole.text()).toContain("这次是备用服务识别的，主服务没用上：百炼欠费");
+  expect(whole.text()).toContain("这次全部是兜底那家转的，先用的那家没转成：百炼欠费");
 });
 
 test("fetching shows how much of the audio has arrived, when that is known", async () => {
