@@ -36,6 +36,12 @@ export type ImportProgress = { stage: ImportStage; startedAt: number };
  */
 export type BackgroundRequest =
   | { type: "tab_state"; tabId: number }
+  /**
+   * From the popup, right after the person granted the site's host permission: turn Verbatim on
+   * for the 小鹅通 shop on its own domain that the tab shows (the background reads which shop from
+   * the page itself), then open the panel there when the page is a lesson or a course.
+   */
+  | { type: "xiaoe_enable"; tabId: number }
   | { type: "open_panel"; tabId: number }
   | { type: "verify_connection" }
   | { type: "update_status" }
@@ -83,6 +89,11 @@ export type TabState = {
   problemTransient: Failure["transient"] | null;
   /** A newer extension version the server offers, from the last update check. */
   newVersion: string | null;
+  /**
+   * For the popup only: the host of a 小鹅通 shop's own domain that Verbatim is not turned on for
+   * yet (the page names a shop and loads 小鹅通's scripts). Absent or null everywhere else.
+   */
+  xiaoeSite?: string | null;
 };
 
 /**
@@ -99,6 +110,8 @@ export type Imported = Result<{
 
 export type BackgroundResponse = {
   tab_state: TabState;
+  /** `panel`: the page is a lesson or a course and its panel opened. */
+  xiaoe_enable: Result<{ panel: boolean }>;
   open_panel: Result<null>;
   verify_connection: Result<null>;
   update_status: UpdateStatus;

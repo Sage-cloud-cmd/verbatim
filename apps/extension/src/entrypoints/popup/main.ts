@@ -61,6 +61,46 @@ function notVideoPage(state: TabState): void {
   );
 }
 
+/**
+ * A 小鹅通 shop on its own domain. The site's permission is asked for in this click — Chrome only
+ * lets a user gesture ask — and the background then finishes turning it on.
+ */
+function xiaoeSite(host: string, tabId: number): void {
+  const enable = el("button", "在这个网站上启用", "primary");
+  const problem = el("p", "", "error");
+  enable.addEventListener("click", async () => {
+    enable.disabled = true;
+    problem.textContent = "";
+    let granted = false;
+    try {
+      granted = await browser.permissions.request({ origins: [`https://${host}/*`] });
+    } catch {
+      granted = false;
+    }
+    const result = granted
+      ? await ask({ type: "xiaoe_enable", tabId })
+      : { ok: false as const, message: "没有得到这个网站的权限，没有启用。" };
+    if (result.ok && result.value.panel) {
+      window.close();
+      return;
+    }
+    if (result.ok) {
+      app.replaceChildren(el("h1", "已启用"), el("p", "打开一节课或课程目录，再点这里。", "muted"));
+      return;
+    }
+    problem.textContent = result.message;
+    enable.disabled = false;
+  });
+  const row = el("div", undefined, "row");
+  row.append(enable);
+  app.replaceChildren(
+    el("h1", "这是小鹅通的课"),
+    el("p", "启用一次，这个网站的课就能交给 Verbatim。", "muted"),
+    row,
+    problem,
+  );
+}
+
 /** A video page whose panel the toolbar button could not open by itself. */
 function videoPage(state: TabState, tabId: number): void {
   if (!state.page) return;
@@ -111,6 +151,7 @@ async function start(): Promise<void> {
   serverLabel.title = state.serverOrigin;
   if (state.newVersion) newVersion(state, state.newVersion);
   if (!state.paired) notConnected(state);
+  else if (!state.page && state.xiaoeSite) xiaoeSite(state.xiaoeSite, tab.id);
   else if (!state.page) notVideoPage(state);
   else videoPage(state, tab.id);
 }

@@ -10,7 +10,8 @@ import { afterInstall } from "../background/install";
 import { readPrefs, writePrefs } from "../background/prefs";
 import { broadcast, sendToTab, tellTab } from "../background/tabs";
 import { checkForUpdate, ensureUpdateAlarm, readUpdate, UPDATE_ALARM } from "../background/update";
-import { shopLookup } from "../background/xiaoe-shops";
+import { enableXiaoeSite, xiaoeSiteOf } from "../background/xiaoe-enable";
+import { shopLookup, syncShopScripts } from "../background/xiaoe-shops";
 import { recognizePage, unsupportedPage, xiaoeCoursePage } from "../capture/pages";
 import { coursePage, isLessonVideo } from "../capture/xuecheng";
 import { CONNECT_PATH } from "../config";
@@ -47,7 +48,11 @@ function trackInflight(): void {
   }
 }
 
-async function tabState(tabId: number, signal?: AbortSignal): Promise<TabState> {
+/**
+ * What the extension knows of a tab's page. `popup`: asked by the popup, which may read the tab
+ * (the toolbar click granted `activeTab`) to tell a 小鹅通 shop on its own domain.
+ */
+async function tabState(tabId: number, signal?: AbortSignal, popup = false): Promise<TabState> {
   const [settings, update] = await Promise.all([readSettings(), readUpdate()]);
   const tab = await browser.tabs.get(tabId).catch(() => null);
   const shops = await shopLookup();
@@ -64,6 +69,7 @@ async function tabState(tabId: number, signal?: AbortSignal): Promise<TabState> 
     problemTransient: null,
     newVersion: update.available ? update.latest : null,
   };
+  if (popup && !page && !state.unsupported) state.xiaoeSite = await xiaoeSiteOf(tab);
   if (!page || !state.paired) return state;
   const found = await api.lookup(page.pageUrl, signal);
   return found.ok
@@ -216,7 +222,9 @@ async function handle(
   const content = tabId !== undefined;
   switch (message.type) {
     case "tab_state":
-      return page ? tabState(message.tabId) : undefined;
+      return page ? tabState(message.tabId, undefined, true) : undefined;
+    case "xiaoe_enable":
+      return page ? enableXiaoeSite(message.tabId) : undefined;
     case "open_panel":
       return page ? openPanel(message.tabId) : undefined;
     case "verify_connection": {
@@ -303,7 +311,9 @@ export default defineBackground(() => {
 
   const syncAll = () => {
     void syncBridgeScript().catch(() => undefined);
-    void syncAllActionPopups().catch(() => undefined);
+    void syncShopScripts()
+      .then(syncAllActionPopups)
+      .catch(() => undefined);
     void ensureUpdateAlarm().catch(() => undefined);
     void checkForUpdate().catch(() => undefined);
   };
@@ -316,6 +326,8 @@ export default defineBackground(() => {
     if (alarm.name === UPDATE_ALARM) void checkForUpdate().catch(() => undefined);
   });
   browser.permissions.onAdded.addListener(() => void syncBridgeScript().catch(() => undefined));
+  // A 小鹅通 site whose permission the person took back is forgotten, and its script stops.
+  browser.permissions.onRemoved.addListener(() => void syncShopScripts().catch(() => undefined));
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.serverOrigin || changes.token) {
