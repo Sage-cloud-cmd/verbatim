@@ -146,6 +146,20 @@ describe("a refusal", () => {
     expect(testFailureReason(error)).toBe("quota_exceeded");
   });
 
+  test("the free tier refused from a server (401 detected_unusual_activity) is told as that, not as a wrong key", async () => {
+    const { error, requests } = await failing(
+      refusal(
+        401,
+        "detected_unusual_activity",
+        "Unusual activity detected. Free Tier usage disabled.",
+      ),
+    );
+    const failure = providerFailure("asr", "ElevenLabs", error) as Error & { detail: string };
+    expect(failure.detail).toContain("免费档不能从服务器调用，需要付费档");
+    expect(failure.detail).not.toContain("Key 无效");
+    expect(requests).toBe(1);
+  });
+
   test("too many requests (429) is tried again", async () => {
     const { requests } = await failing(refusal(429, "too_many_concurrent_requests", "slow down"));
     expect(requests).toBe(3);
