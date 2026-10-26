@@ -20,3 +20,48 @@ export function splitHashtags(title: string): { text: string; tags: string[] } {
   }
   return tags.length > 0 && rest !== "" ? { text: rest, tags } : { text: whole, tags: [] };
 }
+
+// ---------------------------------------------------------------- a series' parts
+
+const SERIES_TAG_MAX = 30;
+const PART_TITLE_MAX = 200;
+
+/**
+ * The category a series' parts go into (a Bilibili video's 分 P, a course's lessons): its title
+ * without its own trailing hashtags or a leading 【…】, cut at the first comma, bar, colon or
+ * bracket, as one hashtag `splitHashtags` recognises (letters, digits, `_`, `-`, `·`, not only
+ * digits), at most 30 characters. Null when nothing usable is left.
+ */
+export function seriesTag(title: string): string | null {
+  let name = splitHashtags(title.replace(/\s+/g, " ")).text.trim();
+  while (/^【[^】]*】/.test(name)) name = name.replace(/^【[^】]*】\s*/, "");
+  const cut = name.split(/[，,|｜:：（(]/)[0] ?? "";
+  for (const candidate of [cut, name]) {
+    const tag = Array.from(candidate.replace(/[^\p{L}\p{M}\p{N}_\-·]/gu, ""))
+      .slice(0, SERIES_TAG_MAX)
+      .join("");
+    if (tag !== "" && !/^[0-9]+$/.test(tag)) return tag;
+  }
+  return null;
+}
+
+/**
+ * What one part of a series is called in the library: the part's own name and the series' tag
+ * (`第一节：Agent 通识课 #Codex做AI漫剧`), so all its parts share a category however each one came
+ * in. Without a usable tag, `系列标题 · 分 P 名`; without a part name, the series title. At most
+ * 200 characters, the tag kept whole.
+ */
+export function partTitle(seriesTitle: string, partName: string): string {
+  const series = seriesTitle.replace(/\s+/g, " ").trim();
+  const part = partName.replace(/\s+/g, " ").trim();
+  if (part === "") return clip(series, PART_TITLE_MAX);
+  const tag = seriesTag(series);
+  if (tag === null) return clip(series === "" ? part : `${series} · ${part}`, PART_TITLE_MAX);
+  const suffix = ` #${tag}`;
+  return `${clip(part, PART_TITLE_MAX - suffix.length)}${suffix}`;
+}
+
+function clip(text: string, max: number): string {
+  const chars = Array.from(text);
+  return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
+}

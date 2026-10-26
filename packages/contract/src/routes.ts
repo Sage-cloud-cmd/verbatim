@@ -23,7 +23,14 @@ import {
   UpdateUserRequest,
 } from "./account";
 import { Id } from "./common";
-import { ImportRequest, LookupQuery, LookupResponse } from "./imports";
+import {
+  BilibiliParts,
+  BilibiliPartsImport,
+  BilibiliPartsQuery,
+  ImportRequest,
+  LookupQuery,
+  LookupResponse,
+} from "./imports";
 import {
   CreateUploadRequest,
   CreateUploadResponse,
@@ -53,7 +60,8 @@ import {
  * `session`: signed-in person (cookie). `admin`: session with role admin.
  * `extension`: `Authorization: Bearer <extension token>`.
  * `session_or_extension`: either; used by what the extension's in-page panel needs: reading a
- *   video, its transcript and notes, and transcribing again or regenerating notes after a failure.
+ *   video, its transcript and notes, and transcribing again or regenerating notes after a failure;
+ *   and a Bilibili video's parts, read and handed over all at once.
  * `upload_link`: an open upload link's code in `UPLOAD_LINK_HEADER`; acts as the link's owner for
  *   the upload-link routes only, and never for more than the one video the link may make.
  * Sign-in, sign-out and password change are Better Auth's own endpoints under `/api/auth/*`
@@ -326,6 +334,26 @@ export const routes = {
     access: "extension",
     query: LookupQuery,
     response: LookupResponse,
+  }),
+  /**
+   * A Bilibili video's parts (分 P) and which of them the person has. `unsupported_source` for an
+   * address that is not a Bilibili video (a bangumi episode included); Bilibili refusing or
+   * unreachable is `unsupported_source` too, with its reason as the message.
+   */
+  listBilibiliParts: route({
+    method: "GET",
+    path: "/api/bilibili/parts",
+    access: "session_or_extension",
+    query: BilibiliPartsQuery,
+    response: BilibiliParts,
+  }),
+  /** Hands every part of a Bilibili video over at once (see `BilibiliPartsImport`). */
+  importBilibiliParts: route({
+    method: "POST",
+    path: "/api/bilibili/parts",
+    access: "session_or_extension",
+    body: BilibiliPartsQuery,
+    response: BilibiliPartsImport,
   }),
 
   getProviders: route({

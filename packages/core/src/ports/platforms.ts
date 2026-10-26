@@ -174,6 +174,16 @@ export interface Platforms {
     destDir: string,
     signal: AbortSignal,
   ): Promise<{ path: string; bytes: number }>;
+  /**
+   * A Bilibili video's title and its parts (分 P) in order, from Bilibili's public video info (no
+   * one's login): `name` is the part's own name, empty when it has none. `source` is a recognised
+   * Bilibili video (`/video/BV…`); anything else, a bangumi episode included, and Bilibili
+   * refusing, throw a `JobFailure` whose detail says why.
+   */
+  bilibiliParts(
+    source: RecognizedSource,
+    signal: AbortSignal,
+  ): Promise<{ title: string; parts: { p: number; name: string; durationMs: number | null }[] }>;
   fetchMedia(
     input: MediaInput,
     workDir: string,

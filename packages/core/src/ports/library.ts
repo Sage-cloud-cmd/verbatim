@@ -1,5 +1,7 @@
 import type {
   ApiErrorCode,
+  BilibiliParts,
+  BilibiliPartsImport,
   CreateVideoRequest,
   CreateVideoResponse,
   ImportRequest,
@@ -53,6 +55,10 @@ export interface Library {
   submit(userId: UserId, request: CreateVideoRequest): Promise<CreateVideoResponse>;
   importFromExtension(userId: UserId, request: ImportRequest): Promise<CreateVideoResponse>;
   lookup(userId: UserId, pageUrl: string): Promise<VideoSummary | null>;
+  /** A Bilibili video's parts and the person's video for each (`listBilibiliParts`). */
+  bilibiliParts(userId: UserId, pageUrl: string): Promise<BilibiliParts>;
+  /** Hands every part over at once (`importBilibiliParts`). */
+  importBilibiliParts(userId: UserId, pageUrl: string): Promise<BilibiliPartsImport>;
   rename(userId: UserId, id: string, title: string): Promise<VideoSummary>;
   remove(userId: UserId, id: string): Promise<void>;
   retry(userId: UserId, id: string): Promise<VideoSummary>;

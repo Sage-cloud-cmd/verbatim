@@ -152,8 +152,17 @@ export const mcpTools = {
   transcribe_video: tool({
     title: "Transcribe video",
     description:
-      "Add a video to the library, transcribe it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it (the first http(s) link in it is used). The server fetches Bilibili and Douyin links and public audio/video URLs itself; a video already in the library is returned instead of being transcribed again, and so is the video a link to its page on this Verbatim site names (…/videos/<id>, with or without ?t=). The answer ends with the one thing to do next (next). read: the transcript is ready and its first page is in the answer (the whole text for videos up to about 20 minutes), so answer what the user asked from it. wait: call get_video_status now, it holds on too; the server decides how long waiting is worth it, do not count calls. later: stop waiting this turn and tell the user the time the answer gives; when the answer carries the text recognised so far, first answer from it and say how far it reaches. stalled: the transcription service is down; send the user to the site owner, do not wait or retry. failed: explain the reason the answer gives. For links the server cannot fetch (Xiaoe, YouTube, other sites) and Douyin videos it could not get, the answer says how the user can hand the video over: on a computer the browser extension, for the sites it works on (then call transcribe_video again with the same link: it finds that video and waits for it), else a file through create_upload_link.",
-    input: z.object({ url: z.string().min(1).max(2000), wait_seconds: WaitSeconds.optional() }),
+      "Add a video to the library, transcribe it and hold on for the transcript, reporting progress. Pass a link, or the whole share text copied from an app exactly as the user pasted it (the first http(s) link in it is used). The server fetches Bilibili and Douyin links and public audio/video URLs itself; a video already in the library is returned instead of being transcribed again, and so is the video a link to its page on this Verbatim site names (…/videos/<id>, with or without ?t=). The answer ends with the one thing to do next (next). read: the transcript is ready and its first page is in the answer (the whole text for videos up to about 20 minutes), so answer what the user asked from it. wait: call get_video_status now, it holds on too; the server decides how long waiting is worth it, do not count calls. later: stop waiting this turn and tell the user the time the answer gives; when the answer carries the text recognised so far, first answer from it and say how far it reaches. stalled: the transcription service is down; send the user to the site owner, do not wait or retry. failed: explain the reason the answer gives. For links the server cannot fetch (Xiaoe, YouTube, other sites) and Douyin videos it could not get, the answer says how the user can hand the video over: on a computer the browser extension, for the sites it works on (then call transcribe_video again with the same link: it finds that video and waits for it), else a file through create_upload_link. A Bilibili link to a video with several parts (分P) names one part (?p=, else the first): the answer says how many there are; offer the rest, and call again with all_parts=true if the user wants them.",
+    input: z.object({
+      url: z.string().min(1).max(2000),
+      all_parts: z
+        .boolean()
+        .optional()
+        .describe(
+          "Bilibili videos with several parts (分P) only, when the user asks for all of them: every part is queued (parts already in the library are left as they are), then this call goes on for the part the link names.",
+        ),
+      wait_seconds: WaitSeconds.optional(),
+    }),
     output: z.object({
       ...Awaited,
       /** The video was in the library already. */

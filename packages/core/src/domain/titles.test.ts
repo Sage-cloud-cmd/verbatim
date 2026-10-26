@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { splitHashtags } from "./titles";
+import { describe, expect, test } from "bun:test";
+import { partTitle, seriesTag, splitHashtags } from "./titles";
 
 const BILIBILI =
   "北大学霸：小时候不理解妈妈，给我安排各种学习，长大了才发现，妈妈让我学的东西最终都反哺到我成长当中#家庭教育 #育儿经验分享 #智慧父母 #家长必看 #教育规划";
@@ -35,4 +35,34 @@ test("leaves # that belongs to the words alone", () => {
 
 test("a title made only of hashtags is kept whole", () => {
   expect(splitHashtags("#家庭教育 #育儿")).toEqual({ text: "#家庭教育 #育儿", tags: [] });
+});
+
+describe("seriesTag and partTitle", () => {
+  test("a part is named by itself, its series as the trailing tag splitHashtags reads back", () => {
+    const title = partTitle(
+      "【完整版】Codex做AI漫剧，从入门到精通 #AI #漫剧",
+      "第一节：Agent 通识课",
+    );
+    expect(title).toBe("第一节：Agent 通识课 #Codex做AI漫剧");
+    expect(splitHashtags(title)).toEqual({
+      text: "第一节：Agent 通识课",
+      tags: ["#Codex做AI漫剧"],
+    });
+  });
+
+  test("without a usable tag the series title leads; without a part name it stands alone", () => {
+    expect(seriesTag("2024")).toBeNull();
+    expect(partTitle("2024", "P1")).toBe("2024 · P1");
+    expect(partTitle("Codex 课", " ")).toBe("Codex 课");
+  });
+
+  test("a long part name is clipped, never the tag", () => {
+    const title = partTitle("Codex课", "长".repeat(300));
+    expect(Array.from(title).length).toBe(200);
+    expect(title.endsWith("… #Codex课")).toBe(true);
+  });
+
+  test("the tag is at most 30 characters", () => {
+    expect(seriesTag("课".repeat(50))).toBe("课".repeat(30));
+  });
 });

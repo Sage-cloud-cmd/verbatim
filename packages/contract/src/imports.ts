@@ -66,3 +66,48 @@ export type ImportRequest = z.infer<typeof ImportRequest>;
 /** The extension asks whether the page it is on is already in the library. */
 export const LookupQuery = z.object({ pageUrl: z.url() });
 export const LookupResponse = z.object({ video: VideoSummary.nullable() });
+
+// ---------------------------------------------------------------- a Bilibili video's parts
+
+/** Any address of a Bilibili video (`/video/BV…`, with or without `?p=`); share text is not. */
+export const BilibiliPartsQuery = z.object({ pageUrl: z.url().max(2000) });
+export type BilibiliPartsQuery = z.infer<typeof BilibiliPartsQuery>;
+
+/** One part (分 P) of a Bilibili video, and the person's video for it, if they have one. */
+export const BilibiliPart = z.object({
+  /** 1-based, as in `?p=`. */
+  p: z.number().int().positive(),
+  /** What the library calls it: core's `partTitle` (`分 P 名 #系列标签`). */
+  title: Title,
+  durationMs: Milliseconds.nullable(),
+  /** The part's canonical address, the one its video is known by. */
+  pageUrl: z.url(),
+  video: VideoSummary.nullable(),
+});
+export type BilibiliPart = z.infer<typeof BilibiliPart>;
+
+/**
+ * A Bilibili video's parts, in order, read from Bilibili by the server (no one's login). A video
+ * of one part lists that one. `tag` is the category its parts share (core's `seriesTag`).
+ */
+export const BilibiliParts = z.object({
+  title: Title,
+  tag: z.string().nullable(),
+  parts: z.array(BilibiliPart).min(1).max(1000),
+});
+export type BilibiliParts = z.infer<typeof BilibiliParts>;
+
+/**
+ * Every part handed to the server to fetch and transcribe, as `link` imports are: a part already
+ * in the library is left as it is unless its transcript failed, which is queued again; the rest
+ * are added in order, until the person's queue is full (`limitReached`: asking again later goes
+ * on from there). `parts` is the list after.
+ */
+export const BilibiliPartsImport = BilibiliParts.extend({
+  /** Added, or queued again after a failure, by this request. */
+  queued: z.number().int().nonnegative(),
+  /** Already in the library and not failed: left alone. */
+  existing: z.number().int().nonnegative(),
+  limitReached: z.boolean(),
+});
+export type BilibiliPartsImport = z.infer<typeof BilibiliPartsImport>;
