@@ -1,19 +1,19 @@
 {
-  "version": "0.8.2",
+  "version": "0.8.3",
   "files": {
     "assets/runtime-DrtS5B22.css": "b2b0d924e14e865fceb56b82e1d2ffcd668342220a7bbfa18747b8810f2c059f",
-    "background.js": "a3714ff4fa06148d56a5c5ab6f50d07de45bd9b0c6ece5517947c822a2475cf5",
+    "background.js": "80e3ddd0a585dacbb35203ef73b1bb5ce6edf4d373691df9f761b1c64ad7b845",
     "chunks/options-CmKpNo3n.js": "a8babac727b443175baa29b7409a13a2c7afaf722e002178ed72089302b7fea9",
     "chunks/popup-DdTUQ_92.js": "bb198ad5b962ed0c6eb48d46fa582c8da0421ad67a814c360716473ab24df1d4",
     "chunks/runtime-YyCBqrj9.js": "6478f79e3200081c99fa8648ef45740aba74f8aaa2e42cd1eead8fdab01c357a",
     "content-scripts/douyin-hook.js": "50c4ce7b3b58fdb714f4e3c5170c1b3feef43c9cedbbc0cd39f9ce91848d6e9f",
-    "content-scripts/platform.js": "0f7d54b608911b592a38482c4cb3fcb9c72e194c8660567b498129568afc27bf",
+    "content-scripts/platform.js": "d3fae7f8243c53dfa31e86ec50a558270d7e9dc7fc25a091bd520ac71331cfee",
     "content-scripts/verbatim.js": "94264e0c8f49151c4f8687d9d6fbd8fde750b9398fc9ed2d129b31f7d09b4911",
     "icon/128.png": "6b43848a06cec7b45676cd5034a3d4f10d2b89b6d5da1f89fe172064abb8a02c",
     "icon/16.png": "a09b95f0c3b9200f47ac5e60f10b42f0062f019620f46d5a1849c011b560e533",
     "icon/32.png": "caf90d26b7e07619d98a3058411031c893342bc7300a110ea4ae867e747e7aee",
     "icon/48.png": "ee3ba0d2f211aed4eabbcb064c663bd608396a1b235948a0ce1354df78d6fd6d",
-    "manifest.json": "70bb6622414df7c4f4e2e0fad98600f0fef5da3427b61b94732c56a3e0c62c52",
+    "manifest.json": "61e0e49b129f7079ea2180fd0d11b894f94c3ebdd9ded642987b2e5c54d4e630",
     "options.html": "098db362adf4bedcd707ce78054e3de04d922b1b7313059a0b35998fcd8f8c30",
     "popup.html": "ce062cf5d0d2f7de2f1dcd01d10ace66dcdffa095715aac4f674153ebbc37795"
   }
