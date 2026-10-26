@@ -1,16 +1,20 @@
+import type { BilibiliPart } from "@verbatim/contract";
+import { formatTimestamp, splitHashtags } from "@verbatim/core";
 import { platformNames, recognizePage, type XiaoeShopLookup } from "../capture/pages";
 import type { Result } from "../lib/api";
 import {
   enginesShared,
   importStageText,
   launcherLabel,
+  partStateLabel,
+  partsHeadline,
   problemText,
   soFarLine,
   statusLine,
 } from "../lib/labels";
 import type { BackgroundRequest, ImportProgress, PageTarget } from "../lib/messages";
 import type { PanelPosition, Prefs } from "../lib/prefs";
-import { transcriptRevision } from "../lib/refresh";
+import { BUSY_MS, transcriptRevision } from "../lib/refresh";
 import { button, h, trusted } from "./dom";
 import { createLauncher } from "./launcher";
 import { call, StaleExtension } from "./link";
@@ -21,6 +25,7 @@ import {
   type PanelTab,
   transcriptText,
 } from "./model";
+import { createParts, partsDelay } from "./parts";
 import { createFollow, seekPage, togglePlayback } from "./playback";
 import { createSession } from "./session";
 import { css } from "./styles";
@@ -81,6 +86,11 @@ export function createPageUi(xiaoeShop?: XiaoeShopLookup) {
   );
 
   const progress = h("div", { class: "progress" });
+  // A Bilibili video in parts: one line offering all of them, and the list of them (选集).
+  const partsBar = h("div", { class: "parts-bar" });
+  partsBar.hidden = true;
+  const partsPane = h("div", { class: "view" });
+  partsPane.hidden = true;
   const notesTab = h("button", { text: "笔记", attrs: { role: "tab" } });
   const transcriptTab = h("button", { text: "原文", attrs: { role: "tab" } });
   const tabs = h(
@@ -124,8 +134,10 @@ export function createPageUi(xiaoeShop?: XiaoeShopLookup) {
     { class: "panel", attrs: { "aria-label": "Verbatim" } },
     head,
     progress,
+    partsBar,
     tabs,
     single,
+    partsPane,
     notesPane,
     transcriptPane,
     updateBar,
@@ -150,6 +162,22 @@ export function createPageUi(xiaoeShop?: XiaoeShopLookup) {
   });
   const s = session.state;
 
+  const parts = createParts({
+    call,
+    clock: {
+      now: () => Date.now(),
+      setTimeout: (run, ms) => setTimeout(run, ms),
+      clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    },
+    page: () => recognizePage(location.href, xiaoeShop),
+    shown: () => s.open && document.visibilityState === "visible",
+    changed: () => render(),
+    lost: () => session.lost(),
+  });
+  const ps = parts.state;
+  /** Whether the panel was open at the last drawing: an opening reads the parts again. */
+  let wasOpen = false;
+
   /** Asking before notes the person edited are regenerated over. */
   let confirming = false;
   let shownTab: PanelTab | null = null;
@@ -173,12 +201,14 @@ export function createPageUi(xiaoeShop?: XiaoeShopLookup) {
     session.runAction("regenerate_notes");
   }
 
-  function openPage(target: PageTarget): void {
+  function openPage(target: PageTarget, category?: string): void {
     const videoId = s.video?.id;
     const message: BackgroundRequest =
       target === "detail" && videoId !== undefined
         ? { type: "open_page", target, videoId }
-        : { type: "open_page", target };
+        : category !== undefined
+          ? { type: "open_page", target, category }
+          : { type: "open_page", target };
     call(message).catch((error: unknown) => {
       if (error instanceof StaleExtension) session.lost();
     });
@@ -291,6 +321,10 @@ export function createPageUi(xiaoeShop?: XiaoeShopLookup) {
       }
     }
     renderLauncher();
+    if (s.open !== wasOpen) {
+      wasOpen = s.open;
+      parts.setOpen(s.open);
+    }
     const page = s.page;
     const ticking = s.open && page !== null && s.importing !== null && !s.stale;
     if (ticking && stageTimer === undefined) stageTimer = setInterval(render, 1_000);
@@ -318,16 +352,27 @@ export function createPageUi(xiaoeShop?: XiaoeShopLookup) {
     // A revoked token shows the way to connect again rather than a stale video.
     const video = s.video !== null && s.problem?.code !== "unauthorized" ? s.video : null;
     if (confirming && confirmingFor !== (video?.id ?? null)) confirming = false;
-    copyButton.hidden = video === null || s.stale;
-    detailButton.hidden = video === null || s.stale;
-    progress.hidden = video === null || s.stale;
-    tabs.hidden = video === null || s.stale;
-    single.hidden = video !== null && !s.stale;
+    // Not known to be unconnected: the row is drawn from the page's own count without waiting.
+    const connected = s.tab?.paired !== false && s.problem?.code !== "unauthorized";
+    const partCount = ps.list?.parts.length ?? ps.count;
+    const inParts = !s.stale && connected && ps.view === "parts" && page.platform === "bilibili";
+    copyButton.hidden = video === null || s.stale || inParts;
+    detailButton.hidden = video === null || s.stale || inParts;
+    progress.hidden = video === null || s.stale || inParts;
+    tabs.hidden = video === null || s.stale || inParts;
+    single.hidden = (video !== null && !s.stale) || inParts;
+    partsPane.hidden = !inParts;
+    partsBar.hidden = s.stale || !connected || inParts || partCount === null || partCount < 2;
+    if (!partsBar.hidden && partCount !== null) drawPartsBar(partCount);
 
     if (s.stale) {
       setHeader("Verbatim", "", "plain");
       drawSingle("stale", () => staleView(actions));
       showTab(null);
+      return;
+    }
+    if (inParts) {
+      renderParts(video?.title ?? null);
       return;
     }
     const stage = stageText(s.importing);
@@ -475,6 +520,143 @@ export function createPageUi(xiaoeShop?: XiaoeShopLookup) {
     showTab(choice);
   }
 
+  const drawBar = keyed(partsBar);
+  const drawPartsPane = keyed(partsPane);
+
+  /** The line under the title on a video in parts: all of them at once, or the list of them. */
+  function drawPartsBar(count: number): void {
+    const list = ps.list;
+    // In the library, and not failed: nothing left to hand over.
+    const allIn =
+      list?.parts.every(
+        (part) => part.video !== null && part.video.transcript.state !== "failed",
+      ) === true;
+    drawBar(JSON.stringify([count, allIn, ps.importing]), () => [
+      h("span", {
+        class: "text",
+        text: allIn ? `${count} 节都在 Verbatim 里了` : `这个视频共 ${count} 节`,
+      }),
+      allIn
+        ? button("查看选集", () => parts.showParts(), { class: "btn quiet small" })
+        : button(`转录全部 ${count} 节`, () => parts.importAll(), {
+            class: "btn primary small",
+            disabled: ps.importing,
+          }),
+    ]);
+  }
+
+  /** The 选集 view: every part, its state, and the way to each. */
+  function renderParts(partTitle: string | null): void {
+    const list = ps.list;
+    const busy = list !== null && partsDelay(list) === BUSY_MS;
+    setHeader(
+      list?.title ?? partTitle ?? "B 站视频",
+      list ? partsHeadline(list.parts) : ps.importing ? "正在交给 Verbatim…" : "正在读取选集…",
+      ps.importing || busy ? "busy" : "plain",
+    );
+    showTab(null);
+    const current = s.page?.platform === "bilibili" ? s.page.p : null;
+    drawPartsPane(
+      JSON.stringify([
+        list,
+        [...ps.before],
+        ps.importing,
+        ps.limitReached,
+        ps.importError,
+        ps.problem,
+        current,
+      ]),
+      () => partsNodes(current),
+    );
+  }
+
+  function partsNodes(current: number | null): Node[] {
+    const list = ps.list;
+    const nodes: Node[] = [];
+    if (ps.importError) {
+      nodes.push(
+        h(
+          "div",
+          { class: "note", attrs: { "data-tone": "error", role: "alert" } },
+          h("span", { class: "text", text: ps.importError }),
+          h(
+            "span",
+            { class: "row" },
+            button("再试一次", () => parts.importAll(), { class: "btn" }),
+          ),
+        ),
+      );
+    } else if (ps.limitReached && !ps.importing) {
+      nodes.push(
+        h(
+          "div",
+          { class: "note", attrs: { "data-tone": "warn" } },
+          h("span", { class: "text", text: "排队满了，前面转完再点一次接着交" }),
+          h(
+            "span",
+            { class: "row" },
+            button("接着交", () => parts.importAll(), { class: "btn primary" }),
+          ),
+        ),
+      );
+    }
+    if (ps.problem) nodes.push(h("p", { class: "error-text", text: ps.problem }));
+    if (list === null) {
+      nodes.push(...loadingView(ps.importing ? "正在交给 Verbatim…" : "正在读取选集…"));
+    } else {
+      if (partsDelay(list) === BUSY_MS) nodes.push(h("p", { class: "sub", text: "可以关掉页面" }));
+      nodes.push(
+        h(
+          "ol",
+          { class: "lessons parts" },
+          ...list.parts.map((part) => partRow(part, part.p === current)),
+        ),
+      );
+    }
+    const tag = list?.tag ?? null;
+    nodes.push(
+      h(
+        "div",
+        { class: "row parts-foot" },
+        button("返回这一节", () => parts.showPart(), { class: "btn quiet" }),
+        button("在 Verbatim 里看", () => openPage("library", tag ? `#${tag}` : undefined), {
+          class: "btn primary",
+        }),
+      ),
+    );
+    return nodes;
+  }
+
+  function partRow(part: BilibiliPart, current: boolean): HTMLElement {
+    const label = partStateLabel(part.video, ps.before.has(part.p));
+    const name = splitHashtags(part.title).text || part.title;
+    const go = button(
+      "",
+      () => {
+        if (current) {
+          parts.showPart();
+          return;
+        }
+        // Only ever to a Bilibili video page: the address comes from the server.
+        if (recognizePage(part.pageUrl)?.platform === "bilibili") location.href = part.pageUrl;
+      },
+      { class: "part", title: current ? "正在看这一节" : "跳到这一节" },
+    );
+    go.append(
+      h(
+        "span",
+        { class: "lesson-text" },
+        h("span", { class: "lesson-name", text: `P${part.p} ${name}` }),
+        part.durationMs === null
+          ? null
+          : h("span", { class: "lesson-meta", text: formatTimestamp(part.durationMs) }),
+      ),
+      h("span", { class: "state", text: label.text, attrs: { "data-tone": label.tone } }),
+    );
+    if (current) go.setAttribute("aria-current", "true");
+    return h("li", { class: "lesson" }, go);
+  }
+
   function setHeader(text: string, line: string, tone: string): void {
     title.textContent = text;
     title.title = text;
@@ -615,9 +797,14 @@ export function createPageUi(xiaoeShop?: XiaoeShopLookup) {
   // ------------------------------------------------------------------ page life
 
   const onVisibility = trusted(() => {
-    if (document.visibilityState === "visible") session.wake();
+    if (document.visibilityState !== "visible") return;
+    session.wake();
+    parts.wake();
   });
-  const onFocus = trusted(() => session.wake());
+  const onFocus = trusted(() => {
+    session.wake();
+    parts.wake();
+  });
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("focus", onFocus);
 
@@ -626,7 +813,11 @@ export function createPageUi(xiaoeShop?: XiaoeShopLookup) {
    * tab's address changes (`navigated`); this check once a second is the fallback for a worker
    * that was asleep or a change it was not told about.
    */
-  const watcher = setInterval(() => session.navigated(), 1_000);
+  const navigated = () => {
+    session.navigated();
+    parts.navigated();
+  };
+  const watcher = setInterval(navigated, 1_000);
 
   function dispose(): void {
     clearInterval(watcher);
@@ -653,16 +844,20 @@ export function createPageUi(xiaoeShop?: XiaoeShopLookup) {
       return { ok: true, value: null };
     },
     /** The tab's address changed without a reload. */
-    navigated: () => session.navigated(),
+    navigated,
     /** How far the import the background runs for this page has got. */
     importStage: (pageUrl: string, progress: ImportProgress) =>
       session.importStage(pageUrl, progress),
     /** The account or server changed: whatever was shown belonged to the previous one. */
-    reset: () => session.reset(),
+    reset: () => {
+      session.reset();
+      parts.reset();
+    },
     applyPrefs: (next: Prefs) => session.applyPrefs(next),
     /** A newer copy of this script took over the page: stop everything and leave no UI behind. */
     destroy(): void {
       session.destroy();
+      parts.destroy();
       dispose();
       host.remove();
     },

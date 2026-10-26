@@ -376,3 +376,65 @@ export function courseLauncherLabel(
   if (run.progress.mode === "check") return { text: "核对中", tone: "busy" };
   return { text: `发送 ${run.progress.done}/${run.progress.total}`, tone: "busy" };
 }
+
+// ---------------------------------------------------------------- a Bilibili video's parts
+
+/**
+ * One part's state in the 选集 list. `before`: the part was in the library, and had not failed,
+ * when this panel handed the parts over; once finished it says so instead of 「完成」.
+ */
+export function partStateLabel(
+  video: Pick<VideoSummary, "transcript"> | null,
+  before: boolean,
+): { text: string; tone: Tone } {
+  if (video === null) return { text: "未交", tone: "plain" };
+  const t = video.transcript;
+  switch (t.state) {
+    case "queued":
+      return { text: "排队中", tone: "busy" };
+    case "fetching":
+      return { text: "转录中", tone: "busy" };
+    case "transcribing":
+      return { text: `转录中 ${t.progress}%`, tone: "busy" };
+    case "failed":
+      return { text: "失败", tone: "error" };
+    case "ready":
+      return before ? { text: "原来就有", tone: "plain" } : { text: "完成", tone: "accent" };
+  }
+}
+
+/**
+ * How fast the server gets through a queue of parts, audio fetched and transcribed one after
+ * another: about 15 times faster than they play (a 43-minute video took 96 seconds on its own).
+ */
+export const PARTS_SPEEDUP = 15;
+
+/**
+ * The 选集 view's headline: how many parts, and about how long those still queued or running will
+ * take — left out when a part under way has no known length, and 「都转完了」 once all are done.
+ */
+export function partsHeadline(
+  parts: readonly { durationMs: number | null; video: Pick<VideoSummary, "transcript"> | null }[],
+): string {
+  const total = `共 ${parts.length} 节`;
+  let left = 0;
+  let unknown = false;
+  let running = 0;
+  for (const part of parts) {
+    const t = part.video?.transcript;
+    if (!t || t.state === "ready" || t.state === "failed") continue;
+    running++;
+    if (part.durationMs === null) {
+      unknown = true;
+      continue;
+    }
+    left += t.state === "transcribing" ? part.durationMs * (1 - t.progress / 100) : part.durationMs;
+  }
+  if (running === 0) {
+    const done = parts.every((part) => part.video?.transcript.state === "ready");
+    return done ? `${total} · 都转完了` : total;
+  }
+  if (unknown) return total;
+  const minutes = Math.max(1, Math.ceil(left / PARTS_SPEEDUP / 60_000));
+  return `${total} · 约 ${minutes} 分钟转完`;
+}

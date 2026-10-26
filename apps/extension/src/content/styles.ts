@@ -297,6 +297,27 @@ button:disabled { cursor: default; }
 .state { font-size: 11.5px; font-weight: 600; color: var(--mute); white-space: nowrap; }
 .state[data-tone="accent"] { color: var(--accent); }
 .state[data-tone="error"] { color: var(--error); }
+.state[data-tone="busy"] { color: var(--ink-2); }
+
+/* ---------------------------------------------------------------- Bilibili parts (分 P) */
+
+.parts-bar {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: 0 18px 10px; padding: 6px 6px 6px 12px; border-radius: 14px; background: var(--field);
+  font-size: 13px; line-height: 1.5;
+}
+.parts-bar > .text { min-width: 0; color: var(--ink-2); }
+.parts .lesson { padding: 0; }
+.part {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: 0 -8px; padding: 7px 8px; border-radius: 10px; text-align: left;
+  width: calc(100% + 16px); transition: background-color 0.2s;
+}
+.part:hover { background: var(--chip); }
+.part[aria-current="true"] { background: var(--accent-soft); }
+.part[aria-current="true"] .lesson-name { color: var(--accent); font-weight: 600; }
+.part .lesson-text, .part .lesson-name, .part .lesson-meta { display: block; }
+.parts-foot { margin-top: 12px; justify-content: flex-end; }
 
 /* ---------------------------------------------------------------- extension update */
 
