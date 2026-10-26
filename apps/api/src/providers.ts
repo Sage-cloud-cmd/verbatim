@@ -15,14 +15,16 @@ import {
   keyHint,
   keySource,
   type Platforms,
+  VENDORS,
 } from "@verbatim/core";
 import {
   type Db,
-  deleteProviderRow,
   keyContext,
   moveSpeechRow,
+  promoteLoneBackup,
   providerRow,
   providerRows,
+  removeProviderRow,
   type SecretBox,
   saveProviderRow,
 } from "@verbatim/db";
@@ -48,6 +50,9 @@ export function createProviders(deps: {
   const calls = new RateLimiter(10, 60_000, now);
 
   function settings(userId: string): ProviderSettings {
+    // A 兜底 without a 先用 (deleted before deleting moved it up) is shown, used and added to as
+    // the 先用 it already is in practice: the worker tries it first anyway.
+    promoteLoneBackup(db, box, userId);
     const rows = providerRows(db, userId).sort(
       (a, b) => SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot),
     );
@@ -72,6 +77,17 @@ export function createProviders(deps: {
   const offersSpeakers = (slot: ProviderSlot, provider: ProviderDraft["provider"]) =>
     slot !== "llm" && provider === "dashscope";
 
+  /**
+   * Speech-only providers (火山引擎豆包语音, ElevenLabs) cannot write notes: saved into the notes
+   * slot they would only ever fail there, so they are refused up front.
+   */
+  function checkUse(slot: ProviderSlot, draft: Pick<ProviderDraft, "provider">): void {
+    if (slot !== "llm") return;
+    const only = VENDORS.find((v) => v.provider === draft.provider && !v.uses.includes("llm"));
+    if (only)
+      throw new DomainError("validation_failed", `${only.name}只能用于语音识别，不能写笔记`);
+  }
+
   /** Refused before any save or call, so a key is never pointed at an internal address. */
   function publicBaseUrl(draft: ProviderDraft): string | null {
     const base = effectiveBaseUrl(draft);
@@ -92,6 +108,7 @@ export function createProviders(deps: {
     slot: ProviderSlot,
     draft: ProviderDraft,
   ): { creds: Credentials; kept: boolean } {
+    checkUse(slot, draft);
     const baseUrl = publicBaseUrl(draft);
     // A slot a draft names is one of the caller's own three, whoever else has that slot filled.
     const mine = (asked: ProviderSlot) => providerRow(db, userId, asked);
@@ -161,12 +178,11 @@ export function createProviders(deps: {
     },
 
     /**
-     * Deleting 先用 while a 兜底 is stored moves the 兜底 up: the speech list never starts with a
-     * hole, and whatever is added next becomes the 兜底.
+     * Deleting 先用 while a 兜底 is stored moves the 兜底 up (`removeProviderRow`): the speech
+     * list never starts with a hole, and whatever is added next becomes the 兜底.
      */
     remove(userId: string, slot: ProviderSlot): ProviderSettings {
-      deleteProviderRow(db, userId, slot);
-      if (slot === "asr_primary") moveSpeechRow(db, box, userId, "asr_backup");
+      removeProviderRow(db, box, userId, slot);
       return settings(userId);
     },
 

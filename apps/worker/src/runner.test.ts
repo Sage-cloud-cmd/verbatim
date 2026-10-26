@@ -32,11 +32,13 @@ import {
   keyContext,
   latestHeartbeat,
   latestJobs,
+  moveSpeechRow,
   openDatabase,
   providerRow,
   providerSettings,
   readTextSoFar,
   recordTranscript,
+  removeProviderRow,
   requeueExpiredLeases,
   SecretBox,
   saveMediaFile,
@@ -1796,3 +1798,38 @@ test.each([
     expect(findTranscript(db, "v")?.segmentCount).toBe(4);
   },
 );
+
+test("调换先后 or deleting 先用 while 先用 is recognizing still gives the other setting its turn, once", async () => {
+  for (const change of ["swap", "delete"] as const) {
+    db.delete(providerSettings).run();
+    configure("asr_primary", "u-primary", "dashscope");
+    configure("asr_backup", "u-backup");
+    const used: string[] = [];
+    const platforms = fakePlatforms();
+    const answered: Platforms = {
+      ...platforms,
+      async transcribe(audio, credentials, ...rest) {
+        used.push(credentials.apiKey);
+        if (credentials.apiKey === "u-primary") {
+          // The person changes the order while 先用 is still at it, and then 先用 fails.
+          if (change === "swap") moveSpeechRow(db, box, "u", "asr_primary");
+          else removeProviderRow(db, box, "u", "asr_primary");
+          throw arrears();
+        }
+        return platforms.transcribe(audio, credentials, ...rest);
+      },
+    };
+    const v = `v-${change}`;
+    queueVideo(v);
+    await oneWorker(answered)();
+    expect(used).toEqual(["u-primary", "u-backup"]);
+    expect(findTranscript(db, v)?.engine).toBe("siliconflow/asr_backup-model");
+    if (change === "swap") {
+      // The refusal is noted on the setting that was refused, wherever it moved to.
+      expect(providerRow(db, "u", "asr_backup")?.refusedDetail).toBe(
+        "百炼返回 HTTP 400（Arrearage）",
+      );
+      expect(providerRow(db, "u", "asr_primary")?.refusedDetail).toBeNull();
+    }
+  }
+});

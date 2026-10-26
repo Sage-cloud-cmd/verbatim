@@ -29,14 +29,15 @@ import {
   allSegments,
   appendTextSoFar,
   beginTextSoFar,
+  credentialsOf,
   DAY_MS,
   type DataPaths,
   type Db,
   findTranscript,
   finishJob,
-  loadCredentials,
   mediaRetentionMs,
   noteSlotRefusal,
+  type ProviderRow,
   providerRow,
   recordTranscript,
   saveMediaFile,
@@ -127,8 +128,10 @@ const REFUSED_DETAIL: Record<AsrRefusal["code"], string> = {
  * `asr_auth_failed`) is kept, together with which saving of the slot it was; anything else, a
  * success included, forgets what was kept.
  */
-function noteSlotOutcome(ctx: JobContext, slot: AsrSlot, slotSavedAt: number, error: unknown) {
+function noteSlotOutcome(ctx: JobContext, row: ProviderRow, error: unknown) {
   const { asrRefusals, job } = ctx;
+  const slot = row.slot as AsrSlot;
+  const slotSavedAt = row.updatedAt.getTime();
   const code =
     error instanceof JobFailure &&
     (error.code === "asr_quota_exceeded" || error.code === "asr_auth_failed")
@@ -138,7 +141,7 @@ function noteSlotOutcome(ctx: JobContext, slot: AsrSlot, slotSavedAt: number, er
   // trouble (a timeout, a broken answer) says nothing about the account and changes neither.
   if (code !== null || error === null) {
     const detail = code === null ? null : ((error as JobFailure).detail ?? REFUSED_DETAIL[code]);
-    noteSlotRefusal(ctx.db, job.userId, slot, slotSavedAt, detail, ctx.now());
+    noteSlotRefusal(ctx.db, job.userId, row, detail, ctx.now());
   }
   const mine = asrRefusals.get(job.userId);
   if (code === null) {
@@ -401,13 +404,27 @@ async function recognizeSpeech(
   let unfinished: Unfinished | null = null;
   // Whether a slot already tried was to tell voices apart.
   let voicesAsked = false;
+  // Which savings were tried, by what identifies one wherever it is now: 调换先后 or deleting
+  // 先用 while this runs moves settings between the slots, and a setting is tried once, the
+  // other one still gets its turn.
+  const tried = new Set<string>();
+  // Everything that travels with a setting when it moves (not its slot, not its sealed key, which
+  // is sealed again for the slot it lands on). Two settings alike in all of it are one to try.
+  const savingOf = (row: ProviderRow) =>
+    JSON.stringify([row.provider, row.baseUrl, row.model, row.keyHint, row.updatedAt.getTime()]);
+  /** The first setting in slot order not tried yet, read now. */
+  const untried = () =>
+    ASR_SLOTS.map((slot) => providerRow(db, job.userId, slot)).find(
+      (row): row is ProviderRow => row !== undefined && !tried.has(savingOf(row)),
+    ) ?? null;
   try {
-    for (const [index, slot] of ASR_SLOTS.entries()) {
-      // Read before the key: a slot saved again in between is then never taken for this one.
-      const row = providerRow(db, job.userId, slot);
-      const savedAt = row?.updatedAt.getTime() ?? -1;
-      const credentials = loadCredentials(db, box, job.userId, slot);
-      if (credentials === null) continue;
+    for (let turn = 0; turn < ASR_SLOTS.length; turn++) {
+      const row = untried();
+      if (row === null) break;
+      tried.add(savingOf(row));
+      const { slot } = row;
+      // The key of the row just read, opened on the slot it was read from.
+      const credentials = credentialsOf(box, row);
       const handedOn: Unfinished | null = unfinished;
       unfinished = null;
       if (handedOn === null) soFar.restart();
@@ -415,7 +432,7 @@ async function recognizeSpeech(
       try {
         // Who speaks when is a second paid pass: only where the person turned it on for this
         // slot, and never for audio known to hold one voice.
-        const speakers = audio.speakers !== false && row?.speakers === true;
+        const speakers = audio.speakers !== false && row.speakers;
         const asked = voicesAsked;
         voicesAsked ||= speakers;
         const speech = await ctx.platforms.transcribe(
@@ -426,27 +443,24 @@ async function recognizeSpeech(
           hand.take,
           {
             ...(handedOn === null ? {} : { unfinished: handedOn }),
-            // A later slot set up is who may take over when this provider looks down.
-            handOver: ASR_SLOTS.slice(index + 1).some((later) =>
-              providerRow(db, job.userId, later),
-            ),
+            // Another setting not tried yet is who may take over when this provider looks down.
+            handOver: untried() !== null,
             log,
           },
         );
-        noteSlotOutcome(ctx, slot, savedAt, null);
+        noteSlotOutcome(ctx, row, null);
         return asSpeech(speech, reasons, handedOn === null, asked);
       } catch (error) {
         if (ctx.signal.aborted) throw error;
         unfinished = error instanceof UnfinishedRecognition ? error.unfinished : null;
         failure = redactKey(error, credentials);
-        noteSlotOutcome(ctx, slot, savedAt, failure);
+        noteSlotOutcome(ctx, row, failure);
         reasons.push(
           failure instanceof JobFailure
             ? (failure.detail ?? describeJobError(failure.code))
             : describeJobError("internal"),
         );
-        const next =
-          ASR_SLOTS.slice(index + 1).find((later) => providerRow(db, job.userId, later)) ?? null;
+        const next = untried()?.slot ?? null;
         const engine = `${credentials.provider}/${credentials.model}`;
         ctx.log(slotFailedLine(job.id, slot, engine, failure, next));
       } finally {

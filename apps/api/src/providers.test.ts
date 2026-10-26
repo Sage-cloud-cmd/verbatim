@@ -227,3 +227,30 @@ test("deleting 先用 moves the stored 兜底 up, key and all; deleting 兜底 l
   const kept = await alice("DELETE", "/asr_backup");
   expect(kept.body.slots.map((s: { slot: string }) => s.slot)).toEqual(["asr_primary"]);
 });
+
+test("a 兜底 stored without a 先用 is read as the 先用, key and all", async () => {
+  const { api, calls, as } = recording();
+  const alice = as(await api.signedIn());
+  // Stored before deleting 先用 moved the 兜底 up.
+  await alice("PUT", "/asr_backup", { ...gateway, apiKey: GATEWAY });
+  const read = await alice("GET", "");
+  expect(read.body.slots.map((s: { slot: string }) => s.slot)).toEqual(["asr_primary"]);
+  await alice("POST", "/asr_primary/test", gateway);
+  expect(calls.map((c) => c.apiKey)).toEqual([GATEWAY]);
+});
+
+test("a speech-only provider is refused for the notes slot, and nothing is called or saved", async () => {
+  const { api, calls, as } = recording();
+  const alice = as(await api.signedIn());
+  const volc = { provider: "volcengine_speech", baseUrl: null, model: "bigmodel-flash" };
+  for (const [method, path] of [
+    ["PUT", "/llm"],
+    ["POST", "/llm/test"],
+  ] as const) {
+    const answer = await alice(method, path, { ...volc, apiKey: BAILIAN });
+    expect(answer.status).toBe(400);
+  }
+  expect(calls).toEqual([]);
+  expect((await alice("GET", "")).body.slots).toEqual([]);
+  expect((await alice("PUT", "/asr_primary", { ...volc, apiKey: BAILIAN })).status).toBe(200);
+});
