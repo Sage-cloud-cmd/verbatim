@@ -149,3 +149,53 @@ test("another shop's, course's, book's or site's key is dropped, and the lesson 
     expect(sent && "series" in sent).toBe(false);
   }
 });
+
+// ---------------------------------------------------------------- a 小鹅通 圈子
+
+const FEED =
+  "https://quanzi.xiaoe-tech.com/c_66027719387ce_Ns54h47k5757/feed_list?app_id=appezrn4igg1968";
+const CIRCLE: CourseTab = {
+  site: "community",
+  appId: "appezrn4igg1968",
+  communityId: "c_66027719387ce_Ns54h47k5757",
+  courseUrl: FEED,
+};
+const CIRCLE_COURSE = "xiaoe:appezrn4igg1968:course_2eDYt6IXLyFf4DKDBkfa8dVdH7r";
+
+test("a 圈子 tab is its shop's, by the `app_id` in its address, at the 圈子's address", () => {
+  expect(courseTabOf(`${FEED}&tab=course#x`)).toEqual(CIRCLE);
+  expect(courseTabOf(FEED.replace("?app_id=appezrn4igg1968", ""))).toBeNull();
+});
+
+test("a 圈子 tab hands over its shop's video lessons with their MP3, and nothing else", () => {
+  expect(courseLesson(CIRCLE, LESSON)).toBe(true);
+  expect(courseRequest(CIRCLE, media(LESSON))).toMatchObject({ kind: "media", pageUrl: LESSON });
+  const otherShop = LESSON.replace("appezrn4igg1968", "apphxnsyo2v3845");
+  expect(courseLesson(CIRCLE, otherShop)).toBe(false);
+  expect(courseRequest(CIRCLE, media(otherShop))).toBeNull();
+  expect(courseRequest(CIRCLE, media(LESSON, "https://evil.example/v.mp3"))).toBeNull();
+  expect(courseRequest(CIRCLE, { kind: "link", pageUrl: LESSON })).toBeNull();
+  // A live lesson's replay is out of a 圈子's reach.
+  expect(courseLesson(CIRCLE, LIVE)).toBe(false);
+  expect(courseRequest(CIRCLE, media(LIVE, BYTE, LINES))).toBeNull();
+});
+
+test("a 圈子 lesson keeps a 课程 of the tab's shop as its course, at the 圈子's address", () => {
+  const sent = courseRequest(CIRCLE, { ...media(LESSON), series: series(CIRCLE_COURSE) });
+  expect(sent && "series" in sent ? sent.series : null).toEqual({
+    key: CIRCLE_COURSE,
+    title: "AI 大模型实战",
+    index: 3,
+    total: 12,
+    url: FEED,
+  });
+  for (const key of [
+    CIRCLE_COURSE.replace("appezrn4igg1968", "apphxnsyo2v3845"),
+    "xiaoe:appezrn4igg1968:p_68a2b1c3e4b0694c34da0001",
+    "xuecheng:appezrn4igg1968:course_2eDYt6IXLyFf4DKDBkfa8dVdH7r",
+  ]) {
+    const other = courseRequest(CIRCLE, { ...media(LESSON), series: series(key) });
+    expect(other).toMatchObject({ kind: "media", pageUrl: LESSON });
+    expect(other && "series" in other).toBe(false);
+  }
+});
