@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { bilibiliBodyToSegments, bilibiliLink, chooseSubtitleTrack } from "./bilibili";
 import { douyinSighting, isDouyinAudioUrl, trustedCapture } from "./media";
-import { recognizePage, unsupportedPage, type XiaoeShopLookup, xiaoeCoursePage } from "./pages";
+import {
+  recognizePage,
+  unsupportedPage,
+  type XiaoeShopLookup,
+  xiaoeCommunityPage,
+  xiaoeCoursePage,
+} from "./pages";
 import { MAX_SEGMENTS } from "./segments";
 import { captionProblem, cuesFitVideo, json3ToSegments, rankCaptionTracks } from "./youtube";
 
@@ -371,6 +377,28 @@ describe("小鹅通 pages", () => {
         `https://appezrn4igg1968.pc.xiaoe-tech.com/p/t_pc/course_pc_detail/video/${LESSON}`,
       ),
     ).toBeNull();
+  });
+
+  test("a 圈子 page: its id from the path and its shop from `app_id`, on 小鹅通's 圈子 host only", () => {
+    const FEED =
+      "https://quanzi.xiaoe-tech.com/c_66027719387ce_Ns54h47k5757/feed_list?app_id=apphxnsyo2v3845";
+    expect(xiaoeCommunityPage(FEED)).toEqual({
+      kind: "community",
+      communityId: "c_66027719387ce_Ns54h47k5757",
+      appId: "apphxnsyo2v3845",
+    });
+    // No shop in the address (before the page adds it), or not a shop id: nothing to ask with.
+    expect(xiaoeCommunityPage(FEED.replace("?app_id=apphxnsyo2v3845", ""))).toBeNull();
+    expect(xiaoeCommunityPage(FEED.replace("apphxnsyo2v3845", "quanzi"))).toBeNull();
+    // Not a 圈子 id, or another host.
+    expect(xiaoeCommunityPage(FEED.replace("c_66027719387ce", "x_66027719387ce"))).toBeNull();
+    expect(xiaoeCommunityPage(FEED.replace("quanzi.xiaoe-tech.com", "evil.example"))).toBeNull();
+    expect(
+      xiaoeCommunityPage(FEED.replace("quanzi.xiaoe-tech.com", "quanzi.xiaoe-tech.com.evil.com")),
+    ).toBeNull();
+    // A 圈子 page is not a lesson or a shop's course page.
+    expect(recognizePage(FEED)).toBeNull();
+    expect(xiaoeCoursePage(FEED)).toBeNull();
   });
 
   test("a live lesson is the same replay on every page that plays it, by the shop's 手机版 address", () => {
