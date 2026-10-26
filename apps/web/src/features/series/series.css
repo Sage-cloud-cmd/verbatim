@@ -323,7 +323,9 @@
     overscroll-behavior: contain;
     padding: 6px;
     border-radius: 14px;
-    background: var(--panel);
+    background: var(--pop);
+    -webkit-backdrop-filter: var(--pop-blur);
+    backdrop-filter: var(--pop-blur);
     box-shadow: var(--pop-shadow);
   }
   .sp-part {

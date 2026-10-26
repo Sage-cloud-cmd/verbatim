@@ -1356,8 +1356,8 @@ export function createMockApp(options: MockOptions = {}) {
     const name = splitHashtags(v.title).text;
     return {
       markdown: [
-        `# ${name}`,
-        `这一节讲${name.replace(/^第.节：/, "")}：先说为什么要做，再一步步演示，最后留一个小练习。`,
+        `# 把「${name.replace(/^第.节：/, "")}」这一步走通`,
+        "先说为什么要做，再一步步演示，最后留一个小练习。",
         "",
         `## 为什么先做这一步 [${at(0)} ~ ${at(3)}]`,
         "- **少走弯路**：先把环境和目标定清楚，后面每一节都能接着用。",

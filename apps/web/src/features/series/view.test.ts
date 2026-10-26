@@ -21,11 +21,13 @@ const counts = (inLibrary: number, ready: number, active: number, failed: number
 
 test("a series' card shows a bar until every part is transcribed, and says how many failed", () => {
   expect(seriesProgress({ partsTotal: 9, parts: counts(9, 2, 6, 1) })).toEqual({
-    text: "已转 2 / 9 节 · 1 节失败",
+    text: "已转 2 / 9 节",
+    failed: "1 节失败",
     bar: 2 / 9,
   });
   expect(seriesProgress({ partsTotal: 9, parts: counts(9, 9, 0, 0) })).toEqual({
     text: "9 节",
+    failed: null,
     bar: null,
   });
   // Parts not in the library yet are not transcribed either.

@@ -238,9 +238,9 @@ function Contents({
 }
 
 /**
- * Which part is being read, as the page scrolls; `jump` brings a part's heading to the top. While
- * a jump's own scrolling runs, the part jumped to stays marked (the page may not be able to bring
- * a short last part all the way up).
+ * Which part is being read, as the page scrolls; `jump` brings a part's heading to the top. The
+ * part jumped to stays marked until the person scrolls on their own: the page may not be able to
+ * bring a part near the end all the way up, and the end of the page would mark the last one.
  */
 function useReading(indices: readonly number[]) {
   const [current, setCurrent] = useState<number | null>(indices[0] ?? null);
@@ -285,19 +285,18 @@ function useReading(indices: readonly number[]) {
       pinned.current = null;
       onScroll();
     };
+    // Wheel, finger, keys, the scroll bar (a pointer down anywhere: also on the contents, just
+    // before a jump marks the part it goes to).
+    const by = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll);
-    window.addEventListener("scrollend", release);
-    window.addEventListener("wheel", release, { passive: true });
-    window.addEventListener("touchstart", release, { passive: true });
+    for (const type of by) window.addEventListener(type, release, { passive: true });
     measure();
     return () => {
       if (frame !== 0) cancelAnimationFrame(frame);
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
-      window.removeEventListener("scrollend", release);
-      window.removeEventListener("wheel", release);
-      window.removeEventListener("touchstart", release);
+      for (const type of by) window.removeEventListener(type, release);
     };
   }, [key, measure]);
 
@@ -308,10 +307,6 @@ function useReading(indices: readonly number[]) {
       pinned.current = index;
       setCurrent(index);
       target.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
-      // Where `scrollend` is not sent (or nothing had to move), the mark is let go all the same.
-      window.setTimeout(() => {
-        if (pinned.current === index) pinned.current = null;
-      }, 1_200);
     },
     [reduced],
   );

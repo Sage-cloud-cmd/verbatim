@@ -621,19 +621,19 @@
 .card-stack::after {
   content: "";
   position: absolute;
-  top: -6px;
-  left: 14px;
-  right: 14px;
+  top: -7px;
+  left: 12px;
+  right: 12px;
   height: 24px;
   border-radius: 14px 14px 0 0;
-  background: var(--cover-empty);
-  box-shadow: inset 0 0 0 0.5px var(--hairline);
+  background: var(--mute-2);
+  opacity: 0.5;
 }
 .card-stack::after {
-  top: -11px;
-  left: 28px;
-  right: 28px;
-  opacity: 0.6;
+  top: -13px;
+  left: 26px;
+  right: 26px;
+  opacity: 0.25;
 }
 .card-stack > .card-cover {
   z-index: 1;
@@ -646,15 +646,15 @@
   font-size: 13px;
   color: var(--mute);
 }
-.series-progress[data-failed="true"] .series-progress-text {
+.series-failed {
   color: var(--error);
 }
 .series-bar {
-  flex: 0 1 96px;
+  flex: 0 0 88px;
   height: 4px;
   border-radius: 2px;
   background:
-    linear-gradient(var(--accent), var(--accent)) left / var(--share, 0%) 100% no-repeat,
+    linear-gradient(var(--accent), var(--accent)) left / var(--series-share, 0%) 100% no-repeat,
     var(--track);
 }
 .series-progress-text {
