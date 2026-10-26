@@ -7,8 +7,16 @@
  *   SMOKE_LLM_PROVIDER=siliconflow SMOKE_LLM_API_KEY=… SMOKE_LLM_MODEL=deepseek-ai/DeepSeek-V3 \
  *   bun packages/platforms/scripts/smoke.ts "https://www.bilibili.com/video/BV…"
  *
- * Providers: dashscope | siliconflow | openai_compatible. Optional: SMOKE_ASR_MODEL,
- * SMOKE_ASR_BASE_URL / SMOKE_LLM_BASE_URL (required for openai_compatible), FFMPEG_PATH,
+ * Providers: dashscope | siliconflow | openai_compatible, and for speech only also
+ * volcengine_speech (火山引擎豆包语音) | elevenlabs, e.g.
+ *
+ *   SMOKE_ASR_PROVIDER=volcengine_speech SMOKE_ASR_API_KEY=… bun packages/platforms/scripts/smoke.ts …
+ *   SMOKE_ASR_PROVIDER=elevenlabs SMOKE_ASR_API_KEY=… bun packages/platforms/scripts/smoke.ts …
+ *   SMOKE_ASR_PROVIDER=openai_compatible SMOKE_ASR_BASE_URL=https://api.groq.com/openai/v1 \
+ *   SMOKE_ASR_MODEL=whisper-large-v3-turbo SMOKE_ASR_API_KEY=… bun packages/platforms/scripts/smoke.ts …
+ *
+ * Optional: SMOKE_ASR_MODEL (each named provider has a default), SMOKE_ASR_BASE_URL /
+ * SMOKE_LLM_BASE_URL (required for openai_compatible, ignored for the others), FFMPEG_PATH,
  * FFPROBE_PATH, SMOKE_KEEP=1 to keep the work directory. Without SMOKE_LLM_* notes are skipped.
  */
 import { mkdtemp, rm } from "node:fs/promises";
@@ -33,7 +41,10 @@ function credentials(prefix: "SMOKE_ASR" | "SMOKE_LLM"): Credentials | null {
   const fallback = prefix === "SMOKE_ASR" ? DEFAULT_ASR_MODEL[provider] : undefined;
   const model = process.env[`${prefix}_MODEL`] ?? fallback;
   if (!model) throw new Error(`${prefix}_MODEL is required for ${provider}`);
-  return { provider, baseUrl: process.env[`${prefix}_BASE_URL`] ?? null, model, apiKey };
+  // Only an OpenAI-compatible endpoint has an address; the others' are fixed, as when saved.
+  const baseUrl =
+    provider === "openai_compatible" ? (process.env[`${prefix}_BASE_URL`] ?? null) : null;
+  return { provider, baseUrl, model, apiKey };
 }
 
 const link = process.argv[2];

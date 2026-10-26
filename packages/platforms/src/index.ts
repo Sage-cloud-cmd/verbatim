@@ -23,10 +23,11 @@ export { checkBaseUrl } from "./net/url-safety";
 
 /**
  * The real `Platforms`: bilibili, public douyin videos, public media and 学丞 lesson MP4s fetched
- * by the server, xiaoe (and douyin) audio handed over by the extension, covers re-encoded from the media or the
- * platform's image, 百炼 and OpenAI-compatible speech recognition, and notes from an
- * OpenAI-compatible LLM. Stateless apart from bilibili's guest cookie and the gate that keeps
- * requests to douyin few and stops them when it refuses.
+ * by the server, xiaoe (and douyin) audio handed over by the extension, covers re-encoded from the
+ * media or the platform's image, speech recognition by 百炼, 火山引擎, ElevenLabs and
+ * OpenAI-compatible APIs, and notes from an OpenAI-compatible LLM. Stateless apart from
+ * bilibili's guest cookie and the gate that keeps requests to douyin few and stops them when it
+ * refuses.
  */
 export function createPlatforms(options: PlatformsConfig = {}): Platforms {
   const config = resolveConfig(options);

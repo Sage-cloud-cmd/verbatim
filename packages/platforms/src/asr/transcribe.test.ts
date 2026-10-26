@@ -1554,6 +1554,125 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     expect(first?.endMs).toBe(second?.startMs as number);
   });
 
+  test("火山引擎: MP3 inline, every word timed, sentences cut at its punctuation; no speakers to tell", async () => {
+    const { fetch, seen } = fakeFetch(() =>
+      Response.json(
+        {
+          result: {
+            text: "你好。再见。",
+            utterances: [
+              {
+                start_time: 100,
+                end_time: 4_800,
+                text: "你好。再见。",
+                words: [
+                  { text: "你好", start_time: 100, end_time: 900 },
+                  { text: "再见", start_time: 3_200, end_time: 4_800 },
+                ],
+              },
+            ],
+          },
+        },
+        { headers: { "X-Api-Status-Code": "20000000" } },
+      ),
+    );
+    const result = await transcribe(
+      { fetch, userAgent: "test", tools, concurrency: 4 },
+      { ...audio, speakers: true },
+      { provider: "volcengine_speech", baseUrl: null, model: "bigmodel-flash", apiKey: KEY },
+      new AbortController().signal,
+      () => {},
+    );
+    expect(seen.map((s) => s.url)).toEqual([
+      "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash",
+    ]);
+    const sent = JSON.parse(String(seen[0]?.body)) as { audio: { data: string } };
+    // The chunk's MP3 (its ID3 tag first), not some other encoding of it.
+    const mp3 = Buffer.from(sent.audio.data, "base64");
+    expect(mp3.subarray(0, 3).toString("latin1")).toBe("ID3");
+    expect(mp3.byteLength).toBeGreaterThan(10_000);
+    expect(result.segments).toEqual(plain);
+    expect(result.engine).toBe("volcengine_speech/bigmodel-flash");
+    expect(result.speakersMissing).toBe("这个语音识别服务不能区分说话人");
+  });
+
+  test("ElevenLabs: the MP3 chunk, every word timed, sentences cut at its punctuation", async () => {
+    const { fetch, seen } = fakeFetch(() =>
+      Response.json({
+        text: "你好。再见。",
+        words: [
+          { text: "你好。", type: "word", start: 0.1, end: 0.9 },
+          { text: "", type: "spacing", start: 0.9, end: 3.2 },
+          { text: "再见。", type: "word", start: 3.2, end: 4.8 },
+        ],
+      }),
+    );
+    const result = await transcribe(
+      { fetch, userAgent: "test", tools, concurrency: 4 },
+      audio,
+      { provider: "elevenlabs", baseUrl: null, model: "scribe_v2", apiKey: KEY },
+      new AbortController().signal,
+      () => {},
+    );
+    expect(seen.map((s) => s.url)).toEqual(["https://api.elevenlabs.io/v1/speech-to-text"]);
+    const file = (seen[0]?.body as FormData | undefined)?.get("file") as File;
+    expect(new TextDecoder().decode((await file.bytes()).slice(0, 3))).toBe("ID3");
+    expect(result.segments).toEqual(plain);
+    expect(result.engine).toBe("elevenlabs/scribe_v2");
+  });
+
+  describe("whisper that times its own sentences", () => {
+    const groq = (model: string): Credentials => ({
+      provider: "openai_compatible",
+      baseUrl: "https://api.groq.com/openai/v1",
+      model,
+      apiKey: KEY,
+    });
+
+    test("on Groq: its sentence times, moved to where the chunk is, and long chunks", async () => {
+      const long = await tones("whisper-long", [15, 15, 15], 1);
+      const { fetch, seen } = fakeFetch(() =>
+        Response.json({
+          text: "一。二。",
+          segments: [
+            { start: 1.5, end: 3.25, text: " 一。" },
+            { start: 40, end: 44.5, text: " 二。" },
+          ],
+        }),
+      );
+      const result = await transcribe(
+        { fetch, userAgent: "test", tools, concurrency: 4 },
+        long,
+        groq("whisper-large-v3-turbo"),
+        new AbortController().signal,
+        () => {},
+      );
+      // 48 s of audio in one request: chunks are not cut at 20 s.
+      expect(seen).toHaveLength(1);
+      expect((seen[0]?.body as FormData | undefined)?.get("response_format")).toBe("verbose_json");
+      expect(result.segments).toEqual([
+        { startMs: 1_500, endMs: 3_250, text: "一。" },
+        { startMs: 40_000, endMs: 44_500, text: "二。" },
+      ]);
+    });
+
+    test("another model there keeps short chunks, estimated times and only model and file", async () => {
+      const long = await tones("whisper-other", [15, 15, 15], 1);
+      const { fetch, seen } = fakeFetch(() => Response.json({ text: "一。" }));
+      await transcribe(
+        { fetch, userAgent: "test", tools, concurrency: 4 },
+        long,
+        groq("distil-whisper-large-v3-en"),
+        new AbortController().signal,
+        () => {},
+      );
+      expect(seen.length).toBeGreaterThanOrEqual(3);
+      for (const request of seen) {
+        expect([...(request.body as FormData).keys()]).toEqual(["model", "file"]);
+      }
+    });
+  });
+
   test("a recording quieter than a pause is sent whole, not taken for silence", async () => {
     // The same audio 20 dB down: its loudest moment is under the level of an ordinary pause.
     const made = Bun.spawnSync([
