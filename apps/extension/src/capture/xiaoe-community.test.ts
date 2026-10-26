@@ -146,7 +146,12 @@ const lesson = (id: string, title: string, type = 3) => ({
 function circle(courses: unknown[]) {
   const sent: { url: string; body: unknown }[] = [];
   let now = 0;
-  const pace = { now: () => now, sleep: async (ms: number) => void (now += ms) };
+  const pace = {
+    now: () => now,
+    sleep: async (ms: number) => {
+      now += ms;
+    },
+  };
   const transport = communityTransport(IDS, {
     origin: () => ORIGIN,
     fetch: async (url, init) => {
