@@ -38,6 +38,25 @@ const { SessionExpiredDialog, clearSessionExpired } = (await import(
   });
 }
 
+// Where the focus is, which linkedom does not keep; and what kind of pointer the person holds.
+let focused: Element | null = null;
+{
+  const element = (page.window as unknown as { HTMLElement: { prototype: { focus(): void } } })
+    .HTMLElement.prototype;
+  element.focus = function (this: Element) {
+    focused = this;
+  };
+}
+let finePointer = false;
+{
+  const scope = globalThis as unknown as { matchMedia: (query: string) => { matches: boolean } };
+  const matchMedia = scope.matchMedia;
+  scope.matchMedia = (query: string) =>
+    query.includes("pointer: fine")
+      ? { ...matchMedia(query), matches: finePointer }
+      : matchMedia(query);
+}
+
 const realFetch = globalThis.fetch;
 beforeEach(() => {
   jest.useFakeTimers();
@@ -48,6 +67,8 @@ afterEach(async () => {
   await page.settle(clearSessionExpired);
   jest.useRealTimers();
   globalThis.fetch = realFetch;
+  focused = null;
+  finePointer = false;
 });
 /** A moment passing: the query cache tells the page about new data on a timer. */
 const moment = () => page.elapse(16, (step) => jest.advanceTimersByTime(step));
@@ -675,4 +696,24 @@ test("a swap that fails asks for the list again, which may have changed in anoth
   expect(api.reads()).toBe(before + 1);
   expect(settings.speechRows()).toEqual(["阿里云百炼qwen-audio-3.1-asr-flash · ····7Q2k先用"]);
   expect(settings.pageHas("再加一家")).toBe(true);
+});
+
+test("going between the catalog and the form takes the focus along", async () => {
+  server([setting("asr_primary", {})]);
+  const settings = await openSettings();
+  await settings.open("先用");
+  finePointer = true;
+  await settings.press("换一家");
+  // In the catalog: on the vendor chosen.
+  expect(focused?.getAttribute("data-vendor")).toBe("dashscope");
+  await settings.choose("siliconflow");
+  // On the form, with a mouse: the key is what comes next.
+  expect(focused?.id.endsWith("-key")).toBe(true);
+
+  // With a finger, focusing a field brings the keyboard up over the panel: 换一家 instead.
+  finePointer = false;
+  await settings.press("换一家");
+  expect(focused?.getAttribute("data-vendor")).toBe("siliconflow");
+  await settings.choose("openai");
+  expect(text(focused)).toBe("换一家");
 });
