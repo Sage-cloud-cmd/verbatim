@@ -143,23 +143,33 @@ export function xuechengSource(
 // ---------------------------------------------------------------- 小鹅通
 
 /**
- * The shop's requests, as its own pages make them: a same-origin form POST that carries the
- * viewer's cookies. Nothing is added; the answer is read as JSON.
+ * The shop's requests, as its own pages make them: a same-origin form POST (or, for a live
+ * lesson's replay lines, a GET with the form as the query) that carries the viewer's cookies.
+ * Nothing is added; the answer is read as JSON.
  */
-export const xiaoeTransport: XiaoeTransport = async (path, form) => {
-  const response = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(form).toString(),
-    credentials: "include",
-    redirect: "error",
-    signal: AbortSignal.timeout(SITE_TIMEOUT_MS),
-  });
+export const xiaoeTransport: XiaoeTransport = async (path, form, method = "POST") => {
+  const query = new URLSearchParams(form).toString();
+  const response =
+    method === "GET"
+      ? await fetch(`${path}?${query}`, {
+          method,
+          credentials: "include",
+          redirect: "error",
+          signal: AbortSignal.timeout(SITE_TIMEOUT_MS),
+        })
+      : await fetch(path, {
+          method,
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: query,
+          credentials: "include",
+          redirect: "error",
+          signal: AbortSignal.timeout(SITE_TIMEOUT_MS),
+        });
   if (!response.ok) throw new Error("no answer");
   return (await response.json()) as unknown;
 };
 
-/** A 小鹅通 lesson as the panel lists it: its id is the lesson's own (`v_…`). */
+/** A 小鹅通 lesson as the panel lists it: its id is the lesson's own (`v_…`, or `l_…` for live). */
 export type XiaoePanelLesson = XiaoeLesson & CourseLesson;
 
 /** `2 小时 5 分`, `45 分`; empty when nothing is known. */

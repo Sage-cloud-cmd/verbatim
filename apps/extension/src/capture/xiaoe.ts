@@ -1,5 +1,12 @@
 import type { ImportRequest, VideoSummary } from "@verbatim/contract";
-import { isXiaoeAudioAddress, XIAOE_APP_ID, XIAOE_VIDEO_ID, xiaoeLessonUrl } from "@verbatim/core";
+import {
+  isXiaoeAudioAddress,
+  isXiaoeReplayPlaylist,
+  XIAOE_APP_ID,
+  XIAOE_VIDEO_ID,
+  xiaoeLessonUrl,
+  xiaoeLiveUrl,
+} from "@verbatim/core";
 import type { Result } from "../lib/api";
 import {
   courseTag,
@@ -18,15 +25,25 @@ import {
 // short-lived) even when the video itself is encrypted. Everything here is pure — the shop's
 // requests, the clock and Verbatim come in as functions — so it can be tested.
 //
+// A live lesson (直播, `l_…`) that has finished has a replay instead: the live page's own
+// `/_alive/api/get_lookback_list` names one signed HLS playlist per line (字节, 腾讯, 华为). Only those
+// addresses are read; the playlists themselves are the server's business.
+//
 // The viewer's login stays in the page: the content script sends these same-origin requests with
-// the page's own cookies. Only the MP3 address, the title, the length and the cover leave.
+// the page's own cookies. Only the MP3 or playlist addresses, the title, the length and the cover
+// leave.
 
 export const COLUMN_ITEMS = "/xe.course.business_go.column.items.get/2.0.0";
 export const COURSE_CATALOG =
   "/xe.course.business_go.avoidlogin.e_course.resource_catalog_list.get/1.0.0";
 export const LESSON_DETAIL = "/xe.course.business.video.detail_info.get/2.0.0";
+/** A live lesson's replay lines, asked with GET `app_id` and `alive_id`. */
+export const LOOKBACK_LIST = "/_alive/api/get_lookback_list";
 
-/** At least this long between two of the shop's requests, by what the second one is. */
+/**
+ * At least this long between two of the shop's requests, by what the second one is: a catalogue
+ * page, or one lesson's audio (a video lesson's details, a live lesson's replay lines).
+ */
 export const XIAOE_CATALOG_GAP_MS = 800;
 export const XIAOE_AUDIO_GAP_MS = 1_500;
 
@@ -48,8 +65,15 @@ export type XiaoeCourse = {
   title: string;
 };
 
-/** One same-origin POST, form-encoded, answered with the parsed JSON. Throws when there is none. */
-export type XiaoeTransport = (path: string, form: Record<string, string>) => Promise<unknown>;
+/**
+ * One same-origin request answered with the parsed JSON; throws when there is none. A POST sends
+ * `form` form-encoded; a GET sends it as the query.
+ */
+export type XiaoeTransport = (
+  path: string,
+  form: Record<string, string>,
+  method?: "POST" | "GET",
+) => Promise<unknown>;
 
 const UNREADABLE = "小鹅通的回答看不懂，已经停下。";
 const UNREACHABLE = "连不上小鹅通，已经停下。稍后再试。";
@@ -92,7 +116,7 @@ export type CatalogEntry =
       kind: "lesson";
       id: string;
       title: string;
-      /** 3 is a video; the rest (图文, 音频, 直播…) are not taken. */
+      /** 3 is a video and 4 a live lesson; the rest (图文, 音频…) are not taken. */
       resourceType: number;
       durationMs?: number;
     };
@@ -213,6 +237,57 @@ export function parseLessonAudio(data: unknown): LessonAudio {
   return audio;
 }
 
+// ---------------------------------------------------------------- a live lesson's replay
+
+/** What a live lesson offers: its replay's playlists, best line first, or why there is none. */
+export type LiveReplay =
+  | { available: true; mediaUrl: string; backupMediaUrls: string[] }
+  | { available: false; reason: string };
+
+export const NO_REPLAY = "这节直播还没有回放（或回放还在生成）";
+
+/** Lines by how well the server downloads from them: 字节 is the fastest. */
+const LINE_ORDER = ["byte", "tx", "hw"];
+const ADDRESS_MAX = 12_000;
+/** The import takes the best line and at most two others. */
+const BACKUPS_MAX = 2;
+
+/**
+ * `data` of the replay lines: `[{ line_name, line_sharpness: [{ url, cloud, … }] }]`. Only `url`
+ * (a playlist on a host core trusts for replays) and `cloud` are read. Lines are ordered 字节, 腾讯,
+ * 华为, then any other, each kind in the order the shop lists it; the same address twice counts once.
+ */
+export function parseLiveReplay(data: unknown): LiveReplay {
+  const found: { rank: number; at: number; url: string }[] = [];
+  const seen = new Set<string>();
+  for (const line of Array.isArray(data) ? data : []) {
+    const sharpness =
+      line && typeof line === "object"
+        ? (line as { line_sharpness?: unknown }).line_sharpness
+        : null;
+    for (const raw of Array.isArray(sharpness) ? sharpness : []) {
+      if (!raw || typeof raw !== "object") continue;
+      const entry = raw as { url?: unknown; cloud?: unknown };
+      const address = text(entry.url).trim();
+      if (address === "" || address.length > ADDRESS_MAX || seen.has(address)) continue;
+      let url: URL;
+      try {
+        url = new URL(address);
+      } catch {
+        continue;
+      }
+      if (!isXiaoeReplayPlaylist(url)) continue;
+      seen.add(address);
+      const rank = LINE_ORDER.indexOf(text(entry.cloud).trim().toLowerCase());
+      found.push({ rank: rank === -1 ? LINE_ORDER.length : rank, at: found.length, url: address });
+    }
+  }
+  found.sort((a, b) => a.rank - b.rank || a.at - b.at);
+  const [first, ...rest] = found.map((line) => line.url);
+  if (first === undefined) return { available: false, reason: NO_REPLAY };
+  return { available: true, mediaUrl: first, backupMediaUrls: rest.slice(0, BACKUPS_MAX) };
+}
+
 // ---------------------------------------------------------------- the shop's requests
 
 /**
@@ -228,12 +303,13 @@ export function createXiaoeSite(transport: XiaoeTransport, pace: Pace) {
     gap: number,
     path: string,
     form: Record<string, string>,
+    method: "POST" | "GET" = "POST",
   ): Promise<{ ok: true; json: unknown } | { ok: false; failure: SiteFailure }> {
     const run = queue.then(async () => {
       const wait = last + gap - pace.now();
       if (wait > 0) await pace.sleep(wait);
       try {
-        return { ok: true as const, json: await transport(path, form) };
+        return { ok: true as const, json: await transport(path, form, method) };
       } catch {
         // Whatever went wrong is not repeated: its text could carry the request.
         return {
@@ -316,6 +392,25 @@ export function createXiaoeSite(transport: XiaoeTransport, pace: Pace) {
       const reason = shopWords(json.msg) || `小鹅通错误码 ${text(json.code)}`;
       return { ok: true, value: { available: false, reason } };
     },
+    /**
+     * A live lesson's replay lines, the way its page asks for them. The shop saying no (an error
+     * code: no replay yet, or not for this viewer) is an answer about the lesson.
+     */
+    async liveReplay(where: { appId: string; aliveId: string }): Promise<SiteAnswer<LiveReplay>> {
+      const sent = await paced(
+        XIAOE_AUDIO_GAP_MS,
+        LOOKBACK_LIST,
+        { app_id: where.appId, alive_id: where.aliveId },
+        "GET",
+      );
+      if (!sent.ok) return sent;
+      const answer = unwrapXiaoe(sent.json);
+      if (answer.ok) return { ok: true, value: parseLiveReplay(answer.value) };
+      if (answer.failure.kind === "unreachable") return answer;
+      const json = sent.json as { msg?: unknown; code?: unknown };
+      const said = shopWords(json.msg) || `错误码 ${text(json.code)}`;
+      return { ok: true, value: { available: false, reason: `${NO_REPLAY}：小鹅通说「${said}」` } };
+    },
   };
 }
 
@@ -366,15 +461,17 @@ export type XiaoeLesson = {
   /** What the video is called in Verbatim: trail, name and the course's hashtag. */
   title: string;
   durationMs?: number;
-  /** The stable address Verbatim knows the lesson by (`xiaoeLessonUrl`). */
+  /** The stable address Verbatim knows the lesson by (`xiaoeLessonUrl`, or `xiaoeLiveUrl`). */
   pageUrl: string;
+  /** A live lesson (`l_…`), taken by its replay. */
+  live?: true;
   /** The 专栏 or 课程 it belongs to, which the shop wants with the lesson's details. */
   productId: string;
 };
 
 export type XiaoeCatalog = {
   lessons: XiaoeLesson[];
-  /** Entries that are not video lessons (图文, 音频, 直播…), by kind name. */
+  /** Entries that are neither video nor live lessons (图文, 音频…), by kind name. */
   skipped: Record<string, number>;
 };
 
@@ -431,10 +528,13 @@ export async function listXiaoeLessons(
   const take = (entry: Extract<CatalogEntry, { kind: "lesson" }>, trail: string[]) => {
     if (lessons.length >= MAX_LESSONS || seen.has(entry.id)) return;
     seen.add(entry.id);
+    const live = entry.resourceType === 4;
     const pageUrl =
       entry.resourceType === 3 && XIAOE_VIDEO_ID.test(entry.id)
         ? xiaoeLessonUrl(course.appId, entry.id)
-        : null;
+        : live
+          ? xiaoeLiveUrl(course.appId, entry.id)
+          : null;
     if (pageUrl === null) {
       const kind = kindName(entry.resourceType);
       skipped[kind] = (skipped[kind] ?? 0) + 1;
@@ -449,6 +549,7 @@ export async function listXiaoeLessons(
       ...(entry.durationMs === undefined ? {} : { durationMs: entry.durationMs }),
       pageUrl,
       productId: course.courseId,
+      ...(live ? { live: true as const } : {}),
     });
   };
 
@@ -509,17 +610,59 @@ function mediaRequest(pageUrl: string, title: string, audio: LessonAudio, fallba
   return { available: true as const, request };
 }
 
-/** A course lesson's import, with a freshly signed MP3 address (it expires within a day). */
+function replayRequest(
+  pageUrl: string,
+  title: string,
+  replay: LiveReplay,
+  extra: { durationMs?: number; coverUrl?: string },
+): MediaOutcome {
+  if (!replay.available) return { available: false, reason: replay.reason };
+  const request: MediaRequest = {
+    kind: "media",
+    pageUrl,
+    title,
+    ...(extra.durationMs === undefined ? {} : { durationMs: extra.durationMs }),
+    mediaUrl: replay.mediaUrl,
+    ...(replay.backupMediaUrls.length === 0 ? {} : { backupMediaUrls: replay.backupMediaUrls }),
+    ...(extra.coverUrl === undefined ? {} : { coverUrl: extra.coverUrl }),
+  };
+  return { available: true, request };
+}
+
+/** The shop a stable address (`xiaoeLessonUrl`, `xiaoeLiveUrl`) names: its first label. */
+function shopOf(pageUrl: string): string {
+  return new URL(pageUrl).hostname.split(".")[0] ?? "";
+}
+
+/**
+ * A course lesson's import, with freshly signed addresses (they expire within a day): a video
+ * lesson's MP3, or a live lesson's replay playlists.
+ */
 export async function lessonMedia(
-  site: Pick<XiaoeSite, "lessonAudio">,
+  site: Pick<XiaoeSite, "lessonAudio" | "liveReplay">,
   lesson: XiaoeLesson,
 ): Promise<SiteAnswer<MediaOutcome>> {
+  if (lesson.live) {
+    const answer = await site.liveReplay({
+      appId: shopOf(lesson.pageUrl),
+      aliveId: lesson.videoId,
+    });
+    if (!answer.ok) return answer;
+    const extra = lesson.durationMs === undefined ? {} : { durationMs: lesson.durationMs };
+    return { ok: true, value: replayRequest(lesson.pageUrl, lesson.title, answer.value, extra) };
+  }
   const answer = await site.lessonAudio(lesson);
   if (!answer.ok) return answer;
   return {
     ok: true,
     value: mediaRequest(lesson.pageUrl, lesson.title, answer.value, lesson.durationMs),
   };
+}
+
+function pageTitle(title: string | undefined): string {
+  return Array.from(collapse(title ?? "") || "小鹅通课程")
+    .slice(0, 200)
+    .join("");
 }
 
 /** The lesson page's own 「转文字」: one lesson, named by the page. */
@@ -533,10 +676,22 @@ export async function lessonMediaFor(
   }
   const answer = await site.lessonAudio({ videoId: where.videoId, productId: where.productId });
   if (!answer.ok) return answer;
-  const title = Array.from(collapse(where.title ?? "") || "小鹅通课程")
-    .slice(0, 200)
-    .join("");
-  return { ok: true, value: mediaRequest(pageUrl, title, answer.value) };
+  return { ok: true, value: mediaRequest(pageUrl, pageTitle(where.title), answer.value) };
+}
+
+/** A live lesson page's own 「转文字」: its replay, named by the page, with the page's cover. */
+export async function liveMediaFor(
+  site: Pick<XiaoeSite, "liveReplay">,
+  where: { appId: string; aliveId: string; title?: string; coverUrl?: string },
+): Promise<SiteAnswer<MediaOutcome>> {
+  const pageUrl = xiaoeLiveUrl(where.appId, where.aliveId);
+  if (pageUrl === null) {
+    return { ok: true, value: { available: false, reason: "看不出这是哪个店铺的哪节直播" } };
+  }
+  const answer = await site.liveReplay({ appId: where.appId, aliveId: where.aliveId });
+  if (!answer.ok) return answer;
+  const extra = where.coverUrl === undefined ? {} : { coverUrl: where.coverUrl };
+  return { ok: true, value: replayRequest(pageUrl, pageTitle(where.title), answer.value, extra) };
 }
 
 // ---------------------------------------------------------------- handing lessons over
@@ -550,7 +705,7 @@ export type XiaoeVerbatimSide = {
 };
 
 export type XiaoeRunDeps = {
-  site: Pick<XiaoeSite, "lessonAudio">;
+  site: Pick<XiaoeSite, "lessonAudio" | "liveReplay">;
   verbatim: XiaoeVerbatimSide;
   /** By `videoId`. */
   memory: Map<string, XiaoeLessonMemory>;

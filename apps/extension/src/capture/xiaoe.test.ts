@@ -7,11 +7,15 @@ import {
   COURSE_CATALOG,
   createXiaoeSite,
   LESSON_DETAIL,
+  LOOKBACK_LIST,
   lessonMediaFor,
   listXiaoeLessons,
+  liveMediaFor,
   MAX_MISSES_IN_A_ROW,
   type MediaRequest,
+  NO_REPLAY,
   parseLessonAudio,
+  parseLiveReplay,
   runXiaoeLessons,
   TOO_MANY_MISSES,
   XIAOE_AUDIO_GAP_MS,
@@ -58,13 +62,13 @@ function fakePace() {
   };
 }
 
-type Call = { path: string; form: Record<string, string>; at: number };
+type Call = { path: string; form: Record<string, string>; at: number; method?: "GET" };
 
 function shop(answer: (path: string, form: Record<string, string>) => unknown) {
   const clock = fakePace();
   const calls: Call[] = [];
-  const transport: XiaoeTransport = async (path, form) => {
-    calls.push({ path, form, at: clock.at() });
+  const transport: XiaoeTransport = async (path, form, method) => {
+    calls.push({ path, form, at: clock.at(), ...(method === "GET" ? { method } : {}) });
     const value = answer(path, form);
     if (value instanceof Error) throw value;
     return value;
@@ -605,4 +609,202 @@ test("every title it makes fits the contract", async () => {
     expect(Title.safeParse(item.title).success).toBe(true);
     expect(splitHashtags(item.title).tags).toEqual([`#${"课".repeat(30)}`]);
   }
+});
+
+// ---------------------------------------------------------------- 直播回放
+
+const LIVE_APP = "apphxnsyo2v3845";
+const lid = (n: number) => `l_${n.toString(16).padStart(24, "0")}`;
+const playlist = (host: string, n = 1) =>
+  `https://${host}/9764/x${n}/playlist_eof.m3u8?sign=s${n}&t=6adf7bae&us=u`;
+const BYTE = "v-tos-k.xiaoeknow.com";
+const TX = "ttv-tos.xet.tech";
+const HW = "htv-tos.xet.tech";
+const line = (name: string, ...entries: { url: string; cloud: string }[]) => ({
+  line_name: name,
+  default: false,
+  line_sharpness: entries.map((e) => ({ name: "原画", type: "lookBack", default: true, ...e })),
+});
+
+test("a replay's lines go 字节, 腾讯, 华为, then any other, at most three of them", () => {
+  // As the real page lists them: 腾讯, 华为, then 字节 (the page's own default).
+  const data = [
+    line("线路1", { url: playlist(TX), cloud: "tx" }),
+    line("线路2", { url: playlist(HW), cloud: "hw" }),
+    line("线路3", { url: playlist(BYTE), cloud: "byte" }),
+  ];
+  expect(parseLiveReplay(data)).toEqual({
+    available: true,
+    mediaUrl: playlist(BYTE),
+    backupMediaUrls: [playlist(TX), playlist(HW)],
+  });
+  // An unknown cloud comes last; the same kind keeps the shop's order; only two backups.
+  const more = [
+    line("a", { url: playlist(BYTE, 9), cloud: "new" }),
+    line("b", { url: playlist(HW, 2), cloud: "hw" }, { url: playlist(HW, 3), cloud: "hw" }),
+    line("c", { url: playlist(TX, 4), cloud: "tx" }),
+  ];
+  expect(parseLiveReplay(more)).toEqual({
+    available: true,
+    mediaUrl: playlist(TX, 4),
+    backupMediaUrls: [playlist(HW, 2), playlist(HW, 3)],
+  });
+});
+
+test("only replay playlists on the trusted hosts are taken", () => {
+  const data = [
+    line(
+      "x",
+      { url: "https://evil.example/playlist_eof.m3u8", cloud: "byte" },
+      { url: `https://${BYTE}/a/seg-1.ts`, cloud: "byte" },
+      { url: `http://${BYTE}/a/playlist_eof.m3u8`, cloud: "byte" },
+      { url: "not an address", cloud: "byte" },
+      { url: playlist(HW), cloud: "hw" },
+      { url: playlist(HW), cloud: "hw" },
+    ),
+  ];
+  expect(parseLiveReplay(data)).toEqual({
+    available: true,
+    mediaUrl: playlist(HW),
+    backupMediaUrls: [],
+  });
+  for (const nothing of [[], null, {}, [line("x")], [{ line_sharpness: "x" }]]) {
+    expect(parseLiveReplay(nothing)).toEqual({ available: false, reason: NO_REPLAY });
+  }
+});
+
+test("a live page asks for its replay lines with GET, as the page does, and builds the import", async () => {
+  const { site, calls } = shop(() =>
+    ok([
+      line("线路1", { url: playlist(TX), cloud: "tx" }),
+      line("线路3", { url: playlist(BYTE), cloud: "byte" }),
+    ]),
+  );
+  const answer = await liveMediaFor(site, {
+    appId: LIVE_APP,
+    aliveId: lid(1),
+    title: " 四六级考前专属直播4 ",
+    coverUrl: "https://wechatapppro-1252524126.file.myqcloud.com/x/cover.png",
+  });
+  expect(answer).toEqual({
+    ok: true,
+    value: {
+      available: true,
+      request: {
+        kind: "media",
+        pageUrl: `https://${LIVE_APP}.h5.xet.pomoho.com/p/course/alive/${lid(1)}`,
+        title: "四六级考前专属直播4",
+        mediaUrl: playlist(BYTE),
+        backupMediaUrls: [playlist(TX)],
+        coverUrl: "https://wechatapppro-1252524126.file.myqcloud.com/x/cover.png",
+      },
+    },
+  });
+  expect(calls).toEqual([
+    { path: LOOKBACK_LIST, form: { app_id: LIVE_APP, alive_id: lid(1) }, at: 0, method: "GET" },
+  ]);
+  // A page whose shop cannot be told asks nothing.
+  const none = shop(() => ok([]));
+  const unknown = await liveMediaFor(none.site, { appId: "", aliveId: lid(1) });
+  expect(unknown).toMatchObject({ ok: true, value: { available: false } });
+  expect(none.calls).toHaveLength(0);
+});
+
+test("a live lesson without a replay says so; an unreadable answer is not about the lesson", async () => {
+  const empty = await liveMediaFor(shop(() => ok([])).site, { appId: LIVE_APP, aliveId: lid(1) });
+  expect(empty).toEqual({ ok: true, value: { available: false, reason: NO_REPLAY } });
+  // Without the viewer's cookies the shop answers with code -1 and no list.
+  const refused = await liveMediaFor(shop(() => ({ code: -1, msg: "" })).site, {
+    appId: LIVE_APP,
+    aliveId: lid(1),
+  });
+  if (!refused.ok || refused.value.available) throw new Error("expected no replay");
+  expect(refused.value.reason).toStartWith(NO_REPLAY);
+  const odd = await liveMediaFor(shop(() => "<html>").site, { appId: LIVE_APP, aliveId: lid(1) });
+  expect(odd).toMatchObject({ ok: false, failure: { kind: "unreachable" } });
+});
+
+test("a live lesson in the catalogue is listed by its 手机版 live address, not counted as skipped", async () => {
+  const { site } = shop(() =>
+    ok({
+      list: [
+        columnItem(1),
+        { resource_id: lid(2), resource_title: "直播 2", resource_type: 4 },
+        // A live entry whose id is not a live lesson's is not one.
+        { resource_id: vid(3), resource_title: "直播 3", resource_type: 4 },
+        columnItem(4, 1),
+      ],
+      total: 4,
+    }),
+  );
+  const listed = await listXiaoeLessons(site, COLUMN, () => false);
+  if (listed === "stopped" || !listed.ok) throw new Error("expected lessons");
+  expect(listed.value.lessons.map((l) => [l.videoId, l.live ?? false])).toEqual([
+    [vid(1), false],
+    [lid(2), true],
+  ]);
+  expect(listed.value.lessons[1]).toMatchObject({
+    pageUrl: `https://${LIVE_APP}.h5.xet.pomoho.com/p/course/alive/${lid(2)}`,
+    title: "直播 2 #卡咔英语-无忧班6合1",
+  });
+  expect(listed.value.skipped).toEqual({ 直播: 1, 图文: 1 });
+});
+
+test("a run takes a live lesson by its replay; one without a replay is passed over", async () => {
+  const live = (n: number): XiaoeLesson => ({
+    videoId: lid(n),
+    name: `直播 ${n}`,
+    trail: [],
+    title: `直播 ${n} #课`,
+    pageUrl: `https://${LIVE_APP}.h5.xet.pomoho.com/p/course/alive/${lid(n)}`,
+    productId: COLUMN.courseId,
+    live: true,
+  });
+  const { site, calls } = shop((path, form) => {
+    if (path === LESSON_DETAIL) return ok({ video_info: { video_audio_url: mp3(1) } });
+    return form.alive_id === lid(2)
+      ? ok([])
+      : ok([line("线路3", { url: playlist(BYTE), cloud: "byte" })]);
+  });
+  const v = verbatim({});
+  const memory = new Map<string, XiaoeLessonMemory>();
+  const run = await runXiaoeLessons([live(1), live(2), lessons[0] as XiaoeLesson], "send", {
+    site,
+    verbatim: v.side,
+    memory,
+    stopped: () => false,
+    progress: () => {},
+  });
+  expect(run.end).toEqual({ kind: "done" });
+  expect(calls.map((c) => [c.path, c.form.app_id ?? c.form.resource_id])).toEqual([
+    [LOOKBACK_LIST, LIVE_APP],
+    [LOOKBACK_LIST, LIVE_APP],
+    [LESSON_DETAIL, vid(1)],
+  ]);
+  expect(v.submitted[0]).toMatchObject({ pageUrl: live(1).pageUrl, mediaUrl: playlist(BYTE) });
+  expect(v.submitted[0]?.backupMediaUrls).toBeUndefined();
+  expect(memory.get(lid(2))).toEqual({ state: "unsupported", reason: NO_REPLAY });
+  expect(v.submitted[1]).toMatchObject({ mediaUrl: mp3(1) });
+
+  // Live lessons without a replay count toward the misses in a row.
+  const none = shop(() => ok([]));
+  const halted = await runXiaoeLessons([live(1), live(2), live(3), live(4)], "send", {
+    site: none.site,
+    verbatim: verbatim({}).side,
+    memory: new Map(),
+    stopped: () => false,
+    progress: () => {},
+  });
+  expect(halted.end).toMatchObject({ kind: "site", failure: { message: TOO_MANY_MISSES } });
+  expect(none.calls).toHaveLength(MAX_MISSES_IN_A_ROW);
+});
+
+test("a replay's lines are asked for 1.5 s after the request before, like a lesson's details", async () => {
+  const { site, calls } = shop(() => ok([]));
+  await Promise.all([
+    site.columnPage(COLUMN, 1),
+    site.liveReplay({ appId: LIVE_APP, aliveId: lid(1) }),
+    site.liveReplay({ appId: LIVE_APP, aliveId: lid(2) }),
+  ]);
+  expect(calls.map((c) => c.at)).toEqual([0, XIAOE_AUDIO_GAP_MS, 2 * XIAOE_AUDIO_GAP_MS]);
 });
