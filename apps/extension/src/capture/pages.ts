@@ -185,6 +185,27 @@ export function xiaoeCoursePage(
   return valid ? { kind, courseId: id, appId, host } : null;
 }
 
+/** 小鹅通's 圈子 (community) pages, apart from any shop. */
+export const XIAOE_COMMUNITY_HOST = "quanzi.xiaoe-tech.com";
+/** A 圈子's id, the first part of its pages' path: `c_66027719387ce_Ns54h47k5757`. */
+export const XIAOE_COMMUNITY_ID = /^c_[0-9A-Za-z_-]{6,80}$/;
+
+/** A 小鹅通 圈子 page: its id, and the shop it belongs to (the `app_id` in its address). */
+export type XiaoeCommunityPage = { kind: "community"; communityId: string; appId: string };
+
+/**
+ * The 圈子 a tab shows (`quanzi.xiaoe-tech.com/<c_…>/…?app_id=<shop>`): the panel lists the 课程
+ * (`course_…`) it holds. Null without a valid shop id in the address: the 圈子's requests need it.
+ */
+export function xiaoeCommunityPage(value: string | undefined | null): XiaoeCommunityPage | null {
+  const url = parse(value);
+  if (!url || url.hostname.toLowerCase() !== XIAOE_COMMUNITY_HOST) return null;
+  const communityId = url.pathname.split("/")[1] ?? "";
+  const appId = url.searchParams.get("app_id") ?? "";
+  if (!XIAOE_COMMUNITY_ID.test(communityId) || !XIAOE_APP_ID.test(appId)) return null;
+  return { kind: "community", communityId, appId };
+}
+
 /**
  * Addresses on a supported site that play one video (or lesson) the extension cannot take: paid
  * Bilibili courses, a Douyin image post or its recommendation feed, a 小鹅通 audio lesson… The
