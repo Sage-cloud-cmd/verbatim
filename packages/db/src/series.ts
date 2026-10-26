@@ -1,5 +1,6 @@
 import type { SeriesOverview } from "@verbatim/contract";
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { seriesShortName } from "@verbatim/core";
+import { and, asc, eq, inArray, isNull, type SQL, sql } from "drizzle-orm";
 import { newId } from "./ids";
 import type { Conn } from "./open";
 import { notes, series, videos } from "./schema";
@@ -187,11 +188,25 @@ export function notesRevisions(conn: Conn, videoIds: readonly string[]): Record<
 /** Keys of series grouped from titles for videos added before series existed (`legacy:<platform>:<tag>`). */
 export const LEGACY_SERIES_PREFIX = "legacy:";
 
+/**
+ * The source's title for a series and the name it goes by: `sourceTitle` as the source gives it,
+ * `title` its short name (`seriesShortName`), except on a series the person renamed
+ * (`titleEdited`), whose name stays. For `update … set` and `on conflict do update set`.
+ */
+function sourceTitled(sourceTitle: string): { sourceTitle: string; title: SQL } {
+  const short = seriesShortName(sourceTitle);
+  return {
+    sourceTitle,
+    title: sql`case when ${series.titleEdited} then ${series.title} else ${short} end`,
+  };
+}
+
 export type SeriesPlacement = {
   userId: string;
   platform: SeriesRow["platform"];
   /** The series' `sourceKey`. */
   key: string;
+  /** The source's title for the series; it goes by `seriesShortName` of it. */
   title: string;
   /**
    * True when `title` is only a guess (worked out from a part's title): it names a series that
@@ -227,7 +242,7 @@ export function placeInSeries(conn: Conn, placement: SeriesPlacement): string | 
   const at = new Date(placement.at);
   const fields = {
     platform: placement.platform,
-    ...(placement.titleIsGuess ? {} : { title: placement.title }),
+    ...(placement.titleIsGuess ? {} : sourceTitled(placement.title)),
     ...(placement.total !== undefined ? { partsTotal: placement.total } : {}),
     ...(placement.url !== undefined ? { sourceUrl: placement.url } : {}),
     updatedAt: at,
@@ -241,7 +256,7 @@ export function placeInSeries(conn: Conn, placement: SeriesPlacement): string | 
     ) {
       conn
         .update(series)
-        .set({ ...fields, sourceKey: key, title: placement.title })
+        .set({ ...fields, sourceKey: key, ...sourceTitled(placement.title) })
         .where(eq(series.id, current.id))
         .run();
       target = { ...current, sourceKey: key };
@@ -260,7 +275,8 @@ export function placeInSeries(conn: Conn, placement: SeriesPlacement): string | 
         platform: placement.platform,
         sourceKey: key,
         sourceUrl: placement.url ?? null,
-        title: placement.title,
+        title: seriesShortName(placement.title),
+        sourceTitle: placement.title,
         partsTotal: placement.total ?? null,
         createdAt: at,
         updatedAt: at,
@@ -358,16 +374,17 @@ export function bilibiliSeriesToAsk(conn: Conn): SeriesRow[] {
     .all();
 }
 
-/** What the source says about a series now. */
+/** What the source says about a series now; its name follows the title unless renamed. */
 export function updateSeriesSource(
   conn: Conn,
   id: string,
-  set: Pick<SeriesRow, "title" | "partsTotal" | "sourceUrl">,
+  set: Pick<SeriesRow, "partsTotal" | "sourceUrl"> & { sourceTitle: string },
   at = Date.now(),
 ): void {
+  const { sourceTitle, ...rest } = set;
   conn
     .update(series)
-    .set({ ...set, updatedAt: new Date(at) })
+    .set({ ...rest, ...sourceTitled(sourceTitle), updatedAt: new Date(at) })
     .where(eq(series.id, id))
     .run();
 }
@@ -380,4 +397,50 @@ export function lastSeriesIndex(conn: Conn, seriesId: string): number {
     .where(eq(videos.seriesId, seriesId))
     .all()
     .reduce((top, row) => Math.max(top, row.index ?? 0), 0);
+}
+
+/**
+ * Series from before short names (no `sourceTitle`): the title they have is the source's, and
+ * they go by its short name from now on. Run when the API starts; a second run changes nothing.
+ */
+export function shortenSeriesTitles(conn: Conn): void {
+  const rows = conn
+    .select({ id: series.id, title: series.title })
+    .from(series)
+    .where(and(isNull(series.sourceTitle), eq(series.titleEdited, false)))
+    .all();
+  for (const row of rows) {
+    conn
+      .update(series)
+      .set({ sourceTitle: row.title, title: seriesShortName(row.title) })
+      .where(eq(series.id, row.id))
+      .run();
+  }
+}
+
+/**
+ * The person names their series (`title`, already trimmed), or with an empty name has it go by
+ * the source's title again. Null when the person has no series with this id.
+ */
+export function renameSeries(
+  conn: Conn,
+  userId: string,
+  id: string,
+  title: string,
+  at = Date.now(),
+): SeriesRow | null {
+  const row = findSeries(conn, userId, id);
+  if (!row) return null;
+  const set =
+    title === ""
+      ? { title: seriesShortName(row.sourceTitle ?? row.title), titleEdited: false }
+      : { title, titleEdited: true };
+  return (
+    conn
+      .update(series)
+      .set({ ...set, updatedAt: new Date(at) })
+      .where(and(eq(series.userId, userId), eq(series.id, id)))
+      .returning()
+      .get() ?? null
+  );
 }
