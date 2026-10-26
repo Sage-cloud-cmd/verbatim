@@ -40,7 +40,7 @@ deploy/             上线：systemd、nginx、服务器安装脚本 remote.sh�
 - 服务器取平台内容只用平台对匿名访问放行的请求：不伪造签名、不用任何人的账号或 cookie、不过验证码；平台拒绝就停，不硬闯（抖音的做法和边界见 `packages/platforms/AGENTS.md`）。
 - 每个查询都按 `userId` 限定；别人的视频 id 和不存在的 id 行为完全一致（`not_found`）。
 - 测试只用临时目录和内存数据库，不碰 `data/`；不读取、不打印 `.env`。
-- 扩展只申请 `storage`、`scripting`、`activeTab`、`alarms` 和各平台、Verbatim 自身的 host 权限。
+- 扩展只申请 `storage`、`scripting`、`activeTab`、`alarms` 和各平台、Verbatim 自身的 host 权限；小鹅通店铺的自定义域名由用户在弹窗里点「在这个网站上启用」后按网站申请。
 
 ## 技术栈与命令
 
