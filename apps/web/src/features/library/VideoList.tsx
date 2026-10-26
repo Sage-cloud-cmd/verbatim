@@ -1,9 +1,10 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { LibraryCategory, LibrarySort, VideoSummary } from "@verbatim/contract";
+import type { LibraryCategory, LibraryItem, LibrarySort, VideoSummary } from "@verbatim/contract";
 import type { CSSProperties } from "react";
 import { api } from "../../api/client";
 import { describeError, isApiError, isSettingsProblem } from "../../api/errors";
+import { itemKey } from "../../api/items";
 import { activeVideosQuery, applySummary, keys, videosQuery } from "../../api/queries";
 import { ErrorNote } from "../../components/common";
 import { Icon, type IconName } from "../../components/Icon";
@@ -27,6 +28,7 @@ import {
 import { useWorkerDown } from "../../lib/useWorkerDown";
 import { CoverImage } from "./Cover";
 import { scheduleDelete, usePendingDeletes } from "./deleteQueue";
+import { SeriesCard } from "./SeriesCard";
 import { shownTags } from "./shelf";
 import { useLoadMoreInView } from "./useLoadMoreInView";
 
@@ -270,6 +272,10 @@ function VideoCard({
   );
 }
 
+/** A card being worked on: the video, or any part of the series. */
+const isUnderWay = (item: LibraryItem) =>
+  item.kind === "video" ? isInProgress(item.video) : item.series.parts.active > 0;
+
 /**
  * One category of the library in one order: a single grid of cards (each says when it was added),
  * then 加载更多 while the server has more.
@@ -291,7 +297,8 @@ export function VideoList({
   const list = useInfiniteQuery(videosQuery(category, sort));
   // While a card here is being worked on, one small request every second and a half asks how
   // the videos under way are doing; the lists themselves are not fetched again until one is done.
-  const underWay = list.data?.pages.some((p) => p.items.some(isInProgress)) ?? false;
+  // A series' card counts its parts under way: they are followed the same way.
+  const underWay = list.data?.pages.some((p) => p.items.some(isUnderWay)) ?? false;
   useQuery({ ...activeVideosQuery, enabled: underWay });
   const workerDown = useWorkerDown(underWay);
   const pendingDeletes = usePendingDeletes();
@@ -321,11 +328,11 @@ export function VideoList({
   }
 
   const pages = list.data.pages;
-  const videos = pages.flatMap((p) => p.items);
-  const live = (v: VideoSummary) => !pendingDeletes.has(v.id);
-  const shown = videos.filter(live).length;
+  const items = pages.flatMap((p) => p.items);
+  const live = (item: LibraryItem) => item.kind !== "video" || !pendingDeletes.has(item.video.id);
+  const shown = items.filter(live).length;
   // The server still counts a deleted video until this list is fetched again without it.
-  const total = Math.max(shown, (pages.at(-1)?.total ?? 0) - (videos.length - shown));
+  const total = Math.max(shown, (pages.at(-1)?.total ?? 0) - (items.length - shown));
   const offline = isApiError(list.error, "network");
 
   return (
@@ -363,20 +370,24 @@ export function VideoList({
         )
       ) : (
         <div className="card-grid shelf-cards" aria-busy={list.isPlaceholderData}>
-          {videos.map((v) => (
-            <VideoCard
-              key={v.id}
-              video={v}
-              gone={!live(v)}
-              workerDown={workerDown}
-              category={category}
-              onPickTag={onPickTag}
-              onRetry={(id) => retry.mutate(id)}
-              retrying={retry.isPending && retry.variables === v.id}
-              onGenerate={(id) => generate.mutate(id)}
-              generating={generate.isPending && generate.variables === v.id}
-            />
-          ))}
+          {items.map((item) =>
+            item.kind === "series" ? (
+              <SeriesCard key={itemKey(item)} series={item.series} />
+            ) : (
+              <VideoCard
+                key={itemKey(item)}
+                video={item.video}
+                gone={!live(item)}
+                workerDown={workerDown}
+                category={category}
+                onPickTag={onPickTag}
+                onRetry={(id) => retry.mutate(id)}
+                retrying={retry.isPending && retry.variables === item.video.id}
+                onGenerate={(id) => generate.mutate(id)}
+                generating={generate.isPending && generate.variables === item.video.id}
+              />
+            ),
+          )}
         </div>
       )}
       {list.hasNextPage ? (

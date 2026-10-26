@@ -6,6 +6,7 @@ import { type InfiniteData, InfiniteQueryObserver, QueryClient } from "@tanstack
 import type { LibraryCategory, LibrarySort, Limits, VideoDetail } from "@verbatim/contract";
 import { createMockApp } from "../../mock/app";
 import { seedUsers } from "../../mock/fixtures";
+import { videosOf } from "./items";
 import { keepQueries, loadKept, type Shelf, type Snapshot } from "./persist";
 import {
   categoriesQuery,
@@ -121,7 +122,7 @@ async function visit(client: QueryClient): Promise<string> {
     client.fetchInfiniteQuery({ ...list, pages: 2 }),
   ]);
   const pages = client.getQueryData(list.queryKey)?.pages ?? [];
-  const withNotes = pages.flatMap((p) => p.items).find((v) => v.notes.state === "ready");
+  const withNotes = videosOf(pages.flatMap((p) => p.items)).find((v) => v.notes.state === "ready");
   if (!withNotes) throw new Error("the mock has no video with notes on its first pages");
   await Promise.all([
     client.fetchQuery(videoQuery(withNotes.id)),

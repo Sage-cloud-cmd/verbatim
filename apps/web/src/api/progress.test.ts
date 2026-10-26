@@ -1,7 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
 import { type InfiniteData, QueryClient } from "@tanstack/react-query";
 import type { VideoDetail, VideoSummary } from "@verbatim/contract";
-import { keepProgress, openPollMs, settledIds } from "./progress";
+import { videoItem, videosOf } from "./items";
+import {
+  keepProgress,
+  LIST_POLL_MS,
+  openPollMs,
+  seriesMoved,
+  seriesPollMs,
+  settledIds,
+} from "./progress";
 import { activeVideosQuery, followActive, keys, type ListPage, videoQuery } from "./queries";
 
 const realFetch = globalThis.fetch;
@@ -125,14 +133,19 @@ test("the share of the audio that has arrived does not go back, nor get lost", (
 function clientShowing(videos: VideoSummary[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData<InfiniteData<ListPage>>(keys.videoList(undefined, "newest"), {
-    pages: [{ items: videos, nextCursor: null, total: videos.length, sort: "newest" }],
+    pages: [
+      { items: videos.map(videoItem), nextCursor: null, total: videos.length, sort: "newest" },
+    ],
     pageParams: [undefined],
   });
   client.setQueryData(keys.categories, { total: 1, active: 1, failed: 0, untagged: 1, tags: [] });
   return client;
 }
 const shownIn = (client: QueryClient) =>
-  client.getQueryData<InfiniteData<ListPage>>(keys.videoList(undefined, "newest"))?.pages[0]?.items;
+  videosOf(
+    client.getQueryData<InfiniteData<ListPage>>(keys.videoList(undefined, "newest"))?.pages[0]
+      ?.items ?? [],
+  );
 const refreshed = (client: QueryClient) => ({
   list: client.getQueryState(keys.videoList(undefined, "newest"))?.isInvalidated,
   counts: client.getQueryState(keys.categories)?.isInvalidated,
@@ -196,4 +209,60 @@ test("an answer about the open video also moves its card, and its end refreshes 
   await client.fetchQuery({ ...videoQuery("a"), staleTime: 0 });
   expect(shownIn(client)?.[0]?.transcript).toEqual({ state: "ready" });
   expect(refreshed(client)).toEqual({ list: true, counts: true });
+});
+
+// ---------------------------------------------------------------- series cards
+
+const shownSeries = (active: number) => [
+  { id: "s", parts: { inLibrary: 9, ready: 9 - active, active, failed: 0 } },
+];
+const partOf = (id: string, series = "s") => ({
+  id,
+  series: { id: series, title: "整套课", index: 1, total: 9 },
+});
+
+test("a series card is refreshed when one of its parts settles or starts, not on every answer", () => {
+  // Same parts under way as last time: nothing to refresh.
+  expect(
+    seriesMoved(shownSeries(2), [partOf("a"), partOf("b")], [partOf("b"), partOf("a")], true),
+  ).toBe(false);
+  // One of them is done.
+  expect(seriesMoved(shownSeries(2), [partOf("a"), partOf("b")], [partOf("b")], true)).toBe(true);
+  // A new one started (queued from elsewhere).
+  expect(seriesMoved(shownSeries(1), [partOf("a")], [partOf("a"), partOf("c")], true)).toBe(true);
+  // A part of a series the page does not show is none of its business.
+  expect(
+    seriesMoved(shownSeries(1), [partOf("a"), partOf("x", "other")], [partOf("a")], true),
+  ).toBe(false);
+});
+
+test("a card that counts parts under way while none is, is refreshed, unless the answer was cut short", () => {
+  // First answer (nothing before it): the card says 2 under way, the server none.
+  expect(seriesMoved(shownSeries(2), undefined, [], true)).toBe(true);
+  expect(seriesMoved(shownSeries(2), undefined, [partOf("a")], true)).toBe(false);
+  // A list cut at its limit may have left them out.
+  expect(seriesMoved(shownSeries(2), undefined, [], false)).toBe(false);
+  expect(seriesMoved(shownSeries(0), undefined, [], true)).toBe(false);
+});
+
+test("a series' page is asked again while a part is worked on or its overview is on its way", () => {
+  const overview = (state: "ready" | "waiting" | "writing" | "none") => ({
+    state,
+    markdown: null,
+    stale: false,
+    updatedAt: null,
+    model: null,
+    error: null,
+  });
+  const parts = (...states: number[]) =>
+    states.map((progress, index) => ({
+      index: index + 1,
+      notes: null,
+      video: video(`p${index}`, progress === 100 ? {} : transcribing(progress)),
+    }));
+  expect(seriesPollMs({ parts: parts(100, 100), overview: overview("ready") })).toBe(false);
+  expect(seriesPollMs({ parts: parts(100, 40), overview: overview("ready") })).toBe(LIST_POLL_MS);
+  expect(seriesPollMs({ parts: parts(100), overview: overview("writing") })).toBe(LIST_POLL_MS);
+  expect(seriesPollMs({ parts: parts(100), overview: overview("waiting") })).toBe(LIST_POLL_MS);
+  expect(seriesPollMs(undefined)).toBe(false);
 });

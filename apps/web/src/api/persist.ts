@@ -215,7 +215,7 @@ function parsed<S extends z.ZodType>(schema: S, value: unknown): z.output<S> | u
  * no more of them than are kept now (an earlier build kept more).
  */
 function restoredList(first: unknown, more: unknown, sort: LibrarySort) {
-  const page = parsed(routes.listVideos.response, first);
+  const page = parsed(routes.listLibraryItems.response, first);
   if (!page) return undefined;
   const list: InfiniteData<ListPage, string | undefined> = {
     pages: [{ ...page, sort }],
@@ -223,7 +223,7 @@ function restoredList(first: unknown, more: unknown, sort: LibrarySort) {
   };
   for (const next of Array.isArray(more) ? more.slice(0, MAX_MORE_PAGES) : []) {
     const cursor = list.pages.at(-1)?.nextCursor;
-    const later = parsed(routes.listVideos.response, next);
+    const later = parsed(routes.listLibraryItems.response, next);
     if (!cursor || !later) break;
     list.pages.push({ ...later, sort });
     list.pageParams.push(cursor);

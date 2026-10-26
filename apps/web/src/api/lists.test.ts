@@ -3,9 +3,11 @@ import { type InfiniteData, QueryClient } from "@tanstack/react-query";
 import type {
   LibraryCategories,
   LibraryCategory,
+  LibraryItem,
   LibrarySort,
   VideoSummary,
 } from "@verbatim/contract";
+import { itemKey, videoItem, videosOf } from "./items";
 import { addVideo, withAdded, withVideo } from "./lists";
 import { summaryOf } from "./progress";
 import { keys, type ListPage } from "./queries";
@@ -28,8 +30,9 @@ const page = (
   ids: VideoSummary[],
   nextCursor: string | null,
   total: number,
-): ListPage => ({ items: ids, nextCursor, total, sort });
-const ids = (pages: readonly ListPage[]) => pages.map((p) => p.items.map((v) => v.id).join(","));
+): ListPage => ({ items: ids.map(videoItem), nextCursor, total, sort });
+const ids = (pages: readonly ListPage[]) =>
+  pages.map((p) => p.items.map((item) => itemKey(item).replace(/^video:/, "")).join(","));
 
 const submitted = video("new", 0, {
   durationMs: null,
@@ -73,7 +76,7 @@ test("a video already listed is replaced where it stands, not listed twice", () 
   const again = video("b", 9, { title: "renamed" });
   const next = withVideo(pages, again, "newest");
   expect(ids(next)).toEqual(["a,b"]);
-  expect(next[0]?.items[1]?.title).toBe("renamed");
+  expect(videosOf(next[0]?.items ?? [])[1]?.title).toBe("renamed");
   expect(next[0]?.total).toBe(2);
 });
 
@@ -148,4 +151,76 @@ test("a list holds a summary, not the whole record it was read from", () => {
     notesThinking: null,
   };
   expect(summaryOf(detail)).toEqual({ ...submitted, transcriptRevision: 2 });
+});
+
+// ---------------------------------------------------------------- series
+
+const part = (id: string, index: number, more: Partial<VideoSummary> = {}): VideoSummary =>
+  video(id, 0, {
+    durationMs: null,
+    transcript: { state: "queued", position: 1 },
+    notes: { state: "waiting" },
+    series: { id: "s", title: "整套课", index, total: 9 },
+    ...more,
+  });
+const seriesCard = (inLibrary: number, minutesAgo: number): LibraryItem => ({
+  kind: "series",
+  series: {
+    id: "s",
+    title: "整套课",
+    platform: "bilibili",
+    sourceUrl: null,
+    partsTotal: 9,
+    parts: { inLibrary, ready: inLibrary, active: 0, failed: 0 },
+    durationMs: 600_000,
+    coverUrl: null,
+    createdAt: at(minutesAgo + 30),
+    updatedAt: at(minutesAgo),
+  },
+});
+const itemsOf = (client: QueryClient, category: LibraryCategory | undefined) =>
+  client.getQueryData<InfiniteData<ListPage>>(keys.videoList(category, "newest"))?.pages ?? [];
+
+test("a new part of a series already listed goes into its card, and is a card of its own under 处理中", () => {
+  const client = clientWith([[undefined, "newest", [page("newest", [video("a", 5)], null, 2)]]]);
+  client.setQueryData<InfiniteData<ListPage>>(keys.videoList(undefined, "newest"), (old) =>
+    old
+      ? {
+          ...old,
+          pages: [
+            {
+              ...page("newest", [], null, 2),
+              items: [videoItem(video("a", 5)), seriesCard(2, 20)],
+            },
+          ],
+        }
+      : old,
+  );
+  client.setQueryData<InfiniteData<ListPage>>(keys.videoList("active", "newest"), {
+    pages: [page("newest", [], null, 0)],
+    pageParams: [undefined],
+  });
+  addVideo(client, part("p3", 3));
+
+  const [all] = itemsOf(client, undefined);
+  // Still two items: the series' card counts one more part, under way.
+  expect(all?.items.map(itemKey)).toEqual(["video:a", "series:s"]);
+  expect(all?.total).toBe(2);
+  const card = all?.items[1];
+  expect(card?.kind === "series" ? card.series.parts : null).toEqual({
+    inLibrary: 3,
+    ready: 2,
+    active: 1,
+    failed: 0,
+  });
+  // 处理中 lists the very video to look at.
+  expect(itemsOf(client, "active")[0]?.items.map(itemKey)).toEqual(["video:p3"]);
+});
+
+test("a part of a series not listed yet comes in as that series' card, where the order has it", () => {
+  const client = clientWith([[undefined, "newest", [page("newest", [video("a", 5)], null, 1)]]]);
+  addVideo(client, part("p1", 1));
+  const [all] = itemsOf(client, undefined);
+  expect(all?.items.map(itemKey)).toEqual(["series:s", "video:a"]);
+  expect(all?.total).toBe(2);
 });

@@ -18,6 +18,7 @@ import { Route as AppMobileRouteImport } from "./routes/_app/mobile";
 import { Route as AppSettingsRouteImport } from "./routes/_app/settings";
 import { Route as AppShareRouteImport } from "./routes/_app/share";
 import { Route as AppConnectExtensionRouteImport } from "./routes/_app/connect/extension";
+import { Route as AppSeriesIdRouteImport } from "./routes/_app/series/$id";
 import { Route as AppVideosIdRouteImport } from "./routes/_app/videos/$id";
 
 const AppRoute = AppRouteImport.update({
@@ -64,6 +65,11 @@ const AppConnectExtensionRoute = AppConnectExtensionRouteImport.update({
   path: "/connect/extension",
   getParentRoute: () => AppRoute,
 } as any);
+const AppSeriesIdRoute = AppSeriesIdRouteImport.update({
+  id: "/series/$id",
+  path: "/series/$id",
+  getParentRoute: () => AppRoute,
+} as any);
 const AppVideosIdRoute = AppVideosIdRouteImport.update({
   id: "/videos/$id",
   path: "/videos/$id",
@@ -79,6 +85,7 @@ export interface FileRoutesByFullPath {
   "/settings": typeof AppSettingsRoute;
   "/share": typeof AppShareRoute;
   "/connect/extension": typeof AppConnectExtensionRoute;
+  "/series/$id": typeof AppSeriesIdRoute;
   "/videos/$id": typeof AppVideosIdRoute;
 }
 export interface FileRoutesByTo {
@@ -90,6 +97,7 @@ export interface FileRoutesByTo {
   "/share": typeof AppShareRoute;
   "/": typeof AppIndexRoute;
   "/connect/extension": typeof AppConnectExtensionRoute;
+  "/series/$id": typeof AppSeriesIdRoute;
   "/videos/$id": typeof AppVideosIdRoute;
 }
 export interface FileRoutesById {
@@ -103,6 +111,7 @@ export interface FileRoutesById {
   "/_app/share": typeof AppShareRoute;
   "/_app/": typeof AppIndexRoute;
   "/_app/connect/extension": typeof AppConnectExtensionRoute;
+  "/_app/series/$id": typeof AppSeriesIdRoute;
   "/_app/videos/$id": typeof AppVideosIdRoute;
 }
 export interface FileRouteTypes {
@@ -116,6 +125,7 @@ export interface FileRouteTypes {
     | "/settings"
     | "/share"
     | "/connect/extension"
+    | "/series/$id"
     | "/videos/$id";
   fileRoutesByTo: FileRoutesByTo;
   to:
@@ -127,6 +137,7 @@ export interface FileRouteTypes {
     | "/share"
     | "/"
     | "/connect/extension"
+    | "/series/$id"
     | "/videos/$id";
   id:
     | "__root__"
@@ -139,6 +150,7 @@ export interface FileRouteTypes {
     | "/_app/share"
     | "/_app/"
     | "/_app/connect/extension"
+    | "/_app/series/$id"
     | "/_app/videos/$id";
   fileRoutesById: FileRoutesById;
 }
@@ -213,6 +225,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof AppConnectExtensionRouteImport;
       parentRoute: typeof AppRoute;
     };
+    "/_app/series/$id": {
+      id: "/_app/series/$id";
+      path: "/series/$id";
+      fullPath: "/series/$id";
+      preLoaderRoute: typeof AppSeriesIdRouteImport;
+      parentRoute: typeof AppRoute;
+    };
     "/_app/videos/$id": {
       id: "/_app/videos/$id";
       path: "/videos/$id";
@@ -230,6 +249,7 @@ interface AppRouteChildren {
   AppShareRoute: typeof AppShareRoute;
   AppIndexRoute: typeof AppIndexRoute;
   AppConnectExtensionRoute: typeof AppConnectExtensionRoute;
+  AppSeriesIdRoute: typeof AppSeriesIdRoute;
   AppVideosIdRoute: typeof AppVideosIdRoute;
 }
 
@@ -240,6 +260,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppShareRoute: AppShareRoute,
   AppIndexRoute: AppIndexRoute,
   AppConnectExtensionRoute: AppConnectExtensionRoute,
+  AppSeriesIdRoute: AppSeriesIdRoute,
   AppVideosIdRoute: AppVideosIdRoute,
 };
 

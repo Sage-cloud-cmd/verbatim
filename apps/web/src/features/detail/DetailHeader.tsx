@@ -24,7 +24,8 @@ import { scheduleDelete } from "../library/deleteQueue";
 import { backFrom } from "../library/returnTo";
 import { hasUnsavedNotes } from "./Notes";
 
-const formats: { format: ExportFormat; label: string }[] = [
+/** The formats a transcript is exported in, as the menus list them. */
+export const exportFormats: { format: ExportFormat; label: string }[] = [
   { format: "md", label: "Markdown（笔记 + 转录）" },
   { format: "srt", label: "SRT 字幕" },
   { format: "vtt", label: "VTT 字幕" },
@@ -92,7 +93,7 @@ export function DetailBar({ video }: { video: VideoDetail }) {
   const exportItems = (
     <>
       <span className="menu-label">{ready ? "导出为" : "转录完成后才能导出"}</span>
-      {formats.map(({ format, label }) => (
+      {exportFormats.map(({ format, label }) => (
         <MenuItem
           key={format}
           disabled={!ready || exporter.isPending}
