@@ -195,7 +195,8 @@ function VideoCard({
 }) {
   const queryClient = useQueryClient();
   const title = splitHashtags(video.title);
-  const hashtags = shownTags(title.tags, category);
+  // A part of a series is named without its hashtags (its series' tag among them).
+  const hashtags = shownTags(video.series ? [] : title.tags, category);
   const status = cardStatus(video, workerDown);
   const to = { to: "/videos/$id", params: { id: video.id } } as const;
 

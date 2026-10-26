@@ -154,9 +154,12 @@ function Highlight({ text, term }: { text: string; term: string }) {
   );
 }
 
-/** Two lines at most; trailing hashtags quieter than the words. */
-function HitTitle({ title, term }: { title: string; term: string }) {
-  const { text, tags } = splitHashtags(title);
+/** Two lines at most; trailing hashtags quieter than the words (a part of a series has none). */
+function HitTitle({ title, term, part }: { title: string; term: string; part: boolean }) {
+  const split = splitHashtags(title);
+  const text = split.text;
+  // A part of a series is named without its hashtags; its series is said on the next line.
+  const tags = part ? [] : split.tags;
   return (
     <span className="hit-title" title={title}>
       <Highlight text={text} term={term} />
@@ -305,7 +308,7 @@ function HitRow({
       </Link>
       <div className="hit-body">
         <Link {...video} className="hit-head">
-          <HitTitle title={group.title} term={q} />
+          <HitTitle title={group.title} term={q} part={Boolean(group.series)} />
         </Link>
         {group.series ? (
           <Link

@@ -29,6 +29,7 @@ import { useClamped } from "../../lib/useClamped";
 import { scheduleDelete } from "../library/deleteQueue";
 import { backFrom } from "../library/returnTo";
 import { SeriesTrail } from "../series/SeriesNav";
+import { titleEdit } from "../series/view";
 import { hasUnsavedNotes } from "./Notes";
 
 /** The formats a transcript is exported in, as the menus list them. */
@@ -163,7 +164,8 @@ export function DetailBar({ video }: { video: VideoDetail }) {
 
 function Rename({ video, onDone }: { video: VideoDetail; onDone: () => void }) {
   const queryClient = useQueryClient();
-  const [title, setTitle] = useState(video.title);
+  // A part of a series is renamed without its hashtags, which go back on when it is saved.
+  const { initial, suffix } = titleEdit(video);
   const rename = useMutation({
     mutationFn: (next: string) =>
       api("patchVideo", { params: { id: video.id }, body: { title: next } }),
@@ -174,32 +176,63 @@ function Rename({ video, onDone }: { video: VideoDetail; onDone: () => void }) {
     onError: (e) =>
       toast.error(`改名失败：${describeError(e, { validation_failed: "标题需要 1 到 200 个字" })}`),
   });
+  return (
+    <TitleField
+      initial={initial}
+      maxLength={200 - suffix.length}
+      pending={rename.isPending}
+      onCancel={onDone}
+      onSave={(next) => {
+        if (!next || next === initial) onDone();
+        else rename.mutate(`${next}${suffix}`);
+      }}
+    />
+  );
+}
+
+/**
+ * A title being renamed in place: a textarea, so a long title can be read whole, where Enter
+ * saves (not the Enter that picks a candidate of a Chinese input method) and Esc cancels.
+ * `onSave` gets the text trimmed, possibly empty.
+ */
+export function TitleField({
+  initial,
+  maxLength,
+  pending,
+  placeholder,
+  onSave,
+  onCancel,
+}: {
+  initial: string;
+  maxLength: number;
+  pending: boolean;
+  placeholder?: string;
+  onSave: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const [title, setTitle] = useState(initial);
+  const fieldId = useId();
   function submit(event: FormEvent) {
     event.preventDefault();
-    const next = title.trim();
-    if (!next || next === video.title) {
-      onDone();
-      return;
-    }
-    rename.mutate(next);
+    onSave(title.trim());
   }
   return (
     <form className="rename" onSubmit={submit}>
-      <label className="sr-only" htmlFor="rename-input">
+      <label className="sr-only" htmlFor={fieldId}>
         标题
       </label>
-      {/* A textarea so a long title can be read whole while it is edited; Enter still saves. */}
       <textarea
-        id="rename-input"
+        id={fieldId}
         // biome-ignore lint/a11y/noAutofocus: the field appears because the person asked to edit it
         autoFocus
         rows={2}
         value={title}
-        maxLength={200}
+        maxLength={maxLength}
+        placeholder={placeholder}
         onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => setTitle(e.target.value.replace(/\s*[\r\n]+\s*/g, " "))}
         onKeyDown={(e) => {
-          if (e.key === "Escape") onDone();
+          if (e.key === "Escape") onCancel();
           // Enter that picks a candidate of a Chinese input method is not "save": Chrome marks
           // it `isComposing`, Safari ends the composition first and reports keyCode 229 instead.
           if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
@@ -207,13 +240,13 @@ function Rename({ video, onDone }: { video: VideoDetail; onDone: () => void }) {
             e.currentTarget.form?.requestSubmit();
           }
         }}
-        disabled={rename.isPending}
+        disabled={pending}
       />
       <div className="rename-actions">
-        <button type="submit" className="btn btn-primary" disabled={rename.isPending}>
-          {rename.isPending ? "保存中…" : "保存"}
+        <button type="submit" className="btn btn-primary" disabled={pending}>
+          {pending ? "保存中…" : "保存"}
         </button>
-        <button type="button" className="btn btn-gray" onClick={onDone} disabled={rename.isPending}>
+        <button type="button" className="btn btn-gray" onClick={onCancel} disabled={pending}>
           取消
         </button>
       </div>
@@ -261,7 +294,10 @@ export function VideoHeading({ video }: { video: VideoDetail }) {
   const [open, setOpen] = useState(false);
   const [titleEl, setTitleEl] = useState<HTMLElement | null>(null);
   const [tagsEl, setTagsEl] = useState<HTMLElement | null>(null);
-  const { text, tags } = splitHashtags(video.title);
+  const split = splitHashtags(video.title);
+  const text = split.text;
+  // A part of a series is named without its hashtags (its series' tag among them).
+  const tags = video.series ? [] : split.tags;
   const tagLine = tags.join(" ");
   const titleCut = useClamped(titleEl, open, text);
   const tagsCut = useClamped(tagsEl, open, tagLine);
