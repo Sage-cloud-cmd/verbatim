@@ -278,6 +278,20 @@ test("old lessons sharing a tag become one series in the order added; the course
   ]);
 });
 
+test("lessons in a series are not counted or listed under their hashtag; a lesson on its own is", async () => {
+  await server.library.importFromExtension("alice", lesson(1));
+  await server.library.importFromExtension("alice", lesson(2));
+  const { video: alone } = await server.library.importFromExtension("alice", lesson(3, null));
+  const categories = await server.library.libraryCategories("alice");
+  expect(categories).toMatchObject({ total: 3, untagged: 0, tags: [{ tag: "#大模型", count: 1 }] });
+  const listed = await server.library.listVideos("alice", {
+    limit: 10,
+    sort: "newest",
+    category: "#大模型",
+  });
+  expect(listed.items.map((video) => video.id)).toEqual([alone.id]);
+});
+
 // ---------------------------------------------------------------- names
 
 test("a series goes by the head of the source's title until renamed; a rename outlasts the source; an empty name goes back", async () => {
@@ -425,8 +439,9 @@ test("a filter shows a series when any part matches; pages go on from their curs
     ),
   ).toBe("validation_failed");
 
+  // A series' parts are under their series, not under its hashtag: an old link to it lists nothing.
   const tagged = await server.library.listLibraryItems("alice", { ...query, category: "#Codex课" });
-  expect(kinds(tagged.items)).toEqual(["series:Codex 课"]);
+  expect(tagged.items).toEqual([]);
 });
 
 // ---------------------------------------------------------------- a series

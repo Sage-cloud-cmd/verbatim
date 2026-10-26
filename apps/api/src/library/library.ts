@@ -767,6 +767,7 @@ export function createLibrary(deps: LibraryDeps): LibraryService {
       const date = query.dateField === "transcribed" ? video.transcribedAt : video.createdAt;
       return (
         inCategory(video, query.category) &&
+        (!isTagCategory(query.category) || video.series == null) &&
         (!query.platform || video.platform === query.platform) &&
         (!query.transcriptState || video.transcript.state === query.transcriptState) &&
         (sort !== "recent_transcript" || video.transcribedAt != null) &&
@@ -895,7 +896,10 @@ export function createLibrary(deps: LibraryDeps): LibraryService {
     },
 
     async libraryCategories(userId) {
-      return countCategories(everything(userId));
+      const all = everything(userId);
+      // A series' parts share its hashtag (`第一节 #课名`); the series is their category already.
+      const { tags } = countCategories(all.filter((video) => video.series == null));
+      return { ...countCategories(all), tags };
     },
 
     async getVideo(userId, id) {
@@ -1123,6 +1127,16 @@ function pageOf<T>(
     nextCursor: rest.length > limit && last ? encodeOrderCursor(last.key, sort, fingerprint) : null,
     total: listed.length,
   };
+}
+
+/** A hashtag category: series' parts are not counted or listed under one (their series is). */
+function isTagCategory(category: string | undefined): boolean {
+  return (
+    category !== undefined &&
+    category !== "active" &&
+    category !== "failed" &&
+    category !== "untagged"
+  );
 }
 
 /** A series as one thing in the library, from its row and its parts (in any order). */
