@@ -46,14 +46,14 @@ export function volcengineProblem(
   message: string | null,
 ): HttpProblem {
   const named = code !== null && /^\d{1,12}$/.test(code) ? `volc.${code}` : null;
-  const answer = (http: number, kept = named): HttpProblem => ({
+  const answer = (http: number, kept = named): HttpProblem & { kind: "status" } => ({
     kind: "status",
     status: http,
     code: kept,
   });
   const http4xx = status >= 400 && status < 500;
   if ((status === 403 || status === 429) && message !== null && QUOTA_WORDS.test(message)) {
-    return answer(status, "insufficient_user_quota");
+    return { ...answer(status), exhausted: true };
   }
   if (code === INVALID_KEY || status === 401) {
     return answer(status === 401 || status === 403 ? status : 401);
