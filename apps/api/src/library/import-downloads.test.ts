@@ -19,7 +19,11 @@ import {
 import { createLibrary } from "./library";
 
 /** One call of the adapter's download: what it was given, and the test deciding how it ends. */
-type Download = { mediaUrl: string; signal: AbortSignal; finish: (failure?: Error) => void };
+type Download = {
+  mediaUrls: readonly string[];
+  signal: AbortSignal;
+  finish: (failure?: Error) => void;
+};
 
 let server: ReturnType<typeof testServer>;
 let downloading: Download[];
@@ -28,7 +32,7 @@ let made: ImportDownloads[];
 
 /** Downloads that end when the test says so, or when they are called off. */
 const platforms = fakePlatforms({
-  downloadEphemeral(_source, mediaUrl, destDir, signal) {
+  downloadEphemeral(_source, mediaUrls, destDir, signal) {
     return new Promise((resolve, reject) => {
       signal.addEventListener("abort", () => reject(new JobFailure("canceled")), { once: true });
       const finish = (failure?: Error) => {
@@ -38,7 +42,7 @@ const platforms = fakePlatforms({
         writeFileSync(path, "the audio");
         resolve({ path, bytes: 9 });
       };
-      downloading.push({ mediaUrl, signal, finish });
+      downloading.push({ mediaUrls, signal, finish });
     });
   },
 });
@@ -81,13 +85,19 @@ function setup(options: Partial<ImportDownloadsDeps> = {}) {
 }
 
 const SIGNED = "https://encrypt-k-vod.xet.tech/9764/audio.mp3?sign=SIGNED-SECRET-123&t=66f0";
+const BACKUP = "https://ttv-tos.xet.tech/lookback/index.m3u8?sign=SIGNED-SECRET-456&t=66f0";
 
-function lesson(n: number, mediaUrl = SIGNED): ImportRequest {
+function lesson(
+  n: number,
+  mediaUrl = SIGNED,
+  backupMediaUrls?: string[],
+): Extract<ImportRequest, { kind: "media" }> {
   return {
     kind: "media",
     pageUrl: `https://appabc.h5.xet.pomoho.com/p/course/video/v_66a1b2c3d4e${n}`,
     title: `第 ${n} 课`,
     mediaUrl,
+    ...(backupMediaUrls ? { backupMediaUrls } : {}),
   };
 }
 
@@ -180,7 +190,8 @@ test("the signed address stays in the download: not in the database, the log, or
     spyOn(console, level).mockImplementation(() => {}),
   );
   try {
-    const kept = await library.importFromExtension("alice", lesson(1));
+    // A replay's other lines go to the adapter after the first, kept no more than it is.
+    const kept = await library.importFromExtension("alice", lesson(1, SIGNED, [BACKUP]));
     downloading[0]?.finish();
     const failed = await library.importFromExtension("alice", lesson(2));
     downloading[1]?.finish(new JobFailure("source_unavailable", `gone: ${SIGNED}`));
@@ -200,8 +211,8 @@ test("the signed address stays in the download: not in the database, the log, or
       ...said,
     ].join("\n");
     // The address did reach the adapter, and failures were logged: there was something to leak.
-    expect({ given: downloading.map((d) => d.mediaUrl), logged: logged.length > 0 }).toEqual({
-      given: [SIGNED, SIGNED, SIGNED],
+    expect({ given: downloading.map((d) => d.mediaUrls), logged: logged.length > 0 }).toEqual({
+      given: [[SIGNED, BACKUP], [SIGNED], [SIGNED]],
       logged: true,
     });
     expect(everywhere).not.toContain("SIGNED-SECRET");
@@ -227,12 +238,12 @@ test("asking again while the audio downloads gives the same video and downloads 
     reused: retried.reused,
     same: retried.video.id === first.video.id,
     transcript: retried.video.transcript,
-    given: downloading.map((d) => d.mediaUrl),
+    given: downloading.map((d) => d.mediaUrls),
   }).toEqual({
     reused: true,
     same: true,
     transcript: { state: "fetching" },
-    given: [SIGNED, fresh],
+    given: [[SIGNED], [fresh]],
   });
   // Whatever original an earlier try left is replaced by what was just downloaded.
   const originals = join(server.paths.sources, first.video.id);

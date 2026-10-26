@@ -17,7 +17,7 @@ import { type DataPaths, type Db, finishJob, newId, releaseJob, renewLease } fro
  * reason. If the API dies, the lease runs out, the queue takes the job back, and the worker that
  * claims it finds no audio and says so.
  *
- * The signed address is passed to the adapter and kept nowhere else: not in the database, not in
+ * The signed addresses are passed to the adapter and kept nowhere else: not in the database, not in
  * a log line, not in a failure (the adapter's own message is never passed on).
  */
 
@@ -47,8 +47,11 @@ export type ImportDownload = {
   jobId: string;
   videoId: string;
   source: RecognizedSource;
-  /** The signed address: lives in this one download and nowhere else. */
-  mediaUrl: string;
+  /**
+   * The signed addresses, the import's `mediaUrl` then its `backupMediaUrls`: they live in this
+   * one download and nowhere else.
+   */
+  mediaUrls: readonly [string, ...string[]];
 };
 
 export type ImportDownloadsDeps = {
@@ -59,7 +62,12 @@ export type ImportDownloadsDeps = {
   /** A lease not renewed within this long is taken back by the queue (as for a worker). */
   leaseMs?: number;
   renewEveryMs?: number;
-  /** A download is given up after this long. */
+  /**
+   * A download is given up after this long, backup lines included. Default 20 minutes: a 3-hour
+   * 小鹅通 replay (about 3 GB of segments, sound and video together) takes about 7 minutes on its
+   * slowest line, and a line that fails late leaves the next one time to finish (the adapter
+   * gives each address at most 15).
+   */
   timeoutMs?: number;
   /** One line for the server log: ids and codes only. */
   log?: (message: string) => void;
@@ -70,7 +78,7 @@ export function createImportDownloads(deps: ImportDownloadsDeps) {
   const now = deps.now ?? Date.now;
   const leaseMs = deps.leaseMs ?? 90_000;
   const renewEveryMs = deps.renewEveryMs ?? 20_000;
-  const timeoutMs = deps.timeoutMs ?? 10 * 60_000;
+  const timeoutMs = deps.timeoutMs ?? 20 * 60_000;
   const log = deps.log ?? ((message: string) => console.log(message));
   const owner = `api:${process.pid}:${newId().slice(0, 6)}`;
   /** Downloads under way, by job: how to call each off, and when it is over. */
@@ -112,7 +120,7 @@ export function createImportDownloads(deps: ImportDownloadsDeps) {
     const dir = join(paths.incoming, task.jobId);
     try {
       mkdirSync(dir, { recursive: true });
-      const file = await platforms.downloadEphemeral(task.source, task.mediaUrl, dir, signal);
+      const file = await platforms.downloadEphemeral(task.source, task.mediaUrls, dir, signal);
       if (over()) return;
       if (!handOver(task, file.path)) log(`import ${task.jobId}: no longer wanted, audio dropped`);
     } catch (error) {

@@ -15,6 +15,9 @@ export function loadPlatforms(env: Record<string, string | undefined> = process.
   return createPlatforms({
     maxDurationMs: runtimeConfig(env).maxDurationMs,
     maxDownloadBytes: intFromEnv(env, "VERBATIM_MAX_UPLOAD_MB", 4096) * 1024 * 1024,
+    // A 小鹅通 replay's segments carry the video too: what one line may send, and how many at once.
+    maxReplayBytes: intFromEnv(env, "VERBATIM_MAX_REPLAY_MB", 3072) * 1024 * 1024,
+    replayConcurrency: intFromEnv(env, "VERBATIM_REPLAY_CONCURRENCY", 6, 1, 16),
     ffmpegPath: env.VERBATIM_FFMPEG || "ffmpeg",
     ffprobePath: env.VERBATIM_FFPROBE || "ffprobe",
     // A whole User-Agent for Douyin, for when the dated Chrome one stops being accepted.
