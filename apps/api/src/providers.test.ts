@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import type { Credentials } from "@verbatim/core";
+import { saveProviderRow } from "@verbatim/db";
 import { fakePlatforms } from "@verbatim/db/testing";
 import { testServer } from "./testing";
 
@@ -253,4 +254,24 @@ test("a speech-only provider is refused for the notes slot, and nothing is calle
   expect(calls).toEqual([]);
   expect((await alice("GET", "")).body.slots).toEqual([]);
   expect((await alice("PUT", "/asr_primary", { ...volc, apiKey: BAILIAN })).status).toBe(200);
+});
+
+test("a lone 兜底 whose key no longer opens leaves the page readable, as it is", async () => {
+  const { api, as } = recording();
+  const person = await api.signedIn();
+  const alice = as(person);
+  // Stored before deleting 先用 moved the 兜底 up, sealed under a secret the server no longer has.
+  saveProviderRow(api.db, {
+    userId: person.id,
+    slot: "asr_backup",
+    provider: "siliconflow",
+    baseUrl: null,
+    model: "m",
+    apiKeyCipher: "broken",
+    keyHint: "",
+    updatedAt: new Date(),
+  });
+  const read = await alice("GET", "");
+  expect(read.status).toBe(200);
+  expect(read.body.slots.map((s: { slot: string }) => s.slot)).toEqual(["asr_backup"]);
 });

@@ -1833,3 +1833,28 @@ test("调换先后 or deleting 先用 while 先用 is recognizing still gives th
     }
   }
 });
+
+test("a 先用 saved again while 先用 is recognizing is tried too, and the 兜底 still gets its turn", async () => {
+  configure("asr_primary", "u-primary", "dashscope");
+  configure("asr_backup", "u-backup");
+  const used: string[] = [];
+  const platforms = fakePlatforms();
+  const answered: Platforms = {
+    ...platforms,
+    async transcribe(audio, credentials, ...rest) {
+      used.push(credentials.apiKey);
+      if (credentials.apiKey === "u-primary") {
+        // Saved again with a new key meanwhile; that one fails as well.
+        deleteProviderRow(db, "u", "asr_primary");
+        configure("asr_primary", "u-primary2", "dashscope", "u", new Date(Date.now() + 5));
+        throw arrears();
+      }
+      if (credentials.apiKey === "u-primary2") throw arrears();
+      return platforms.transcribe(audio, credentials, ...rest);
+    },
+  };
+  queueVideo("v-resaved");
+  await oneWorker(answered)();
+  expect(used).toEqual(["u-primary", "u-primary2", "u-backup"]);
+  expect(findTranscript(db, "v-resaved")?.engine).toBe("siliconflow/asr_backup-model");
+});

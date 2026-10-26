@@ -120,7 +120,10 @@ export function classifyProblem(problem: HttpProblem): FailureClass {
   switch (problem.kind) {
     case "status": {
       const { status, code } = problem;
-      const quotaCode = code !== null && QUOTA_CODES.has(code);
+      // `quota_exceeded` is ElevenLabs' used-up credits (401); a gateway answering 429 with it
+      // means a pace limit, so with 429 it is not about money.
+      const quotaCode =
+        code !== null && QUOTA_CODES.has(code) && !(code === "quota_exceeded" && status === 429);
       const said = problem.exhausted === true;
       if (
         status === 402 ||

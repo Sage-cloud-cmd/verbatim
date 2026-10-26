@@ -39,7 +39,7 @@ const INVALID_KEY = "45000010";
  * about money only. "quota" is not one: its limits on pace say "quota exceeded" too.
  */
 const MONEY_WORDS =
-  /欠费|余额|arrear|(?:insufficient|no|low|negative)[\s_-]*(?:account[\s_-]*)?(?:balance|quota|funds?|credits?)|balance[\s_-]*(?:is[\s_-]*)?(?:insufficient|not[\s_-]*enough|exhausted)/i;
+  /欠费|余额|arrear|\b(?:insufficient|no|low|negative)[\s_-]*(?:account[\s_-]*)?(?:balance|quota|funds?|credits?)\b|\bbalance[\s_-]*(?:is[\s_-]*)?(?:insufficient|not[\s_-]*enough|exhausted)/i;
 /**
  * `quota exceeded for types: <type>` (reported for its other speech APIs; not documented for this
  * one): too many requests side by side or per second, so about pace, unless the type is one that

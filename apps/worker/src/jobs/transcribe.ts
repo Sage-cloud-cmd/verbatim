@@ -418,7 +418,10 @@ async function recognizeSpeech(
       (row): row is ProviderRow => row !== undefined && !tried.has(savingOf(row)),
     ) ?? null;
   try {
-    for (let turn = 0; turn < ASR_SLOTS.length; turn++) {
+    // One turn more than there are slots: a 先用 saved again while this runs is a new setting to
+    // try, and the 兜底 still gets its turn after it.
+    const turns = ASR_SLOTS.length + 1;
+    for (let turn = 0; turn < turns; turn++) {
       const row = untried();
       if (row === null) break;
       tried.add(savingOf(row));
@@ -444,7 +447,7 @@ async function recognizeSpeech(
           {
             ...(handedOn === null ? {} : { unfinished: handedOn }),
             // Another setting not tried yet is who may take over when this provider looks down.
-            handOver: untried() !== null,
+            handOver: turn + 1 < turns && untried() !== null,
             log,
           },
         );
