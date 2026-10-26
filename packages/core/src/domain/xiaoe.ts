@@ -52,37 +52,59 @@ export function xiaoeLiveUrl(appId: string, aliveId: string): string | null {
 }
 
 /**
- * Where 小鹅通 serves a finished live lesson's replay. The live page asks
+ * Where 小鹅通 serves a finished live lesson's replay segments. The live page asks
  * `/_alive/api/get_lookback_list` (its signed-in viewer's own request) and gets one signed HLS
  * playlist per line: 字节 (`byte`), 腾讯 (`tx`), 华为 (`hw`). Each is a finished (`ENDLIST`),
- * unencrypted list of MPEG-TS segments carrying video and audio together, the segments relative
- * to the playlist and signed the same way, valid about 12 hours. Seen on a real replay
- * (2026-10-26); no line offered a lower quality or a separate audio track.
+ * unencrypted list of MPEG-TS segments carrying video and audio together, signed, valid about
+ * 12 hours. No line offered a lower quality or a separate audio track. Seen on 8 real replays
+ * of one shop (2026-10-26), in two shapes:
+ * - the playlist on the line's own CDN host, its segments relative to it;
+ * - the playlist on `live-ex-speed.xiaoeknow.com`, its segments absolute on the line's CDN host,
+ *   with `#EXT-X-DISCONTINUITY` where recordings were joined; a clip joined at the end came from
+ *   the line's VOD host (byte `btt-vod.xiaoeknow.com`, tx `encrypt-k-vod.xet.tech`, hw
+ *   `c-vod.hw-cdn.xiaoeknow.com`), still plain TS.
  */
-export const XIAOE_REPLAY_HOSTS: readonly string[] = [
+export const XIAOE_REPLAY_SEGMENT_HOSTS: readonly string[] = [
   "v-tos-k.xiaoeknow.com",
   "ttv-tos.xet.tech",
   "htv-tos.xet.tech",
+  "btt-vod.xiaoeknow.com",
+  "encrypt-k-vod.xet.tech",
+  "c-vod.hw-cdn.xiaoeknow.com",
 ];
 
-function onReplayHost(url: URL, extension: string): boolean {
+/** Where a replay's playlist itself may be: the lines' CDN hosts, or the joining service. */
+export const XIAOE_REPLAY_PLAYLIST_HOSTS: readonly string[] = [
+  "v-tos-k.xiaoeknow.com",
+  "ttv-tos.xet.tech",
+  "htv-tos.xet.tech",
+  "live-ex-speed.xiaoeknow.com",
+];
+
+function onReplayHost(url: URL, hosts: readonly string[], extension: string): boolean {
   const host = url.hostname.toLowerCase().replace(/\.$/, "");
   return (
     url.protocol === "https:" &&
     url.username === "" &&
     url.password === "" &&
     url.port === "" &&
-    XIAOE_REPLAY_HOSTS.includes(host) &&
+    hosts.includes(host) &&
     url.pathname.toLowerCase().endsWith(extension)
   );
 }
 
-/** A replay playlist: https, no credentials or port, on `XIAOE_REPLAY_HOSTS`, an `.m3u8` path. */
+/**
+ * A replay playlist: https, no credentials or port, on `XIAOE_REPLAY_PLAYLIST_HOSTS`, an `.m3u8`
+ * path.
+ */
 export function isXiaoeReplayPlaylist(url: URL): boolean {
-  return onReplayHost(url, ".m3u8");
+  return onReplayHost(url, XIAOE_REPLAY_PLAYLIST_HOSTS, ".m3u8");
 }
 
-/** One of a replay's segments: the same checks as the playlist, a `.ts` path. */
+/**
+ * One of a replay's segments: the same checks, on `XIAOE_REPLAY_SEGMENT_HOSTS`, a `.ts` path. A
+ * segment need not be on its playlist's host (see above).
+ */
 export function isXiaoeReplaySegment(url: URL): boolean {
-  return onReplayHost(url, ".ts");
+  return onReplayHost(url, XIAOE_REPLAY_SEGMENT_HOSTS, ".ts");
 }
