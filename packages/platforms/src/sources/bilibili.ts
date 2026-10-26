@@ -124,6 +124,8 @@ type Part = {
   title: string;
   durationMs: number;
   coverUrl: string | null;
+  /** The video's parts as a series, when it has several (`FetchedMedia.series`). */
+  series: FetchedMedia["series"];
 };
 
 /**
@@ -205,6 +207,16 @@ async function view(
     title: clipTitle(pages.length > 1 ? partTitle(title, partName) : title),
     durationMs: Number.isFinite(seconds) ? Math.round(seconds * 1000) : 0,
     coverUrl: bilibiliCover(data.pic),
+    series:
+      pages.length > 1
+        ? {
+            key: `bilibili:${id.toLowerCase()}`,
+            title: partTitle(title, ""),
+            index: page,
+            total: pages.length,
+            url: `https://www.bilibili.com/video/${id}`,
+          }
+        : null,
   };
 }
 
@@ -289,6 +301,7 @@ async function episode(
     title: clipTitle(names.filter((name) => name !== "").join(" · ") || "B 站视频"),
     durationMs: typeof found.duration === "number" ? Math.round(found.duration) : 0,
     coverUrl: bilibiliCover(found.cover),
+    series: null,
   };
 }
 
@@ -468,6 +481,7 @@ export async function fetchBilibili(
         subtitles: null,
         coverUrl: part.coverUrl,
         coverPath: null,
+        series: part.series,
       };
     } finally {
       await rm(dest, { force: true });

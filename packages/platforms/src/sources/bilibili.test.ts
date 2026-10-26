@@ -131,6 +131,14 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchBilibili", () => {
     });
     const media = await fetched;
     expect(media.title).toBe("第二集 #合集标题");
+    // The parts are one series, keyed by the video and pointing at its first part.
+    expect(media.series).toEqual({
+      key: "bilibili:bv1gj411x7h7",
+      title: "合集标题",
+      index: 2,
+      total: 2,
+      url: "https://www.bilibili.com/video/BV1GJ411x7h7",
+    });
     expect(Math.abs(media.durationMs - 2_000)).toBeLessThan(150);
     expect(media.subtitles).toBeNull();
     expect(media.coverUrl).toBe("https://i0.hdslb.com/bfs/archive/cover.jpg");
@@ -158,7 +166,9 @@ describe.skipIf(!ffmpeg || !ffprobe)("fetchBilibili", () => {
         }),
       "https://good.example.com/a.m4s": tone,
     });
-    expect((await media).title).toBe("单集标题");
+    const single = await media;
+    expect(single.title).toBe("单集标题");
+    expect(single.series ?? null).toBeNull();
   });
 
   test("a bangumi episode, here a trailer among the extras, is fetched through its own request", async () => {
