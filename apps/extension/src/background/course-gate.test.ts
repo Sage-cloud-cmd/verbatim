@@ -7,11 +7,17 @@ const LESSON =
 const MP3 = "https://encrypt-k-vod.xet.tech/9764/b939/v.f1010.mp3?sign=s&t=6adf7bae";
 const XC_MP4 = `https://img.ixuecheng.cn/upload/videos/2026/09/${"0".repeat(32)}.mp4`;
 
-const media = (pageUrl: string, mediaUrl = MP3) => ({
+const LIVE = "https://appezrn4igg1968.h5.xet.pomoho.com/p/course/alive/l_692d35fee4b0694ca14f0eed";
+const replay = (host: string) => `https://${host}/9764/x/playlist_eof.m3u8?sign=s&t=6adf7bae&us=u`;
+const BYTE = replay("v-tos-k.xiaoeknow.com");
+const LINES = [replay("ttv-tos.xet.tech"), replay("htv-tos.xet.tech")];
+
+const media = (pageUrl: string, mediaUrl = MP3, backupMediaUrls?: string[]) => ({
   kind: "media",
   pageUrl,
   title: "什么是MCP",
   mediaUrl,
+  ...(backupMediaUrls ? { backupMediaUrls } : {}),
 });
 
 test("a 小鹅通 course tab hands over its own shop's lessons, with their MP3", () => {
@@ -34,6 +40,33 @@ test("a 小鹅通 course tab cannot speak for another shop, another page or anot
   ).toBeNull();
   // A link would have the server fetch a page that needs the viewer's login.
   expect(courseRequest(SHOP, { kind: "link", pageUrl: LESSON })).toBeNull();
+});
+
+test("a 小鹅通 course tab hands over its shop's live lessons with their replay playlists", () => {
+  expect(courseLesson(SHOP, LIVE)).toBe(true);
+  expect(courseRequest(SHOP, media(LIVE, BYTE, LINES))).toMatchObject({
+    pageUrl: LIVE,
+    mediaUrl: BYTE,
+    backupMediaUrls: LINES,
+  });
+  expect(courseRequest(SHOP, media(LIVE, BYTE))).toMatchObject({ mediaUrl: BYTE });
+  expect(courseLesson(SHOP, LIVE.replace("appezrn4igg1968", "apphxnsyo2v3845"))).toBe(false);
+});
+
+test("the two kinds of 小鹅通 lesson never take each other's addresses", () => {
+  // A live lesson with an MP3, a video lesson with a playlist or with backups.
+  expect(courseRequest(SHOP, media(LIVE, MP3))).toBeNull();
+  expect(courseRequest(SHOP, media(LIVE, BYTE, [MP3]))).toBeNull();
+  expect(courseRequest(SHOP, media(LESSON, BYTE))).toBeNull();
+  expect(courseRequest(SHOP, media(LESSON, MP3, [MP3]))).toBeNull();
+  // Every line must be on a replay host, as a playlist.
+  expect(courseRequest(SHOP, media(LIVE, BYTE, ["https://evil.example/p.m3u8"]))).toBeNull();
+  expect(
+    courseRequest(SHOP, media(LIVE, replay("v-tos-k.xiaoeknow.com").replace(".m3u8", ".ts"))),
+  ).toBeNull();
+  // A video id under the live path, and a live id under the video path, are no lessons.
+  expect(courseLesson(SHOP, LESSON.replace("/video/", "/alive/"))).toBe(false);
+  expect(courseLesson(SHOP, LIVE.replace("/alive/", "/video/"))).toBe(false);
 });
 
 test("a 学丞 course tab hands over its lesson MP4 as a link, and nothing of 小鹅通's", () => {
