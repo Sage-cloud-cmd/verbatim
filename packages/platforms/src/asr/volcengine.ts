@@ -1,4 +1,4 @@
-import type { Credentials } from "@verbatim/core";
+import { type Credentials, JobFailure } from "@verbatim/core";
 import {
   HttpFailure,
   type HttpProblem,
@@ -65,6 +65,34 @@ export function volcengineProblem(
 }
 
 /**
+ * A header as the server meant it: `fetch` hands header bytes over one character per byte, so
+ * UTF-8 text (a message in Chinese) arrives garbled unless it is decoded again.
+ */
+function utf8Header(raw: string | null): string | null {
+  if (raw === null || raw.trim() === "") return null;
+  if ([...raw].some((char) => char.charCodeAt(0) > 0xff)) return raw;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(
+      Uint8Array.from(raw, (char) => char.charCodeAt(0)),
+    );
+  } catch {
+    return raw;
+  }
+}
+
+/** A refusal's message from its body, when the header had none: `{message}` or `{header:{message}}`. */
+async function bodyMessage(exchange: Exchange): Promise<unknown> {
+  try {
+    const payload: unknown = JSON.parse(new TextDecoder().decode(await exchange.bytes(16 * 1024)));
+    if (!isRecord(payload)) return null;
+    return payload.message ?? (isRecord(payload.header) ? payload.header.message : null);
+  } catch (error) {
+    if (error instanceof JobFailure) throw error;
+    return null;
+  }
+}
+
+/**
  * One recognition request, its attempts each with a request id of their own. Returns the answer's
  * body, or null for audio it heard no speech in. Redirects are refused, never followed; the key
  * goes in a header to this one host only and is cut out of anything kept from the answer.
@@ -113,7 +141,8 @@ async function recognize(
         if (ok && (code === OK || code === null)) {
           return parseJson(await exchange.bytes(policy.maxBytes));
         }
-        const message = providerSentence(exchange.header("X-Api-Message"), credentials.apiKey);
+        const said = utf8Header(exchange.header("X-Api-Message")) ?? (await bodyMessage(exchange));
+        const message = providerSentence(said, credentials.apiKey);
         throw new HttpFailure(volcengineProblem(status, code, message), message);
       } finally {
         exchange.close();
