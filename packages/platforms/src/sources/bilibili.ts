@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { FetchedMedia, Progress, RecognizedSource } from "@verbatim/core";
-import { JobFailure } from "@verbatim/core";
+import { JobFailure, partTitle } from "@verbatim/core";
 import { abortFailure, HttpFailure } from "../failures";
 import { prepareAudio, tooLong } from "../media/prepare";
 import { type MediaTools, probeDurationMs } from "../media/tools";
@@ -167,7 +167,20 @@ async function videoInfo(
   return { ...data, aid: data.aid };
 }
 
-/** Reads the video and the requested part. Multi-part titles become "标题 · 分 P 名". */
+function videoTitle(data: Record<string, unknown>): string {
+  return text(data.title) || "B 站视频";
+}
+
+/** Seconds as Bilibili gives them, in milliseconds; null when there are none. */
+function durationOf(value: unknown): number | null {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) : null;
+}
+
+/**
+ * Reads the video and the requested part. A part of a multi-part video is called by core's
+ * `partTitle` (`分 P 名 #系列标签`), so all its parts share a category.
+ */
 async function view(
   ctx: BilibiliHttp,
   id: string,
@@ -177,8 +190,7 @@ async function view(
 ): Promise<Part> {
   const data = await videoInfo(ctx, id, cookie, signal);
   const pages = Array.isArray(data.pages) ? data.pages.filter(isRecord) : [];
-  const title =
-    typeof data.title === "string" && data.title.trim() !== "" ? data.title.trim() : "B 站视频";
+  const title = videoTitle(data);
   let part: Record<string, unknown>;
   if (pages.length === 0) part = { cid: data.cid, part: null, duration: data.duration };
   else if (page <= pages.length) part = pages[page - 1] ?? {};
@@ -190,10 +202,43 @@ async function view(
     aid: data.aid,
     cid: part.cid,
     epId: null,
-    title: clipTitle(pages.length > 1 && partName !== "" ? `${title} · ${partName}` : title),
+    title: clipTitle(pages.length > 1 ? partTitle(title, partName) : title),
     durationMs: Number.isFinite(seconds) ? Math.round(seconds * 1000) : 0,
     coverUrl: bilibiliCover(data.pic),
   };
+}
+
+/**
+ * A video's title and its parts (分 P) in order, from the same `view` request its audio starts
+ * with. Only a `/video/…` link has parts: a bangumi link is refused, whatever the work is.
+ */
+export async function bilibiliParts(
+  ctx: BilibiliHttp,
+  cookies: GuestCookie,
+  source: RecognizedSource,
+  signal: AbortSignal,
+): Promise<{ title: string; parts: { p: number; name: string; durationMs: number | null }[] }> {
+  const target = source.platform === "bilibili" ? parseCanonical(source.canonicalUrl) : null;
+  if (target?.kind !== "video") {
+    throw new JobFailure(
+      "source_unsupported",
+      "只有 B 站普通视频（/video/BV…）有分 P；番剧请打开要转的那一集，再复制它的链接",
+    );
+  }
+  const cookie = await cookies.get(ctx, signal);
+  const data = await videoInfo(ctx, target.id, cookie, signal);
+  const pages = records(data.pages);
+  const parts =
+    pages.length === 0
+      ? [{ p: 1, name: "", durationMs: durationOf(data.duration) }]
+      : pages.map((page, index) => ({
+          p: index + 1,
+          name: text(page.part),
+          durationMs: durationOf(
+            pages.length === 1 ? (page.duration ?? data.duration) : page.duration,
+          ),
+        }));
+  return { title: videoTitle(data), parts };
 }
 
 /**

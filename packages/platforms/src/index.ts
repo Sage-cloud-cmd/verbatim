@@ -9,7 +9,7 @@ import { prepareAudio } from "./media/prepare";
 import { steadyProgress } from "./progress";
 import { listModels, testProvider } from "./providers/settings";
 import { createRecognizer } from "./recognize";
-import { fetchBilibili, GuestCookie } from "./sources/bilibili";
+import { bilibiliParts, fetchBilibili, GuestCookie } from "./sources/bilibili";
 import { fetchCover, findCover } from "./sources/covers";
 import { fetchDouyin } from "./sources/douyin";
 import { DouyinGate } from "./sources/douyin-gate";
@@ -109,6 +109,8 @@ export function createPlatforms(options: PlatformsConfig = {}): Platforms {
       fetchCover({ ...providerHttp, tools }, url, destDir, signal),
 
     findCover: (video, signal) => findCover(platformHttp, cookies, video, signal),
+
+    bilibiliParts: (source, signal) => bilibiliParts(platformHttp, cookies, source, signal),
 
     transcribe: (audio, credentials, signal, onProgress, onPartial, options) =>
       transcribe(
