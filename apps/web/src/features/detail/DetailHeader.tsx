@@ -22,6 +22,7 @@ import {
 import { useClamped } from "../../lib/useClamped";
 import { scheduleDelete } from "../library/deleteQueue";
 import { backFrom } from "../library/returnTo";
+import { SeriesTrail } from "../series/SeriesNav";
 import { hasUnsavedNotes } from "./Notes";
 
 /** The formats a transcript is exported in, as the menus list them. */
@@ -260,6 +261,7 @@ export function VideoHeading({ video }: { video: VideoDetail }) {
   const toggle = () => setOpen((o) => !o);
   return (
     <div className="heading">
+      {video.series ? <SeriesTrail series={video.series} /> : null}
       <div className="heading-meta">
         <span>{platformLabel[video.platform]}</span>
         {video.durationMs !== null ? (
