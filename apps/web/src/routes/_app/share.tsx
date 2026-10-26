@@ -110,7 +110,7 @@ function NoLink() {
         <Icon name="link_off" />
       </span>
       <h1>没找到视频链接</h1>
-      <p>分享过来的内容里没有链接。可以在 App 里点「分享」→「复制链接」，再到视频库粘贴。</p>
+      <p>在 App 里点「复制链接」，再到视频库粘贴。</p>
       <Link to="/" className="btn btn-card">
         回到视频库
       </Link>

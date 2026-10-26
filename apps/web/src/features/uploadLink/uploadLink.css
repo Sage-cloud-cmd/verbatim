@@ -24,13 +24,6 @@
   flex: 1;
   padding: 44px 0 32px;
 }
-.ulink-foot {
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--mute-2);
-  text-align: center;
-  text-wrap: balance;
-}
 .ulink h1 {
   font-size: 28px;
   line-height: 1.25;
@@ -58,11 +51,9 @@
 .ulink-open > .eyebrow {
   color: var(--accent);
 }
-.ulink-lead {
+/* The title, then the button: room between them. */
+.ulink-open > h1 {
   margin-bottom: 12px;
-  font-size: 15px;
-  line-height: 1.7;
-  color: var(--mute);
 }
 /* The one thing to do here: as tall as a thumb, as wide as the column. */
 .ulink-pick {

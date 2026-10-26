@@ -27,7 +27,6 @@ function MobilePage() {
       <TopBarBack label="返回视频库" />
       <header className="mobile-head">
         <h1>{page.title}</h1>
-        <p>{page.lead}</p>
       </header>
       <DeepTutorCard />
       <SavingSection system={system} onSystem={setSystem} />

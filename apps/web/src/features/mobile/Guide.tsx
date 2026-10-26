@@ -103,9 +103,6 @@ export function DeepTutorCard() {
         </span>
         <div>
           <h2>{deepTutor.title}</h2>
-          <p>
-            <Words text={deepTutor.body} />
-          </p>
         </div>
       </div>
       {[deepTutor.links, deepTutor.files].map((group) => (
@@ -175,7 +172,7 @@ function HomeScreenCard({ env, system }: { env: BrowserEnv; system: MobileOs }) 
     const link = `${window.location.origin}/mobile`;
     return (
       <div className="m-card">
-        <CardHead icon="open_in_new" title={open.title} sub={open.body} />
+        <CardHead icon="open_in_new" title={open.title} />
         <Steps recipe={open} />
         <div className="copy-row">
           <code>{link}</code>
@@ -211,14 +208,14 @@ function HomeScreenCard({ env, system }: { env: BrowserEnv; system: MobileOs }) 
 
   return (
     <div className="m-card">
-      <CardHead icon="smartphone" title={homeScreenCopy.title} sub={homeScreenCopy.body} />
+      <CardHead icon="smartphone" title={homeScreenCopy.title} />
       {install ? (
         <>
           <button
             type="button"
             className="btn btn-primary m-wide"
             onClick={async () => {
-              if (await install()) toast.success("已安装，以后从桌面打开 Verbatim");
+              if (await install()) toast.success("已安装到桌面");
             }}
           >
             <Icon name="download" />
@@ -239,7 +236,6 @@ export function DirectSection({ env, system }: { env: BrowserEnv; system: Mobile
     <section className="m-section" aria-labelledby={headingId}>
       <div className="m-section-head">
         <h2 id={headingId}>{direct.title}</h2>
-        <p>{direct.lead}</p>
       </div>
       <HomeScreenCard env={env} system={system} />
       <ul className="m-card m-rows">
