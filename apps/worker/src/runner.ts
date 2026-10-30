@@ -50,6 +50,7 @@ export function createWorker(deps: WorkerDeps) {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((message: string) => console.log(message));
   const running = new Map<string, Running>();
+  const lentInFlight = new Map<string, number>();
   const timers: ReturnType<typeof setInterval>[] = [];
   let stopping = false;
   let ticking = false;
@@ -112,6 +113,7 @@ export function createWorker(deps: WorkerDeps) {
       workDir,
       progress: progressReporter(job),
       now,
+      lentInFlight,
     };
     try {
       await (job.kind === "transcribe" ? runTranscribe(ctx) : runNotes(ctx));

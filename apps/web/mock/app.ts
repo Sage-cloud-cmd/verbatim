@@ -2,10 +2,14 @@
 // Every JSON response is parsed with the route's `response` schema before it is sent; a mismatch
 // becomes a 500 so drift from the contract shows up immediately.
 import {
+  type AdminInvite,
   ApiError,
   type ApiErrorCode,
   apiErrorStatus,
   type ExportFormat,
+  INVITE_HEADER,
+  type InviteInfo,
+  type InviteState,
   type LibrarySort,
   type Limits,
   type MediaCleared,
@@ -32,11 +36,16 @@ import {
 import {
   compareOrder,
   countCategories,
+  DEFAULT_SPONSOR_MONTHLY_MINUTES,
   formatTimestamp,
   inCategory,
+  meteredSeconds,
+  minutesOf,
   noAudioReason,
   type OrderKey,
   orderKey,
+  overAllowance,
+  quotaExceededDetail,
 } from "@verbatim/core";
 import type { z } from "zod";
 import { serveDownloads } from "./downloads";
@@ -60,6 +69,7 @@ import {
   seedUsers,
   seedVideos,
   speechModels,
+  type TranscriptJob,
 } from "./fixtures";
 import { mockSystemStatus } from "./system";
 
@@ -89,6 +99,8 @@ type Ctx<N extends RouteName> = {
   /** The person the request acts for (session user, or extension token owner). */
   me: MockUser;
   req: Request;
+  /** Headers to send with the JSON reply, like the server's: the session a new account gets. */
+  responseHeaders: Headers;
 };
 type Routes = typeof routes;
 
@@ -112,7 +124,30 @@ export type MockOptions = {
   mediaRetentionDays?: MediaRetentionDays;
   /** The extension version /downloads offers (default 0.2.2); null: no release, like a fresh server. */
   extensionLatest?: string | null;
+  /**
+   * The DeepTutor this server feeds (`DeepTutorStatus` in the contract); `off`, the default here,
+   * is a server connected to none, and `true` is `ok`. A new account continues into it, and
+   * `/sso/deeptutor` opens it: `ok` at once (a first time takes a moment), `slow` after several
+   * seconds, `failing` never (DeepTutor is down, and the admin page says so). `no-models`: people
+   * get in, and the admin page warns that there is no model to lend.
+   */
+  deeptutor?: MockDeepTutor | boolean;
+  /**
+   * Lent keys (`Sponsorship` in the contract) when the mock starts. `on`: 站长 lends, and 小林
+   * (no keys of her own) has used part of this month's allowance. `used-up`: she has used all of
+   * it, and has a video that failed for that reason.
+   */
+  sponsor?: MockSponsor;
 };
+
+export const sponsorStates = ["off", "on", "used-up"] as const;
+export type MockSponsor = (typeof sponsorStates)[number];
+
+export const deeptutorStates = ["off", "ok", "slow", "failing", "no-models"] as const;
+export type MockDeepTutor = (typeof deeptutorStates)[number];
+/** Where the mock's DeepTutor "lives", and what it says when it is down. */
+const DEEPTUTOR_URL = "https://deeptutor.example.com";
+const DEEPTUTOR_DOWN = "连不上 DeepTutor，它可能没有在运行";
 
 const SESSION_COOKIE = "verbatim_mock_session";
 
@@ -135,6 +170,36 @@ type MockLink = {
   expiresAt: number;
   videoId: string | null;
 };
+
+/**
+ * Development only: the invitations the mock starts with, one per state, opened as `/join#<code>`.
+ * The real server makes a random code per invitation and keeps its hash and a sealed copy; these
+ * are fixed so the join page can be opened without making one on the admin page first.
+ * `POST /api/__mock/invite?state=open|used_up|expired|revoked` (mock only, not in the contract)
+ * makes another.
+ */
+export const MOCK_INVITES = {
+  open: "mock-open-invite".padEnd(43, "0"),
+  used_up: "mock-used-up-invite".padEnd(43, "0"),
+  expired: "mock-expired-invite".padEnd(43, "0"),
+  revoked: "mock-revoked-invite".padEnd(43, "0"),
+} as const satisfies Record<InviteState, string>;
+
+type MockInvite = {
+  id: string;
+  code: string;
+  createdBy: string;
+  note: string | null;
+  maxUses: number;
+  uses: number;
+  createdAt: number;
+  expiresAt: number;
+  revokedAt: number | null;
+  /** The accounts made through it, oldest first. */
+  joined: string[];
+};
+/** Like the server: usable invitations one admin may have at once. */
+const MAX_OPEN_INVITES = 50;
 const WORKER_SLOTS = 2;
 /** Sources the server downloads itself, so their audio can always be fetched again. */
 const SERVER_FETCHED = new Set<Platform>(["bilibili", "web"]);
@@ -216,13 +281,164 @@ export function createMockApp(options: MockOptions = {}) {
       videoId: null,
     },
   ];
+  const invites: MockInvite[] = [
+    {
+      id: "inv_open",
+      code: MOCK_INVITES.open,
+      createdBy: "u_admin",
+      note: "读书会",
+      maxUses: 10,
+      uses: 2,
+      createdAt: Date.now() - 2 * DAY,
+      expiresAt: Date.now() + 5 * DAY,
+      revokedAt: null,
+      joined: ["u_member", "u_longname"],
+    },
+    {
+      id: "inv_used_up",
+      code: MOCK_INVITES.used_up,
+      createdBy: "u_admin",
+      note: null,
+      maxUses: 1,
+      uses: 1,
+      createdAt: Date.now() - 4 * DAY,
+      expiresAt: Date.now() + 3 * DAY,
+      revokedAt: null,
+      joined: ["u_disabled"],
+    },
+    {
+      id: "inv_expired",
+      code: MOCK_INVITES.expired,
+      createdBy: "u_admin",
+      note: "大学同学",
+      maxUses: 10,
+      uses: 0,
+      createdAt: Date.now() - 8 * DAY,
+      expiresAt: Date.now() - DAY,
+      revokedAt: null,
+      joined: [],
+    },
+    {
+      id: "inv_revoked",
+      code: MOCK_INVITES.revoked,
+      createdBy: "u_admin",
+      note: null,
+      maxUses: 5,
+      uses: 0,
+      createdAt: Date.now() - 3 * DAY,
+      expiresAt: Date.now() + 4 * DAY,
+      revokedAt: Date.now() - 3 * 3_600_000,
+      joined: [],
+    },
+  ];
+  const deeptutor: MockDeepTutor = options.deeptutor === true ? "ok" : options.deeptutor || "off";
+  const deeptutorConnected = deeptutor !== "off";
+  // Each person's DeepTutor account: none until they open it; 站长 and 小林 have before.
+  const deeptutorAccounts = new Map<string, { problem: string | null }>(
+    deeptutorConnected
+      ? [
+          ["u_admin", { problem: null }],
+          ["u_member", { problem: deeptutor === "failing" ? DEEPTUTOR_DOWN : null }],
+        ]
+      : [],
+  );
+  const deeptutorAccount = (userId: string) => {
+    const account = deeptutorAccounts.get(userId);
+    return account === undefined
+      ? ({ account: "none", problem: null } as const)
+      : account.problem === null
+        ? ({ account: "ready", problem: null } as const)
+        : ({ account: "failed", problem: account.problem } as const);
+  };
+  /** A wait a person would notice; none in tests, which run the mock without latency. */
+  const pause = (ms: number) => (latencyMs > 0 ? Bun.sleep(ms) : undefined);
+  /** Like the server: makes the account ready (the first time takes longer), or says why not. */
+  async function prepareDeepTutor(user: MockUser): Promise<void> {
+    if (!deeptutorConnected) fail("unavailable", "这台服务器没有连接 DeepTutor");
+    const first = deeptutorAccount(user.id).account !== "ready";
+    await pause(deeptutor === "slow" ? 6000 : first ? 2500 : 300);
+    if (deeptutor === "failing") {
+      deeptutorAccounts.set(user.id, { problem: DEEPTUTOR_DOWN });
+      fail("unavailable", DEEPTUTOR_DOWN);
+    }
+    deeptutorAccounts.set(user.id, { problem: null });
+  }
   const testCalls = new Map<string, number[]>();
 
   // ------------------------------------------------------------ derived state
 
   const userById = (id: string) => users.find((u) => u.id === id) ?? null;
   const slotsOf = (userId: string) => providers.get(userId) ?? [];
-  const hasLlm = (userId: string) => slotsOf(userId).some((p) => p.slot === "llm");
+
+  // Lent keys, as on the server: a slot a person left empty runs on the sponsor's, and whoever
+  // asks "is it configured?" (notes, the worker below, the settings page) gets the same answer.
+  let sponsorId: string | null = (options.sponsor ?? "off") === "off" ? null : "u_admin";
+  let sponsorMinutes = DEFAULT_SPONSOR_MONTHLY_MINUTES;
+  /** Seconds each person has had transcribed on lent keys this month. */
+  const lentSeconds = new Map<string, number>(
+    sponsorId === null
+      ? []
+      : [
+          ["u_member", options.sponsor === "used-up" ? sponsorMinutes * 60 : 42 * 60],
+          ["u_longname", 128.5 * 60],
+        ],
+  );
+  /** The sponsor counts only while still an enabled admin; a deleted one is simply gone. */
+  function sponsor(): MockUser | null {
+    const lender = sponsorId === null ? null : userById(sponsorId);
+    return lender && lender.role === "admin" && !lender.disabled ? lender : null;
+  }
+  /** The provider a slot runs on for a person: their own, else the sponsor's. */
+  function providerFor(
+    userId: string,
+    slot: ProviderSlot,
+  ): (MockProvider & { lent: boolean }) | null {
+    const own = slotsOf(userId).find((p) => p.slot === slot);
+    if (own) return { ...own, lent: false };
+    const lender = sponsor();
+    const lent =
+      lender && lender.id !== userId ? slotsOf(lender.id).find((p) => p.slot === slot) : undefined;
+    return lent ? { ...lent, lent: true } : null;
+  }
+  const hasLlm = (userId: string) => providerFor(userId, "llm") !== null;
+  /** The speech recognition a person's video runs on: the primary, else the backup. */
+  const asrFor = (userId: string) =>
+    providerFor(userId, "asr_primary") ?? providerFor(userId, "asr_backup");
+  if (options.sponsor === "used-up") {
+    // What 小林 finds once her month is used up: a video that failed for that reason.
+    const durationMs = 18 * 60_000;
+    videos.push({
+      id: randomId("v"),
+      ownerId: "u_member",
+      title: "【公开课】机器学习导论：第 4 讲 #机器学习",
+      platform: "bilibili",
+      sourceUrl: "https://www.bilibili.com/video/BV1sponsor004",
+      sourceKey: "bilibili:BV1sponsor004",
+      durationMs,
+      createdAt: isoAgo(25 * 60_000),
+      language: null,
+      transcript: {
+        phase: "failed",
+        error: "sponsor_quota_exceeded",
+        detail: quotaExceededDetail({
+          monthlyMinutes: sponsorMinutes,
+          usedSeconds: sponsorMinutes * 60,
+          inFlightSeconds: 0,
+          seconds: durationMs / 1000,
+        }),
+      },
+      failWith: null,
+      origin: "asr",
+      segments: [],
+      transcriptRevision: 0,
+      notes: null,
+      notesJob: null,
+      mediaKeptAt: null,
+      audioBytes: 0,
+      original: false,
+      cover: { label: "机器学习", shade: 2 },
+    });
+  }
 
   const queuedTranscripts = () =>
     videos.filter((v) => v.transcript.phase === "queued").sort((a, b) => queuedAt(a) - queuedAt(b));
@@ -256,7 +472,9 @@ export function createMockApp(options: MockOptions = {}) {
     if (v.notes) return { state: "ready", edited: v.notes.edited, stale: v.notes.stale };
     if (v.transcript.phase !== "ready") return { state: "waiting" };
     if (!hasLlm(v.ownerId)) return { state: "unconfigured" };
-    return { state: "queued" };
+    // As on the server: transcribed before there was an LLM to write notes with, so nothing was
+    // queued. 「生成笔记」 queues it.
+    return { state: "none" };
   }
 
   function summary(v: MockVideo): VideoSummary {
@@ -419,6 +637,11 @@ export function createMockApp(options: MockOptions = {}) {
           continue;
         }
         v.durationMs ??= 6 * 60_000 + Math.floor(Math.random() * 6 * 60_000);
+        const refused = t.ticks >= 1 ? lentRefusal(v) : null;
+        if (refused) {
+          v.transcript = refused;
+          continue;
+        }
         v.transcript = t.ticks >= 1 ? { phase: "transcribing", progress: 0 } : { ...t, ticks: 1 };
       } else if (t.phase === "transcribing") {
         const progress = Math.min(100, t.progress + 20);
@@ -456,7 +679,7 @@ export function createMockApp(options: MockOptions = {}) {
         } else if (written === WRITE_TICKS + 1) {
           v.notesJob = { ...job, ticks, progress: 95 };
         } else {
-          const model = slotsOf(v.ownerId).find((p) => p.slot === "llm")?.model ?? null;
+          const model = providerFor(v.ownerId, "llm")?.model ?? null;
           const markdown = makeNotesMarkdown(v.title, v.segments);
           v.notes = {
             markdown,
@@ -489,12 +712,48 @@ export function createMockApp(options: MockOptions = {}) {
     }
   }
 
+  /**
+   * Like the worker while keys are lent: a person without speech recognition of their own is
+   * transcribed on the sponsor's, within the month's allowance. (With lending off the mock
+   * transcribes for anyone, keys or not, as it always has.)
+   */
+  function lentRefusal(v: MockVideo): Extract<TranscriptJob, { phase: "failed" }> | null {
+    const lender = sponsor();
+    if (!lender || lender.id === v.ownerId || v.origin !== "asr") return null;
+    const asr = asrFor(v.ownerId);
+    if (!asr) {
+      return {
+        phase: "failed",
+        error: "asr_not_configured",
+        detail: "请先在设置里配置语音识别服务",
+      };
+    }
+    const usedSeconds = lentSeconds.get(v.ownerId) ?? 0;
+    const seconds = meteredSeconds(v.durationMs ?? 0);
+    if (!asr.lent || !overAllowance(sponsorMinutes, usedSeconds, seconds)) return null;
+    return {
+      phase: "failed",
+      error: "sponsor_quota_exceeded",
+      detail: quotaExceededDetail({
+        monthlyMinutes: sponsorMinutes,
+        usedSeconds,
+        inFlightSeconds: 0,
+        seconds,
+      }),
+    };
+  }
+
   function finishTranscript(v: MockVideo) {
     const duration = v.durationMs ?? 6 * 60_000;
     v.language ??= v.platform === "youtube" ? "en" : "zh";
     v.segments = makeSegments(duration, v.script ?? linesFor(v.platform, v.language));
     v.transcript = { phase: "ready" };
     v.transcriptRevision += 1;
+    // Recognised on a lent key: its length counts against the owner's month.
+    if (v.origin === "asr" && asrFor(v.ownerId)?.lent) {
+      const used = lentSeconds.get(v.ownerId) ?? 0;
+      lentSeconds.set(v.ownerId, used + meteredSeconds(duration));
+    }
     // Transcribed: the original goes, the audio is kept (counted from now).
     v.original = false;
     if (v.platform !== "youtube") {
@@ -667,8 +926,40 @@ export function createMockApp(options: MockOptions = {}) {
         keyHint: p.apiKey.slice(-4),
         updatedAt: p.updatedAt,
       })),
-      // Baseline: the sponsorship lane fills this in.
-      sponsored: null,
+      sponsored: sponsoredUse(userId),
+    };
+  }
+
+  const SLOT_ORDER: ProviderSlot[] = ["asr_primary", "asr_backup", "llm"];
+
+  /** Like the server: what lent keys give a person; nothing for the sponsor or while off. */
+  function sponsoredUse(userId: string) {
+    const lender = sponsor();
+    if (!lender || lender.id === userId) return null;
+    return {
+      slots: SLOT_ORDER.filter((slot) => providerFor(userId, slot)?.lent),
+      monthlyMinutes: sponsorMinutes,
+      usedMinutes: minutesOf(lentSeconds.get(userId) ?? 0),
+    };
+  }
+
+  /** The admin page's view: who lends, which of their slots, and this month's usage, most first. */
+  function sponsorship() {
+    const lender = sponsor();
+    return {
+      sponsor: lender ? { id: lender.id, name: lender.name } : null,
+      monthlyMinutes: sponsorMinutes,
+      slots: lender
+        ? SLOT_ORDER.filter((slot) => slotsOf(lender.id).some((p) => p.slot === slot))
+        : [],
+      usage: [...lentSeconds]
+        .flatMap(([id, seconds]) => {
+          const person = userById(id);
+          return person && seconds > 0
+            ? [{ id, name: person.name, email: person.email, minutes: minutesOf(seconds) }]
+            : [];
+        })
+        .sort((a, b) => b.minutes - a.minutes),
     };
   }
 
@@ -730,8 +1021,7 @@ export function createMockApp(options: MockOptions = {}) {
     role: u.role,
     disabled: u.disabled,
     createdAt: u.createdAt,
-    // Baseline: the DeepTutor lane fills this in.
-    deeptutor: "none" as const,
+    deeptutor: deeptutorAccount(u.id).account,
   });
 
   const findUser = (id: string) => userById(id) ?? fail("not_found", "没有这个用户");
@@ -864,6 +1154,96 @@ export function createMockApp(options: MockOptions = {}) {
     };
     links.push(link);
     return json({ state: linkState(link), url: `/u#${link.code}` });
+  }
+
+  // ------------------------------------------------------------ invitations
+
+  /** Like the server: stopped (or its maker no longer an enabled admin), then expired, then full. */
+  function inviteState(invite: MockInvite): InviteState {
+    const maker = userById(invite.createdBy);
+    if (invite.revokedAt !== null || maker?.role !== "admin" || maker.disabled) return "revoked";
+    if (invite.expiresAt <= Date.now()) return "expired";
+    return invite.uses >= invite.maxUses ? "used_up" : "open";
+  }
+
+  /** The invitation whose code the request carries, in any state; gone with whoever made it. */
+  const inviteOf = (req: Request): MockInvite =>
+    invites.find(
+      (i) => i.code === req.headers.get(INVITE_HEADER) && userById(i.createdBy) !== null,
+    ) ?? fail("unauthorized", "邀请链接无效");
+
+  const inviteInfo = (invite: MockInvite): InviteInfo => ({
+    state: inviteState(invite),
+    inviterName: userById(invite.createdBy)?.name ?? "",
+    expiresAt: new Date(invite.expiresAt).toISOString(),
+    deeptutor: deeptutorConnected,
+  });
+
+  const adminInvite = (invite: MockInvite, req: Request): AdminInvite => ({
+    id: invite.id,
+    url: `${new URL(req.url).origin}/join#${invite.code}`,
+    note: invite.note,
+    state: inviteState(invite),
+    maxUses: invite.maxUses,
+    uses: invite.uses,
+    createdAt: new Date(invite.createdAt).toISOString(),
+    expiresAt: new Date(invite.expiresAt).toISOString(),
+    joined: invite.joined.flatMap((id) => {
+      const user = userById(id);
+      return user ? [{ id: user.id, name: user.name, email: user.email }] : [];
+    }),
+  });
+
+  function newInvite(
+    createdBy: string,
+    request: { maxUses: number; expiresInDays: number; note?: string | undefined },
+  ): MockInvite {
+    const invite: MockInvite = {
+      id: randomId("inv"),
+      code: `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll("-", "").slice(0, 43),
+      createdBy,
+      note: request.note ?? null,
+      maxUses: request.maxUses,
+      uses: 0,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + request.expiresInDays * DAY,
+      revokedAt: null,
+      joined: [],
+    };
+    invites.push(invite);
+    return invite;
+  }
+
+  /** Development only (see `MOCK_INVITES`): another invitation of the admin's, in the asked state. */
+  function mintInvite(search: URLSearchParams): Response {
+    const state = search.get("state") ?? "open";
+    const invite = newInvite("u_admin", {
+      maxUses: state === "used_up" ? 1 : 10,
+      expiresInDays: 7,
+    });
+    if (state === "used_up") invite.uses = 1;
+    if (state === "expired") invite.expiresAt = Date.now() - 60_000;
+    if (state === "revoked") invite.revokedAt = Date.now();
+    return json({ state: inviteState(invite), url: `/join#${invite.code}` });
+  }
+
+  /** Development only: where the mock's sign-in link leads, in place of DeepTutor itself. */
+  function deeptutorPage(search: URLSearchParams): Response {
+    const html = (text: string) => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+    const next = search.get("next");
+    return new Response(
+      `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark"><title>DeepTutor（mock）</title>
+<body style="margin:0;min-height:100dvh;display:grid;place-items:center;font:16px/1.7 system-ui,sans-serif">
+<main style="padding:24px;text-align:center">
+<h1 style="font-size:22px">这里会是 DeepTutor</h1>
+<p>真实的服务器会带着登录状态把你送进 DeepTutor。</p>
+<p>账号：${html(search.get("as") ?? "")}${next ? `<br>要去的页面：${html(next)}` : ""}</p>
+<p><a href="/">回到 Verbatim</a></p>
+</main></body></html>`,
+      { headers: { "Content-Type": "text/html; charset=utf-8" } },
+    );
   }
 
   const handlers: Handlers = {
@@ -1209,24 +1589,96 @@ export function createMockApp(options: MockOptions = {}) {
     clearAllMedia: () => clearAudio(videos),
 
     // Baseline stand-ins so the route table is complete; each lane replaces its own.
-    getInvite: () => fail("unauthorized", "邀请链接无效"),
-    acceptInvite: () => fail("unauthorized", "邀请链接无效"),
-    listInvites: () => ({ invites: [] }),
-    createInvite: () => fail("internal", "mock 还没有实现邀请"),
-    revokeInvite: () => undefined,
-    deeptutorStatus: () => ({ enabled: false, url: null, account: "none" as const, problem: null }),
-    openDeepTutor: () => fail("unavailable", "这台服务器没有连接 DeepTutor"),
-    adminDeepTutor: () => ({
-      enabled: false,
-      url: null,
-      reachable: false,
-      problem: null,
-      lendableModels: 0,
-      accounts: 0,
+    getInvite: ({ req }) => inviteInfo(inviteOf(req)),
+    acceptInvite: ({ req, body, responseHeaders }) => {
+      const invite = inviteOf(req);
+      const state = inviteState(invite);
+      if (state === "revoked") fail("forbidden", "这个邀请已经停用了");
+      if (state === "expired") fail("forbidden", "这个邀请已经过期了");
+      if (state === "used_up") fail("forbidden", "这个邀请的名额已经用完了");
+      const email = body.email.toLowerCase();
+      if (users.some((u) => u.email.toLowerCase() === email))
+        fail("conflict", "这个邮箱已经有账号了，直接登录就行");
+      const user: MockUser = {
+        id: randomId("u"),
+        email,
+        name: body.name,
+        role: "member",
+        disabled: false,
+        createdAt: new Date().toISOString(),
+        password: body.password,
+      };
+      users.push(user);
+      providers.set(user.id, []);
+      invite.uses += 1;
+      invite.joined.push(user.id);
+      // Like the server: the reply signs the browser in to the new account.
+      const token = crypto.randomUUID();
+      sessions.set(token, user.id);
+      responseHeaders.set(
+        "Set-Cookie",
+        `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax`,
+      );
+      return {
+        me: { id: user.id, email: user.email, name: user.name, role: user.role },
+        deeptutor: deeptutorConnected,
+      };
+    },
+    listInvites: ({ req }) => ({
+      invites: invites
+        .filter((i) => userById(i.createdBy) !== null)
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .map((i) => adminInvite(i, req)),
     }),
-    repairUserDeepTutor: ({ params }) => adminUser(findUser(params.id)),
-    getSponsorship: () => ({ sponsor: null, monthlyMinutes: 300, slots: [], usage: [] }),
-    updateSponsorship: () => ({ sponsor: null, monthlyMinutes: 300, slots: [], usage: [] }),
+    createInvite: ({ me, body, req }) => {
+      const open = invites.filter((i) => i.createdBy === me.id && inviteState(i) === "open");
+      if (open.length >= MAX_OPEN_INVITES)
+        fail("limit_reached", `最多同时有 ${MAX_OPEN_INVITES} 个还能用的邀请，先停用几个再建`);
+      return adminInvite(newInvite(me.id, body), req);
+    },
+    revokeInvite: ({ params }) => {
+      const invite = invites.find((i) => i.id === params.id) ?? fail("not_found", "邀请不存在");
+      invite.revokedAt ??= Date.now();
+      return undefined;
+    },
+    deeptutorStatus: ({ me }) => ({
+      enabled: deeptutorConnected,
+      url: deeptutorConnected ? DEEPTUTOR_URL : null,
+      ...deeptutorAccount(me.id),
+    }),
+    // The real link signs the browser in to DeepTutor; the mock's leads to a page that says so.
+    openDeepTutor: async ({ me, body }) => {
+      await prepareDeepTutor(me);
+      const query = new URLSearchParams({
+        as: me.email,
+        ...(body.next ? { next: body.next } : {}),
+      });
+      return { url: `/api/__mock/deeptutor?${query}` };
+    },
+    adminDeepTutor: () => ({
+      enabled: deeptutorConnected,
+      url: deeptutorConnected ? DEEPTUTOR_URL : null,
+      reachable: deeptutorConnected && deeptutor !== "failing",
+      problem: deeptutor === "failing" ? DEEPTUTOR_DOWN : null,
+      lendableModels: deeptutor === "ok" || deeptutor === "slow" ? 3 : 0,
+      accounts: users.filter((u) => deeptutorAccount(u.id).account === "ready").length,
+    }),
+    repairUserDeepTutor: async ({ params }) => {
+      const user = findUser(params.id);
+      await prepareDeepTutor(user);
+      return adminUser(user);
+    },
+    getSponsorship: sponsorship,
+    updateSponsorship: ({ me, body }) => {
+      if (body.enabled && !slotsOf(me.id).some((p) => p.slot === "asr_primary"))
+        fail(
+          "validation_failed",
+          "你还没有填语音识别（主）的 Key，没有可以借出的：先在「设置 → 服务商」里填好",
+        );
+      sponsorId = body.enabled ? me.id : null;
+      sponsorMinutes = body.monthlyMinutes;
+      return sponsorship();
+    },
   };
 
   // ------------------------------------------------------------ Better Auth stand-in
@@ -1378,7 +1830,8 @@ export function createMockApp(options: MockOptions = {}) {
         // The link acts as its owner, whoever (if anyone) is signed in.
         return { user: session, tokenOwner, me: userById(linkOf(req).ownerId) };
       case "invite":
-        // Baseline: the invites lane checks the code in INVITE_HEADER here.
+        // The code is the only credential: whoever holds it is nobody yet, signed in or not.
+        inviteOf(req);
         return { user: session, tokenOwner, me: session };
     }
   }
@@ -1412,7 +1865,15 @@ export function createMockApp(options: MockOptions = {}) {
       if (!params.success || !query.success)
         return errorResponse("validation_failed", "请求参数不符合要求");
       const handler = handlers[name] as unknown as (ctx: unknown) => unknown;
-      const result = await handler({ params: params.data, query: query.data, body, me, req });
+      const responseHeaders = new Headers();
+      const result = await handler({
+        params: params.data,
+        query: query.data,
+        body,
+        me,
+        req,
+        responseHeaders,
+      });
       if (result instanceof Response) return result;
       if (def.response === "empty") return new Response(null, { status: 204 });
       if (typeof def.response === "string") return errorResponse("internal", "mock 缺少响应");
@@ -1421,7 +1882,7 @@ export function createMockApp(options: MockOptions = {}) {
         console.error(`[mock] ${name} response does not match the contract`, checked.error.issues);
         return errorResponse("internal", "mock 响应不符合契约");
       }
-      return json(checked.data);
+      return json(checked.data, { headers: Object.fromEntries(responseHeaders) });
     } catch (error) {
       if (error instanceof Failure) return errorResponse(error.code, error.message);
       console.error(`[mock] ${name} failed`, error);
@@ -1442,9 +1903,13 @@ export function createMockApp(options: MockOptions = {}) {
         ? await handleAuth(req, url.pathname.slice("/api/auth".length))
         : url.pathname === "/api/__mock/upload-link" && req.method === "POST"
           ? mintLink(url.searchParams)
-          : url.pathname.startsWith("/api/")
-            ? await handleApi(req, url.pathname, url.searchParams)
-            : errorResponse("not_found", "没有这个接口"));
+          : url.pathname === "/api/__mock/invite" && req.method === "POST"
+            ? mintInvite(url.searchParams)
+            : url.pathname === "/api/__mock/deeptutor" && req.method === "GET"
+              ? deeptutorPage(url.searchParams)
+              : url.pathname.startsWith("/api/")
+                ? await handleApi(req, url.pathname, url.searchParams)
+                : errorResponse("not_found", "没有这个接口"));
     if (options.log) console.log(`${req.method} ${url.pathname} ${response.status}`);
     return response;
   }

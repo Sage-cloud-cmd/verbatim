@@ -542,3 +542,118 @@
     grid-row: 1 / span 2;
   }
 }
+
+/* ------------------------------------------------------------------ lent keys */
+
+/* The whole first row is the switch. */
+.system-row.lend-switch {
+  width: 100%;
+  flex-wrap: nowrap;
+  align-items: center;
+  border-radius: 18px 18px 0 0;
+}
+.lend-switch:disabled {
+  opacity: 0.55;
+}
+.lend-switch-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.lend-switch-text > span:last-child {
+  font-size: 13px;
+  color: var(--mute);
+}
+.system-row.lend-minutes-row,
+.system-row.lend-slots-row {
+  align-items: center;
+}
+.lend-minutes {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.lend-minutes .input {
+  width: 104px;
+  height: 40px;
+  text-align: right;
+}
+.lend-minutes .input[aria-invalid="true"] {
+  box-shadow: var(--error-ring);
+}
+/* What the number means, under the field: its own line in the row. */
+.lend-minutes-hint {
+  flex-basis: 100%;
+  font-size: 13px;
+  color: var(--mute);
+  text-align: right;
+}
+.lend-minutes-hint[data-bad="true"] {
+  color: var(--error);
+}
+.lend-slots {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.system h3.lend-usage-head {
+  margin-top: 12px;
+}
+.lend-user {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 16px 10px 20px;
+  border-top: 0.5px solid var(--sep);
+}
+.lend-user:first-child {
+  border-top: 0;
+}
+.lend-user-use {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+  text-align: right;
+}
+
+@media (max-width: 719px) {
+  .lend-minutes-hint {
+    text-align: left;
+  }
+  .lend-slots {
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+  .lend-user {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 12px 14px;
+  }
+  .lend-user-use {
+    text-align: left;
+  }
+}
+
+/* ------------------------------------------------------------------ DeepTutor */
+
+/* Whether a person's DeepTutor account is set up: a quiet mark after the name, orange when not. */
+.user-dt {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  font-size: 15px;
+  color: var(--mute-2);
+}
+.user-dt[data-failed="true"] {
+  color: var(--warn);
+}

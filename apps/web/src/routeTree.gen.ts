@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from "./routes/__root";
 import { Route as AppRouteImport } from "./routes/_app";
+import { Route as JoinRouteImport } from "./routes/join";
 import { Route as LoginRouteImport } from "./routes/login";
 import { Route as URouteImport } from "./routes/u";
 import { Route as AppIndexRouteImport } from "./routes/_app/index";
@@ -18,10 +19,16 @@ import { Route as AppMobileRouteImport } from "./routes/_app/mobile";
 import { Route as AppSettingsRouteImport } from "./routes/_app/settings";
 import { Route as AppShareRouteImport } from "./routes/_app/share";
 import { Route as AppConnectExtensionRouteImport } from "./routes/_app/connect/extension";
+import { Route as AppSsoDeeptutorRouteImport } from "./routes/_app/sso/deeptutor";
 import { Route as AppVideosIdRouteImport } from "./routes/_app/videos/$id";
 
 const AppRoute = AppRouteImport.update({
   id: "/_app",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const JoinRoute = JoinRouteImport.update({
+  id: "/join",
+  path: "/join",
   getParentRoute: () => rootRouteImport,
 } as any);
 const LoginRoute = LoginRouteImport.update({
@@ -64,6 +71,11 @@ const AppConnectExtensionRoute = AppConnectExtensionRouteImport.update({
   path: "/connect/extension",
   getParentRoute: () => AppRoute,
 } as any);
+const AppSsoDeeptutorRoute = AppSsoDeeptutorRouteImport.update({
+  id: "/sso/deeptutor",
+  path: "/sso/deeptutor",
+  getParentRoute: () => AppRoute,
+} as any);
 const AppVideosIdRoute = AppVideosIdRouteImport.update({
   id: "/videos/$id",
   path: "/videos/$id",
@@ -72,6 +84,7 @@ const AppVideosIdRoute = AppVideosIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   "/": typeof AppIndexRoute;
+  "/join": typeof JoinRoute;
   "/login": typeof LoginRoute;
   "/u": typeof URoute;
   "/admin": typeof AppAdminRoute;
@@ -79,9 +92,11 @@ export interface FileRoutesByFullPath {
   "/settings": typeof AppSettingsRoute;
   "/share": typeof AppShareRoute;
   "/connect/extension": typeof AppConnectExtensionRoute;
+  "/sso/deeptutor": typeof AppSsoDeeptutorRoute;
   "/videos/$id": typeof AppVideosIdRoute;
 }
 export interface FileRoutesByTo {
+  "/join": typeof JoinRoute;
   "/login": typeof LoginRoute;
   "/u": typeof URoute;
   "/admin": typeof AppAdminRoute;
@@ -90,11 +105,13 @@ export interface FileRoutesByTo {
   "/share": typeof AppShareRoute;
   "/": typeof AppIndexRoute;
   "/connect/extension": typeof AppConnectExtensionRoute;
+  "/sso/deeptutor": typeof AppSsoDeeptutorRoute;
   "/videos/$id": typeof AppVideosIdRoute;
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport;
   "/_app": typeof AppRouteWithChildren;
+  "/join": typeof JoinRoute;
   "/login": typeof LoginRoute;
   "/u": typeof URoute;
   "/_app/admin": typeof AppAdminRoute;
@@ -103,12 +120,14 @@ export interface FileRoutesById {
   "/_app/share": typeof AppShareRoute;
   "/_app/": typeof AppIndexRoute;
   "/_app/connect/extension": typeof AppConnectExtensionRoute;
+  "/_app/sso/deeptutor": typeof AppSsoDeeptutorRoute;
   "/_app/videos/$id": typeof AppVideosIdRoute;
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath;
   fullPaths:
     | "/"
+    | "/join"
     | "/login"
     | "/u"
     | "/admin"
@@ -116,9 +135,11 @@ export interface FileRouteTypes {
     | "/settings"
     | "/share"
     | "/connect/extension"
+    | "/sso/deeptutor"
     | "/videos/$id";
   fileRoutesByTo: FileRoutesByTo;
   to:
+    | "/join"
     | "/login"
     | "/u"
     | "/admin"
@@ -127,10 +148,12 @@ export interface FileRouteTypes {
     | "/share"
     | "/"
     | "/connect/extension"
+    | "/sso/deeptutor"
     | "/videos/$id";
   id:
     | "__root__"
     | "/_app"
+    | "/join"
     | "/login"
     | "/u"
     | "/_app/admin"
@@ -139,11 +162,13 @@ export interface FileRouteTypes {
     | "/_app/share"
     | "/_app/"
     | "/_app/connect/extension"
+    | "/_app/sso/deeptutor"
     | "/_app/videos/$id";
   fileRoutesById: FileRoutesById;
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren;
+  JoinRoute: typeof JoinRoute;
   LoginRoute: typeof LoginRoute;
   URoute: typeof URoute;
 }
@@ -155,6 +180,13 @@ declare module "@tanstack/react-router" {
       path: "";
       fullPath: "/";
       preLoaderRoute: typeof AppRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/join": {
+      id: "/join";
+      path: "/join";
+      fullPath: "/join";
+      preLoaderRoute: typeof JoinRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/login": {
@@ -213,6 +245,13 @@ declare module "@tanstack/react-router" {
       preLoaderRoute: typeof AppConnectExtensionRouteImport;
       parentRoute: typeof AppRoute;
     };
+    "/_app/sso/deeptutor": {
+      id: "/_app/sso/deeptutor";
+      path: "/sso/deeptutor";
+      fullPath: "/sso/deeptutor";
+      preLoaderRoute: typeof AppSsoDeeptutorRouteImport;
+      parentRoute: typeof AppRoute;
+    };
     "/_app/videos/$id": {
       id: "/_app/videos/$id";
       path: "/videos/$id";
@@ -230,6 +269,7 @@ interface AppRouteChildren {
   AppShareRoute: typeof AppShareRoute;
   AppIndexRoute: typeof AppIndexRoute;
   AppConnectExtensionRoute: typeof AppConnectExtensionRoute;
+  AppSsoDeeptutorRoute: typeof AppSsoDeeptutorRoute;
   AppVideosIdRoute: typeof AppVideosIdRoute;
 }
 
@@ -240,6 +280,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppShareRoute: AppShareRoute,
   AppIndexRoute: AppIndexRoute,
   AppConnectExtensionRoute: AppConnectExtensionRoute,
+  AppSsoDeeptutorRoute: AppSsoDeeptutorRoute,
   AppVideosIdRoute: AppVideosIdRoute,
 };
 
@@ -247,6 +288,7 @@ const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren);
 
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
+  JoinRoute: JoinRoute,
   LoginRoute: LoginRoute,
   URoute: URoute,
 };

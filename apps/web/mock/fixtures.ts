@@ -164,6 +164,16 @@ export const seedUsers = (): MockUser[] => [
     createdAt: isoAgo(60 * DAY),
     password: "mock-former-pass",
   },
+  {
+    // Just joined: no keys and no videos, so the empty library's 「开始使用」 shows.
+    id: "u_fresh",
+    email: "new@verbatim.test",
+    name: "阿青",
+    role: "member",
+    disabled: false,
+    createdAt: isoAgo(2 * HOUR),
+    password: "mock-fresh-pass",
+  },
 ];
 
 // ---------------------------------------------------------------- transcripts

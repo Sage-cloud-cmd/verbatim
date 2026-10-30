@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import type {
   ProviderDraft,
   ProviderKind,
@@ -10,13 +11,14 @@ import type {
 import { type FormEvent, useId, useState } from "react";
 import { api } from "../../api/client";
 import { describeError, describeTestFailure, isApiError } from "../../api/errors";
-import { keys, providersQuery } from "../../api/queries";
-import { ErrorNote, LongText } from "../../components/common";
+import { keys, meQuery, providersQuery, sponsorshipQuery } from "../../api/queries";
+import { ErrorNote, LongText, ProgressBar } from "../../components/common";
 import { Icon, type IconName } from "../../components/Icon";
 import { Segmented } from "../../components/Segmented";
 import { Field, Sheet } from "../../components/Sheet";
 import { toast } from "../../components/toast";
 import { formatRelative } from "../../lib/format";
+import { type SponsoredView, sponsoredView } from "../../lib/sponsorship";
 
 const slots = ["asr_primary", "asr_backup", "llm"] as const satisfies readonly ProviderSlot[];
 
@@ -81,10 +83,13 @@ const sentence = (text: string) => (/[。！？]$/.test(text) ? text : `${text}�
 function SlotEditor({
   slot,
   saved,
+  lending,
   onDone,
 }: {
   slot: ProviderSlot;
   saved: ProviderSetting | undefined;
+  /** This person's keys are lent to others (`Sponsorship`): deleting one takes it from them too. */
+  lending: boolean;
   onDone: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -390,6 +395,7 @@ function SlotEditor({
               {slot === "llm"
                 ? "删除后新视频不再生成笔记，已有的笔记保留。"
                 : "删除后，这一栏的服务不再用于转录。"}
+              {lending ? "你正把 Key 借给朋友用：删除后，没填这一栏的朋友也用不了它。" : null}
             </span>
             <div>
               <button
@@ -436,16 +442,57 @@ function SlotEditor({
   );
 }
 
+/**
+ * What lent keys give this person, above the list: calm while there is room, orange once the
+ * month's allowance is gone.
+ */
+function SponsoredBanner({ view }: { view: SponsoredView }) {
+  return (
+    <div className="sponsored" data-tone={view.tone} role="status">
+      <span className="sponsored-icon">
+        <Icon name={view.tone === "used_up" ? "hourglass_empty" : "check_circle"} />
+      </span>
+      <span className="sponsored-text">
+        <b>{view.title}</b>
+        <span>{view.text}</span>
+        {view.meter ? (
+          <ProgressBar
+            value={Math.min(100, (view.meter.used / view.meter.total) * 100)}
+            label="本月已用"
+          />
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
 export function ProvidersSection() {
   const providers = useQuery(providersQuery);
+  const me = useQuery(meQuery).data;
+  // Only an admin can be the one who lends; nobody else may ask.
+  const lendingState = useQuery({ ...sponsorshipQuery, enabled: me?.role === "admin" }).data;
+  const lending = me !== undefined && lendingState?.sponsor?.id === me.id;
   const [open, setOpen] = useState<ProviderSlot | null>(null);
   const stored = (slot: ProviderSlot) => providers.data?.slots.find((s) => s.slot === slot);
   const editing = open ? stored(open) : undefined;
+  const sponsored = providers.data?.sponsored ?? null;
+  const view = sponsoredView(sponsored, providers.data?.slots.map((s) => s.slot) ?? [], Date.now());
+  const isLent = (slot: ProviderSlot) => sponsored?.slots.includes(slot) ?? false;
 
   return (
     <section className="settings-part" aria-label="服务商">
+      {view ? <SponsoredBanner view={view} /> : null}
       <p className="settings-hint">
-        每个人用自己的 Key，费用各自承担。Key 加密保存，只显示最后 4 位。
+        {view ? (
+          "哪一栏填了自己的 Key，哪一栏就改用你自己的，费用自己承担。"
+        ) : lending ? (
+          <>
+            你的 Key 现在也借给没填 Key 的朋友用，可以在<Link to="/admin">管理</Link>里调整。
+          </>
+        ) : (
+          "每个人用自己的 Key，费用各自承担。"
+        )}
+        Key 加密保存，只显示最后 4 位。
       </p>
       {providers.isError ? (
         <ErrorNote
@@ -457,6 +504,8 @@ export function ProvidersSection() {
         {slots.map((slot) => {
           const s = stored(slot);
           const info = slotInfo[slot];
+          const lent = s === undefined && isLent(slot);
+          const spent = lent && slot !== "llm" && view?.tone === "used_up";
           return (
             <button
               key={slot}
@@ -465,7 +514,7 @@ export function ProvidersSection() {
               disabled={!providers.data}
               onClick={() => setOpen(slot)}
             >
-              <span className="group-icon" data-on={s !== undefined}>
+              <span className="group-icon" data-on={s !== undefined || (lent && !spent)}>
                 <Icon name={info.icon} />
               </span>
               <span className="group-text">
@@ -474,12 +523,26 @@ export function ProvidersSection() {
                   <span title={s.baseUrl ? `${s.model}\n${s.baseUrl}` : s.model}>
                     {`${providerLabels[s.provider]} · ${s.model}${s.keyHint ? ` · ····${s.keyHint}` : ""}`}
                   </span>
+                ) : lent ? (
+                  <span>也可以填自己的 Key</span>
                 ) : (
                   <span>{info.hint}</span>
                 )}
               </span>
-              <span className="group-status" data-on={s !== undefined}>
-                {providers.isPending ? "" : s ? "已配置" : "未配置"}
+              <span
+                className="group-status"
+                data-on={s !== undefined || (lent && !spent)}
+                data-tone={spent ? "warn" : undefined}
+              >
+                {providers.isPending
+                  ? ""
+                  : s
+                    ? "已配置"
+                    : spent
+                      ? "本月已用完"
+                      : lent
+                        ? "站长提供"
+                        : "未配置"}
               </span>
               <Icon name="chevron_right" className="group-chevron" />
             </button>
@@ -487,7 +550,8 @@ export function ProvidersSection() {
         })}
       </div>
       <p className="settings-foot">
-        备用语音识别只在主服务失败时使用；不配 LLM 就只转录，不生成笔记。
+        备用语音识别只在主服务失败时使用
+        {isLent("llm") ? "。" : "；不配 LLM 就只转录，不生成笔记。"}
       </p>
 
       <Sheet
@@ -495,12 +559,18 @@ export function ProvidersSection() {
         title={open ? slotInfo[open].title : ""}
         subtitle={
           open
-            ? `${slotInfo[open].hint}${editing ? ` 上次保存于${formatRelative(editing.updatedAt)}。` : ""}`
+            ? `${slotInfo[open].hint}${editing ? ` 上次保存于${formatRelative(editing.updatedAt)}。` : ""}${
+                !editing && isLent(open)
+                  ? " 现在用的是站长提供的；填了自己的 Key，这一栏就改用你自己的。"
+                  : ""
+              }`
             : undefined
         }
         onClose={() => setOpen(null)}
       >
-        {open ? <SlotEditor slot={open} saved={editing} onDone={() => setOpen(null)} /> : null}
+        {open ? (
+          <SlotEditor slot={open} saved={editing} lending={lending} onDone={() => setOpen(null)} />
+        ) : null}
       </Sheet>
     </section>
   );

@@ -27,6 +27,7 @@ const serverWorded = new Set<ErrorCode>([
   "limit_reached",
   "unsupported_source",
   "payload_too_large",
+  "unavailable",
 ]);
 
 /**

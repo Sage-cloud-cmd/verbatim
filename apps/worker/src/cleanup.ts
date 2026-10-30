@@ -5,6 +5,7 @@ import {
   DAY_MS,
   type DataPaths,
   type Db,
+  deleteInvitesEndedBefore,
   deleteMediaFile,
   deleteUpload,
   deleteUploadLinksExpiredBefore,
@@ -23,6 +24,8 @@ const HOUR = 3_600_000;
 const FAILED_ORIGINAL_MS = 30 * DAY_MS;
 /** Expired upload links stay this long, so an MCP client asking about one still gets "expired". */
 const UPLOAD_LINK_GRACE_MS = 3 * DAY_MS;
+/** Expired or stopped invitations stay this long: the admin page still shows who joined. */
+const ENDED_INVITE_MS = 30 * DAY_MS;
 
 function entries(dir: string): string[] {
   return existsSync(dir) ? readdirSync(dir) : [];
@@ -39,7 +42,8 @@ function olderThan(path: string, ageMs: number, now: number): boolean {
 /**
  * Hourly housekeeping. Removes audio past the retention an admin set (read now, so a change
  * applies to audio already kept; none while it is for good), abandoned uploads (those started
- * through an upload link too), upload links a few days after they expired, originals nobody
+ * through an upload link too), upload links a few days after they expired, invitations a month
+ * after they expired or were stopped (the accounts made through them stay), originals nobody
  * will transcribe any more, covers of deleted videos, and scratch left by crashed runs. Text is
  * never deleted. Files are only removed once they are an hour old, so work that is just being
  * committed (files written first, database row second) is never caught in between.
@@ -69,6 +73,7 @@ export function cleanUp(db: Db, paths: DataPaths, options: { now?: number } = {}
     deleteUpload(db, upload.id);
   }
   deleteUploadLinksExpiredBefore(db, new Date(now - UPLOAD_LINK_GRACE_MS));
+  deleteInvitesEndedBefore(db, new Date(now - ENDED_INVITE_MS));
   // Uploads expire after 24 hours, so any file older than that is a leftover (e.g. a cut-off PUT).
   for (const name of entries(paths.uploads)) {
     const path = join(paths.uploads, name);

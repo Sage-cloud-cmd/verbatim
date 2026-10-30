@@ -6,7 +6,7 @@ import { meQuery } from "../api/queries";
 import { Icon } from "../components/Icon";
 import { initialOf } from "../components/TopBar";
 import { TranscriptDemo } from "../features/login/TranscriptDemo";
-import { safeRedirect } from "../lib/redirect";
+import { leadsToDeepTutor, safeRedirect } from "../lib/redirect";
 import { useMediaQuery, useReducedMotion } from "../lib/useMediaQuery";
 import "../features/login/login.css";
 import { Logo } from "../components/Logo";
@@ -56,6 +56,8 @@ function LoginPage() {
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const destination = safeRedirect(target);
+  // Sent here by DeepTutor's own sign-in page (or the top bar): one account opens both.
+  const toDeepTutor = leadsToDeepTutor(destination);
 
   function fail(message: string, field: Field | null, banned = false) {
     setPhase({ kind: "idle" });
@@ -150,8 +152,12 @@ function LoginPage() {
           <div className="login-pane" data-hidden={entering} inert={entering}>
             <form className="login-form" onSubmit={submit} noValidate>
               <div className="login-head">
-                <h2>登录</h2>
-                <p>用管理员给你的邮箱和密码登录。</p>
+                <h2>{toDeepTutor ? "登录后进入 DeepTutor" : "登录"}</h2>
+                <p>
+                  {toDeepTutor
+                    ? "DeepTutor 和 Verbatim 是同一个账号。登录后直接进去，不用再输一次密码。"
+                    : "用管理员给你的邮箱和密码登录。"}
+                </p>
               </div>
               {expired ? (
                 <p className="note note-warn" role="status">
@@ -257,7 +263,13 @@ function LoginPage() {
               <>
                 <span className="login-avatar">{initialOf({ name: welcomeName, email })}</span>
                 <h2>欢迎回来，{welcomeName}</h2>
-                <p>{destination === "/" ? "正在进入视频库…" : "正在回到刚才的页面…"}</p>
+                <p>
+                  {toDeepTutor
+                    ? "正在进入 DeepTutor…"
+                    : destination === "/"
+                      ? "正在进入视频库…"
+                      : "正在回到刚才的页面…"}
+                </p>
                 <div className="login-enter">
                   <div />
                 </div>

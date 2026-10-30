@@ -1,0 +1,21 @@
+/* /sso/deeptutor: the shared one-message page (styles/ui.css) and what only this page adds. */
+
+.sso-waiting {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+.sso-waiting .spinner {
+  width: 26px;
+  height: 26px;
+  border-width: 3px;
+}
+.message-page .sso-hint {
+  font-size: 13.5px;
+}
+.sso-actions {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}

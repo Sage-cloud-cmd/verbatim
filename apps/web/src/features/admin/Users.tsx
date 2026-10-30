@@ -3,7 +3,7 @@ import type { AdminUser, Role } from "@verbatim/contract";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { describeError } from "../../api/errors";
-import { keys, meQuery, usersQuery } from "../../api/queries";
+import { adminDeeptutorQuery, keys, meQuery, usersQuery } from "../../api/queries";
 import { CopyButton } from "../../components/CopyButton";
 import { ErrorNote } from "../../components/common";
 import { ConfirmDialog } from "../../components/Dialog";
@@ -13,6 +13,7 @@ import { Field, Sheet } from "../../components/Sheet";
 import { initialOf } from "../../components/TopBar";
 import { toast } from "../../components/toast";
 import { formatDateTime, truncate } from "../../lib/format";
+import { InviteFriends } from "./Invites";
 
 const adminErrors = {
   conflict: "不能这样做：不能停用或删除自己，也不能让系统里没有管理员",
@@ -198,7 +199,7 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
             取消
           </button>
           <button type="submit" className="btn btn-primary">
-            {create.isPending ? "创建中…" : "新建用户"}
+            {create.isPending ? "创建中…" : "创建账号"}
           </button>
         </div>
       </fieldset>
@@ -274,18 +275,33 @@ function UserRow({
   const queryClient = useQueryClient();
   const menuId = useId();
   const moreRef = useRef<HTMLButtonElement>(null);
+  const put = (next: AdminUser) =>
+    queryClient.setQueryData(keys.users, (old: { users: AdminUser[] } | undefined) =>
+      old ? { users: old.users.map((u) => (u.id === next.id ? next : u)) } : old,
+    );
   const update = useMutation({
     mutationFn: (body: { role?: Role; disabled?: boolean }) =>
       api("updateUser", { params: { id: user.id }, body }),
-    onSuccess: (next) => {
-      queryClient.setQueryData(keys.users, (old: { users: AdminUser[] } | undefined) =>
-        old ? { users: old.users.map((u) => (u.id === next.id ? next : u)) } : old,
-      );
-    },
+    onSuccess: put,
     onError: (e) => {
       toast.error(describeError(e, adminErrors));
       void queryClient.invalidateQueries({ queryKey: keys.users });
     },
+  });
+  // Offered only where the server feeds a DeepTutor: a new password, the models, a new token.
+  const deeptutor = useQuery(adminDeeptutorQuery).data?.enabled === true;
+  const repair = useMutation({
+    mutationFn: () => api("repairUserDeepTutor", { params: { id: user.id } }),
+    onSuccess: (next) => {
+      put(next);
+      toast.success(`${truncate(next.name, 20)} 的 DeepTutor 账号已重新配置`);
+    },
+    // Why it failed is the server's own sentence; the row's state changed either way.
+    onError: (e) => {
+      toast.error(describeError(e, adminErrors));
+      void queryClient.invalidateQueries({ queryKey: keys.users });
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: keys.adminDeeptutor }),
   });
   const created = formatDateTime(user.createdAt);
   const state = (
@@ -307,6 +323,17 @@ function UserRow({
               {user.name}
             </span>
             {isMe ? <span className="user-me">（你）</span> : null}
+            {user.deeptutor !== "none" ? (
+              <span
+                className="user-dt"
+                data-failed={user.deeptutor === "failed"}
+                role="img"
+                aria-label={user.deeptutor === "failed" ? "DeepTutor 没配好" : "DeepTutor 已配好"}
+                title={user.deeptutor === "failed" ? "DeepTutor 没配好" : "DeepTutor 已配好"}
+              >
+                <Icon name="school" />
+              </span>
+            ) : null}
           </b>
           <span className="ellipsis" title={user.email}>
             {user.email}
@@ -328,9 +355,9 @@ function UserRow({
         popoverTarget={menuId}
         aria-label={`操作：${user.email}`}
         title="操作"
-        disabled={update.isPending}
+        disabled={update.isPending || repair.isPending}
       >
-        <Icon name="more_horiz" />
+        {repair.isPending ? <span className="spinner small" /> : <Icon name="more_horiz" />}
       </button>
       <Menu id={menuId} anchor={moreRef} className="user-menu">
         <span className="menu-label user-menu-email" title={user.email}>
@@ -355,6 +382,14 @@ function UserRow({
         <MenuItem icon="key" onSelect={onResetPassword}>
           重设密码
         </MenuItem>
+        {deeptutor ? (
+          <MenuItem icon="school" onSelect={() => repair.mutate()}>
+            <span className="menu-item-text">
+              重新配置 DeepTutor
+              {user.deeptutor === "failed" ? <small>上次没配好</small> : null}
+            </span>
+          </MenuItem>
+        ) : null}
         <span className="menu-sep" />
         <MenuItem icon="delete" danger disabled={isMe} onSelect={onDelete}>
           <span className="menu-item-text">
@@ -395,17 +430,14 @@ export function UsersAdmin() {
           <h1>管理</h1>
           {users.data ? <span className="tabular">{list.length} 位用户</span> : null}
         </div>
-        <button
-          type="button"
-          className="btn btn-primary admin-new"
-          onClick={() => setCreating(true)}
-        >
-          <Icon name="person_add" />
-          新建用户
-        </button>
+        <InviteFriends />
       </header>
       <p className="admin-hint">
-        不开放注册。建好后会给你一段可以直接发给对方的话：网址、邮箱、初始密码和装扩展的方法。
+        把邀请链接发到群里，朋友打开后填名字、邮箱、设个密码就能用。也可以
+        <button type="button" className="admin-manual" onClick={() => setCreating(true)}>
+          手动建账号
+        </button>
+        ，再把初始密码告诉对方。
       </p>
 
       {users.isError ? (
@@ -438,7 +470,7 @@ export function UsersAdmin() {
 
       <Sheet
         open={creating}
-        title="新建用户"
+        title="手动建账号"
         subtitle="建好后会给你一段可以直接发给对方的话。"
         onClose={() => setCreating(false)}
       >

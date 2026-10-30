@@ -8,25 +8,32 @@ import {
   statSync,
 } from "node:fs";
 import { extname, join } from "node:path";
-import type { SegmentInput, TranscriptOrigin } from "@verbatim/contract";
+import type { JobErrorCode, SegmentInput, TranscriptOrigin } from "@verbatim/contract";
 import {
   audioMime,
   type Credentials,
   type FetchedMedia,
   JobFailure,
   type MediaInput,
+  meteredSeconds,
   noAudioReason,
   normalizeSegments,
+  overAllowance,
+  quotaExceededDetail,
+  usageMonth,
 } from "@verbatim/core";
 import {
+  addSponsoredSeconds,
   DAY_MS,
   type DataPaths,
   type Db,
   finishJob,
-  loadCredentials,
   mediaRetentionMs,
   recordTranscript,
+  resolveCredentials,
   saveMediaFile,
+  sponsoredSeconds,
+  sponsorship,
   storedAudio,
   updateVideo,
   type VideoRow,
@@ -76,33 +83,99 @@ export function redactKey(error: unknown, credentials: Credentials): unknown {
   return error;
 }
 
+const KEY_PROBLEMS = new Set<JobErrorCode>([
+  "asr_auth_failed",
+  "asr_quota_exceeded",
+  "llm_auth_failed",
+  "llm_quota_exceeded",
+]);
+
+/**
+ * A lent key that is refused or out of balance is the sponsor's to fix, and 「去设置」 would not
+ * help the person: the detail says whose key it was.
+ */
+export function onLentKey(error: unknown): unknown {
+  if (!(error instanceof JobFailure) || !KEY_PROBLEMS.has(error.code)) return error;
+  return new JobFailure(error.code, `用的是站长提供的 Key，请告诉站长。${error.detail ?? ""}`);
+}
+
+/**
+ * A job's hold on its owner's allowance of lent transcription (`Sponsorship` in the contract).
+ * `take` runs before a lent key is used: null when the audio fits what is left of the month, and
+ * it is then held; else the failure that says why not. Nothing is written here: the audio is
+ * charged when the transcription succeeds, and the hold lasts until `release`, after that.
+ */
+function allowanceHold(ctx: JobContext) {
+  const { db, job, lentInFlight } = ctx;
+  let held: number | null = null;
+  return {
+    take(durationMs: number): JobFailure | null {
+      if (held !== null) return null;
+      const seconds = meteredSeconds(durationMs);
+      const { monthlyMinutes } = sponsorship(db);
+      const usedSeconds = sponsoredSeconds(db, job.userId, usageMonth(ctx.now()));
+      const inFlightSeconds = lentInFlight.get(job.userId) ?? 0;
+      if (overAllowance(monthlyMinutes, usedSeconds + inFlightSeconds, seconds)) {
+        return new JobFailure(
+          "sponsor_quota_exceeded",
+          quotaExceededDetail({ monthlyMinutes, usedSeconds, inFlightSeconds, seconds }),
+        );
+      }
+      lentInFlight.set(job.userId, inFlightSeconds + seconds);
+      held = seconds;
+      return null;
+    },
+    release(): void {
+      if (held === null) return;
+      const rest = (lentInFlight.get(job.userId) ?? 0) - held;
+      if (rest > 0) lentInFlight.set(job.userId, rest);
+      else lentInFlight.delete(job.userId);
+      held = null;
+    },
+  };
+}
+
+type AllowanceHold = ReturnType<typeof allowanceHold>;
+
 type Speech = { segments: SegmentInput[]; language: string | null; engine: string | null };
 
-/** `asr_primary`, then `asr_backup` if the primary fails (or is not set). */
+/**
+ * `asr_primary`, then `asr_backup` if the primary fails (or is not set), each on the person's own
+ * key or, for a slot they left empty, a lent one. A lent slot is passed over when the audio does
+ * not fit what is left of the month's allowance. `sponsored`: a lent key produced the text.
+ */
 async function recognizeSpeech(
   ctx: JobContext,
   audio: { path: string; durationMs: number },
-): Promise<Speech> {
+  hold: AllowanceHold,
+): Promise<Speech & { sponsored: boolean }> {
   const { db, box, job } = ctx;
-  const slots = [
-    loadCredentials(db, box, job.userId, "asr_primary"),
-    loadCredentials(db, box, job.userId, "asr_backup"),
-  ].filter((c): c is Credentials => c !== null);
+  const slots = (["asr_primary", "asr_backup"] as const)
+    .map((slot) => resolveCredentials(db, box, job.userId, slot))
+    .filter((found) => found !== null);
   if (slots.length === 0) {
     throw new JobFailure("asr_not_configured", "请先在设置里配置语音识别服务");
   }
   let lastError: unknown;
-  for (const credentials of slots) {
+  let overQuota: JobFailure | null = null;
+  for (const { credentials, sponsored } of slots) {
+    if (sponsored) {
+      overQuota = hold.take(audio.durationMs);
+      if (overQuota) continue;
+    }
     try {
-      return await ctx.platforms.transcribe(audio, credentials, ctx.signal, (p) =>
+      const speech = await ctx.platforms.transcribe(audio, credentials, ctx.signal, (p) =>
         ctx.progress("transcribing", p),
       );
+      return { ...speech, sponsored };
     } catch (error) {
       if (ctx.signal.aborted) throw error;
-      lastError = redactKey(error, credentials);
+      const failure = redactKey(error, credentials);
+      lastError = sponsored ? onLentKey(failure) : failure;
     }
   }
-  throw lastError;
+  // A key that was tried says more than an allowance that kept a lent one from being tried.
+  throw lastError ?? overQuota;
 }
 
 /**
@@ -151,9 +224,20 @@ async function keepCover(ctx: JobContext, video: VideoRow, fetched: FetchedMedia
 
 /**
  * fetch → platform subtitles or ASR → store transcript (revision + 1) → queue notes if the owner
- * has an LLM → keep the audio for the player until it expires.
+ * has an LLM → keep the audio for the player until it expires. When a lent key did the
+ * recognition, the audio's length is counted against the owner's allowance in the same
+ * transaction that finishes the job: once per job, and never for one that failed.
  */
 export async function runTranscribe(ctx: JobContext): Promise<void> {
+  const hold = allowanceHold(ctx);
+  try {
+    await transcribe(ctx, hold);
+  } finally {
+    hold.release();
+  }
+}
+
+async function transcribe(ctx: JobContext, hold: AllowanceHold): Promise<void> {
   const { db, job, settings } = ctx;
   const video = videoById(db, job.videoId);
   if (!video) throw new JobFailure("canceled", "视频已被删除");
@@ -178,20 +262,19 @@ export async function runTranscribe(ctx: JobContext): Promise<void> {
   });
   await keepCover(ctx, video, fetched);
 
-  let result: Speech & { origin: TranscriptOrigin };
+  let result: Speech & { origin: TranscriptOrigin; sponsored: boolean };
   if (fetched.subtitles && fetched.subtitles.length > 0) {
     result = {
       origin: "platform_subtitles",
       engine: null,
       language: null,
       segments: fetched.subtitles,
+      sponsored: false,
     };
   } else {
     ctx.progress("transcribing", 0);
-    result = {
-      origin: "asr",
-      ...(await recognizeSpeech(ctx, { path: fetched.audioPath, durationMs: fetched.durationMs })),
-    };
+    const audio = { path: fetched.audioPath, durationMs: fetched.durationMs };
+    result = { origin: "asr", ...(await recognizeSpeech(ctx, audio, hold)) };
   }
   const segments = normalizeSegments(result.segments);
   if (segments.length === 0) throw new JobFailure("asr_failed", "没有识别出任何文字");
@@ -208,6 +291,10 @@ export async function runTranscribe(ctx: JobContext): Promise<void> {
         { origin: result.origin, engine: result.engine, language: result.language, segments },
         at,
       );
+      if (result.sponsored) {
+        const seconds = meteredSeconds(fetched.durationMs);
+        addSponsoredSeconds(tx, job.userId, usageMonth(at), seconds, at);
+      }
       updateVideo(tx, video.id, {
         durationMs: fetched.durationMs,
         language: result.language ?? video.language,

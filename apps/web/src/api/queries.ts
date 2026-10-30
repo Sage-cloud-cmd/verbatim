@@ -41,8 +41,16 @@ export const keys = {
   providers: ["providers"] as const,
   tokens: ["tokens"] as const,
   users: ["users"] as const,
+  /** Whether this server feeds a DeepTutor, and the person's own account there. */
+  deeptutor: ["deeptutor"] as const,
+  /** The admin page's DeepTutor card: the connection, lendable models, ready accounts. */
+  adminDeeptutor: ["admin", "deeptutor"] as const,
+  /** The admin page's invitations, with who joined through each. */
+  invites: ["admin", "invites"] as const,
   /** The admin page's storage and backups card. */
   system: ["admin", "system"] as const,
+  /** The admin page's lent keys: who lends, the allowance, this month's usage. */
+  sponsorship: ["admin", "sponsorship"] as const,
 };
 
 export const meQuery = queryOptions({
@@ -66,6 +74,11 @@ export const systemQuery = queryOptions({
   queryKey: keys.system,
   queryFn: ({ signal }) => api("systemStatus", {}, { signal }),
   staleTime: 60_000,
+});
+
+export const sponsorshipQuery = queryOptions({
+  queryKey: keys.sponsorship,
+  queryFn: ({ signal }) => api("getSponsorship", {}, { signal }),
 });
 
 /**
@@ -172,6 +185,23 @@ export const tokensQuery = queryOptions({
 export const usersQuery = queryOptions({
   queryKey: keys.users,
   queryFn: ({ signal }) => api("listUsers", {}, { signal }),
+});
+
+/** Asked on every page (the top bar's 「DeepTutor」 depends on it), so it is kept for a while. */
+export const deeptutorQuery = queryOptions({
+  queryKey: keys.deeptutor,
+  queryFn: ({ signal }) => api("deeptutorStatus", {}, { signal }),
+  staleTime: 5 * 60_000,
+});
+
+export const adminDeeptutorQuery = queryOptions({
+  queryKey: keys.adminDeeptutor,
+  queryFn: ({ signal }) => api("adminDeepTutor", {}, { signal }),
+});
+
+export const invitesQuery = queryOptions({
+  queryKey: keys.invites,
+  queryFn: ({ signal }) => api("listInvites", {}, { signal }),
 });
 
 /** After a mutation returns a fresh summary, fold it into the cached detail and lists. */

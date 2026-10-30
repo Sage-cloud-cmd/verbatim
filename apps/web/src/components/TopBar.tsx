@@ -2,10 +2,14 @@
 // button. Middle: the section tabs. Right: the page's own actions, then the avatar menu.
 // Pages put their pieces in through portals (<TopBarBack>, <TopBarActions>, <TopBarMenu>), so
 // the bar never re-renders a page and a page's buttons keep their own state.
-import { Link, type LinkProps, useRouterState } from "@tanstack/react-router";
+// Where the server feeds a DeepTutor, the way into it sits after the tabs; where the bar has no
+// room for it (phones, narrower windows on a page with actions) it is a menu item instead.
+import { useQuery } from "@tanstack/react-query";
+import { Link, type LinkProps, useNavigate, useRouterState } from "@tanstack/react-router";
 import type { Me } from "@verbatim/contract";
 import { createContext, type ReactNode, use, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { deeptutorQuery } from "../api/queries";
 import { Icon } from "./Icon";
 import { Logo } from "./Logo";
 import { Menu, MenuItem } from "./Menu";
@@ -17,10 +21,11 @@ type Slots = {
 };
 const SlotsContext = createContext<Slots>({ left: null, actions: null, menu: null });
 
-type Section = "library" | "settings" | "admin";
+type Section = "library" | "settings" | "admin" | "deeptutor";
 function sectionOf(pathname: string): Section {
   if (pathname.startsWith("/settings") || pathname.startsWith("/connect")) return "settings";
   if (pathname.startsWith("/admin")) return "admin";
+  if (pathname.startsWith("/sso/")) return "deeptutor";
   return "library";
 }
 
@@ -40,11 +45,21 @@ export function TopBar({
   const [actions, setActions] = useState<HTMLElement | null>(null);
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const section = useRouterState({ select: (s) => sectionOf(s.location.pathname) });
+  const deeptutor = useQuery(deeptutorQuery).data?.enabled === true;
+  const navigate = useNavigate();
   const rightRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const accountId = useId();
   const moreId = useId();
   const name = me?.name.trim() || me?.email || "";
+  const deeptutorItem = deeptutor ? (
+    <span className="tb-out-item">
+      <MenuItem icon="school" onSelect={() => void navigate({ to: "/sso/deeptutor" })}>
+        打开 DeepTutor
+      </MenuItem>
+      <span className="menu-sep" />
+    </span>
+  ) : null;
 
   return (
     <SlotsContext value={{ left, actions, menu }}>
@@ -68,6 +83,16 @@ export function TopBar({
               管理
             </Link>
           ) : null}
+          {deeptutor ? (
+            <Link
+              to="/sso/deeptutor"
+              className="tb-tab tb-out"
+              data-active={section === "deeptutor"}
+            >
+              DeepTutor
+              <Icon name="open_in_new" />
+            </Link>
+          ) : null}
         </nav>
 
         <div className="tb-right glass" ref={rightRef}>
@@ -88,6 +113,7 @@ export function TopBar({
             {name}
           </span>
           <span className="menu-sep" />
+          {deeptutorItem}
           <MenuItem icon="logout" onSelect={onSignOut}>
             退出
           </MenuItem>
@@ -106,6 +132,7 @@ export function TopBar({
         <Menu id={moreId} anchor={moreRef}>
           <span className="tb-menu-slot" ref={setMenu} />
           <span className="menu-sep" />
+          {deeptutorItem}
           <MenuItem icon="logout" onSelect={onSignOut}>
             退出（{name}）
           </MenuItem>

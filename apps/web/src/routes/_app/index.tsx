@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { limitsQuery, videosQuery } from "../../api/queries";
 import { CategoryBar, useLibraryCounts } from "../../features/library/Categories";
 import { Composer } from "../../features/library/Composer";
-import { GettingStarted } from "../../features/library/GettingStarted";
+import { GettingStarted, StartHint } from "../../features/library/GettingStarted";
 import { SearchBox, SearchResults, useLibrarySearch } from "../../features/library/Search";
 import { parseLibrarySearch } from "../../features/library/shelf";
 import { VideoList } from "../../features/library/VideoList";
@@ -86,11 +86,7 @@ function LibraryPage() {
             <span />
           </div>
           <p className="library-empty-title">还没有视频。</p>
-          <p className="library-empty-body">
-            {phone
-              ? "填好 Key 就能开始：粘贴链接，或者上传手机里的视频和录屏。"
-              : "做完下面三步就能开始；B 站链接和本地文件只要第一步。"}
-          </p>
+          <StartHint phone={phone} />
           <GettingStarted />
         </div>
       ) : searching ? (

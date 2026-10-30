@@ -1,7 +1,9 @@
 // The parts of the phone page (/mobile) and the share page's phone advice. Words come from
 // mobileGuide.ts; this file only lays them out.
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Fragment, type ReactNode, useId } from "react";
+import { deeptutorQuery } from "../../api/queries";
 import { CopyButton } from "../../components/CopyButton";
 import { Icon, type IconName } from "../../components/Icon";
 import { icons } from "../../components/icons.gen";
@@ -93,8 +95,12 @@ function CardHead({ icon, title, sub }: { icon: IconName; title: string; sub?: R
   );
 }
 
-/** 1. The easy way: tell DeepTutor, which asks Verbatim itself. */
+/**
+ * 1. The easy way: tell DeepTutor, which asks Verbatim itself. Where this server feeds a
+ * DeepTutor the button signs the person in on the way (`/sso/deeptutor`); elsewhere it is a link.
+ */
 export function DeepTutorCard() {
+  const connected = useQuery(deeptutorQuery).data?.enabled === true;
   return (
     <section className="m-card m-deeptutor" aria-label={deepTutor.title}>
       <div className="m-card-head">
@@ -114,15 +120,22 @@ export function DeepTutorCard() {
           <Steps recipe={{ steps: group.steps, hints: [] }} />
         </div>
       ))}
-      <a
-        className="btn btn-primary m-wide"
-        href={deepTutor.url}
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        {deepTutor.open}
-        <Icon name="open_in_new" />
-      </a>
+      {connected ? (
+        <Link to="/sso/deeptutor" className="btn btn-primary m-wide">
+          {deepTutor.open}
+          <Icon name="open_in_new" />
+        </Link>
+      ) : (
+        <a
+          className="btn btn-primary m-wide"
+          href={deepTutor.url}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {deepTutor.open}
+          <Icon name="open_in_new" />
+        </a>
+      )}
     </section>
   );
 }

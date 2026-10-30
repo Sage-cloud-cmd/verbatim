@@ -683,6 +683,28 @@ mark {
   color: var(--ink);
   font-weight: 600;
 }
+/* The way into DeepTutor: a tab that leaves Verbatim, marked as one (.tb-out). Where the bar has
+   no room for it (phones; narrower windows on a page with actions of its own) it is the first
+   item of the avatar's menu instead (.tb-out-item). */
+.tb-out {
+  gap: 5px;
+  padding-right: 16px;
+}
+.tb-out .icon {
+  font-size: 15px;
+  opacity: 0.7;
+}
+.tb-out-item {
+  display: none;
+}
+@media (max-width: 859px) {
+  .topbar:has(.tb-actions > *) .tb-out {
+    display: none;
+  }
+  .topbar:has(.tb-actions > *) .tb-out-item {
+    display: contents;
+  }
+}
 
 .tb-right {
   right: var(--bar-edge);
@@ -794,6 +816,12 @@ mark {
   }
   .tb-tab {
     padding: 0 15px;
+  }
+  .tb-out {
+    display: none;
+  }
+  .tb-out-item {
+    display: contents;
   }
   /* Without a back button the tabs move to the left edge. */
   .topbar:not(:has(.tb-back)) .tb-nav {

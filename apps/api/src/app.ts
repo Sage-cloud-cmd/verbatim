@@ -1,4 +1,4 @@
-import { type RouteDef, UPLOAD_LINK_HEADER } from "@verbatim/contract";
+import { INVITE_HEADER, type RouteDef, UPLOAD_LINK_HEADER } from "@verbatim/contract";
 import { DomainError, type Library } from "@verbatim/core";
 import { Hono } from "hono";
 import { roleOf } from "./admin";
@@ -61,8 +61,14 @@ export function createApp(deps: AppDeps): Hono {
       if (!link) throw new DomainError("unauthorized", "上传链接无效");
       return { userId: link.userId, role: null, via: "upload_link", linkId: link.id };
     }
-    // Baseline: the invites lane resolves the code in INVITE_HEADER here.
-    if (route.access === "invite") throw new DomainError("unauthorized", "邀请链接无效");
+    // An invitation's code, from its header only as well. Counted per address before it is
+    // looked at; a malformed or unknown code is refused without saying which.
+    if (route.access === "invite") {
+      deps.invites.admit(request);
+      const inviteId = deps.invites.byCode(request.headers.get(INVITE_HEADER));
+      if (!inviteId) throw new DomainError("unauthorized", "邀请链接无效");
+      return { via: "invite", inviteId };
+    }
     const bearer = bearerToken(request);
     if (route.access === "extension" || (route.access === "session_or_extension" && bearer)) {
       const userId = bearer ? await deps.tokens.auth.userForToken("extension", bearer) : null;

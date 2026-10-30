@@ -36,32 +36,33 @@ sudo docker restart deeptutor
 
 Verbatim 对应完整 release 为 `/opt/verbatim/releases/e6f4313-mcp-learning-20261003`；旧的 `/opt/verbatim/releases/e6f4313-mcp-cursor-20261003` 已保留，回退时原子切换 `/opt/verbatim/current` 到旧 release，再重启 `verbatim-api` 和 `verbatim-worker`。源码分支尚未合并，常规发布前必须纳入本轮修改。
 
-# 多用户：每位朋友一个 DeepTutor 账号，连自己的 Verbatim
+# 一个账号进两边：Verbatim 替每个人管好 DeepTutor 账号
 
-2026-10-04 在生产环境打开了 DeepTutor 自带的登录（1.6.12）：`data/user/settings/auth.json` 的 `enabled: true`、`token_expire_hours: 720`、`cookie_secure: true`，`system.json` 的 `cors_origins` 填了站点地址，然后重启容器。开关只认这个文件（环境变量会被入口脚本清掉），改完必须重启。
+朋友只有 Verbatim 这一个账号。服务器连上 DeepTutor 后（`VERBATIM_DEEPTUTOR_*` 四个变量），Verbatim 为每个人在 DeepTutor 里建一个只有它自己知道密码的账号，把管理员能借出的模型借给他，并以他本人的身份把「MCP 服务 → Verbatim」配成他自己的视频库。人点「DeepTutor」时，Verbatim 用这个账号登录 DeepTutor、要一个一次性登录链接（DeepTutor 自带的 session handoff），浏览器打开就进去了。代码在 `apps/api/src/deeptutor/`。
 
-- 第一个在 `/register` 注册的人成为管理员，接管原来单用户的全部数据（会话、知识库、`local-admin` 名下的 MCP）。之后 `/register` 关闭。
-- 朋友必须是普通账号，不能设成管理员：所有管理员共用同一份数据和同一个 MCP 密钥。
-- 朋友的 MCP 只能由他本人的会话配置（没有「替别人配」的接口），地址必须是公网域名；朋友不能自己填模型 Key，也不能自己改密码。
-- 登录绑定的模型（Codex 账号）不能分给别人；要先在「设置 → 模型」里有一个用 API Key 的模型。
-
-## 给一位朋友开通
+## 接上（服务器上运行一次）
 
 ```sh
-sudo bash /opt/verbatim/current/deploy/deeptutor/add-friend.sh
+sudo python3 /opt/verbatim/current/deploy/deeptutor/connect.py
 ```
 
-它依次：建 Verbatim 账号（已有就不动）→ 生成这位朋友的 MCP 令牌（不显示，直接经管道交给 DeepTutor）→ 建 DeepTutor 账号并分配管理员可分配的模型 → 以这位朋友的身份把「MCP 服务 → Verbatim」配好并测通 → 打印一段可以直接发给对方的话。对同一个邮箱重跑是安全的：Verbatim 账号不变，DeepTutor 密码和令牌换新。管理员密码只在运行时输入，不保存。
+它依次：打开 DeepTutor 的登录并把密码登录限制在本机（`auth.json` 的 `private_login_hosts`，公网页面因此只能靠 Verbatim 的一次性链接进入）→ 在 DeepTutor 里建一个只给 Verbatim 用的管理员 `verbatim-service`（随机密码，不显示）→ 把四个变量写进 `/etc/verbatim/verbatim.env` 并重启 API → 改 DeepTutor 的 nginx：`/login` 转到 Verbatim 的 `/sso/deeptutor`，撤掉站点前面的公共密码（`--keep-site-password` 保留）。重复运行不改已经到位的东西；被替换的设置存在 `/opt/deeptutor/patches/rollback-connect-<时间>/`。
 
-容器内的步骤在 `add_friend.py`；`python3 deploy/deeptutor/test_add_friend.py` 用一个替身服务检查它（MCP 存在朋友名下、不打印任何密钥、重跑走重设密码、没有可分配模型时不建账号）。
+DeepTutor 的几条规矩决定了做法：
+
+- 开关只认 `data/user/settings/auth.json`（环境变量会被入口脚本清掉），改完必须重启容器。
+- 所有管理员共用同一份数据和同一个 MCP 配置，所以只有 Verbatim 的管理员（站长本人）在 DeepTutor 里是管理员，朋友都是普通账号。
+- 没有「替别人配 MCP」的接口：MCP 归当前登录的人，所以 Verbatim 以朋友本人的身份去配；地址必须是公网域名。
+- 朋友不能自己填模型 Key，用的是管理员借出的模型；登录绑定的模型（Codex 账号）借不出去，要先在「设置 → 模型」里有一个用 API Key 的模型，否则朋友能进但不能对话（Verbatim 管理页会提示）。
+- 朋友不能自己改 DeepTutor 密码——他们本来也不知道这个密码。
 
 ## 回滚
 
-备份：`/opt/deeptutor/backups/deeptutor-data-before-multiuser-20261004.tgz`（整个数据卷）；原来的两份设置在 `/opt/deeptutor/patches/rollback-multiuser-20261004/`。关掉登录：
+2026-10-04 打开登录前的整卷备份在 `/opt/deeptutor/backups/deeptutor-data-before-multiuser-20261004.tgz`，当时的两份设置在 `/opt/deeptutor/patches/rollback-multiuser-20261004/`。退回单用户：
 
 ```sh
 sudo cp -p /opt/deeptutor/patches/rollback-multiuser-20261004/{auth.json,system.json} /var/lib/docker/volumes/deeptutor-data/_data/user/settings/
 sudo docker restart deeptutor
 ```
 
-关掉后回到单用户：管理员的数据还在，朋友各自的数据留在 `data/users/<id>/` 下，不再可见。
+再把 `rollback-connect-<时间>/nginx-site.conf` 放回 `/etc/nginx/sites-available/deeptutor.0798520.xyz` 并 `sudo nginx -t && sudo systemctl reload nginx`，从 `/etc/verbatim/verbatim.env` 删掉四个 `VERBATIM_DEEPTUTOR_*` 行并重启 `verbatim-api`。退回后管理员的数据还在，朋友各自的数据留在 `data/users/<id>/` 下，不再可见。

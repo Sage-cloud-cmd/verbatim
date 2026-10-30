@@ -13,9 +13,11 @@ import {
   findMediaFile,
   findUpload,
   finishJob,
+  insertInvite,
   insertUpload,
   insertUploadLink,
   openDatabase,
+  recordInviteUse,
   recordTranscript,
   saveMediaFile,
   setMediaRetentionDays,
@@ -216,4 +218,38 @@ test("upload links go a few days after they expire, used or not; younger ones st
     .all()
     .map((row) => (row as { id: string }).id);
   expect(left).toEqual(["expired-yesterday", "open", "used-today"]);
+});
+
+test("invitations go a month after they expired or were stopped, also one that people joined through", () => {
+  const now = Date.now();
+  const invite = (id: string, expiredDaysAgo: number, stoppedDaysAgo: number | null = null) =>
+    insertInvite(db, {
+      id,
+      createdBy: "u",
+      codeHash: id,
+      codeCipher: id,
+      note: null,
+      maxUses: 10,
+      uses: 0,
+      createdAt: new Date(now - 60 * DAY),
+      expiresAt: new Date(now - expiredDaysAgo * DAY),
+      revokedAt: stoppedDaysAgo === null ? null : new Date(now - stoppedDaysAgo * DAY),
+    });
+  invite("open", -5);
+  invite("expired-29", 29);
+  invite("expired-31", 31);
+  invite("stopped-29", -5, 29);
+  invite("stopped-31", -5, 31);
+  db.insert(user).values({ id: "friend", name: "f", email: "f@example.test" }).run();
+  recordInviteUse(db, {
+    inviteId: "expired-31",
+    userId: "friend",
+    usedAt: new Date(now - 40 * DAY),
+  });
+  cleanUp(db, paths, { now });
+  const left = db.$client
+    .query("SELECT id FROM invites ORDER BY id")
+    .all()
+    .map((row) => (row as { id: string }).id);
+  expect(left).toEqual(["expired-29", "open", "stopped-29"]);
 });
