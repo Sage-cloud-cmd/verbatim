@@ -27,6 +27,7 @@ import {
 } from "@verbatim/db";
 import { checkBaseUrl } from "@verbatim/platforms";
 import { RateLimiter } from "./rate-limit";
+import { sponsoredUse } from "./sponsorship";
 
 /** Tests and model lists answer within this, whatever the provider does. */
 const CALL_TIMEOUT_MS = 20_000;
@@ -34,7 +35,9 @@ const SLOT_ORDER: ProviderSlot[] = ["asr_primary", "asr_backup", "llm"];
 
 /**
  * Each person's own ASR / LLM keys. Keys are sealed at rest, opened only for the call that needs
- * them, and never returned: responses carry at most the last four characters.
+ * them, and never returned: responses carry at most the last four characters. Lent keys
+ * (`sponsored`) are never opened here, whatever the draft: of them a person's settings say only
+ * which slots they cover.
  */
 export function createProviders(deps: {
   db: Db;
@@ -59,7 +62,7 @@ export function createProviders(deps: {
         keyHint: row.keyHint || null,
         updatedAt: row.updatedAt.toISOString(),
       })),
-      sponsored: null,
+      sponsored: sponsoredUse(db, userId, now()),
     };
   }
 

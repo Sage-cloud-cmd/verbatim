@@ -10,9 +10,12 @@ import {
 } from "@verbatim/db";
 import { type Admin, roleOf } from "../admin";
 import type { ServerLimits } from "../config";
+import type { DeepTutor } from "../deeptutor";
+import type { Invites } from "../invites";
 import { exportVideo } from "../library/export";
 import { serveCover, serveMedia } from "../media";
 import type { Providers } from "../providers";
+import type { SponsorshipService } from "../sponsorship";
 import type { Storage } from "../storage";
 import { systemStatus } from "../system";
 import type { Tokens } from "../tokens";
@@ -28,23 +31,32 @@ export type RouteDeps = {
   library: Library;
   uploads: Uploads;
   uploadLinks: UploadLinkService;
+  invites: Invites;
   providers: Providers;
   tokens: Tokens;
   admin: Admin;
+  deeptutor: DeepTutor;
   storage: Storage;
+  sponsorship: SponsorshipService;
 };
 
 /** The worker writes a heartbeat every 15 s; three missed beats means it is down. */
 const WORKER_ALIVE_MS = 60_000;
 
 function uid(caller: Caller | null): string {
-  if (!caller) throw new DomainError("unauthorized", "请先登录");
+  // An invitation's holder is nobody yet: it never stands in for a person.
+  if (!caller || caller.via === "invite") throw new DomainError("unauthorized", "请先登录");
   return caller.userId;
 }
 
 function linkOf(caller: Caller | null): LinkCaller {
   if (caller?.via !== "upload_link") throw new DomainError("unauthorized", "上传链接无效");
   return { userId: caller.userId, linkId: caller.linkId };
+}
+
+function inviteOf(caller: Caller | null): string {
+  if (caller?.via !== "invite") throw new DomainError("unauthorized", "邀请链接无效");
+  return caller.inviteId;
 }
 
 /** Mounts every route in the contract. The route-coverage test fails if one is missing here. */
@@ -185,19 +197,30 @@ export function mountRoutes(mount: Mount, deps: RouteDeps): void {
   mount(routes.clearUserMedia, async ({ params }) => storage.clearUser(params.id));
   mount(routes.clearAllMedia, async () => storage.clearAll());
 
-  // Baseline placeholders: the invites, DeepTutor and sponsorship lanes each replace their own.
-  const pending = async (): Promise<never> => {
-    throw new DomainError("unavailable", "这个功能还没有接上");
-  };
-  mount(routes.getInvite, pending);
-  mount(routes.acceptInvite, pending);
-  mount(routes.listInvites, pending);
-  mount(routes.createInvite, pending);
-  mount(routes.revokeInvite, pending);
-  mount(routes.deeptutorStatus, pending);
-  mount(routes.openDeepTutor, pending);
-  mount(routes.adminDeepTutor, pending);
-  mount(routes.repairUserDeepTutor, pending);
-  mount(routes.getSponsorship, pending);
-  mount(routes.updateSponsorship, pending);
+  mount(routes.getInvite, async ({ caller }) => deps.invites.info(inviteOf(caller)));
+  mount(routes.acceptInvite, async ({ caller, body, request, responseHeaders }) => {
+    const { cookies, ...joined } = await deps.invites.accept(inviteOf(caller), body, request);
+    // The session Better Auth's own sign-in would set: the browser is signed in from here on.
+    for (const cookie of cookies) responseHeaders.append("set-cookie", cookie);
+    return joined;
+  });
+  mount(routes.listInvites, async () => ({ invites: deps.invites.list() }));
+  mount(routes.createInvite, async ({ caller, body }) => deps.invites.create(uid(caller), body));
+  mount(routes.revokeInvite, async ({ params }) => {
+    deps.invites.revoke(params.id);
+    return undefined;
+  });
+  mount(routes.deeptutorStatus, async ({ caller }) => deps.deeptutor.status(uid(caller)));
+  mount(routes.openDeepTutor, async ({ caller, body }) =>
+    deps.deeptutor.open(uid(caller), body.next),
+  );
+  mount(routes.adminDeepTutor, async () => deps.deeptutor.adminStatus());
+  mount(routes.repairUserDeepTutor, async ({ params }) => {
+    await deps.deeptutor.repair(params.id);
+    return admin.get(params.id);
+  });
+  mount(routes.getSponsorship, async () => deps.sponsorship.get());
+  mount(routes.updateSponsorship, async ({ caller, body }) =>
+    deps.sponsorship.update(uid(caller), body),
+  );
 }

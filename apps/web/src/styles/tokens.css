@@ -92,6 +92,10 @@
   --on-cover-ring-track: rgba(255, 255, 255, 0.25);
   --on-cover-ring-hole: rgba(0, 0, 0, 0.55);
 
+  /* A QR code is dark on light in both themes: that is what scanners read. */
+  --qr-paper: #ffffff;
+  --qr-ink: #000000;
+
   /* Motion: feedback only */
   --spring-press: cubic-bezier(0.3, 1.6, 0.5, 1);
   --spring-pop: cubic-bezier(0.3, 1.4, 0.5, 1);

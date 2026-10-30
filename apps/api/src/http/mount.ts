@@ -3,10 +3,15 @@ import { DomainError } from "@verbatim/core";
 import type { Context, Hono } from "hono";
 import type { z } from "zod";
 
-/** `upload_link`: the owner of the link in the request, for that one link's routes only. */
+/**
+ * `upload_link`: the owner of the link in the request, for that one link's routes only.
+ * `invite`: whoever holds an invitation's code. They are nobody yet, so there is no `userId`: an
+ * invitation never acts as the admin who made it.
+ */
 export type Caller =
   | { userId: string; role: Role | null; via: "session" | "token" }
-  | { userId: string; role: null; via: "upload_link"; linkId: string };
+  | { userId: string; role: null; via: "upload_link"; linkId: string }
+  | { via: "invite"; inviteId: string };
 
 /** A download: sent with `Content-Disposition: attachment`. */
 export type FileReply = { body: string | Blob; contentType: string; filename: string };
@@ -23,6 +28,8 @@ export type RouteInput<R extends RouteDef> = {
       ? Output<B>
       : undefined;
   request: Request;
+  /** Headers to send along with a `json` or `empty` reply, e.g. the `Set-Cookie` of a sign-in. */
+  responseHeaders: Headers;
 };
 
 export type RouteOutput<R extends RouteDef> = R["response"] extends "empty"
@@ -118,11 +125,12 @@ export function createMount(app: Hono, options: MountOptions) {
           : route.body
             ? parse(route.body, "body", await readJson(request, options.maxJsonBytes))
             : undefined;
-      const result = await handler({ caller, params, query, body, request } as RouteInput<R>);
-      if (route.response === "empty") return c.body(null, 204);
+      const responseHeaders = new Headers();
+      const input = { caller, params, query, body, request, responseHeaders };
+      const result = await handler(input as RouteInput<R>);
       if (route.response === "file") return attachment(result as FileReply);
       if (route.response === "stream") return result as Response;
-      if (options.checkResponses) {
+      if (route.response !== "empty" && options.checkResponses) {
         const checked = route.response.safeParse(result);
         if (!checked.success) {
           console.error(
@@ -132,7 +140,12 @@ export function createMount(app: Hono, options: MountOptions) {
           throw new Error("response failed contract validation");
         }
       }
-      return c.json(result as object);
+      const reply = route.response === "empty" ? c.body(null, 204) : c.json(result as object);
+      // Put on the finished reply, not on the context: an error reply must not carry them.
+      responseHeaders.forEach((value, name) => {
+        reply.headers.append(name, value);
+      });
+      return reply;
     });
   }
 

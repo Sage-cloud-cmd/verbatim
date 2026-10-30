@@ -10,3 +10,4 @@ React 单页应用，独立部署为静态文件。
 - 本地上传先过 `lib/audio/prepare.ts`：超过 50 MB 的 MP4/MOV 在浏览器里只取出 AAC 声音（mediabunny，按需加载，不重新编码）存成 `.m4a` 再传，没有音轨的视频直接拦下；其他格式、编码或任何失败都照旧传原文件。改动后跑 `lib/audio/extract.test.ts`（需要本机 ffmpeg）。
 - 手机页 `/mobile`（先讲 DeepTutor，再讲存到手机、直接用 Verbatim）和分享落地页 `/share`（清单的 `share_target`，只确认不自动提交）：系统、浏览器、App 相关的文案只在 `features/mobile/mobileGuide.ts` 改；系统和浏览器的判断在 `lib/browser.ts`（iPad 靠 `maxTouchPoints` 认出），本地用 375px 加改写 `navigator.userAgent` 后站内跳转来看。
 - 上传链接页 `/u#<code>`（`features/uploadLink`，在 `_app` 之外、不用登录）：链接码只经 `api/uploadLink.ts` 放进 `x-verbatim-upload-link` 请求头，读到后立刻从地址栏移到本标签页的 sessionStorage；不进 URL、日志和别的接口。本地调试用 mock 启动时打印的三个固定链接（open/used/expired），`POST /api/__mock/upload-link?state=open` 再造一个。
+- 借 Key（契约里的 `Sponsorship`）：设置页横幅说什么只在 `lib/sponsorship.ts` 改（什么算「不用填 Key」、什么时候算用完、清零时间按浏览器所在时区显示），管理页那一块在 `features/admin/Sponsorship.tsx`；本地用 `MOCK_SPONSOR=off|on|used-up` 起 mock，用小林（没有 Key）看借用和额度，用阿青（没有 Key 也没有视频）看空视频库的「开始使用」。

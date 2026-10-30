@@ -4,8 +4,11 @@ import { createAdmin } from "./admin";
 import { createApp } from "./app";
 import { createAuth } from "./auth";
 import type { ApiConfig } from "./config";
+import { createDeepTutor } from "./deeptutor";
+import { createInvites } from "./invites";
 import { createLibrary } from "./library/library";
 import { createProviders } from "./providers";
+import { createSponsorship } from "./sponsorship";
 import { createStorage } from "./storage";
 import { createTokens } from "./tokens";
 import { createUploadLinks } from "./upload-links";
@@ -27,6 +30,13 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
   const tokens = createTokens(db);
   const uploads = createUploads({ db, paths, limits: config.limits });
   const uploadLinks = createUploadLinks({ db, library, uploads, limits: config.limits });
+  const deeptutor = createDeepTutor({
+    db,
+    box: new SecretBox(secret),
+    tokens,
+    config: config.deeptutor,
+    publicOrigin: config.publicOrigin,
+  });
   const app = createApp({
     db,
     paths,
@@ -36,9 +46,18 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
     tokens,
     uploads,
     uploadLinks,
+    invites: createInvites({
+      db,
+      auth,
+      box: new SecretBox(secret),
+      publicOrigin: config.publicOrigin,
+      deeptutor: config.deeptutor !== null,
+    }),
     providers: createProviders({ db, box: new SecretBox(secret), platforms }),
-    admin: createAdmin({ db, auth, paths }),
+    admin: createAdmin({ db, auth, paths, deeptutor }),
+    deeptutor,
     storage: createStorage({ db, paths }),
+    sponsorship: createSponsorship({ db }),
     publicOrigin: config.publicOrigin,
     trustedOrigins,
     checkResponses: config.checkResponses,
@@ -50,6 +69,7 @@ export function createServer(config: ApiConfig, platforms: Platforms) {
     library,
     tokens,
     uploadLinks,
+    deeptutor,
     paths,
     close: () => db.$client.close(),
   };

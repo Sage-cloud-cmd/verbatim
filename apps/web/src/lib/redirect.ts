@@ -5,3 +5,8 @@ export function safeRedirect(target: unknown): string {
   if (target.startsWith("/login")) return "/";
   return target;
 }
+
+/** Whether a post-login target is the way into DeepTutor (`/sso/deeptutor`, with or without `next`). */
+export function leadsToDeepTutor(target: string): boolean {
+  return /^\/sso\/deeptutor\/?(?:[?#]|$)/.test(target);
+}

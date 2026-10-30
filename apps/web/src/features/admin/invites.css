@@ -1,0 +1,177 @@
+/* Invitations on the admin page: the 「邀请朋友」 sheet (link, words to send, QR code) and the list
+   under the people. Builds on admin.css: the list is a `.system` block like the ones below it. */
+
+/* The quiet way in, inside the hint under the heading: 「手动建账号」. */
+.admin-manual {
+  color: var(--accent);
+  font-size: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ the sheet */
+
+/* The link wraps rather than scrolling sideways; its button stays one line. */
+.invite-share .copy-row {
+  align-items: flex-start;
+}
+.invite-share .copy-row code {
+  padding: 8px 0;
+  line-height: 1.5;
+}
+/* As tall as the words are, and one tap selects them all where copying is refused. */
+.invite-words {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--field);
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+}
+.invite-copy {
+  height: 48px;
+  font-size: 15px;
+}
+.invite-qr {
+  margin: 4px 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.invite-qr svg,
+.invite-qr-wait {
+  width: 184px;
+  height: 184px;
+  border-radius: 16px;
+  background: var(--qr-paper);
+}
+.invite-qr path {
+  fill: var(--qr-ink);
+}
+.invite-qr figcaption {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--mute);
+  text-align: center;
+}
+.invite-more {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 8px 0 12px;
+  border-radius: 20px;
+  color: var(--mute);
+  font-size: 13.5px;
+  transition: background-color 0.2s;
+}
+.invite-more:hover {
+  background: var(--hover);
+}
+.invite-more .icon {
+  font-size: 20px;
+  transition: transform 0.35s var(--spring-read);
+}
+.invite-more[aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+.invite-another,
+.invite-another > fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.invite-another > fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 2px 0 0;
+  border: 0;
+}
+.invite-numbers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.invite-another .btn {
+  align-self: flex-end;
+  height: 42px;
+}
+
+/* ------------------------------------------------------------------ the list */
+
+.invite {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px 13px 20px;
+  border-top: 0.5px solid var(--sep);
+}
+.invite:first-child {
+  border-top: 0;
+}
+.invite-what {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+/* A long note ends in "…" before the state; the state always stays. */
+.invite-what b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.invite-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.invite-what .tag {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.invite-facts,
+.invite-names {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mute);
+}
+.invite-names {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.invite[data-live="false"] :is(.invite-title, .invite-facts, .invite-names) {
+  opacity: 0.55;
+}
+.invite-actions {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+
+@media (max-width: 719px) {
+  .invite {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 13px 14px;
+  }
+  .invite-actions .btn {
+    flex: 1;
+  }
+  .invite-another .btn {
+    align-self: stretch;
+  }
+}

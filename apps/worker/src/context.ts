@@ -14,6 +14,12 @@ export type JobContext = {
   workDir: string;
   progress: (stage: JobStage, percent: number) => void;
   now: () => number;
+  /**
+   * Seconds of audio each person has on lent keys in this worker right now (`Sponsorship` in the
+   * contract). They count against the month's allowance until the job ends, so that videos
+   * transcribed side by side cannot each fit into the same remaining minutes.
+   */
+  lentInFlight: Map<string, number>;
 };
 
 /** Thrown inside a completion transaction when the lease is gone: roll back, drop the result. */

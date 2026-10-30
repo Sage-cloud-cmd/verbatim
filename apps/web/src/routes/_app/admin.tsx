@@ -1,8 +1,12 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Icon } from "../../components/Icon";
+import { DeepTutorAdmin } from "../../features/admin/DeepTutor";
+import { InvitesAdmin } from "../../features/admin/Invites";
+import { SponsorshipAdmin } from "../../features/admin/Sponsorship";
 import { SystemAdmin } from "../../features/admin/System";
 import { UsersAdmin } from "../../features/admin/Users";
 import "../../features/admin/admin.css";
+import "../../features/admin/invites.css";
 
 export const Route = createFileRoute("/_app/admin")({
   component: AdminPage,
@@ -27,6 +31,9 @@ function AdminPage() {
   return (
     <main className="admin">
       <UsersAdmin />
+      <InvitesAdmin />
+      <DeepTutorAdmin />
+      <SponsorshipAdmin />
       <SystemAdmin />
     </main>
   );

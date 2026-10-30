@@ -1,4 +1,4 @@
-import type { AdminUser, Role } from "@verbatim/contract";
+import type { AdminUser, DeepTutorAccountState, Role } from "@verbatim/contract";
 import { assertAccountChangeAllowed, DomainError } from "@verbatim/core";
 import {
   countEnabledAdmins,
@@ -14,13 +14,14 @@ import {
   videoIdsOf,
 } from "@verbatim/db";
 import type { Auth } from "./auth";
+import type { DeepTutor } from "./deeptutor";
 import { removeVideoFiles } from "./library/library";
 
 export function roleOf(row: { role?: string | null }): Role {
   return row.role === "admin" ? "admin" : "member";
 }
 
-function toAdminUser(row: UserRow): AdminUser {
+function toAdminUser(row: UserRow, deeptutor: DeepTutorAccountState): AdminUser {
   return {
     id: row.id,
     email: row.email,
@@ -28,7 +29,7 @@ function toAdminUser(row: UserRow): AdminUser {
     role: roleOf(row),
     disabled: row.banned === true,
     createdAt: row.createdAt.toISOString(),
-    deeptutor: "none",
+    deeptutor,
   };
 }
 
@@ -57,10 +58,17 @@ export async function resetPassword(auth: Auth, db: Db, userId: string, password
 
 /**
  * Account management for admins. Guards live in core (`assertAccountChangeAllowed`); this layer
- * adds the side effects: disabling signs a person out, deleting removes their files.
+ * adds the side effects: disabling signs a person out, deleting removes their files and the
+ * DeepTutor account Verbatim kept for them.
  */
-export function createAdmin(deps: { db: Db; auth: Auth; paths: DataPaths }) {
-  const { db, auth, paths } = deps;
+export function createAdmin(deps: {
+  db: Db;
+  auth: Auth;
+  paths: DataPaths;
+  deeptutor: Pick<DeepTutor, "accountState" | "leaving">;
+}) {
+  const { db, auth, paths, deeptutor } = deps;
+  const adminUser = (row: UserRow) => toAdminUser(row, deeptutor.accountState(row.id));
 
   function target(id: string): UserRow {
     const row = findUserRow(db, id);
@@ -83,11 +91,16 @@ export function createAdmin(deps: { db: Db; auth: Auth; paths: DataPaths }) {
 
   return {
     list(): AdminUser[] {
-      return listUserRows(db).map(toAdminUser);
+      return listUserRows(db).map(adminUser);
+    },
+
+    /** One account as the list shows it; `not_found` for nobody. */
+    get(id: string): AdminUser {
+      return adminUser(target(id));
     },
 
     async create(input: { email: string; name: string; password: string }): Promise<AdminUser> {
-      return toAdminUser(await createAccount(auth, db, { ...input, role: "member" }));
+      return adminUser(await createAccount(auth, db, { ...input, role: "member" }));
     },
 
     update(actorId: string, id: string, change: { role?: Role; disabled?: boolean }): AdminUser {
@@ -103,7 +116,7 @@ export function createAdmin(deps: { db: Db; auth: Auth; paths: DataPaths }) {
         },
         { behavior: "immediate" },
       );
-      return toAdminUser(target(id));
+      return adminUser(target(id));
     },
 
     async setPassword(id: string, password: string): Promise<void> {
@@ -112,6 +125,8 @@ export function createAdmin(deps: { db: Db; auth: Auth; paths: DataPaths }) {
     },
 
     remove(actorId: string, id: string): void {
+      // Asked before the account goes: its DeepTutor row goes with it.
+      const left = deeptutor.leaving(id);
       const videoIds = db.transaction(
         (tx) => {
           const row = target(id);
@@ -123,6 +138,7 @@ export function createAdmin(deps: { db: Db; auth: Auth; paths: DataPaths }) {
         { behavior: "immediate" },
       );
       for (const videoId of videoIds) removeVideoFiles(paths, videoId);
+      left();
     },
   };
 }

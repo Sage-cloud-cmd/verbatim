@@ -351,3 +351,58 @@ a.group-row:active {
     font-size: 30px;
   }
 }
+
+/* ------------------------------------------------------------------ lent keys */
+
+/* What the site provides to someone who has not filled their own keys: calm, above the list. */
+.sponsored {
+  display: flex;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--accent-soft);
+}
+.sponsored-icon {
+  flex: none;
+  margin-top: 1px;
+  font-size: 22px;
+  color: var(--accent);
+}
+.sponsored-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sponsored-text b {
+  font-size: 15.5px;
+  font-weight: 600;
+}
+.sponsored-text > span {
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+.sponsored .bar {
+  margin-top: 6px;
+}
+/* The month's allowance is gone: orange, like everything else that needs attention. */
+.sponsored[data-tone="used_up"] {
+  background: var(--warn-bg);
+}
+.sponsored[data-tone="used_up"] :is(.sponsored-icon, b) {
+  color: var(--warn);
+}
+.sponsored[data-tone="used_up"] .bar {
+  background: var(--track);
+}
+.sponsored[data-tone="used_up"] .bar > div {
+  background: var(--warn);
+}
+.group-status[data-tone="warn"] {
+  color: var(--warn);
+}
+.settings-hint a {
+  font-weight: 600;
+}
