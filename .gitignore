@@ -9,3 +9,8 @@ data/
 .env.*
 .DS_Store
 __pycache__/
+
+# 本地开发流程记录（交接、计划、调研），只留本机，不进仓库
+HANDOFF.md
+handoff/
+docs/
