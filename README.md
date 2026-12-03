@@ -40,7 +40,7 @@ flowchart LR
 | | `packages/db` | Drizzle + SQLite，FTS5 全文索引 |
 | | `packages/platforms` | 所有外部系统的适配器：视频平台、语音识别、大模型 |
 
-依赖方向由 `scripts/check-boundaries.ts` 强制检查：应用只能依赖核心包，核心包之间单向依赖，越界即构建失败。配合近 2000 个测试，多个开发者（包括 AI 代理）可以并行开发而互不踩踏。
+依赖方向由 `scripts/check-boundaries.ts` 强制检查：应用只能依赖核心包，核心包之间单向依赖，越界即检查不通过。配合近 2000 个测试，多个开发者（包括 AI 代理）可以并行开发而互不踩踏。
 
 ## 快速开始
 
