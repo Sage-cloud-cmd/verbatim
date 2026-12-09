@@ -31,6 +31,7 @@ export { type NotesPlan, notesPlan, textUnits } from "./notes-plan";
 // 10-10：能一次写完就一次写完。线上 35.5 分钟的视频（渲染后约 3.4 万字）按旧的 18 000 上限先分 8 段提炼，
 // 4 轮共 73.5 秒里页面只有进度条，然后才用 65 秒写；直接写的话约 3 秒出第一个字、65 秒写完，输入和输出
 // 的计费也更少。45 000 字约等于带说话人的 45 分钟、三四万 token，主流模型的上下文都装得下。
+// 12-09 起转录并成 20~40 秒一段再交给模型（`transcriptLines`），时间戳少了，45 000 字能装下约一个半到两小时的课。
 /** A transcript up to this long (rendered) is written up in one request. */
 const DIRECT_MAX_CHARS = 45_000;
 /**
@@ -220,6 +221,49 @@ function hhmmss(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
+}
+
+// 12-09 学丞一批 48 份笔记：转录平均一行只有 11 个字、约 2 秒一行，每行前面的 [HH:MM:SS] 比字本身还占
+// token（数字一位一个 token），写笔记的输入一半花在时间上。所以先把相邻的行并成 20~40 秒一段，一段一个
+// 时间：段落起点仍是转录里真实的一行起点，检查（时间对得上转录的一行）照旧成立；小节起点最多早半分钟。
+/** A line for the model reaches past this long only to finish its sentence… */
+const LINE_MIN_MS = 20_000;
+/** …and never past this long. */
+const LINE_MAX_MS = 40_000;
+/** The end of a sentence, as recognisers punctuate it, closing quote allowed. */
+const SENTENCE_END = /[。！？!?…．.]["”’』」]?$/u;
+/** A character after which, or before which, no space is put when lines are joined. */
+const CJK_EDGE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，。！？；：、“”‘’（）《》【】…—]/u;
+
+function joined(a: string, b: string): string {
+  return CJK_EDGE.test(a.slice(-1)) || CJK_EDGE.test(b.slice(0, 1)) ? a + b : `${a} ${b}`;
+}
+
+/**
+ * The transcript as the notes model reads it: consecutive lines of one speaker joined into
+ * stretches of 20–40 s, each starting at a line of the transcript and ending at a sentence's end
+ * when one comes after 20 s. A change of speaker always starts a new stretch.
+ */
+export function transcriptLines(clean: readonly SegmentInput[]): SegmentInput[] {
+  const lines: SegmentInput[] = [];
+  let current: SegmentInput | null = null;
+  for (const segment of clean) {
+    const span = current === null ? 0 : segment.startMs - current.startMs;
+    const goesOn =
+      current !== null &&
+      current.speaker === segment.speaker &&
+      span < LINE_MAX_MS &&
+      !(span >= LINE_MIN_MS && SENTENCE_END.test(current.text));
+    if (current !== null && goesOn) {
+      current.text = joined(current.text, segment.text);
+      current.endMs = Math.max(current.endMs, segment.endMs);
+    } else {
+      current = { ...segment };
+      lines.push(current);
+    }
+  }
+  return lines;
 }
 
 /** `[HH:MM:SS] text` per line, with who says it in front when speakers were told apart. */
@@ -458,12 +502,13 @@ export async function writeNotes(
   try {
     onProgress(0);
     const plan = notesPlan(clean);
-    const rendered = renderTranscript(clean);
+    const lines = transcriptLines(clean);
+    const rendered = renderTranscript(lines);
     let writeFrom: number = PROGRESS.direct;
     /** The transcript condensed chunk by chunk, for the write-up to work from. */
     const outlined = async (): Promise<string> => {
       writeFrom = PROGRESS.outlines;
-      const chunks = transcriptChunks(clean);
+      const chunks = transcriptChunks(lines);
       let done = 0;
       const outlines = await runPool(
         chunks,

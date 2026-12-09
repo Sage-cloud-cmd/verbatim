@@ -13,6 +13,7 @@ import {
   notesTimestamps,
   renderTranscript,
   textUnits,
+  transcriptLines,
   withContiguousRanges,
   withShortTimes,
   writeNotes,
@@ -27,6 +28,10 @@ function transcript(count: number, durationS: number): SegmentInput[] {
     text: `第${i}句讲的是一个完全不同的主题编号${i * 7919}以及它的细节`,
   }));
 }
+
+/** The transcript as the notes model reads it (`transcriptLines`), rendered. */
+const asSent = (segments: readonly SegmentInput[]): string =>
+  renderTranscript(transcriptLines(cleanSegments(segments)));
 
 /** The 5:35 interview behind SAMPLE_INTERVIEW: a line every 1.85 s, 11 units each, 1991 in all. */
 const interview = (): SegmentInput[] =>
@@ -759,6 +764,44 @@ describe("length and transcript rendering", () => {
     );
   });
 
+  test("the model reads 20–40 s stretches, each starting at a transcript line, every word kept in order", () => {
+    // As recognised on 12-09: a short line every 2 s, a sentence ending now and then.
+    const clean = cleanSegments(
+      Array.from({ length: 300 }, (_, i) => ({
+        startMs: i * 2_000,
+        endMs: i * 2_000 + 1_900,
+        text: i % 7 === 6 ? `第${i}句结束。` : `第${i}句`,
+      })),
+    );
+    const lines = transcriptLines(clean);
+    const starts = new Set(clean.map((s) => s.startMs));
+    expect(lines.every((line) => starts.has(line.startMs))).toBe(true);
+    expect(lines.map((line) => line.text).join("")).toBe(clean.map((s) => s.text).join(""));
+    expect(lines.at(-1)?.endMs).toBe(clean.at(-1)?.endMs);
+    for (const [i, line] of lines.entries()) {
+      const next = lines[i + 1];
+      if (!next) continue;
+      const span = next.startMs - line.startMs;
+      expect(span).toBeLessThanOrEqual(40_000);
+      // Closed early only at a sentence's end, never before 20 s.
+      if (span < 40_000) expect(span >= 20_000 && /。$/.test(line.text)).toBe(true);
+    }
+    // One time for every dozen lines or so, not one for each.
+    expect(lines.length).toBeLessThan(clean.length / 8);
+  });
+
+  test("a new speaker starts a new stretch; words that are not Chinese keep their space", () => {
+    const lines = transcriptLines([
+      { startMs: 0, endMs: 1_000, text: "成绩好吗？", speaker: 0 },
+      { startMs: 1_000, endMs: 2_000, text: "有过波动。", speaker: 1 },
+      { startMs: 2_000, endMs: 3_000, text: "git push", speaker: 1 },
+      { startMs: 3_000, endMs: 4_000, text: "origin main", speaker: 1 },
+    ]);
+    expect(renderTranscript(lines)).toBe(
+      "[00:00:00] 说话人 1：成绩好吗？\n[00:00:01] 说话人 2：有过波动。git push origin main",
+    );
+  });
+
   test("lines say who speaks when speakers were told apart", () => {
     expect(
       renderTranscript([
@@ -1206,7 +1249,7 @@ describe("writeNotes", () => {
   test("a transcript of up to 45 000 characters rendered is written up in one request; a longer one is outlined first", async () => {
     // About 51 minutes, with room left in the last line to make it 45 000 to the character.
     const lines = long().slice(0, 1020);
-    const room = 45_000 - renderTranscript(lines).length;
+    const room = 45_000 - asSent(lines).length;
     expect(room).toBeGreaterThan(0);
     const padded = (extra: number) =>
       lines.map((line, i) =>
@@ -1220,7 +1263,7 @@ describe("writeNotes", () => {
       const { fetch, prompts } = chat((prompt) => (isOutline(prompt) ? outline(prompt) : writeUp));
       await run(fetch, { segments: padded(extra) });
       expect({
-        rendered: renderTranscript(padded(extra)).length,
+        rendered: asSent(padded(extra)).length,
         outlined: isOutline(prompts[0] ?? ""),
         requests: prompts.length > 1,
       }).toEqual({ rendered: 45_000 + extra, outlined, requests: outlined });
@@ -1235,14 +1278,15 @@ describe("writeNotes", () => {
       const [, numbering = ""] = /这是第 (\d+\/\d+) 段/.exec(prompt) ?? [];
       return { numbering, chars: prompt.slice(prompt.indexOf("原始转录：\n")).length };
     });
-    const count = Math.ceil(renderTranscript(segments).length / 10_000);
+    const count = Math.ceil(asSent(segments).length / 10_000);
     expect(chunks.map(({ numbering }) => numbering).sort()).toEqual(
       Array.from({ length: count }, (_, i) => `${i + 1}/${count}`).sort(),
     );
     const sizes = chunks.map(({ chars }) => chars);
     expect(Math.max(...sizes)).toBeLessThan(10_100);
     // No chunk is more than a couple of lines away from any other: no tail of a few lines.
-    expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThan(100);
+    const longest = Math.max(...transcriptLines(segments).map((line) => asSent([line]).length));
+    expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThan(2 * longest);
   });
 
   test("a transcript past 18 000 characters that the provider refuses as a bad request is condensed after all, once", async () => {
@@ -1256,7 +1300,7 @@ describe("writeNotes", () => {
     );
     // The whole transcript first; refused, the same in chunks; then the write-up from the outlines.
     const kinds = refused.prompts.map((prompt) => (isOutline(prompt) ? "outline" : "write-up"));
-    const chunks = Math.ceil(renderTranscript(segments).length / 10_000);
+    const chunks = Math.ceil(asSent(segments).length / 10_000);
     expect(kinds).toEqual(["write-up", ...Array(chunks).fill("outline"), "write-up"]);
     expect(refused.prompts[0]).toContain("<transcript>\n[00:00:00] 第0句");
     expect(refused.prompts.at(-1)).toContain("<transcript>\n转录较长，以下是逐段证据提纲");
@@ -1276,7 +1320,7 @@ describe("writeNotes", () => {
       detail: "接口返回 HTTP 400",
     });
     expect(outlinedFirst.prompts.filter(isOutline)).toHaveLength(
-      Math.ceil(renderTranscript(long()).length / 10_000),
+      Math.ceil(asSent(long()).length / 10_000),
     );
     // Providers that answer "too large" with 413 or 422 are understood as well.
     for (const status of [413, 422]) {
@@ -1338,7 +1382,8 @@ describe("writeNotes", () => {
 
     test("after a second rate limit at half the width: one at a time for the rest", async () => {
       const { fetch, widths } = busy({ 0: 429, 7: 429 });
-      await run(fetch, { segments: long(), concurrency: 4 });
+      // Two hours in eleven chunks, as before lines were joined: the second limit comes at width 2.
+      await run(fetch, { segments: transcript(3300, 7200), concurrency: 4 });
       expect(Math.max(...widths.slice(-4, -1))).toBe(1);
     });
   });
