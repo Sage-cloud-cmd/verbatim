@@ -50,7 +50,9 @@ export function workerConfig(env: Record<string, string | undefined> = process.e
     settings: {
       workerId: `${hostname()}:${process.pid}:${newId().slice(0, 6)}`,
       concurrency: intFromEnv(env, "WORKER_CONCURRENCY", 3, 1, 4),
-      notesConcurrency: intFromEnv(env, "WORKER_NOTES_CONCURRENCY", 2, 1, 4),
+      // 4: a whole lesson series arrives at once; at 2, six notes of 2–5 minutes each queued for
+      // ten minutes on 2026-12-09. Each is a few requests at a time to the model, not local work.
+      notesConcurrency: intFromEnv(env, "WORKER_NOTES_CONCURRENCY", 4, 1, 4),
       jobTimeoutMs: intFromEnv(env, "VERBATIM_JOB_TIMEOUT_MINUTES", 90) * 60_000,
       maxDurationMs: runtime.maxDurationMs,
       leaseMs: 90_000,

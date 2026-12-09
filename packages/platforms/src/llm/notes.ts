@@ -413,9 +413,21 @@ export async function writeNotes(
   credentials: Credentials,
   signal: AbortSignal,
   onProgress: Progress,
-  live?: { onDraft?: (draft: string) => void; onThinking?: (thinking: string) => void },
+  live?: {
+    onDraft?: (draft: string) => void;
+    onThinking?: (thinking: string) => void;
+    log?: (line: string) => void;
+  },
 ): Promise<{ markdown: string; model: string }> {
   const base = openAiBase(credentials, "llm");
+  // Where the time went, one phase at a time, for the worker's log.
+  const phases: string[] = [];
+  let phaseAt = Date.now();
+  const phase = (name: string) => {
+    const now = Date.now();
+    phases.push(`${name} ${((now - phaseAt) / 1000).toFixed(1)}s`);
+    phaseAt = now;
+  };
   const clean = cleanSegments(input.segments);
   if (clean.length === 0) throw new JobFailure("llm_failed", "转录为空，无法生成笔记");
   // How many outline requests run side by side: `ctx.concurrency` until the provider pushes back,
@@ -467,6 +479,7 @@ export async function writeNotes(
           return outline;
         },
       );
+      phase(`${chunks.length} 段提纲`);
       return (
         "转录较长，以下是逐段证据提纲（时间戳均来自原始转录；【新话题】标出了话题切换处，可作为小节起点）：" +
         `\n\n${outlines.map((outline, i) => `### 第 ${i + 1} 段证据\n${outline}`).join("\n\n")}`
@@ -509,6 +522,7 @@ export async function writeNotes(
       user = writeUpPrompt(input.title, plan, await outlined());
       return ask(request(user), signal, writing);
     });
+    phase("写正文");
     let markdown = notesIn(first);
     let problem = notesQualityProblem(markdown, clean);
     if (problem !== null) {
@@ -517,6 +531,7 @@ export async function writeNotes(
         "请重新生成完整笔记，必须综合提炼而不是逐句复述，并严格满足全部输出要求。";
       markdown = notesIn(await ask(request(user + retry), signal, writing));
       problem = notesQualityProblem(markdown, clean);
+      phase("不合格重写");
     }
     if (problem !== null) throw new JobFailure("llm_failed", `AI 返回的笔记质量未达标：${problem}`);
 
@@ -541,7 +556,9 @@ export async function writeNotes(
           (left.length === found.length && notesLength(revised) < notesLength(markdown));
         if (better && notesQualityProblem(revised, clean) === null) markdown = revised;
       }
+      phase(`修订（${found.length} 处）`);
     }
+    live?.log?.(`笔记用时：${phases.join("，")}`);
     onProgress(100);
     return { markdown: withContiguousRanges(withShortTimes(markdown)), model: credentials.model };
   } catch (error) {

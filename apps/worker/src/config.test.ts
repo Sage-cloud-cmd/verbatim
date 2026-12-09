@@ -3,17 +3,17 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SHUTDOWN_DRAIN_MS, workerConfig } from "./config";
 
-test("notes get slots of their own from WORKER_NOTES_CONCURRENCY: 2 unless set, 1 to 4", () => {
+test("notes get slots of their own from WORKER_NOTES_CONCURRENCY: 4 unless set, 1 to 4", () => {
   const slots = (value?: string) =>
     workerConfig({ WORKER_NOTES_CONCURRENCY: value }).settings.notesConcurrency;
-  expect(slots()).toBe(2);
+  expect(slots()).toBe(4);
   expect(slots("3")).toBe(3);
   expect(() => slots("0")).toThrow();
   expect(() => slots("5")).toThrow();
   // The transcription slots are a setting of their own.
   expect(workerConfig({ WORKER_CONCURRENCY: "4" }).settings).toMatchObject({
     concurrency: 4,
-    notesConcurrency: 2,
+    notesConcurrency: 4,
   });
 });
 

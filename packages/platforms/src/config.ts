@@ -46,8 +46,9 @@ export type PlatformsConfig = {
   asrConcurrency?: number;
   /**
    * LLM requests in flight while condensing a transcript too long to write up in one request
-   * (over about 45 minutes of talk). Default 4, at most 4; drops to 1 on 429/5xx and comes back
-   * up once requests go through again (to half after a rate limit).
+   * (over about 45 minutes of talk). Default 12, at most 16: a 3½-hour lesson makes about nine
+   * outlines, all sent at once (at 4, three rounds took about two minutes on 2026-12-09). Drops to
+   * 1 on 429/5xx and comes back up once requests go through again (to half after a rate limit).
    */
   notesConcurrency?: number;
   /** Replaces the global fetch; tests use it to script responses without a network. */
@@ -72,7 +73,7 @@ export function resolveConfig(config: PlatformsConfig = {}): ResolvedConfig {
     providerUserAgent: config.providerUserAgent ?? "Mozilla/5.0 (compatible; Verbatim/1.0)",
     douyinUserAgent: config.douyinUserAgent?.trim() || null,
     asrConcurrency: clampInt(config.asrConcurrency ?? 16, 1, 16),
-    notesConcurrency: clampInt(config.notesConcurrency ?? 4, 1, 4),
+    notesConcurrency: clampInt(config.notesConcurrency ?? 12, 1, 16),
     fetch: config.fetch ?? fetch,
   };
 }

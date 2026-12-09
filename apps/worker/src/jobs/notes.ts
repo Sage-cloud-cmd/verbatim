@@ -89,6 +89,7 @@ export async function runNotes(ctx: JobContext): Promise<string> {
             live.thinking = thinking;
             saved.push({ ...live });
           },
+          log: (line) => ctx.log(`job ${job.id}: ${line}`),
         },
       );
     } catch (error) {

@@ -245,14 +245,18 @@ export interface Platforms {
    * `onDraft` receives the whole text written so far each time more arrives, so people can watch
    * the notes being written; `onThinking` does the same for the model's reasoning before it
    * writes. A retry starts both over. Neither is called for the long-video outlines or for a
-   * compression rewrite.
+   * compression rewrite. `log` gets one line on where the time went, for the worker's log.
    */
   writeNotes(
     input: NotesInput,
     credentials: Credentials,
     signal: AbortSignal,
     onProgress: Progress,
-    live?: { onDraft?: (draft: string) => void; onThinking?: (thinking: string) => void },
+    live?: {
+      onDraft?: (draft: string) => void;
+      onThinking?: (thinking: string) => void;
+      log?: (line: string) => void;
+    },
   ): Promise<{ markdown: string; model: string }>;
   /**
    * A series' overview from its parts' notes (`SeriesOverview` in the contract): a few sentences
