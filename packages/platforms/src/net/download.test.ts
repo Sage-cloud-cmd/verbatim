@@ -263,3 +263,157 @@ test("the second attempt starts from the address the caller gave and goes throug
   ]);
   expect(await saved()).toEqual(file);
 });
+
+/**
+ * A server holding `file` that answers byte ranges as a CDN does (206, `Content-Range`), or the
+ * whole file when asked without one. `script(n, range)` may answer the n-th request (from 0) its
+ * own way; `state` counts the requests and the most at once.
+ */
+function rangeServer(
+  file: Uint8Array,
+  script: (n: number, range: [number, number] | null) => Response | null = () => null,
+) {
+  const state = { requests: 0, inFlight: 0, most: 0, ranges: 0 };
+  const fetch = (async (_url: string | URL, init?: RequestInit) => {
+    const n = state.requests++;
+    state.inFlight++;
+    state.most = Math.max(state.most, state.inFlight);
+    try {
+      await Bun.sleep(1);
+      const header = new Headers(init?.headers).get("range");
+      const match = header ? /^bytes=(\d+)-(\d+)$/.exec(header) : null;
+      const range: [number, number] | null = match ? [Number(match[1]), Number(match[2])] : null;
+      const scripted = script(n, range);
+      if (scripted) return scripted;
+      const common = { "content-type": "video/mp4", "accept-ranges": "bytes", etag: '"v1"' };
+      if (!range) {
+        return new Response(file, {
+          headers: { ...common, "content-length": String(file.byteLength) },
+        });
+      }
+      state.ranges++;
+      const [from, last] = range;
+      return new Response(file.slice(from, last + 1), {
+        status: 206,
+        headers: {
+          ...common,
+          "content-length": String(last + 1 - from),
+          "content-range": `bytes ${from}-${last}/${file.byteLength}`,
+        },
+      });
+    } finally {
+      state.inFlight--;
+    }
+  }) as unknown as typeof globalThis.fetch;
+  return { fetch, state };
+}
+
+/** 40 MB that differ byte to byte, so a piece in the wrong place shows. */
+function bigFile(): Uint8Array {
+  const file = new Uint8Array(40 * 1024 * 1024);
+  for (let i = 0; i < file.length; i += 4096) file[i] = (i / 4096) % 251;
+  file[file.length - 1] = 7;
+  return file;
+}
+
+test("a large file whose server takes ranges comes in pieces side by side, byte for byte", async () => {
+  const file = bigFile();
+  const { fetch, state } = rangeServer(file);
+  const dest = join(dir, "lesson.mp4");
+  const result = await download(options(fetch, { dest, maxBytes: 100 * 1024 * 1024 }));
+  expect(result.bytes).toBe(file.byteLength);
+  expect(Buffer.compare(await readFile(dest), Buffer.from(file))).toBe(0);
+  // Five 8 MB pieces, all at once, after the first answer told the size.
+  expect(state.ranges).toBe(5);
+  expect(state.most).toBeGreaterThanOrEqual(5);
+  await expect(stat(`${dest}.part`)).rejects.toThrow();
+});
+
+test("a piece whose connection breaks off is asked again for the bytes it still lacks", async () => {
+  const file = bigFile();
+  let broke = false;
+  const asked: string[] = [];
+  const { fetch } = rangeServer(file, (_n, range) => {
+    if (range) asked.push(`${range[0]}-${range[1]}`);
+    // The second piece sends 1 MB, then its connection drops.
+    if (!broke && range?.[0] === 8 * 1024 * 1024) {
+      broke = true;
+      let sent = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent) {
+            controller.error(new TypeError("connection reset"));
+            return;
+          }
+          sent = true;
+          controller.enqueue(file.slice(range[0], range[0] + 1024 * 1024));
+        },
+      });
+      return new Response(body, {
+        status: 206,
+        headers: {
+          "content-type": "video/mp4",
+          "content-range": `bytes ${range[0]}-${range[1]}/${file.byteLength}`,
+        },
+      });
+    }
+    return null;
+  });
+  const dest = join(dir, "lesson.mp4");
+  await download(options(fetch, { dest, maxBytes: 100 * 1024 * 1024 }));
+  expect(Buffer.compare(await readFile(dest), Buffer.from(file))).toBe(0);
+  expect(asked).toContain(`${9 * 1024 * 1024}-${16 * 1024 * 1024 - 1}`);
+});
+
+test("a range answered with the wrong bytes fails the download and leaves nothing behind", async () => {
+  const file = bigFile();
+  const { fetch } = rangeServer(file, (_n, range) =>
+    range?.[0] === 16 * 1024 * 1024
+      ? new Response(file.slice(0, 10), {
+          status: 206,
+          headers: { "content-range": `bytes 0-9/${file.byteLength}` },
+        })
+      : null,
+  );
+  const dest = join(dir, "lesson.mp4");
+  await expect(
+    download(options(fetch, { dest, maxBytes: 100 * 1024 * 1024 })),
+  ).rejects.toMatchObject({
+    code: "download_failed",
+  });
+  await expect(stat(dest)).rejects.toThrow();
+  await expect(stat(`${dest}.part`)).rejects.toThrow();
+});
+
+test("without range support, or below the size for it, the file comes in one stream", async () => {
+  const file = bigFile();
+  const plain = rangeServer(file, (_n, range) =>
+    range ? null : new Response(file, { headers: { "content-length": String(file.byteLength) } }),
+  );
+  await download(options(plain.fetch, { dest: join(dir, "a.mp4"), maxBytes: 100 * 1024 * 1024 }));
+  expect(plain.state.requests).toBe(1);
+  const small = rangeServer(file.slice(0, 1024 * 1024));
+  await download(options(small.fetch, { dest: join(dir, "b.mp4"), maxBytes: 100 * 1024 * 1024 }));
+  expect(small.state.requests).toBe(1);
+});
+
+test("a piece the server keeps answering short is given up after a few tries, not asked for good", async () => {
+  const file = bigFile();
+  let short = 0;
+  const { fetch } = rangeServer(file, (_n, range) => {
+    if (range?.[0] !== 0) return null;
+    short++;
+    return new Response(new Uint8Array(0), {
+      status: 206,
+      headers: { "content-range": `bytes ${range[0]}-${range[1]}/${file.byteLength}` },
+    });
+  });
+  const dest = join(dir, "lesson.mp4");
+  await expect(
+    download(options(fetch, { dest, maxBytes: 100 * 1024 * 1024 })),
+  ).rejects.toMatchObject({
+    code: "download_failed",
+  });
+  expect(short).toBe(4);
+  await expect(stat(`${dest}.part`)).rejects.toThrow();
+});

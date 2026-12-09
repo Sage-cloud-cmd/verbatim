@@ -27,7 +27,25 @@ export type DownloadOptions = {
   totalMs: number;
   signal: AbortSignal;
   onProgress?: (fraction: number) => void;
+  /**
+   * Connections for a large file (`PARALLEL_MIN_BYTES` or more) whose server takes byte ranges.
+   * Default `DOWNLOAD_CONNECTIONS`; 1 keeps one stream.
+   */
+  connections?: number;
 };
+
+/**
+ * Connections one large download uses. Measured from the server on 2026-12-09 against 学丞's
+ * CDN in China: one connection 0.01-0.3 MB/s, sixteen side by side 7 MB/s, thirty-two 11 MB/s.
+ * Three transcriptions run at once, so 48 connections at most.
+ */
+export const DOWNLOAD_CONNECTIONS = 16;
+/** Files smaller than this come in one stream: a few seconds whichever way. */
+export const PARALLEL_MIN_BYTES = 32 * 1024 * 1024;
+/** One range request's share of a parallel download. */
+export const PIECE_BYTES = 8 * 1024 * 1024;
+/** Tries at one piece: a connection that drops or goes quiet is asked again for the rest of it. */
+const PIECE_ATTEMPTS = 4;
 
 /** What the first answer that sent the file said about it, for picking up where it broke off. */
 type Served = {
@@ -170,6 +188,20 @@ async function attemptDownload(
       const size = Number.isFinite(declared) && declared >= 0 ? from + declared : null;
       if (size !== null && size > options.maxBytes) throw tooLarge(options.label);
       if (!rest) onServed({ size, validator: validatorOf(exchange) });
+      const connections = options.connections ?? DOWNLOAD_CONNECTIONS;
+      if (
+        !rest &&
+        connections > 1 &&
+        size !== null &&
+        size >= PARALLEL_MIN_BYTES &&
+        exchange.header("accept-ranges")?.trim().toLowerCase() === "bytes"
+      ) {
+        // The file in ranges side by side, from where the redirects led; this answer is not read.
+        exchange.close();
+        const validator = validatorOf(exchange);
+        const bytes = await parallelBody(options, deadline, partial, current, size, validator);
+        return { bytes, url: current };
+      }
       const bytes = await writeBody(exchange, options, partial, from, size);
       return { bytes, url: current };
     } finally {
@@ -241,5 +273,156 @@ async function writeBody(
     return total;
   } finally {
     if (!closed) await handle.close().catch(() => {});
+  }
+}
+
+/**
+ * The file in `PIECE_BYTES` ranges, `options.connections` at a time, each written where it
+ * belongs in `partial`, which then goes to `dest`. Every answer must be that very range of the
+ * same file (206, `Content-Range` from its first byte, of the same size, `If-Range` sent); a
+ * piece whose connection drops or goes quiet is asked again for the bytes it still lacks, up to
+ * `PIECE_ATTEMPTS` times. Any other trouble stops every connection and fails the download as a
+ * `JobFailure`, `partial` removed: nothing is left for a resume to mistake for a whole file.
+ */
+async function parallelBody(
+  options: DownloadOptions,
+  deadline: number,
+  partial: string,
+  url: URL,
+  size: number,
+  validator: string | null,
+): Promise<number> {
+  const pieces: { start: number; end: number }[] = [];
+  for (let start = 0; start < size; start += PIECE_BYTES) {
+    pieces.push({ start, end: Math.min(size, start + PIECE_BYTES) - 1 });
+  }
+  const stop = new AbortController();
+  const onAbort = () => stop.abort(options.signal.reason);
+  options.signal.addEventListener("abort", onAbort, { once: true });
+  const handle = await open(partial, "w");
+  let received = 0;
+  let next = 0;
+  let closed = false;
+  try {
+    await handle.truncate(size);
+    const one = async (piece: { start: number; end: number }) => {
+      let at = piece.start;
+      for (let attempt = 1; at <= piece.end; attempt++) {
+        try {
+          // What is written stays written: a retry asks only for the rest of the piece.
+          await fetchRange(
+            options,
+            deadline,
+            url,
+            size,
+            validator,
+            at,
+            piece.end,
+            stop.signal,
+            async (chunk, offset) => {
+              await handle.write(chunk, 0, chunk.byteLength, offset);
+              at = offset + chunk.byteLength;
+              received += chunk.byteLength;
+              options.onProgress?.(Math.min(1, received / size));
+            },
+          );
+        } catch (error) {
+          if (attempt >= PIECE_ATTEMPTS || !brokeOff(error) || stop.signal.aborted) throw error;
+          continue;
+        }
+        // An answer that ended before the piece did counts as a try too: never asked for good.
+        if (at <= piece.end && attempt >= PIECE_ATTEMPTS) {
+          throw new JobFailure("download_failed", `${options.label}分段下载不完整`);
+        }
+      }
+    };
+    const lane = async () => {
+      while (next < pieces.length && !stop.signal.aborted) {
+        const piece = pieces[next++];
+        if (piece) await one(piece);
+      }
+    };
+    const lanes = Math.min(options.connections ?? DOWNLOAD_CONNECTIONS, pieces.length);
+    const running = Array.from({ length: lanes }, () =>
+      lane().catch((error: unknown) => {
+        stop.abort(error);
+        throw error;
+      }),
+    );
+    const results = await Promise.allSettled(running);
+    const failed = results.find((result) => result.status === "rejected");
+    if (options.signal.aborted) throw options.signal.reason;
+    if (failed) throw (failed as PromiseRejectedResult).reason;
+    if (received !== size)
+      throw new JobFailure("download_failed", `${options.label}分段下载不完整`);
+    await handle.close();
+    closed = true;
+    await rename(partial, options.dest);
+    return size;
+  } catch (error) {
+    if (options.signal.aborted) throw options.signal.reason;
+    if (error instanceof JobFailure) throw error;
+    const kind = error instanceof HttpFailure ? error.problem.kind : null;
+    const reason = kind === "timeout" || kind === "deadline" ? "超时" : "失败";
+    throw new JobFailure("download_failed", `${options.label}下载${reason}`);
+  } finally {
+    options.signal.removeEventListener("abort", onAbort);
+    if (!closed) await handle.close().catch(() => {});
+    if (!closed) await rm(partial, { force: true });
+  }
+}
+
+/**
+ * Bytes `from` to `last` of the file, each chunk handed to `write` at its offset as it comes.
+ * Returns the offset reached: `last + 1` when the range came whole, less when the body ended
+ * early (the caller asks again from there).
+ */
+async function fetchRange(
+  options: DownloadOptions,
+  deadline: number,
+  url: URL,
+  size: number,
+  validator: string | null,
+  from: number,
+  last: number,
+  signal: AbortSignal,
+  write: (chunk: Uint8Array, offset: number) => Promise<void>,
+): Promise<number> {
+  const exchange = await Exchange.open(
+    options.fetch,
+    url,
+    {
+      headers: {
+        ...options.headers,
+        Range: `bytes=${from}-${last}`,
+        ...(validator ? { "If-Range": validator } : {}),
+      },
+    },
+    { headersMs: 20_000, idleMs: 20_000, deadline },
+    signal,
+  );
+  try {
+    if (exchange.status !== 206) {
+      if (exchange.status >= 200 && exchange.status < 300) {
+        throw new JobFailure("download_failed", `${options.label}分段下载的内容对不上`);
+      }
+      throw exchange.status >= 300 && exchange.status < 400
+        ? new JobFailure("download_failed", `${options.label}发生了不受信任的跳转`)
+        : options.onStatus(exchange.status);
+    }
+    if (!continuesAt(exchange.header("content-range"), from, size)) {
+      throw new JobFailure("download_failed", `${options.label}分段下载的内容对不上`);
+    }
+    let at = from;
+    for await (const chunk of exchange.chunks()) {
+      const room = last + 1 - at;
+      const take = chunk.byteLength > room ? chunk.subarray(0, room) : chunk;
+      if (take.byteLength > 0) await write(take, at);
+      at += take.byteLength;
+      if (at > last) break;
+    }
+    return at;
+  } finally {
+    exchange.close();
   }
 }
