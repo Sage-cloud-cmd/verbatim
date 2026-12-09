@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobFailure } from "@verbatim/core";
-import { type DownloadOptions, download } from "./download";
+import { type DownloadOptions, download, PIECE_BYTES } from "./download";
 
 let dir = "";
 beforeEach(async () => {
@@ -271,7 +271,11 @@ test("the second attempt starts from the address the caller gave and goes throug
  */
 function rangeServer(
   file: Uint8Array,
-  script: (n: number, range: [number, number] | null) => Response | null = () => null,
+  script: (
+    n: number,
+    range: [number, number] | null,
+    signal: AbortSignal | undefined,
+  ) => Response | null = () => null,
 ) {
   const state = { requests: 0, inFlight: 0, most: 0, ranges: 0 };
   const fetch = (async (_url: string | URL, init?: RequestInit) => {
@@ -283,7 +287,7 @@ function rangeServer(
       const header = new Headers(init?.headers).get("range");
       const match = header ? /^bytes=(\d+)-(\d+)$/.exec(header) : null;
       const range: [number, number] | null = match ? [Number(match[1]), Number(match[2])] : null;
-      const scripted = script(n, range);
+      const scripted = script(n, range, init?.signal ?? undefined);
       if (scripted) return scripted;
       const common = { "content-type": "video/mp4", "accept-ranges": "bytes", etag: '"v1"' };
       if (!range) {
@@ -323,8 +327,8 @@ test("a large file whose server takes ranges comes in pieces side by side, byte 
   const result = await download(options(fetch, { dest, maxBytes: 100 * 1024 * 1024 }));
   expect(result.bytes).toBe(file.byteLength);
   expect(Buffer.compare(await readFile(dest), Buffer.from(file))).toBe(0);
-  // Five 8 MB pieces, all at once, after the first answer told the size.
-  expect(state.ranges).toBe(5);
+  // Every piece once, many at once, after the first answer told the size.
+  expect(state.ranges).toBe(Math.ceil(file.byteLength / PIECE_BYTES));
   expect(state.most).toBeGreaterThanOrEqual(5);
   await expect(stat(`${dest}.part`)).rejects.toThrow();
 });
@@ -336,7 +340,7 @@ test("a piece whose connection breaks off is asked again for the bytes it still 
   const { fetch } = rangeServer(file, (_n, range) => {
     if (range) asked.push(`${range[0]}-${range[1]}`);
     // The second piece sends 1 MB, then its connection drops.
-    if (!broke && range?.[0] === 8 * 1024 * 1024) {
+    if (!broke && range?.[0] === PIECE_BYTES) {
       broke = true;
       let sent = false;
       const body = new ReadableStream<Uint8Array>({
@@ -362,13 +366,13 @@ test("a piece whose connection breaks off is asked again for the bytes it still 
   const dest = join(dir, "lesson.mp4");
   await download(options(fetch, { dest, maxBytes: 100 * 1024 * 1024 }));
   expect(Buffer.compare(await readFile(dest), Buffer.from(file))).toBe(0);
-  expect(asked).toContain(`${9 * 1024 * 1024}-${16 * 1024 * 1024 - 1}`);
+  expect(asked).toContain(`${PIECE_BYTES + 1024 * 1024}-${2 * PIECE_BYTES - 1}`);
 });
 
 test("a range answered with the wrong bytes fails the download and leaves nothing behind", async () => {
   const file = bigFile();
   const { fetch } = rangeServer(file, (_n, range) =>
-    range?.[0] === 16 * 1024 * 1024
+    range?.[0] === 2 * PIECE_BYTES
       ? new Response(file.slice(0, 10), {
           status: 206,
           headers: { "content-range": `bytes 0-9/${file.byteLength}` },
@@ -416,4 +420,43 @@ test("a piece the server keeps answering short is given up after a few tries, no
   });
   expect(short).toBe(4);
   await expect(stat(`${dest}.part`)).rejects.toThrow();
+});
+
+test("a connection that crawls is dropped and the rest of its piece asked for on a new one", async () => {
+  const file = bigFile();
+  let crawled = false;
+  const asked: string[] = [];
+  const { fetch } = rangeServer(file, (_n, range, signal) => {
+    if (range) asked.push(`${range[0]}-${range[1]}`);
+    // The second piece's first connection sends 64 KB, then next to nothing.
+    if (!crawled && range?.[0] === PIECE_BYTES) {
+      crawled = true;
+      let sent = false;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          // As a real connection does, it ends when it is dropped.
+          signal?.addEventListener("abort", () =>
+            controller.error(new DOMException("aborted", "AbortError")),
+          );
+        },
+        async pull(controller) {
+          if (!sent) {
+            sent = true;
+            controller.enqueue(file.slice(range[0], range[0] + 64 * 1024));
+            return;
+          }
+          await Bun.sleep(1_000);
+        },
+      });
+      return new Response(body, {
+        status: 206,
+        headers: { "content-range": `bytes ${range[0]}-${range[1]}/${file.byteLength}` },
+      });
+    }
+    return null;
+  });
+  const dest = join(dir, "lesson.mp4");
+  await download(options(fetch, { dest, maxBytes: 100 * 1024 * 1024, slowWindowMs: 60 }));
+  expect(Buffer.compare(await readFile(dest), Buffer.from(file))).toBe(0);
+  expect(asked).toContain(`${PIECE_BYTES + 64 * 1024}-${2 * PIECE_BYTES - 1}`);
 });

@@ -32,6 +32,8 @@ export type DownloadOptions = {
    * Default `DOWNLOAD_CONNECTIONS`; 1 keeps one stream.
    */
   connections?: number;
+  /** How long a connection may run under the speed it must keep; tests shrink it. */
+  slowWindowMs?: number;
 };
 
 /**
@@ -43,9 +45,24 @@ export const DOWNLOAD_CONNECTIONS = 16;
 /** Files smaller than this come in one stream: a few seconds whichever way. */
 export const PARALLEL_MIN_BYTES = 32 * 1024 * 1024;
 /** One range request's share of a parallel download. */
-export const PIECE_BYTES = 8 * 1024 * 1024;
+export const PIECE_BYTES = 4 * 1024 * 1024;
 /** Tries at one piece: a connection that drops or goes quiet is asked again for the rest of it. */
 const PIECE_ATTEMPTS = 4;
+/**
+ * A connection that brings less than this over `SLOW_WINDOW_MS` is dropped and the rest of its
+ * piece asked for on a new one. Seen on 2026-12-09: most new connections to 学丞's CDN ran at
+ * 600 KB/s, a few at 6-14 KB/s, and each file waited ten minutes on its last slow piece.
+ */
+const SLOW_BYTES_PER_SECOND = 128 * 1024;
+export const SLOW_WINDOW_MS = 6_000;
+/**
+ * New connections one piece may get for being slow; after that it goes on at whatever speed it
+ * has, so a server that is slow for everyone is not asked again and again.
+ */
+const SLOW_RESTARTS = 8;
+
+/** A connection dropped for being too slow: its piece goes on from where it got to. */
+class SlowConnection extends Error {}
 
 /** What the first answer that sent the file said about it, for picking up where it broke off. */
 type Served = {
@@ -307,6 +324,7 @@ async function parallelBody(
     await handle.truncate(size);
     const one = async (piece: { start: number; end: number }) => {
       let at = piece.start;
+      let restarts = 0;
       for (let attempt = 1; at <= piece.end; attempt++) {
         try {
           // What is written stays written: a retry asks only for the rest of the piece.
@@ -319,6 +337,7 @@ async function parallelBody(
             at,
             piece.end,
             stop.signal,
+            restarts < SLOW_RESTARTS,
             async (chunk, offset) => {
               await handle.write(chunk, 0, chunk.byteLength, offset);
               at = offset + chunk.byteLength;
@@ -327,6 +346,12 @@ async function parallelBody(
             },
           );
         } catch (error) {
+          if (error instanceof SlowConnection && !stop.signal.aborted) {
+            // A new connection is not a failed try.
+            restarts++;
+            attempt--;
+            continue;
+          }
           if (attempt >= PIECE_ATTEMPTS || !brokeOff(error) || stop.signal.aborted) throw error;
           continue;
         }
@@ -378,6 +403,62 @@ async function parallelBody(
  * early (the caller asks again from there).
  */
 async function fetchRange(
+  options: DownloadOptions,
+  deadline: number,
+  url: URL,
+  size: number,
+  validator: string | null,
+  from: number,
+  last: number,
+  signal: AbortSignal,
+  /** Whether to drop this connection for being too slow (see `SLOW_BYTES_PER_SECOND`). */
+  watchSpeed: boolean,
+  write: (chunk: Uint8Array, offset: number) => Promise<void>,
+): Promise<number> {
+  const window = options.slowWindowMs ?? SLOW_WINDOW_MS;
+  const slow = new AbortController();
+  let at = from;
+  // Where the connection stood at each check; the oldest one a window back is compared with now.
+  const marks: { time: number; at: number }[] = [{ time: Date.now(), at }];
+  const watch = watchSpeed
+    ? setInterval(
+        () => {
+          const now = Date.now();
+          marks.push({ time: now, at });
+          while (marks.length > 1 && (marks[1]?.time ?? now) <= now - window) marks.shift();
+          const oldest = marks[0];
+          if (!oldest || now - oldest.time < window) return;
+          const rate = ((at - oldest.at) * 1000) / (now - oldest.time);
+          if (rate < SLOW_BYTES_PER_SECOND) slow.abort();
+        },
+        Math.max(1, Math.floor(window / 6)),
+      )
+    : undefined;
+  try {
+    return await rangeBody(
+      options,
+      deadline,
+      url,
+      size,
+      validator,
+      from,
+      last,
+      AbortSignal.any([signal, slow.signal]),
+      async (chunk, offset) => {
+        await write(chunk, offset);
+        at = offset + chunk.byteLength;
+      },
+    );
+  } catch (error) {
+    if (slow.signal.aborted && !signal.aborted) throw new SlowConnection();
+    throw error;
+  } finally {
+    clearInterval(watch);
+  }
+}
+
+/** One range request and its body (see `fetchRange`). */
+async function rangeBody(
   options: DownloadOptions,
   deadline: number,
   url: URL,
