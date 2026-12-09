@@ -8,7 +8,7 @@ import {
 } from "../capture/pages";
 import { createXiaoeSite, type XiaoeSite } from "../capture/xiaoe";
 import { type CommunityIds, listCommunityCourses } from "../capture/xiaoe-community";
-import { coursePage } from "../capture/xuecheng";
+import { coursePage, isXuechengHost } from "../capture/xuecheng";
 import { ALL_PLATFORM_MATCHES } from "../config";
 import { createCourseUi } from "../content/course";
 import {
@@ -37,7 +37,7 @@ const RETIRE_EVENT = "verbatim:retire";
 
 /** A course page's panel, for 学丞 and for 小鹅通; null on every other page. */
 function courseUi() {
-  if (location.hostname === "ixuecheng.cn") {
+  if (isXuechengHost(location.hostname)) {
     return createCourseUi({
       name: "学丞",
       identify: (href) => coursePage(href)?.bookId ?? null,

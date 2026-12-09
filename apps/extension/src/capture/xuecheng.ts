@@ -10,9 +10,17 @@ import { placeInSeries, seriesCourse } from "./series";
 // The site's login token stays in the page: the content script reads it for these three
 // same-origin requests and nothing else. Only the MP4 address, the title and the duration leave.
 
-export const XUECHENG_ORIGIN = "https://ixuecheng.cn";
-const XUECHENG_HOST = "ixuecheng.cn";
+/**
+ * The site answers on both names, and its own links lead to either: a course opened from its
+ * navigation was on www.ixuecheng.cn (2026-12-09), where the extension used to see nothing.
+ */
+export const XUECHENG_HOSTS: readonly string[] = ["ixuecheng.cn", "www.ixuecheng.cn"];
 export const XUECHENG_API = "/api/main";
+
+/** Whether a host name is the 学丞 site itself (not its image host, not a look-alike). */
+export function isXuechengHost(host: string): boolean {
+  return XUECHENG_HOSTS.includes(host.toLowerCase());
+}
 
 /** A lesson video as the site serves it: plain MP4, unsigned. Anything else is not taken. */
 export const LESSON_VIDEO =
@@ -41,7 +49,7 @@ export function coursePage(value: string | undefined | null): { bookId: string }
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" || url.hostname.toLowerCase() !== XUECHENG_HOST) return null;
+  if (url.protocol !== "https:" || !isXuechengHost(url.hostname)) return null;
   if (url.username || url.password || (url.port && url.port !== "443")) return null;
   if (url.pathname !== "/detail" || url.searchParams.get("type") !== "2") return null;
   const id = url.searchParams.get("id") ?? "";

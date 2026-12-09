@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Title, type VideoSummary } from "@verbatim/contract";
 import { splitHashtags } from "@verbatim/core";
+import { PLATFORM_MATCHES } from "../config";
 import type { Result } from "../lib/api";
 import {
   CATALOG_GAP_MS,
@@ -26,6 +27,7 @@ import {
   type SiteTransport,
   unwrap,
   type VerbatimSide,
+  XUECHENG_HOSTS,
 } from "./xuecheng";
 
 const mp4 = (n: number) =>
@@ -33,6 +35,9 @@ const mp4 = (n: number) =>
 
 test("a course page is /detail with an id and type=2 on ixuecheng.cn, over https", () => {
   expect(coursePage("https://ixuecheng.cn/detail?id=1024&type=2")).toEqual({ bookId: "1024" });
+  // The site's own navigation leads to its www name.
+  expect(coursePage("https://www.ixuecheng.cn/detail?id=1024&type=2")).toEqual({ bookId: "1024" });
+  expect(coursePage("https://img.ixuecheng.cn/detail?id=1024&type=2")).toBeNull();
   expect(coursePage("https://ixuecheng.cn/detail?type=2&id=ab_1")).toEqual({ bookId: "ab_1" });
   expect(coursePage("https://ixuecheng.cn/detail?id=1024&type=1")).toBeNull();
   expect(coursePage("https://ixuecheng.cn/detail?type=2")).toBeNull();
@@ -452,4 +457,10 @@ test("any other refusal from Verbatim stops the run with its message", async () 
   const result = await h.run([lesson("a"), lesson("b")], "send");
   expect(result.end).toEqual({ kind: "verbatim", message: "令牌无效", unauthorized: true });
   expect(h.asked).toEqual(["a"]);
+});
+
+test("the content script runs on every name a course page may be on", () => {
+  for (const host of XUECHENG_HOSTS) {
+    expect(PLATFORM_MATCHES.xuecheng).toContain(`https://${host}/*`);
+  }
 });

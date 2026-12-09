@@ -100,6 +100,8 @@ const series = (key: string, index = 3, total: number | null = 12) => ({
 test("a tab's course is read from its own address, and named by the course page's address", () => {
   expect(courseTabOf(`${SHOP.courseUrl}?type=2&entry=1#top`, () => null)).toEqual(SHOP);
   expect(courseTabOf("https://ixuecheng.cn/detail?type=2&id=77&from=home")).toEqual(BOOK);
+  // The same course on the site's www name is the same course, by the same address.
+  expect(courseTabOf("https://www.ixuecheng.cn/detail?type=2&id=77")).toEqual(BOOK);
   expect(courseTabOf(LESSON)).toBeNull();
 });
 

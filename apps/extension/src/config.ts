@@ -37,7 +37,7 @@ export const PLATFORM_MATCHES = {
     "https://*.xet-pc.citv.cn/*",
   ],
   /** 学丞教育: course pages, whose panel hands lessons over (`content/course.ts`). */
-  xuecheng: ["https://ixuecheng.cn/*"],
+  xuecheng: ["https://ixuecheng.cn/*", "https://www.ixuecheng.cn/*"],
 };
 
 export const ALL_PLATFORM_MATCHES = Object.values(PLATFORM_MATCHES).flat();

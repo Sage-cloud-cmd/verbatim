@@ -23,6 +23,7 @@ import {
   type Course,
   courseTag,
   createSite,
+  isXuechengHost,
   type Lesson,
   listLessons,
   NotSignedIn,
@@ -32,7 +33,6 @@ import {
   type SiteTransport,
   type VerbatimSide,
   XUECHENG_API,
-  XUECHENG_ORIGIN,
   type LessonMemory as XuechengMemory,
 } from "../capture/xuecheng";
 import type { Result } from "../lib/api";
@@ -80,7 +80,9 @@ export const xuechengTransport: SiteTransport = async ({ method, path, params })
     ...(rid ? { "X-USER-Rid": rid } : {}),
   };
   const query = new URLSearchParams(params);
-  const url = `${XUECHENG_ORIGIN}${XUECHENG_API}${path}`;
+  // The site's API answers its own origin only: the requests go where the page is.
+  if (!isXuechengHost(location.hostname)) throw new Error("no answer");
+  const url = `${location.origin}${XUECHENG_API}${path}`;
   const response =
     method === "GET"
       ? await fetch(`${url}?${query}`, {
