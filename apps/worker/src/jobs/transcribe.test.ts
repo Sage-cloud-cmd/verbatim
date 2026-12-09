@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProviderKind, ProviderSlot, SegmentInput } from "@verbatim/contract";
@@ -15,22 +15,28 @@ import {
 } from "@verbatim/core";
 import {
   allSegments,
+  coverFile,
   type DataPaths,
   type Db,
   dataPaths,
   enqueueJob,
   findJob,
+  findMediaFile,
+  findNotes,
   findTranscript,
   keyContext,
   latestJobs,
+  notes,
   openDatabase,
   providerSettings,
   readTextSoFar,
   SecretBox,
+  saveMediaFile,
   saveTranscript,
   series,
   transcriptGaps,
   user,
+  videoById,
   videos,
 } from "@verbatim/db";
 import { fakePlatforms } from "@verbatim/db/testing";
@@ -823,4 +829,113 @@ test("a part the source says is one of a series goes into it as soon as it is fe
     partsTotal: 5,
   });
   expect(db.select().from(videos).get()).toMatchObject({ seriesId: row?.id, seriesIndex: 2 });
+});
+
+describe("a public video someone else here has already transcribed", () => {
+  const said: SegmentInput[] = [
+    { startMs: 0, endMs: 1_000, text: "大家好。" },
+    { startMs: 1_000, endMs: 2_000, text: "今天讲数据库。" },
+  ];
+
+  /** Alice's copy of the same video, transcribed, with notes, a cover and audio kept. */
+  function aliceHasIt() {
+    const at = new Date();
+    db.insert(user).values({ id: "alice", name: "alice", email: "alice@example.test" }).run();
+    db.insert(videos)
+      .values({
+        id: "a",
+        userId: "alice",
+        platform: "bilibili",
+        sourceUrl: "https://www.bilibili.com/video/BV1ab411c7de",
+        sourceKey: "bilibili:v",
+        title: "B 站的标题",
+        durationMs: 2_000,
+        coverAt: at,
+        createdAt: at,
+        updatedAt: at,
+      })
+      .run();
+    const revision = saveTranscript(db, "a", {
+      origin: "asr",
+      engine: "dashscope/qwen-audio-3.1-asr-flash",
+      language: "zh",
+      backupBecause: "百炼欠费",
+      segments: said,
+    });
+    db.insert(notes)
+      .values({
+        videoId: "a",
+        markdown: "# 数据库入门",
+        revision: 1,
+        model: "qwen3.8-max",
+        transcriptRevision: revision,
+        createdAt: at,
+        updatedAt: at,
+      })
+      .run();
+    mkdirSync(paths.covers, { recursive: true });
+    writeFileSync(coverFile(paths, "a"), "cover");
+    mkdirSync(join(paths.media, "a"), { recursive: true });
+    writeFileSync(join(paths.media, "a", "audio.mp3"), "audio");
+    saveMediaFile(db, {
+      videoId: "a",
+      path: join("a", "audio.mp3"),
+      mime: "audio/mpeg",
+      bytes: 5,
+      expiresAt: new Date(at.getTime() + 86_400_000),
+      createdAt: at,
+    });
+  }
+
+  /** Platforms that count the fetches they are asked for. */
+  function counting() {
+    const fetched: string[] = [];
+    const base = fakePlatforms();
+    const platforms: Platforms = {
+      ...base,
+      fetchMedia: (input, ...rest) => {
+        fetched.push(input.kind);
+        return base.fetchMedia(input, ...rest);
+      },
+    };
+    return { platforms, fetched };
+  }
+
+  test("it is copied, nothing fetched: the text, the notes, the cover and the audio; nothing that was hers alone", async () => {
+    configure("asr_primary", "primary-key", "dashscope");
+    aliceHasIt();
+    const jobId = queueVideo();
+    const { platforms, fetched } = counting();
+    const { worker, lines } = startWorker(platforms);
+    await worker.idle();
+    expect(findJob(db, jobId)?.state).toBe("succeeded");
+    expect(fetched).toEqual([]);
+    expect(
+      allSegments(db, "v").map(({ startMs, endMs, text }) => ({ startMs, endMs, text })),
+    ).toEqual(said);
+    expect(findTranscript(db, "v")).toMatchObject({ origin: "asr", backupBecause: null });
+    expect(findNotes(db, "v")).toMatchObject({ markdown: "# 数据库入门", edited: false });
+    expect(latestJobs(db, ["v"], "notes").get("v")).toBeUndefined();
+    expect(videoById(db, "v")).toMatchObject({ title: "B 站的标题", durationMs: 2_000 });
+    expect(readFileSync(coverFile(paths, "v"), "utf8")).toBe("cover");
+    const audio = findMediaFile(db, "v");
+    expect(audio?.path).toBe(join("v", "audio.mp3"));
+    expect(readFileSync(join(paths.media, audio?.path ?? ""), "utf8")).toBe("audio");
+    // Her files stay hers: deleting the copy leaves them.
+    rmSync(join(paths.media, "v"), { recursive: true });
+    expect(existsSync(join(paths.media, "a", "audio.mp3"))).toBe(true);
+    expect(lines.some((line) => line.includes("copied from the library"))).toBe(true);
+  });
+
+  test("transcribing again is a recognition of its own, not a copy", async () => {
+    configure("asr_primary", "primary-key", "dashscope");
+    aliceHasIt();
+    const jobId = queueVideo();
+    saveTranscript(db, "v", { origin: "asr", engine: null, language: null, segments: said });
+    const { platforms, fetched } = counting();
+    const { worker } = startWorker(platforms);
+    await worker.idle();
+    expect(findJob(db, jobId)?.state).toBe("succeeded");
+    expect(fetched).toHaveLength(1);
+  });
 });

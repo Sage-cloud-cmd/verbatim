@@ -17,6 +17,7 @@ export * from "./self-test";
 export * from "./series";
 export * from "./series-overview";
 export * from "./settings";
+export * from "./shared";
 export * from "./so-far";
 export * from "./tokens";
 export * from "./transcripts";

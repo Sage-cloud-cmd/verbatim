@@ -1,13 +1,14 @@
 import {
   copyFileSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   renameSync,
   rmSync,
   statSync,
 } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import type { Segment, SegmentInput, TranscriptOrigin } from "@verbatim/contract";
 import {
   type AudioSpan,
@@ -29,10 +30,12 @@ import {
   allSegments,
   appendTextSoFar,
   beginTextSoFar,
+  coverFile,
   credentialsOf,
   DAY_MS,
   type DataPaths,
   type Db,
+  findSharedTranscript,
   findTranscript,
   finishJob,
   mediaRetentionMs,
@@ -40,7 +43,9 @@ import {
   type ProviderRow,
   placeInSeries,
   providerRow,
+  recordSharedTranscript,
   recordTranscript,
+  type SharedTranscript,
   saveMediaFile,
   settleSpeakers,
   storedAudio,
@@ -621,6 +626,88 @@ async function addSpeakers(
 }
 
 /**
+ * A file of another video's, linked (or copied) under this one: the same bytes on disk without
+ * taking the space twice. False when it could not be: the copy then goes without it.
+ */
+function linkFile(from: string, to: string): boolean {
+  try {
+    mkdirSync(dirname(to), { recursive: true });
+    rmSync(to, { force: true });
+    try {
+      linkSync(from, to);
+    } catch {
+      copyFileSync(from, to);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stores what someone else here already has for the same public video (see `findSharedTranscript`)
+ * as this video's transcript, with the source's title, length and series, the cover and the audio
+ * for the player, and the AI's notes when they came with it (else notes are queued as usual).
+ */
+function copyShared(ctx: JobContext, video: VideoRow, shared: SharedTranscript): string {
+  const { db, job, settings, paths } = ctx;
+  const at = ctx.now();
+  const cover =
+    shared.hasCover && linkFile(coverFile(paths, shared.from), coverFile(paths, video.id));
+  const audio =
+    shared.audio !== null &&
+    linkFile(
+      join(paths.media, shared.audio.path),
+      join(paths.media, video.id, basename(shared.audio.path)),
+    )
+      ? shared.audio
+      : null;
+  const stored = db.transaction(
+    (tx) => {
+      if (!finishJob(tx, job.id, settings.workerId, { state: "succeeded" }, at))
+        throw new LeaseLost();
+      const recorded = recordSharedTranscript(tx, video, shared, at);
+      updateVideo(tx, video.id, {
+        ...(shared.durationMs !== null ? { durationMs: shared.durationMs } : {}),
+        language: shared.language ?? video.language,
+        ...(shared.title && !video.titleEdited ? { title: shared.title } : {}),
+        ...(cover ? { coverAt: new Date(at), coverSource: shared.coverSource } : {}),
+        updatedAt: new Date(at),
+      });
+      if (audio) {
+        saveMediaFile(tx, {
+          videoId: video.id,
+          path: join(video.id, basename(audio.path)),
+          mime: audio.mime,
+          bytes: audio.bytes,
+          expiresAt: new Date(at + (mediaRetentionMs(tx) ?? KEPT_FOR_GOOD_MS)),
+          createdAt: new Date(at),
+        });
+      }
+      if (shared.series) {
+        placeInSeries(tx, {
+          userId: video.userId,
+          platform: video.platform,
+          key: shared.series.key,
+          title: shared.series.title,
+          total: shared.series.total,
+          url: shared.series.url,
+          index: shared.series.index,
+          videoId: video.id,
+          at,
+        });
+      }
+      return recorded;
+    },
+    { behavior: "immediate" },
+  );
+  return (
+    `copied from the library, ${shared.segments.length} segments, notes ${stored.notes}` +
+    `${audio ? ", audio" : ""}${cover ? ", cover" : ""}`
+  );
+}
+
+/**
  * fetch → platform subtitles or ASR → store transcript (revision + 1) → queue notes if the owner
  * has an LLM → keep the audio for the player until it expires. The cover is fetched beside
  * recognition, and speakers that are not in when the text is are added afterwards (`addSpeakers`):
@@ -640,6 +727,12 @@ export async function runTranscribe(ctx: JobContext): Promise<string> {
   // only after the download would waste it, and for Douyin one of the day's few requests.
   if (!ASR_SLOTS.some((slot) => providerRow(db, job.userId, slot) !== undefined)) {
     throw noRecognizer();
+  }
+  // A public video someone else here has already transcribed: copied, nothing fetched or paid
+  // for. Only the first time: "transcribe again" asks for a recognition of its own.
+  if (!findTranscript(db, video.id)) {
+    const shared = findSharedTranscript(db, video);
+    if (shared) return copyShared(ctx, video, shared);
   }
   const refused = refusedEverywhere(ctx);
   if (refused) throw refused;
