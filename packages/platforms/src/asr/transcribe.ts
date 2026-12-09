@@ -19,6 +19,7 @@ import { wavFromPcm } from "../media/wav";
 import { type CallPolicy, type Fetch, TRANSCRIBE_POLICY } from "../net/http";
 import { Gate, runEach } from "../pool";
 import { openAiBase, providerLabel } from "../providers/endpoints";
+import { Tally } from "../usage";
 import { type ChunkWords, DASHSCOPE_MAX_CHUNK_MS, transcribeDashscopeChunk } from "./dashscope";
 import {
   DIARIZE_MAX_MS,
@@ -672,6 +673,7 @@ async function hear(
   gate: Gate,
   signal: AbortSignal,
   label: string,
+  spent: Tally,
 ): Promise<Outcome> {
   const scale = ctx.retryTimeScale ?? 1;
   const sound = piece.soundMs >= SOUND_MS;
@@ -682,6 +684,7 @@ async function hear(
   try {
     if (engine.kind === "words") {
       const found = await withPatience(gate, signal, scale, () => engine.run(piece, signal));
+      if (found.usage !== undefined) spent.add(found.usage);
       if (found.refused !== null) {
         if (!sound || before === "unheard") return { heard: { words: [] }, refusal: found.refused };
         return {
@@ -779,6 +782,8 @@ async function takeTurn(
   const own = new Map<Piece, { short: Short; failure: unknown }>();
   // How long each piece took here, retries included: what shows a request that hung.
   const took = new Map<Piece, number>();
+  // What the answers said this turn cost, for recognizers that say.
+  const spent = new Tally();
   await runEach(
     todo,
     () => width,
@@ -795,6 +800,7 @@ async function takeTurn(
         gate,
         work.signal,
         label,
+        spent,
       );
       took.set(piece, performance.now() - from);
       const down = finish("short" in outcome && outcome.troubled === true);
@@ -837,6 +843,8 @@ async function takeTurn(
     const picked = new Set(pieces);
     return describeSpans(stretchesOf(work.pieces, (piece) => picked.has(piece)));
   };
+  const used = spent.line();
+  if (used !== null) work.log(`${label}${used}`);
   const slow = slowPiece(took);
   if (slow !== null) {
     work.log(

@@ -774,6 +774,27 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       expect(stop.unfinished.left).toEqual([span(six, 0), span(six, 2)]);
     });
 
+    test("what 百炼 said each chunk cost adds up to one log line; a refused chunk is not counted", async () => {
+      const costing = (input: number, output: number) => () =>
+        Response.json({
+          output: { text: "…", sentence: { words: [word(0, 1_000, "甲", "。")] } },
+          usage: { input_tokens: input, output_tokens: output, total_tokens: input + output },
+        });
+      const { fetch } = providers(four, {
+        0: costing(900, 40),
+        1: costing(1_000, 50),
+        2: () =>
+          Response.json({
+            output: { text: "…", sentence: { words: [word(0, 1_000, "乙", "。")] } },
+          }),
+        3: costing(1_300, 60),
+      });
+      await recognise(fetch, four, credentials).done;
+      expect(lines.filter((line) => line.includes("用量"))).toEqual([
+        "百炼用量：4 次请求，输入 3,200 Token，输出 150 Token，其中 1 次没报用量",
+      ]);
+    });
+
     describe("a provider that is down", () => {
       let twenty: Audio = { path: "", durationMs: 0, plan: [] };
       beforeAll(async () => {

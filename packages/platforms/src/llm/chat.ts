@@ -18,6 +18,7 @@ import {
   sleep,
 } from "../net/http";
 import { providerLabel } from "../providers/endpoints";
+import { type TokenUsage, usageOf } from "../usage";
 
 export type ChatContext = {
   fetch: Fetch;
@@ -145,6 +146,8 @@ type Told = {
   finish: string | null;
   /** The code of an error event; null when it had none, undefined when no such event came. */
   error: string | null | undefined;
+  /** The last `usage` given (some send it once at the end, some on every event, running). */
+  usage: TokenUsage | null;
 };
 
 /**
@@ -160,7 +163,7 @@ async function readStream(
   onUpdate: (content: string, reasoning: string) => void,
 ): Promise<Told> {
   const decoder = new TextDecoder();
-  const told: Told = { content: "", done: false, finish: null, error: undefined };
+  const told: Told = { content: "", done: false, finish: null, error: undefined, usage: null };
   let reasoning = "";
   /** Handles one line; false once the stream has said it is done. */
   const handle = (line: string): boolean => {
@@ -181,6 +184,7 @@ async function readStream(
       told.error = safeCode(error.code, secret) ?? safeCode(error.type, secret);
       return false;
     }
+    told.usage = usageOf(event) ?? told.usage;
     const choice = firstChoice(event);
     const delta = choice && isRecord(choice.delta) ? choice.delta : {};
     const message = choice && isRecord(choice.message) ? choice.message : {};
@@ -330,6 +334,20 @@ function hasThinkingSwitch(credentials: Credentials, base: string): boolean {
 }
 
 /**
+ * 百炼 (named, or its `aliyuncs.com` address typed in) is asked to end its stream with the token
+ * counts (`stream_options.include_usage`), which it documents; it leaves them out otherwise. Others
+ * are not asked: a strict API refuses a field it does not know, and the notes would fail over a log
+ * line. Whatever counts any of them sends unasked are still read.
+ */
+function asksForUsage(credentials: Credentials, base: string): boolean {
+  if (credentials.provider === "dashscope") return true;
+  return (
+    credentials.provider === "openai_compatible" &&
+    /(^|\.)aliyuncs\.com$/i.test(new URL(base).hostname)
+  );
+}
+
+/**
  * A 400 that is about `enable_thinking` itself: thinking-only models (qwq, deepseek-r1, *-thinking)
  * refuse to have it turned off, and some models refuse a parameter they do not know.
  */
@@ -360,6 +378,11 @@ export type NotesHooks = {
    * given up, before the pause, and after that only what the new attempt has said.
    */
   onSoFar?: (soFar: SoFar) => void;
+  /**
+   * What an answer that arrived said it cost, once per request that got one (a cut answer
+   * too); null when it said nothing.
+   */
+  onUsage?: (usage: TokenUsage | null) => void;
 };
 
 export type NotesChat = (
@@ -390,6 +413,7 @@ export type NotesChat = (
  */
 export function notesChat(ctx: ChatContext, base: string, credentials: Credentials): NotesChat {
   let switchThinkingOff = hasThinkingSwitch(credentials, base);
+  const asksUsage = asksForUsage(credentials, base);
   const label = providerLabel(credentials);
   const pause = ctx.pause ?? sleep;
   let quiet: Promise<void> | null = null;
@@ -427,6 +451,8 @@ export function notesChat(ctx: ChatContext, base: string, credentials: Credentia
         model: credentials.model,
         temperature: 0,
         stream: true,
+        // Unasked, 百炼 leaves the token counts out of a stream (`asksForUsage`).
+        ...(asksUsage ? { stream_options: { include_usage: true } } : {}),
         ...(thinkingOff ? { enable_thinking: false } : {}),
         ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }),
         messages,
@@ -466,13 +492,23 @@ export function notesChat(ctx: ChatContext, base: string, credentials: Credentia
             credentials.apiKey,
             onUpdate,
           );
+          hooks.onUsage?.(told.usage);
           return wholeAnswer(told, label, credentials.apiKey);
         }
         // Some relays ignore `stream` and answer with one JSON body: whole unless it says it was cut.
-        const choice = firstChoice(parseJson(await exchange.bytes(NOTES_POLICY.maxBytes)));
+        const payload = parseJson(await exchange.bytes(NOTES_POLICY.maxBytes));
+        const choice = firstChoice(payload);
         const message = isRecord(choice?.message) ? choice.message : {};
         const content = text(message.content);
-        const told: Told = { content, done: true, finish: finishOf(choice), error: undefined };
+        const usage = usageOf(payload);
+        hooks.onUsage?.(usage);
+        const told: Told = {
+          content,
+          done: true,
+          finish: finishOf(choice),
+          error: undefined,
+          usage,
+        };
         const answer = wholeAnswer(told, label, credentials.apiKey);
         onUpdate(content, reasoningOf(message));
         return answer;

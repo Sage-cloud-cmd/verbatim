@@ -65,16 +65,21 @@ async function reports(response: () => Response, provider?: Credentials["provide
   return { result, seen };
 }
 
-test("百炼 and 硅基流动 are asked not to think, typed in or named; other typed APIs get nothing extra", async () => {
+test("百炼 and 硅基流动 are asked not to think, 百炼 also for token counts, typed in or named; other typed APIs get nothing extra", async () => {
   const cases = [
-    ["dashscope", "https://dashscope.aliyuncs.com/compatible-mode/v1", true],
-    ["siliconflow", "https://api.siliconflow.cn/v1", true],
-    ["openai_compatible", "https://ws-1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", true],
-    ["openai_compatible", "https://api.siliconflow.com/v1", true],
-    ["openai_compatible", "https://api.openai.com/v1", false],
-    ["openai_compatible", "https://notaliyuncs.com/v1", false],
+    ["dashscope", "https://dashscope.aliyuncs.com/compatible-mode/v1", true, true],
+    ["siliconflow", "https://api.siliconflow.cn/v1", true, false],
+    [
+      "openai_compatible",
+      "https://ws-1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+      true,
+      true,
+    ],
+    ["openai_compatible", "https://api.siliconflow.com/v1", true, false],
+    ["openai_compatible", "https://api.openai.com/v1", false, false],
+    ["openai_compatible", "https://notaliyuncs.com/v1", false, false],
   ] as const;
-  for (const [provider, base, switched] of cases) {
+  for (const [provider, base, switched, counted] of cases) {
     const { fetch, bodies } = scripted(() => answer("笔记"));
     expect(await ask(fetch, provider, base)(messages, signal())).toBe("笔记");
     expect({ base, body: bodies[0] }).toEqual({
@@ -85,9 +90,93 @@ test("百炼 and 硅基流动 are asked not to think, typed in or named; other t
         stream: true,
         messages,
         ...(switched ? { enable_thinking: false } : {}),
+        ...(counted ? { stream_options: { include_usage: true } } : {}),
       },
     });
   }
+});
+
+/** A stream whose events carry `usage` where the test puts it. */
+function sseEvents(events: Record<string, unknown>[]): Response {
+  const lines = [
+    ...events.map((event) => `data: ${JSON.stringify(event)}\n\n`),
+    "data: [DONE]\n\n",
+  ];
+  const body = new ReadableStream({
+    start(controller) {
+      for (const line of lines) controller.enqueue(encoder.encode(line));
+      controller.close();
+    },
+  });
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}
+
+describe("what each answer said it cost", () => {
+  const usageFrom = async (...responses: (() => Response)[]) => {
+    const seen: unknown[] = [];
+    await ask(scripted(...responses).fetch)(messages, signal(), {
+      onUsage: (usage) => seen.push(usage),
+    }).catch(() => {});
+    return seen;
+  };
+
+  test("百炼's last event with no choices, a running count on every event, or one JSON body", async () => {
+    expect(
+      await usageFrom(() =>
+        sseEvents([
+          { choices: [{ delta: { content: "笔记" } }] },
+          { choices: [{ delta: {}, finish_reason: "stop" }] },
+          {
+            choices: [],
+            usage: { prompt_tokens: 1200, completion_tokens: 300, total_tokens: 1500 },
+          },
+        ]),
+      ),
+    ).toEqual([{ input: 1200, output: 300 }]);
+    expect(
+      await usageFrom(() =>
+        sseEvents([
+          {
+            choices: [{ delta: { content: "笔" } }],
+            usage: { prompt_tokens: 50, completion_tokens: 1 },
+          },
+          {
+            choices: [{ delta: { content: "记" } }],
+            usage: { prompt_tokens: 50, completion_tokens: 2 },
+          },
+        ]),
+      ),
+    ).toEqual([{ input: 50, output: 2 }]);
+    expect(
+      await usageFrom(() =>
+        Response.json({
+          choices: [{ message: { content: "笔记" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 7, completion_tokens: 3 },
+        }),
+      ),
+    ).toEqual([{ input: 7, output: 3 }]);
+  });
+
+  test("an answer with no count says null; one cut at the limit and asked again is counted both times", async () => {
+    expect(await usageFrom(() => answer("笔记"))).toEqual([null]);
+    expect(
+      await usageFrom(
+        () =>
+          sseEvents([
+            { choices: [{ delta: { content: "半截" }, finish_reason: "length" }] },
+            { choices: [], usage: { prompt_tokens: 100, completion_tokens: 8192 } },
+          ]),
+        () =>
+          sseEvents([
+            { choices: [{ delta: { content: "笔记" }, finish_reason: "stop" }] },
+            { choices: [], usage: { prompt_tokens: 100, completion_tokens: 9000 } },
+          ]),
+      ),
+    ).toEqual([
+      { input: 100, output: 8192 },
+      { input: 100, output: 9000 },
+    ]);
+  });
 });
 
 test("a model that refuses the switch is asked again without it, and so is every later request", async () => {

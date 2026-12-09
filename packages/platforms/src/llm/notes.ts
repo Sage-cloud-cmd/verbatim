@@ -4,6 +4,7 @@ import { JobFailure, speakerLabel } from "@verbatim/core";
 import { HttpFailure, providerFailure } from "../failures";
 import { runPool } from "../pool";
 import { openAiBase, providerLabel } from "../providers/endpoints";
+import { Tally } from "../usage";
 import { type ChatContext, type ChatMessage, notesChat, type SoFar } from "./chat";
 import {
   notesLength,
@@ -438,6 +439,8 @@ export async function writeNotes(
   let limit = ceiling;
   let streak = 0;
   const chat = notesChat(ctx, base, credentials);
+  // What every answer said it cost: outlines, write-up, rewrite and revision together.
+  const spent = new Tally();
   const ask: Ask = async (messages, askSignal, onSoFar) => {
     const answer = await chat(messages, askSignal, {
       onCongestion: (rateLimited) => {
@@ -447,6 +450,7 @@ export async function writeNotes(
         streak = 0;
       },
       onSoFar,
+      onUsage: (usage) => spent.add(usage),
     });
     if (++streak >= RECOVER_AFTER) limit = ceiling;
     return answer;
@@ -563,5 +567,9 @@ export async function writeNotes(
     return { markdown: withContiguousRanges(withShortTimes(markdown)), model: credentials.model };
   } catch (error) {
     throw providerFailure("llm", providerLabel(credentials), error);
+  } finally {
+    // A failed job was billed for what it got too.
+    const used = spent.line();
+    if (used !== null) live?.log?.(`笔记${used}（${credentials.model}）`);
   }
 }

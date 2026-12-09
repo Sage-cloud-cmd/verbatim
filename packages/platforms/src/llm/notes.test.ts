@@ -1440,3 +1440,39 @@ describe("writeNotes", () => {
     expect(seen.drafts.at(-1)).toBe(crowded);
   });
 });
+
+test("what the notes cost is one log line, also when the notes fail", async () => {
+  const encoder = new TextEncoder();
+  const fetch = (async () => {
+    const events = [
+      { choices: [{ delta: { content: "太短了" }, finish_reason: "stop" }] },
+      { choices: [], usage: { prompt_tokens: 1_000, completion_tokens: 20 } },
+    ];
+    const lines = [
+      ...events.map((event) => `data: ${JSON.stringify(event)}\n\n`),
+      "data: [DONE]\n\n",
+    ];
+    const stream = new ReadableStream({
+      start(controller) {
+        for (const line of lines) controller.enqueue(encoder.encode(line));
+        controller.close();
+      },
+    });
+    return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+  }) as unknown as typeof globalThis.fetch;
+  const logged: string[] = [];
+  const failed = await writeNotes(
+    { fetch, userAgent: "test", concurrency: 2, pause: (_ms, at) => sleep(0, at) },
+    { title: "测试视频", platform: "upload", sourceUrl: null, segments: transcript(50, 600) },
+    { provider: "dashscope", baseUrl: null, model: "qwen3.8-max", apiKey: "sk-test" },
+    new AbortController().signal,
+    () => {},
+    { log: (line) => logged.push(line) },
+  ).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  // Turned down by the gate twice: the write-up and its one rewrite were both billed.
+  expect(failed).toMatchObject({ code: "llm_failed" });
+  expect(logged).toEqual(["笔记用量：2 次请求，输入 2,000 Token，输出 40 Token（qwen3.8-max）"]);
+});

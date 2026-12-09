@@ -8,6 +8,7 @@ import {
   parseJson,
   withRetry,
 } from "../net/http";
+import { type TokenUsage, usageOf } from "../usage";
 import type { Word } from "./sentences";
 
 /** 阿里云百炼 native API. The model below returns per-word timestamps. */
@@ -260,9 +261,10 @@ function heardNoVoice(error: unknown): error is HttpFailure {
 /**
  * What one chunk came to: its words, or none. `refused` is 百炼's `400 CLIENT_ERROR` when that
  * is why there are none (see `heardNoVoice`), kept for the caller to fail with if no chunk of the
- * audio has words.
+ * audio has words. `usage` is what the answer said it cost: null when it said nothing, absent for
+ * a recognizer that never says.
  */
-export type ChunkWords = { words: Word[]; refused: HttpFailure | null };
+export type ChunkWords = { words: Word[]; refused: HttpFailure | null; usage?: TokenUsage | null };
 
 /** MP3 as a data URI, which the `-asr-flash` models take in place of an address. */
 export function inlineMp3(mp3: Uint8Array): string {
@@ -328,7 +330,7 @@ export async function transcribeDashscopeChunk(
     if (heardNoVoice(error)) return { words: [], refused: error };
     throw error;
   }
-  return { words: wordsFromResponse(payload, chunk), refused: null };
+  return { words: wordsFromResponse(payload, chunk), refused: null, usage: usageOf(payload) };
 }
 
 /**
