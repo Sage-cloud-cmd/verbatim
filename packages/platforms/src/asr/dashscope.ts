@@ -1,5 +1,5 @@
 import type { Credentials } from "@verbatim/core";
-import { HttpFailure, invalidResponse, isRetryable } from "../failures";
+import { classifyProblem, HttpFailure, invalidResponse, isRetryable } from "../failures";
 import {
   type CallPolicy,
   callProvider,
@@ -16,10 +16,19 @@ export const DASHSCOPE_ASR_MODEL = "qwen-audio-3.1-asr-flash";
 /**
  * Longest chunk sent in one request. 百炼 takes up to 5 minutes, but a request lasts about a sixth
  * of its audio whatever else is going on, so shorter chunks side by side finish sooner: at 280 s a
- * 6-minute video waited 47 s for its one long chunk; at 120 s it waits 20 s. Two minutes is also
- * what 百炼's own long-audio toolkit cuts to.
+ * 6-minute video waited 47 s for its one long chunk, at 120 s 20 s, and at 60 s about 10 s, with
+ * the lanes (`VERBATIM_ASR_CONCURRENCY`) to send them all at once. Chunks are cut at silences, so a
+ * shorter limit adds cuts but none in the middle of a word.
  */
-export const DASHSCOPE_MAX_CHUNK_MS = 120_000;
+export const DASHSCOPE_MAX_CHUNK_MS = 60_000;
+/**
+ * How long the first try of a chunk waits for its answer: half the chunk's length, at least 20 s,
+ * about three times what a chunk usually takes. A request that hangs (seen on the server as whole
+ * transcriptions finishing a minute late) is sent again then; the retries wait the full minute.
+ */
+export function firstTryMs(chunk: { startMs: number; endMs: number }): number {
+  return Math.max(20_000, Math.round((chunk.endMs - chunk.startMs) / 2));
+}
 /**
  * The last words of a chunk may end a little past it (about 0.1 s of MP3 padding in practice).
  * Up to this much is clamped to the chunk end; more is a broken response.
@@ -156,6 +165,10 @@ async function recognize(
   policy: CallPolicy,
   signal: AbortSignal,
 ): Promise<unknown> {
+  // An `oss://` upload has to be resolved by 百炼; audio sent inline (a data URI) needs no help.
+  const resolve: Record<string, string> = resource.startsWith("oss://")
+    ? { "X-DashScope-OssResourceResolve": "enable" }
+    : {};
   const body = JSON.stringify({
     model: credentials.model,
     input: {
@@ -176,7 +189,7 @@ async function recognize(
           ...authHeaders(ctx, credentials),
           "Content-Type": "application/json",
           "X-DashScope-SSE": "disable",
-          "X-DashScope-OssResourceResolve": "enable",
+          ...resolve,
         },
       },
       policy,
@@ -251,7 +264,49 @@ function heardNoVoice(error: unknown): error is HttpFailure {
  */
 export type ChunkWords = { words: Word[]; refused: HttpFailure | null };
 
-/** One chunk of MP3 through upload and recognition. */
+/** MP3 as a data URI, which the `-asr-flash` models take in place of an address. */
+export function inlineMp3(mp3: Uint8Array): string {
+  return `data:audio/mpeg;base64,${Buffer.from(mp3).toString("base64")}`;
+}
+
+/**
+ * Whether 百炼 may have turned down audio sent inline as such: a 400 or 413 that is neither "no
+ * voice here" nor about the account (`Arrearage` and the like). The same audio is then sent once
+ * more through an upload, as before inline audio was used, so a model that does not take data
+ * URIs still transcribes, only slower. Audio 百炼 cannot use at all is refused twice.
+ */
+function inlineRefused(error: unknown): boolean {
+  const problem = error instanceof HttpFailure ? error.problem : null;
+  return (
+    problem?.kind === "status" &&
+    (problem.status === 400 || problem.status === 413) &&
+    classifyProblem(problem) === "invalid" &&
+    !heardNoVoice(error)
+  );
+}
+
+/**
+ * The audio recognised: sent inline in the request, one round trip instead of the three an upload
+ * takes (asking for a policy, storing the file, recognising it); through an upload only if 百炼
+ * turns the inline audio down.
+ */
+async function recognizeMp3(
+  ctx: DashscopeContext,
+  credentials: Credentials,
+  mp3: Uint8Array,
+  policy: CallPolicy,
+  signal: AbortSignal,
+): Promise<unknown> {
+  try {
+    return await recognize(ctx, credentials, inlineMp3(mp3), "mp3", policy, signal);
+  } catch (error) {
+    if (!inlineRefused(error)) throw error;
+  }
+  const resource = await upload(ctx, credentials, credentials.model, mp3, "mp3", policy, signal);
+  return recognize(ctx, credentials, resource, "mp3", policy, signal);
+}
+
+/** One chunk of MP3 recognised (see `recognizeMp3`). */
 export async function transcribeDashscopeChunk(
   ctx: DashscopeContext,
   credentials: Credentials,
@@ -260,10 +315,15 @@ export async function transcribeDashscopeChunk(
   policy: CallPolicy,
   signal: AbortSignal,
 ): Promise<ChunkWords> {
-  const resource = await upload(ctx, credentials, credentials.model, mp3, "mp3", policy, signal);
   let payload: unknown;
   try {
-    payload = await recognize(ctx, credentials, resource, "mp3", policy, signal);
+    payload = await recognizeMp3(
+      ctx,
+      credentials,
+      mp3,
+      { ...policy, firstHeadersMs: firstTryMs(chunk) },
+      signal,
+    );
   } catch (error) {
     if (heardNoVoice(error)) return { words: [], refused: error };
     throw error;
@@ -273,7 +333,7 @@ export async function transcribeDashscopeChunk(
 
 /**
  * The settings-page test: a few seconds of real speech (MP3, as transcription sends) through the
- * same upload and recognition a transcript gets, held to the same rules (every word timed). Returns
+ * same recognition a transcript gets, held to the same rules (every word timed). Returns
  * what was heard. Silence would prove little: 百炼 can turn it away before running the model, so an
  * account in arrears or a model that no longer times its words would pass.
  */
@@ -284,16 +344,7 @@ export async function probeDashscope(
   policy: CallPolicy,
   signal: AbortSignal,
 ): Promise<string> {
-  const resource = await upload(
-    ctx,
-    credentials,
-    credentials.model,
-    speech.mp3,
-    "mp3",
-    policy,
-    signal,
-  );
-  const payload = await recognize(ctx, credentials, resource, "mp3", policy, signal);
+  const payload = await recognizeMp3(ctx, credentials, speech.mp3, policy, signal);
   const words = wordsFromResponse(payload, { startMs: 0, endMs: speech.durationMs });
   const heard = words
     .map((word) => word.text + word.punctuation)

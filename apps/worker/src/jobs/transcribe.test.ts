@@ -606,9 +606,15 @@ describe.skipIf(!ffmpeg || !ffprobe)("through the real recognizers, scripted", (
   const GENERATION = `${DS}/api/v1/services/aigc/multimodal-generation/generation`;
   const SILICONFLOW = "https://api.siliconflow.cn/v1/audio/transcriptions";
 
-  /** An upload of four tones (70, 80, 90 and 100 s) with a pause after each: a chunk each. */
+  /** How many bytes of MP3 a recognition request carries inline, or null for an `oss://` one. */
+  const inlineBytes = (body: unknown): number | null => {
+    const found = /"data":"data:audio\/mpeg;base64,([^"]*)"/.exec(String(body));
+    return found ? Buffer.from(found[1] ?? "", "base64").length : null;
+  };
+
+  /** An upload of four tones (40, 45, 50 and 55 s) with a pause after each: a chunk each. */
   function upload() {
-    const inputs = [70, 80, 90, 100].flatMap((d, i) => [
+    const inputs = [40, 45, 50, 55].flatMap((d, i) => [
       `sine=f=${440 + i * 110}:d=${d}[t${i}]`,
       `anullsrc=r=44100:cl=mono:d=1[p${i}]`,
     ]);
@@ -627,9 +633,9 @@ describe.skipIf(!ffmpeg || !ffprobe)("through the real recognizers, scripted", (
     configure("asr_backup", "backup-key");
     upload();
     const jobId = queueVideo("upload");
-    // 百炼 tells its chunks apart by size (64 kbps: 8 bytes a millisecond): 70 / 81 / 91 / 100 s.
+    // 百炼 tells its chunks apart by size (64 kbps: 8 bytes a millisecond): 40 / 46 / 51 / 56 s.
     const chunkOf = (bytes: number) =>
-      [76_000, 86_000, 96_000].filter((ms) => bytes > ms * 8).length;
+      [43_000, 48_500, 53_500].filter((ms) => bytes > ms * 8).length;
     const uploaded = new Map<string, number>();
     const asked: number[] = [];
     const sent: number[] = [];
@@ -656,7 +662,11 @@ describe.skipIf(!ffmpeg || !ffprobe)("through the real recognizers, scripted", (
         return new Response("");
       }
       if (url === GENERATION) {
-        const index = uploaded.get(/oss:\/\/([^"]+)/.exec(String(init?.body))?.[1] ?? "") ?? -1;
+        const bytes = inlineBytes(init?.body);
+        const index =
+          bytes === null
+            ? (uploaded.get(/oss:\/\/([^"]+)/.exec(String(init?.body))?.[1] ?? "") ?? -1)
+            : chunkOf(bytes);
         asked.push(index);
         if (index === 2) return Response.json({ code: "InvalidParameter" }, { status: 400 });
         const words = [{ begin_time: 0, end_time: 1_000, text: `甲${index}`, punctuation: "。" }];
@@ -685,7 +695,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("through the real recognizers, scripted", (
         await Bun.sleep(2);
       }
     })();
-    await until(() => asked.length === 4 && readable().length > 0, "百炼 is done", 30_000);
+    await until(() => asked.length === 5 && readable().length > 0, "百炼 is done", 30_000);
     // 硅基流动 is held: what 百炼 recognised up to the failed chunk is what can be read.
     expect(readable()).toEqual(["甲0。"]);
     backupGoes.open();
@@ -695,16 +705,17 @@ describe.skipIf(!ffmpeg || !ffprobe)("through the real recognizers, scripted", (
     const shown = seen.slice(seen.findIndex((n) => n > 0));
     expect(shown.length).toBeGreaterThan(0);
     expect(shown.every((n) => n > 0)).toBe(true);
-    // Each chunk went to 百炼 once; 硅基流动 had only the third one's 91 seconds, in pieces.
-    expect(asked.toSorted()).toEqual([0, 1, 2, 3]);
-    expect(sent.reduce((sum, s) => sum + s, 0)).toBeGreaterThan(89);
-    expect(sent.reduce((sum, s) => sum + s, 0)).toBeLessThan(93);
+    // Each chunk went to 百炼 once, the refused one inline and then uploaded; 硅基流动 had only
+    // the third one's 51 seconds, in pieces.
+    expect(asked.toSorted()).toEqual([0, 1, 2, 2, 3]);
+    expect(sent.reduce((sum, s) => sum + s, 0)).toBeGreaterThan(49);
+    expect(sent.reduce((sum, s) => sum + s, 0)).toBeLessThan(53);
     const texts = allSegments(db, "v").map((s) => s.text);
     expect(texts).toEqual(["甲0。", "甲1。", ...sent.map(() => "备用。"), "甲3。"]);
     const stored = findTranscript(db, "v");
     expect(stored?.engine).toBe(BOTH);
     expect(stored?.backupBecause).toMatch(
-      /^02:3\d–04:0\d（百炼返回 HTTP 400（InvalidParameter））$/,
+      /^01:2\d–02:1\d（百炼返回 HTTP 400（InvalidParameter））$/,
     );
     expect(stored?.gaps).toBeNull();
     // The job's log says which job, which stretch and why; never what was said, a key or a link.
@@ -712,7 +723,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("through the real recognizers, scripted", (
       lines.some(
         (line) =>
           line.startsWith(`job ${jobId}: 百炼有 1 段没有识别出来（asr_failed）：`) &&
-          /02:3\d–04:0\d/.test(line),
+          /01:2\d–02:1\d/.test(line),
       ),
     ).toBe(true);
     for (const secret of ["甲", "备用。", "primary-key", "backup-key", "aliyuncs", "http"]) {
@@ -743,8 +754,9 @@ describe.skipIf(!ffmpeg || !ffprobe)("through the real recognizers, scripted", (
       if (url.startsWith(OSS)) return new Response("");
       if (url === GENERATION) {
         void init;
-        // One in four fails: the shortest share of this audio is still more than a fifth.
-        return n++ === 0
+        // One in four fails, sent inline and then uploaded: the shortest share of this audio is
+        // still more than a fifth.
+        return n++ < 2
           ? Response.json({ code: "InvalidParameter" }, { status: 400 })
           : Response.json({
               output: {

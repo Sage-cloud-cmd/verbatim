@@ -164,6 +164,11 @@ export type CallPolicy = {
   /** Pause before the 2nd, 3rd… attempt. */
   delaysMs: readonly number[];
   headersMs: number;
+  /**
+   * How long the first attempt waits for an answer, when shorter than `headersMs`: a request that
+   * is merely stuck is sent again sooner, while the retries keep the full patience.
+   */
+  firstHeadersMs?: number;
   idleMs: number;
   /** Epoch deadline for one attempt, asked for when the attempt starts. */
   deadline: () => number;
@@ -215,11 +220,11 @@ export async function withRetry<T>(
     retryable: (problem: HttpProblem) => boolean;
     onFailure?: (problem: HttpProblem) => void;
   },
-  attempt: () => Promise<T>,
+  attempt: (n: number) => Promise<T>,
 ): Promise<T> {
   for (let n = 1; ; n++) {
     try {
-      return await attempt();
+      return await attempt(n);
     } catch (error) {
       if (!(error instanceof HttpFailure)) throw error;
       options.onFailure?.(error.problem);
@@ -234,7 +239,15 @@ export function callProvider(request: ProviderRequest): Promise<Uint8Array> {
   const { policy, signal } = request;
   return withRetry(
     { attempts: policy.attempts, delaysMs: policy.delaysMs, signal, retryable: isRetryable },
-    () => callOnce(request),
+    (n) =>
+      callOnce(
+        n === 1 && policy.firstHeadersMs !== undefined
+          ? {
+              ...request,
+              policy: { ...policy, headersMs: Math.min(policy.headersMs, policy.firstHeadersMs) },
+            }
+          : request,
+      ),
   );
 }
 

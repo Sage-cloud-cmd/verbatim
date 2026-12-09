@@ -38,9 +38,9 @@ export type PlatformsConfig = {
    */
   douyinUserAgent?: string;
   /**
-   * Most recognition requests in flight per transcription. Default 8, at most 16. A 百炼 request
-   * lasts about a sixth of its audio, so this is what sets the speed of a long video: eight
-   * two-minute chunks at a time are about 25 requests a minute, of the 600 百炼 allows. Engines
+   * Most recognition requests in flight per transcription. Default 16, at most 16. A 百炼 request
+   * lasts about a sixth of its audio, so this is what sets the speed of a long video: sixteen
+   * one-minute chunks at a time are about 100 requests a minute, of the 600 百炼 allows. Engines
    * that answer in a second keep to 4 whatever this says (see `OPENAI_MAX_LANES`).
    */
   asrConcurrency?: number;
@@ -71,7 +71,7 @@ export function resolveConfig(config: PlatformsConfig = {}): ResolvedConfig {
     platformUserAgent: config.platformUserAgent ?? "Verbatim/1.0",
     providerUserAgent: config.providerUserAgent ?? "Mozilla/5.0 (compatible; Verbatim/1.0)",
     douyinUserAgent: config.douyinUserAgent?.trim() || null,
-    asrConcurrency: clampInt(config.asrConcurrency ?? 8, 1, 16),
+    asrConcurrency: clampInt(config.asrConcurrency ?? 16, 1, 16),
     notesConcurrency: clampInt(config.notesConcurrency ?? 4, 1, 4),
     fetch: config.fetch ?? fetch,
   };

@@ -128,6 +128,34 @@ describe("callProvider", () => {
     expect(leaked.problem).toEqual({ kind: "status", status: 400, code: null });
   });
 
+  test("a first attempt that hangs is sent again after `firstHeadersMs`; the retry gets the full wait", async () => {
+    let requests = 0;
+    const fetch = (async (_: unknown, init?: RequestInit) => {
+      requests++;
+      const signal = init?.signal as AbortSignal;
+      // The first request never answers; the second takes longer than the first try may wait.
+      if (requests === 1) {
+        return new Promise<Response>((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason)),
+        );
+      }
+      await Bun.sleep(150);
+      return new Response("ok");
+    }) as unknown as typeof globalThis.fetch;
+    const started = performance.now();
+    const answer = await callProvider({
+      fetch,
+      url: "https://api.example.com/v1/x",
+      init: {},
+      policy: { ...policy, headersMs: 2_000, firstHeadersMs: 50 },
+      signal: new AbortController().signal,
+      secret: KEY,
+    });
+    expect(new TextDecoder().decode(answer)).toBe("ok");
+    expect(requests).toBe(2);
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
+
   test("the caller's abort wins over retries", async () => {
     const controller = new AbortController();
     const fetch = (async () => {

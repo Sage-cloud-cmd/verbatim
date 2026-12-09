@@ -23,10 +23,9 @@ import { createPlatforms } from "../index";
 import { type PlannedChunk, planChunks } from "../media/chunks";
 import { prepareAudio } from "../media/prepare";
 import { detectSilences } from "../media/tools";
-import { DASHSCOPE_MAX_CHUNK_MS } from "./dashscope";
 import { OPENAI_MAX_CHUNK_MS } from "./openai";
 import { sentencesFromWords, type Word } from "./sentences";
-import { settledSentences, transcribe } from "./transcribe";
+import { settledSentences, slowPiece, transcribe } from "./transcribe";
 
 const which = (name: string) =>
   Bun.which(name) ?? Bun.which(name, { PATH: "/opt/homebrew/bin:/usr/local/bin" });
@@ -34,6 +33,8 @@ const ffmpeg = which("ffmpeg");
 const ffprobe = which("ffprobe");
 const tools = { ffmpeg: ffmpeg ?? "ffmpeg", ffprobe: ffprobe ?? "ffprobe" };
 const KEY = "sk-test-key-for-fakes";
+/** 百炼 chunks of two minutes here, so each tone of a minute or more is one chunk. */
+const CHUNK_MS = 120_000;
 
 type Seen = { url: string; method: string; headers: Headers; body: unknown };
 
@@ -231,6 +232,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       {
         fetch,
         userAgent: "test",
+        dashscopeChunkMs: CHUNK_MS,
         tools,
         concurrency: 4,
         diarizeTimeScale: 0.001,
@@ -245,6 +247,11 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
   };
 
   const GENERATION = `${DS}/api/v1/services/aigc/multimodal-generation/generation`;
+  /** How many bytes of MP3 a recognition request carries inline, or null for an `oss://` one. */
+  const inlineBytes = (body: unknown): number | null => {
+    const found = /"data":"data:audio\/mpeg;base64,([^"]*)"/.exec(String(body));
+    return found ? Buffer.from(found[1] ?? "", "base64").length : null;
+  };
   const generations = (seen: Seen[]) => seen.filter((s) => s.url === GENERATION).length;
   const spoken = [
     { ...hello, speaker: 0 },
@@ -314,12 +321,14 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     expect(seen.some((s) => s.url === RESULT)).toBe(false);
     release = true;
     expect(await result.speakers?.ready).toStrictEqual(spoken);
+    // The chunk goes inline, in the request itself; only the whole file is uploaded, for the
+    // speakers.
     const generation = seen.find((s) => s.url === GENERATION);
-    expect(generation?.headers.get("x-dashscope-ossresourceresolve")).toBe("enable");
-    expect(String(generation?.body)).toContain('"data":"oss://dashscope-instant/abc/');
+    expect(generation?.headers.get("x-dashscope-ossresourceresolve")).toBeNull();
+    expect(inlineBytes(generation?.body)).toBeGreaterThan(0);
     // The key goes to 百炼's API only: never to OSS, never to the result link.
     const uploads = seen.filter((s) => s.url.startsWith(OSS));
-    expect(uploads).toHaveLength(2);
+    expect(uploads).toHaveLength(1);
     for (const upload of uploads) expect(upload.headers.get("authorization")).toBeNull();
     expect(seen.find((s) => s.url === RESULT)?.headers.get("authorization")).toBeNull();
     const keyed = seen.filter((s) => s.headers.get("authorization") === `Bearer ${KEY}`);
@@ -397,7 +406,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       apiKey: KEY,
     };
     const asked = await transcribe(
-      { fetch, userAgent: "test", tools, concurrency: 4 },
+      { fetch, userAgent: "test", dashscopeChunkMs: CHUNK_MS, tools, concurrency: 4 },
       { ...audio, speakers: true },
       siliconflow,
       new AbortController().signal,
@@ -406,7 +415,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     expect(asked.speakersMissing).toBe("这个语音识别服务不能区分说话人");
     // Left to its default, it is not asked: nothing to say.
     const quiet = await transcribe(
-      { fetch, userAgent: "test", tools, concurrency: 4 },
+      { fetch, userAgent: "test", dashscopeChunkMs: CHUNK_MS, tools, concurrency: 4 },
       audio,
       siliconflow,
       new AbortController().signal,
@@ -531,7 +540,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       const audio = await tones(name, seconds, 1);
       const signal = new AbortController().signal;
       const silences = await detectSilences(tools, audio.path, audio.durationMs, signal);
-      return { ...audio, plan: planChunks(audio.durationMs, silences, DASHSCOPE_MAX_CHUNK_MS) };
+      return { ...audio, plan: planChunks(audio.durationMs, silences, CHUNK_MS) };
     }
     let four: Audio = { path: "", durationMs: 0, plan: [] };
     let six: Audio = { path: "", durationMs: 0, plan: [] };
@@ -593,7 +602,11 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
           uploaded.set(String(form.get("key")), chunkOf((form.get("file") as File).size));
         }
         if (request.url === GENERATION) {
-          const index = uploaded.get(/oss:\/\/([^"]+)/.exec(String(request.body))?.[1] ?? "");
+          const bytes = inlineBytes(request.body);
+          const index =
+            bytes === null
+              ? uploaded.get(/oss:\/\/([^"]+)/.exec(String(request.body))?.[1] ?? "")
+              : chunkOf(bytes);
           if (typeof index === "number") {
             asked.push(index);
             const answer = answers[index];
@@ -624,6 +637,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
         {
           fetch,
           userAgent: "test",
+          dashscopeChunkMs: CHUNK_MS,
           tools,
           concurrency: options.lanes ?? 4,
           diarizeTimeScale: 0.001,
@@ -665,7 +679,8 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
         detail: "百炼返回 HTTP 400（InvalidParameter）",
       });
       expect(stop.unfinished.left).toEqual([span(four, 2)]);
-      expect(asked.toSorted()).toEqual([0, 1, 2, 3]);
+      // The refused chunk was sent inline, then once more through an upload.
+      expect(asked.toSorted()).toEqual([0, 1, 2, 2, 3]);
 
       const before = generations(seen);
       const result = await recognise(fetch, four, backup, { unfinished: stop.unfinished }).done;
@@ -754,7 +769,8 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       };
       const { fetch, asked } = providers(six, { 0: invalid, 1: slow, 2: invalid, 3: slow });
       const stop = await stoppedShort(recognise(fetch, six, credentials, { lanes: 4 }).done);
-      expect(asked.toSorted()).toEqual([0, 1, 2, 3, 4, 5]);
+      // Each refused chunk was sent inline, then once more through an upload.
+      expect(asked.toSorted()).toEqual([0, 0, 1, 2, 2, 3, 4, 5]);
       expect(stop.unfinished.left).toEqual([span(six, 0), span(six, 2)]);
     });
 
@@ -1135,8 +1151,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
 
     /**
      * 百炼 answering each of the two chunks its own way (null: with the usual words), told apart
-     * by what was uploaded for them: the second chunk is the smallest upload (the whole file goes
-     * up too, for the speakers). 硅基流动, when asked, answers `backupText`.
+     * by the audio sent for them: the second chunk is the smaller. 硅基流动, when asked, answers `backupText`.
      */
     function twoAnswers(
       first: (() => Response) | null,
@@ -1144,19 +1159,25 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       backupText = "备用。",
     ) {
       const route = bailian({ statuses: ["RUNNING"] });
-      const sizes = new Map<string, number>();
+      // The chunks' sizes, from the requests that recognise them (inline, or uploaded first).
+      const uploads = new Map<string, number>();
+      const sizes = new Set<number>();
       return fakeFetch(async (request) => {
         if (request.url.startsWith("https://api.siliconflow.cn/")) {
           return Response.json({ text: backupText });
         }
         if (request.url.startsWith(OSS)) {
           const form = request.body as FormData;
-          sizes.set(String(form.get("key")), (form.get("file") as File).size);
+          uploads.set(String(form.get("key")), (form.get("file") as File).size);
         }
         if (request.url === GENERATION) {
-          while (sizes.size < 3) await Bun.sleep(1);
-          const mine = sizes.get(/oss:\/\/([^"]+)/.exec(String(request.body))?.[1] ?? "");
-          const answer = mine === Math.min(...sizes.values()) ? second : first;
+          const mine =
+            inlineBytes(request.body) ??
+            uploads.get(/oss:\/\/([^"]+)/.exec(String(request.body))?.[1] ?? "") ??
+            -1;
+          sizes.add(mine);
+          while (sizes.size < 2) await Bun.sleep(1);
+          const answer = mine === Math.min(...sizes) ? second : first;
           if (answer) return answer();
         }
         return route(request);
@@ -1214,7 +1235,14 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
         const { fetch } = twoAnswers(null, refusal, backupText);
         const stop = await stoppedShort(run(fetch, undefined, twoChunks).done);
         const next = transcribe(
-          { fetch, userAgent: "test", tools, concurrency: 4, retryTimeScale: 0.001 },
+          {
+            fetch,
+            userAgent: "test",
+            dashscopeChunkMs: CHUNK_MS,
+            tools,
+            concurrency: 4,
+            retryTimeScale: 0.001,
+          },
           twoChunks,
           {
             provider: "siliconflow",
@@ -1280,7 +1308,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     test("OpenAI-compatible: empty text for every chunk is no segments too, not a failure", async () => {
       const { fetch, seen } = fakeFetch(() => Response.json({ text: "" }));
       const result = await transcribe(
-        { fetch, userAgent: "test", tools, concurrency: 4 },
+        { fetch, userAgent: "test", dashscopeChunkMs: CHUNK_MS, tools, concurrency: 4 },
         twoChunks,
         SILICONFLOW,
         new AbortController().signal,
@@ -1397,7 +1425,14 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       return Response.json({ text: "好。" });
     });
     const result = await transcribe(
-      { fetch, userAgent: "test", tools, concurrency: 4, retryTimeScale: 0.001 },
+      {
+        fetch,
+        userAgent: "test",
+        dashscopeChunkMs: CHUNK_MS,
+        tools,
+        concurrency: 4,
+        retryTimeScale: 0.001,
+      },
       { path: prepared.audioPath, durationMs: prepared.durationMs },
       { provider: "siliconflow", baseUrl: null, model: "FunAudioLLM/SenseVoiceSmall", apiKey: KEY },
       new AbortController().signal,
@@ -1411,8 +1446,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
 
   describe("text so far", () => {
     test("百炼: only the unbroken run of finished chunks from the start is handed over, its last sentence held back", async () => {
-      // Tones of 70, 80, 90 and 100 s: four chunks; the fifth and largest upload is the whole
-      // file, for the speakers.
+      // Tones of 70, 80, 90 and 100 s: four chunks, told apart by the size of their audio.
       const audio = await tones("four", [70, 80, 90, 100], 1);
       // The first chunk ends in mid-sentence: "甲二" goes on with the second chunk's "乙一。".
       const said = [
@@ -1425,13 +1459,11 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       const sizes = new Map<string, number>();
       const route = bailian({ statuses: ["RUNNING"] });
       const { fetch } = fakeFetch(async (request) => {
-        if (request.url.startsWith(OSS)) {
-          const form = request.body as FormData;
-          sizes.set(String(form.get("key")), (form.get("file") as File).size);
-        }
         if (request.url !== GENERATION) return route(request);
-        const key = /oss:\/\/([^"]+)/.exec(String(request.body))?.[1] ?? "";
-        const index = await chunkOf(sizes, key, 5);
+        const bytes = inlineBytes(request.body) ?? -1;
+        const key = `inline-${bytes}`;
+        sizes.set(key, bytes);
+        const index = await chunkOf(sizes, key, 4);
         await door.wait(index);
         const words = said[index] ?? [];
         return Response.json({ output: { text: "…", sentence: { words } } });
@@ -1439,7 +1471,14 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       const progress: number[] = [];
       const partials: SegmentInput[][] = [];
       const done = transcribe(
-        { fetch, userAgent: "test", tools, concurrency: 4, diarizeTimeScale: 0.001 },
+        {
+          fetch,
+          userAgent: "test",
+          dashscopeChunkMs: CHUNK_MS,
+          tools,
+          concurrency: 4,
+          diarizeTimeScale: 0.001,
+        },
         audio,
         credentials,
         new AbortController().signal,
@@ -1535,7 +1574,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
   test("OpenAI-compatible: WAV upload, text shared out over the chunk", async () => {
     const { fetch, seen } = fakeFetch(() => Response.json({ text: "你好呀。再见了。" }));
     const result = await transcribe(
-      { fetch, userAgent: "test", tools, concurrency: 4 },
+      { fetch, userAgent: "test", dashscopeChunkMs: CHUNK_MS, tools, concurrency: 4 },
       audio,
       { provider: "siliconflow", baseUrl: null, model: "FunAudioLLM/SenseVoiceSmall", apiKey: KEY },
       new AbortController().signal,
@@ -1569,7 +1608,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       );
     });
     await transcribe(
-      { fetch, userAgent: "test", tools, concurrency: 8 },
+      { fetch, userAgent: "test", dashscopeChunkMs: CHUNK_MS, tools, concurrency: 8 },
       long,
       { provider: "volcengine_speech", baseUrl: null, model: "bigmodel-flash", apiKey: KEY },
       new AbortController().signal,
@@ -1604,7 +1643,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       ),
     );
     const result = await transcribe(
-      { fetch, userAgent: "test", tools, concurrency: 4 },
+      { fetch, userAgent: "test", dashscopeChunkMs: CHUNK_MS, tools, concurrency: 4 },
       { ...audio, speakers: true },
       { provider: "volcengine_speech", baseUrl: null, model: "bigmodel-flash", apiKey: KEY },
       new AbortController().signal,
@@ -1635,7 +1674,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       }),
     );
     const result = await transcribe(
-      { fetch, userAgent: "test", tools, concurrency: 4 },
+      { fetch, userAgent: "test", dashscopeChunkMs: CHUNK_MS, tools, concurrency: 4 },
       audio,
       { provider: "elevenlabs", baseUrl: null, model: "scribe_v2", apiKey: KEY },
       new AbortController().signal,
@@ -1668,7 +1707,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
         }),
       );
       const result = await transcribe(
-        { fetch, userAgent: "test", tools, concurrency: 4 },
+        { fetch, userAgent: "test", dashscopeChunkMs: CHUNK_MS, tools, concurrency: 4 },
         long,
         groq("whisper-large-v3-turbo"),
         new AbortController().signal,
@@ -1687,7 +1726,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
       const long = await tones("whisper-other", [15, 15, 15], 1);
       const { fetch, seen } = fakeFetch(() => Response.json({ text: "一。" }));
       await transcribe(
-        { fetch, userAgent: "test", tools, concurrency: 4 },
+        { fetch, userAgent: "test", dashscopeChunkMs: CHUNK_MS, tools, concurrency: 4 },
         long,
         groq("distil-whisper-large-v3-en"),
         new AbortController().signal,
@@ -1719,7 +1758,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     );
     const { fetch, seen } = fakeFetch(() => Response.json({ text: "你好呀。" }));
     const result = await transcribe(
-      { fetch, userAgent: "test", tools, concurrency: 4 },
+      { fetch, userAgent: "test", dashscopeChunkMs: CHUNK_MS, tools, concurrency: 4 },
       { path: hushed.audioPath, durationMs: hushed.durationMs },
       { provider: "siliconflow", baseUrl: null, model: "FunAudioLLM/SenseVoiceSmall", apiKey: KEY },
       new AbortController().signal,
@@ -1732,7 +1771,7 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
   test("an unsafe typed address fails before any audio is sent", async () => {
     const { fetch, seen } = fakeFetch(() => Response.json({ text: "x" }));
     const run = transcribe(
-      { fetch, userAgent: "test", tools, concurrency: 4 },
+      { fetch, userAgent: "test", dashscopeChunkMs: CHUNK_MS, tools, concurrency: 4 },
       audio,
       {
         provider: "openai_compatible",
@@ -1745,5 +1784,23 @@ describe.skipIf(!ffmpeg || !ffprobe)("transcribe", () => {
     );
     await expect(run).rejects.toMatchObject({ code: "asr_failed" });
     expect(seen).toEqual([]);
+  });
+});
+
+describe("slowPiece", () => {
+  const times = (...ms: number[]) => new Map(ms.map((m, i) => [`piece-${i}`, m]));
+
+  test("a piece that hung stands out: the slowest, with the median", () => {
+    expect(slowPiece(times(9_000, 10_000, 11_000, 72_000))).toEqual({
+      piece: "piece-3",
+      slowest: "72.0s",
+      median: "10.0s",
+    });
+  });
+
+  test("nothing to say when no piece stands out, when all are quick, or when there are none", () => {
+    expect(slowPiece(times(9_000, 10_000, 25_000))).toBeNull();
+    expect(slowPiece(times(1_000, 1_000, 12_000))).toBeNull();
+    expect(slowPiece(times())).toBeNull();
   });
 });

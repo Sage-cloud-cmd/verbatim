@@ -60,6 +60,11 @@ export type TranscribeContext = {
    * the long ones between whole rounds (see `withPatience`). Tests shrink it.
    */
   retryTimeScale?: number;
+  /**
+   * Longest 百炼 chunk, in place of `DASHSCOPE_MAX_CHUNK_MS`. Tests built on tones of a minute or
+   * more set it to two minutes, so each tone stays one chunk.
+   */
+  dashscopeChunkMs?: number;
 };
 
 /**
@@ -140,7 +145,7 @@ function engineFor(
       );
     return {
       kind: "words",
-      maxChunkMs: DASHSCOPE_MAX_CHUNK_MS,
+      maxChunkMs: ctx.dashscopeChunkMs ?? DASHSCOPE_MAX_CHUNK_MS,
       lanes: ctx.concurrency,
       run: async (chunk, signal) => {
         const mp3 = await extractMp3(ctx.tools, audio.path, chunk, signal);
@@ -699,6 +704,29 @@ async function hear(
   }
 }
 
+/** Seconds with one decimal, for log lines. */
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+
+/** A piece this much slower than the median, and at least `SLOW_PIECE_MS`, is worth a log line. */
+const SLOW_PIECE_TIMES = 3;
+const SLOW_PIECE_MS = 15_000;
+
+/**
+ * The slowest of how long the pieces took, when it stands out: three times the median and at least
+ * 15 s, which is a request that hung and was sent again (or a provider slowing down). Null
+ * otherwise, so an ordinary transcription adds no log line.
+ */
+export function slowPiece<P>(
+  took: ReadonlyMap<P, number>,
+): { piece: P; slowest: string; median: string } | null {
+  const entries = [...took.entries()].sort((a, b) => a[1] - b[1]);
+  const last = entries.at(-1);
+  if (last === undefined) return null;
+  const median = entries[Math.floor((entries.length - 1) / 2)]?.[1] ?? 0;
+  if (last[1] < SLOW_PIECE_MS || last[1] < median * SLOW_PIECE_TIMES) return null;
+  return { piece: last[0], slowest: seconds(last[1]), median: seconds(median) };
+}
+
 /**
  * This recognizer's turn: every piece of the work still without text (cut to its measure first),
  * side by side. A piece that fails is left for whoever comes next and the others go on, until the
@@ -749,6 +777,8 @@ async function takeTurn(
   };
   // What went wrong here, piece by piece, whether or not it became the piece's reason.
   const own = new Map<Piece, { short: Short; failure: unknown }>();
+  // How long each piece took here, retries included: what shows a request that hung.
+  const took = new Map<Piece, number>();
   await runEach(
     todo,
     () => width,
@@ -756,6 +786,7 @@ async function takeTurn(
     () => halt.why === null,
     async (piece) => {
       started.add(piece);
+      const from = performance.now();
       const outcome = await hear(
         ctx,
         engine,
@@ -765,6 +796,7 @@ async function takeTurn(
         work.signal,
         label,
       );
+      took.set(piece, performance.now() - from);
       const down = finish("short" in outcome && outcome.troubled === true);
       if ("heard" in outcome) {
         Object.assign(piece, { ...outcome, round, short: null, emptiedBy: null, failure: null });
@@ -805,6 +837,13 @@ async function takeTurn(
     const picked = new Set(pieces);
     return describeSpans(stretchesOf(work.pieces, (piece) => picked.has(piece)));
   };
+  const slow = slowPiece(took);
+  if (slow !== null) {
+    work.log(
+      `${label}有一段特别慢：${slow.slowest}，${took.size} 段的中位是 ${slow.median}：` +
+        where([slow.piece]),
+    );
+  }
   const empty = todo.filter((piece) => piece.heard !== null && !hasText(piece.heard));
   if (empty.length > 0) {
     work.log(

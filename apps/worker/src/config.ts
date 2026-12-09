@@ -3,7 +3,10 @@ import { intFromEnv, newId, type RuntimeConfig, runtimeConfig } from "@verbatim/
 
 export type WorkerSettings = {
   workerId: string;
-  /** Transcriptions run at once (`WORKER_CONCURRENCY`, 1 to 4). */
+  /**
+   * Transcriptions run at once (`WORKER_CONCURRENCY`, 1 to 4, default 3). Each sends up to 16 百炼
+   * requests side by side, so three on one key stay near 300 a minute, half of the 600 allowed.
+   */
   concurrency: number;
   /**
    * Notes written at once (`WORKER_NOTES_CONCURRENCY`, 1 to 4), beside the transcriptions: a
@@ -46,7 +49,7 @@ export function workerConfig(env: Record<string, string | undefined> = process.e
     ...runtime,
     settings: {
       workerId: `${hostname()}:${process.pid}:${newId().slice(0, 6)}`,
-      concurrency: intFromEnv(env, "WORKER_CONCURRENCY", 2, 1, 4),
+      concurrency: intFromEnv(env, "WORKER_CONCURRENCY", 3, 1, 4),
       notesConcurrency: intFromEnv(env, "WORKER_NOTES_CONCURRENCY", 2, 1, 4),
       jobTimeoutMs: intFromEnv(env, "VERBATIM_JOB_TIMEOUT_MINUTES", 90) * 60_000,
       maxDurationMs: runtime.maxDurationMs,
