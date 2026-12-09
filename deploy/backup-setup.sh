@@ -3,10 +3,11 @@
 # endpoint, the RAM sub-account's AccessKey and the age public key, writes /etc/verbatim/backup.env
 # on the server through ssh's stdin (never as command arguments, which show in `ps`), runs the
 # backup once and prints the result. Prepare the bucket and keys first: deploy/RESTORE.md.
-# Usage: bash deploy/backup-setup.sh     (VERBATIM_SSH overrides the target, default ubuntu@<server-ip>)
+# Usage: bash deploy/backup-setup.sh     (VERBATIM_SSH overrides the target, default the ssh alias
+#                                         `verbatim` from ~/.ssh/config)
 set -euo pipefail
 
-HOST="${VERBATIM_SSH:-ubuntu@<server-ip>}"
+HOST="${VERBATIM_SSH:-verbatim}"
 ENV_FILE=/etc/verbatim/backup.env
 STATUS_FILE=/var/lib/verbatim/backups/status.json
 UNIT=verbatim-backup.service

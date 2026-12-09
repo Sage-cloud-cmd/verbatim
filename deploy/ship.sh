@@ -2,11 +2,12 @@
 # Release from the Mac: check → build the web app → upload HEAD + web build → install on the server
 # → ask the live site for every route → wait for the restarted worker's start-up self-test and
 # warn when it did not pass (transcription would then fail for everyone).
-# Usage: bash deploy/ship.sh     (VERBATIM_SSH overrides the target, default ubuntu@<server-ip>;
-#                                 VERBATIM_SITE the site asked afterwards)
+# Usage: bash deploy/ship.sh     (VERBATIM_SSH overrides the target, default the ssh alias
+#                                 `verbatim` from ~/.ssh/config, which keeps the server address
+#                                 out of the repo; VERBATIM_SITE the site asked afterwards)
 set -euo pipefail
 
-HOST="${VERBATIM_SSH:-ubuntu@<server-ip>}"
+HOST="${VERBATIM_SSH:-verbatim}"
 cd "$(git rev-parse --show-toplevel)"
 
 if [[ -n "$(git status --porcelain)" ]]; then
